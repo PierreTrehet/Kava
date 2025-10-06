@@ -1,0 +1,500 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{anyhow, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tauri::{AppHandle, Manager};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command as TokioCommand;
+use tokio::sync::Mutex;
+use tokio::time::sleep;
+
+use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest};
+use crate::state::{AppState, DownloadJob, JobError, JobState, TargetKind};
+
+pub const QUEUE_EVENT: &str = "queue://job";
+
+#[derive(Clone, Serialize)]
+pub struct QueueEventPayload {
+    pub job: DownloadJob,
+    pub removed: bool,
+}
+
+pub fn emit_job_event(app: &AppHandle, job: &DownloadJob) {
+    emit_payload(
+        app,
+        QueueEventPayload {
+            job: job.clone(),
+            removed: false,
+        },
+    );
+}
+
+pub fn emit_job_removed(app: &AppHandle, job: &DownloadJob) {
+    emit_payload(
+        app,
+        QueueEventPayload {
+            job: job.clone(),
+            removed: true,
+        },
+    );
+}
+
+fn emit_payload(app: &AppHandle, payload: QueueEventPayload) {
+    if let Err(error) = app.emit_all(QUEUE_EVENT, payload) {
+        tracing::warn!(target = "ultimate_downloader", %error, "failed to emit queue event");
+    }
+}
+
+pub fn spawn_download_worker(app: AppHandle, job_id: String) {
+    if use_simulation() {
+        spawn_simulated_download(app, job_id);
+        return;
+    }
+
+    tracing::info!(
+        target = "ultimate_downloader",
+        job_id = %job_id,
+        "spawning download worker"
+    );
+
+    tauri::async_runtime::spawn(async move {
+        let state_handle = app.state::<AppState>();
+        let app_state = state_handle.clone();
+        drop(state_handle);
+
+        let job = match app_state.get_job(&job_id) {
+            Some(job) => job,
+            None => {
+                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, "job not found for download worker");
+                return;
+            }
+        };
+
+        if let Ok(Some(job)) = app_state.update_job_state(&job_id, JobState::Probing) {
+            emit_job_event(&app, &job);
+        }
+
+        tracing::debug!(
+            target = "ultimate_downloader",
+            job_id = %job_id,
+            "download worker started"
+        );
+
+        let (audio_format, video_format, expected_format) = match job.target {
+            TargetKind::Audio => {
+                let fmt = job
+                    .audio_fmt
+                    .as_ref()
+                    .map(|fmt| fmt.as_str().to_string())
+                    .unwrap_or_else(|| "mp3".into());
+                (Some(fmt.clone()), None, Some(fmt))
+            }
+            TargetKind::Video => {
+                let fmt = job
+                    .video_fmt
+                    .as_ref()
+                    .map(|fmt| fmt.as_str().to_string())
+                    .unwrap_or_else(|| "mp4".into());
+                (None, Some(fmt.clone()), Some(fmt))
+            }
+        };
+
+        let request = DownloadRequest {
+            url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
+            target: job.target.as_str().to_string(),
+            audio_format,
+            video_format,
+            output_dir: None,
+        };
+
+        match run_download(&app, &app_state, &job_id, &job, request).await {
+            Ok(outcome) => {
+                if let Ok(Some(job)) = app_state.modify_job(&job_id, |job| {
+                    job.state = JobState::Done;
+                    job.progress = 100.0;
+                    job.rate_bps = None;
+                    job.eta_sec = Some(0);
+                    job.path = outcome.output_path.clone();
+                    job.size_bytes = outcome.size_bytes;
+                    if let Some(ref fmt_value) = expected_format {
+                        job.fmt = Some(fmt_value.clone());
+                    }
+                    job.duration_sec = job.duration_sec.or(outcome.duration_sec);
+                    job.error = None;
+                    job.updated_at = crate::db::utc_now_string();
+                }) {
+                    emit_job_event(&app, &job);
+                }
+
+                // TODO: decrement freemium quota ici.
+            }
+            Err(DownloadFlowError::Paused) => {
+                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download paused by user");
+            }
+            Err(DownloadFlowError::Cancelled(_code)) => {
+                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download cancelled");
+            }
+            Err(DownloadFlowError::Failed(error)) => {
+                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, %error, "download worker failed");
+                if let Ok(Some(job)) =
+                    app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
+                {
+                    emit_job_event(&app, &job);
+                }
+            }
+        }
+    });
+}
+
+fn use_simulation() -> bool {
+    std::env::var("UD_DOWNLOAD_SIMULATION")
+        .map(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes"
+            )
+        })
+        .unwrap_or(false)
+}
+
+enum DownloadFlowError {
+    Paused,
+    Cancelled(JobError),
+    Failed(anyhow::Error),
+}
+
+#[derive(Debug, Deserialize)]
+struct ProgressEvent {
+    status: String,
+    percent: Option<f32>,
+    speed: Option<u64>,
+    eta: Option<u64>,
+}
+
+async fn run_download(
+    app: &AppHandle,
+    app_state: &AppState,
+    job_id: &str,
+    job: &DownloadJob,
+    request: DownloadRequest,
+) -> Result<DownloadOutcome, DownloadFlowError> {
+    let yt_dlp_path = media::binary_path(app, BinaryKind::YtDlp)
+        .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
+
+    let ffmpeg_path = media::binary_path(app, BinaryKind::Ffmpeg);
+    let output_dir = request
+        .output_dir
+        .unwrap_or_else(|| media::default_output_dir(&request.target));
+
+    tokio::fs::create_dir_all(&output_dir)
+        .await
+        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+
+    let output_template = output_dir.join(format!("{}.%(ext)s", job_id));
+    let output_template = output_template.to_string_lossy().into_owned();
+
+    const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
+
+    let mut command = TokioCommand::new(&yt_dlp_path);
+    command
+        .arg("--newline")
+        .arg("--ignore-config")
+        .arg("--no-warnings")
+        .arg("--no-simulate")
+        .arg("--progress-template")
+        .arg(PROGRESS_TEMPLATE)
+        .arg("--output")
+        .arg(&output_template)
+        .arg("--continue")
+        .arg("--force-overwrites");
+
+    if let Some(ref path) = ffmpeg_path {
+        command.arg("--ffmpeg-location").arg(path);
+    }
+
+    match job.target {
+        TargetKind::Audio => {
+            let fmt = request.audio_format.as_deref().unwrap_or("mp3");
+            command
+                .arg("-x")
+                .arg("--audio-format")
+                .arg(fmt)
+                .arg("--audio-quality")
+                .arg("0")
+                .arg("--embed-thumbnail")
+                .arg("--add-metadata");
+        }
+        TargetKind::Video => {
+            command.arg("-f").arg("bv*+ba/b");
+            let fmt = request.video_format.as_deref().unwrap_or("mp4");
+            command.arg("--merge-output-format").arg(fmt);
+        }
+    }
+
+    command.arg(&request.url);
+    command.stdout(std::process::Stdio::piped());
+    command.stderr(std::process::Stdio::piped());
+
+    tracing::debug!(
+        target = "ultimate_downloader",
+        job_id = %job_id,
+        yt_dlp = %yt_dlp_path.display(),
+        ffmpeg = ffmpeg_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "<none>".into()),
+        "launching yt-dlp"
+    );
+
+    let mut child = command
+        .spawn()
+        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+
+    let mut stdout = child
+        .stdout
+        .take()
+        .map(BufReader::new)
+        .map(|reader| reader.lines())
+        .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp stdout indisponible")))?;
+
+    let stderr_buffer = Arc::new(Mutex::new(Vec::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let buffer = stderr_buffer.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                let mut buf = buffer.lock().await;
+                buf.extend_from_slice(line.as_bytes());
+                buf.push(b'\n');
+            }
+        });
+    }
+
+    while let Some(line) = stdout
+        .next_line()
+        .await
+        .map_err(|err| DownloadFlowError::Failed(err.into()))?
+    {
+        if let Some(event) = parse_progress_line(&line) {
+            if event.status == "downloading" {
+                if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Downloading) {
+                    emit_job_event(app, &job);
+                }
+
+                if let Some(percent) = event.percent {
+                    if let Ok(Some(job)) =
+                        app_state.update_job_progress(job_id, percent, event.speed, event.eta)
+                    {
+                        emit_job_event(app, &job);
+                    }
+                }
+            } else if event.status == "finished" {
+                if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Postproc) {
+                    emit_job_event(app, &job);
+                }
+            }
+        }
+
+        match observe_control(app_state, job_id).await {
+            ControlFlow::Continue => {}
+            ControlFlow::Pause => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(DownloadFlowError::Paused);
+            }
+            ControlFlow::Cancel(code) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                return Err(DownloadFlowError::Cancelled(code));
+            }
+        }
+    }
+
+    match observe_control(app_state, job_id).await {
+        ControlFlow::Continue => {}
+        ControlFlow::Pause => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(DownloadFlowError::Paused);
+        }
+        ControlFlow::Cancel(code) => {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err(DownloadFlowError::Cancelled(code));
+        }
+    }
+
+    let status = child
+        .wait()
+        .await
+        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+
+    if !status.success() {
+        let stderr_message = {
+            let buffer = stderr_buffer.lock().await;
+            String::from_utf8_lossy(&buffer).trim().to_string()
+        };
+        return Err(DownloadFlowError::Failed(anyhow!(
+            "yt-dlp exited with {:?}: {}",
+            status.code(),
+            stderr_message
+        )));
+    }
+
+    let output_path = media::discover_downloaded_file(&output_dir, job_id)
+        .await
+        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+
+    let output_path = match output_path {
+        Some(path) => path,
+        None => {
+            return Err(DownloadFlowError::Failed(anyhow!(
+                "fichier final introuvable dans {}",
+                output_dir.display()
+            )));
+        }
+    };
+
+    let size_bytes = tokio::fs::metadata(&output_path)
+        .await
+        .map(|meta| meta.len())
+        .ok();
+
+    Ok(DownloadOutcome {
+        output_path: Some(output_path.display().to_string()),
+        duration_sec: job.duration_sec,
+        size_bytes,
+    })
+}
+
+fn parse_progress_line(line: &str) -> Option<ProgressEvent> {
+    let value: Value = serde_json::from_str(line).ok()?;
+    let status = value.get("status")?.as_str()?.to_string();
+    let downloaded = value.get("downloaded").and_then(value_to_f64);
+    let total = value.get("total").and_then(value_to_f64);
+    let speed = value.get("speed").and_then(value_to_f64);
+    let eta = value.get("eta").and_then(value_to_f64);
+
+    let percent = match (downloaded, total) {
+        (Some(d), Some(t)) if t > 0.0 => Some(((d / t) * 100.0) as f32),
+        _ => None,
+    };
+
+    Some(ProgressEvent {
+        status,
+        percent,
+        speed: speed.map(|value| value as u64),
+        eta: eta.map(|value| value as u64),
+    })
+}
+
+fn value_to_f64(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+enum ControlFlow {
+    Continue,
+    Pause,
+    Cancel(JobError),
+}
+
+async fn observe_control(state: &AppState, job_id: &str) -> ControlFlow {
+    match state.get_job(job_id) {
+        Some(job) => {
+            if matches!(job.state, JobState::Paused) {
+                return ControlFlow::Pause;
+            }
+            if matches!(job.state, JobState::Error) {
+                if let Some(error_code) = job.error.clone() {
+                    return ControlFlow::Cancel(error_code);
+                }
+            }
+            ControlFlow::Continue
+        }
+        None => ControlFlow::Cancel(JobError::Interrupted),
+    }
+}
+// -----------------------------------------------------------------------------
+// Simulation fallback (legacy behaviour)
+// -----------------------------------------------------------------------------
+
+fn should_stop(state: &AppState, job_id: &str) -> bool {
+    match state.get_job(job_id) {
+        Some(job) => matches!(job.state, JobState::Done | JobState::Error) || job.error.is_some(),
+        None => true,
+    }
+}
+
+async fn is_paused(state: &AppState, job_id: &str) -> bool {
+    if let Some(job) = state.get_job(job_id) {
+        if matches!(job.state, JobState::Paused) {
+            sleep(Duration::from_millis(400)).await;
+            return true;
+        }
+    }
+    false
+}
+
+// TODO: replace simulation with real media::download pipeline once process supervision is wired.
+pub fn spawn_simulated_download(app: AppHandle, job_id: String) {
+    tauri::async_runtime::spawn(async move {
+        let state_handle = app.state::<AppState>();
+        let app_state = state_handle.clone();
+        drop(state_handle);
+
+        set_state_and_emit(&app, &app_state, &job_id, JobState::Probing);
+
+        sleep(Duration::from_millis(500)).await;
+
+        set_state_and_emit(&app, &app_state, &job_id, JobState::Downloading);
+
+        let mut progress = 5.0f32;
+        while progress < 95.0 {
+            sleep(Duration::from_millis(600)).await;
+            if should_stop(&app_state, &job_id) {
+                return;
+            }
+            if is_paused(&app_state, &job_id).await {
+                continue;
+            }
+            if let Ok(Some(job)) =
+                app_state.update_job_progress(&job_id, progress, Some(280_000), Some(12))
+            {
+                emit_job_event(&app, &job);
+            }
+            progress += 18.5;
+        }
+
+        if should_stop(&app_state, &job_id) {
+            return;
+        }
+
+        set_state_and_emit(&app, &app_state, &job_id, JobState::Postproc);
+
+        sleep(Duration::from_millis(600)).await;
+
+        if should_stop(&app_state, &job_id) {
+            return;
+        }
+
+        if let Ok(Some(job)) = app_state.update_job_progress(&job_id, 100.0, None, Some(0)) {
+            emit_job_event(&app, &job);
+        }
+    });
+}
+
+fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_state: JobState) {
+    match state.update_job_state(job_id, target_state) {
+        Ok(Some(job)) => emit_job_event(app, &job),
+        Ok(None) => (),
+        Err(error) => {
+            tracing::warn!(target = "ultimate_downloader", %error, "failed to update job state")
+        }
+    }
+}

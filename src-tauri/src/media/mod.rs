@@ -1,0 +1,301 @@
+use std::{env, path::PathBuf, process::Command};
+
+use anyhow::{anyhow, Result};
+use dirs;
+use serde::Serialize;
+use serde_json::Value;
+use tauri::AppHandle;
+use tokio::fs;
+use tokio::process::Command as TokioCommand;
+use tracing::debug;
+
+#[derive(Debug, Clone, Copy)]
+pub enum BinaryKind {
+    YtDlp,
+    Ffmpeg,
+    LibVlc,
+}
+
+impl BinaryKind {
+    pub fn filename(self) -> &'static str {
+        match (self, env::consts::OS) {
+            (BinaryKind::YtDlp, "windows") => "yt-dlp.exe",
+            (BinaryKind::YtDlp, "macos") => "yt-dlp_macos",
+            (BinaryKind::YtDlp, _) => "yt-dlp",
+            (BinaryKind::Ffmpeg, "windows") => "ffmpeg.exe",
+            (BinaryKind::Ffmpeg, _) => "ffmpeg",
+            (BinaryKind::LibVlc, "windows") => "libvlc.dll",
+            (BinaryKind::LibVlc, "macos") => "libvlc.dylib",
+            (BinaryKind::LibVlc, _) => "libvlc.so",
+        }
+    }
+
+    fn version_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            BinaryKind::YtDlp => Some(&["--version"]),
+            BinaryKind::Ffmpeg => Some(&["-version"]),
+            BinaryKind::LibVlc => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BinaryStatus {
+    pub present: bool,
+    pub path: Option<String>,
+    pub version: Option<String>,
+}
+
+pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
+    let resource_path = resolve_binary(app, kind);
+
+    match resource_path {
+        Some(path) => {
+            let exists = path.exists();
+            let version = if exists {
+                extract_version(&path, kind)
+            } else {
+                None
+            };
+
+            BinaryStatus {
+                present: exists,
+                path: Some(path.display().to_string()),
+                version,
+            }
+        }
+        None => BinaryStatus {
+            present: false,
+            path: None,
+            version: None,
+        },
+    }
+}
+
+fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
+    let filenames = candidate_filenames(kind);
+
+    if let Some(resource_root) = app.path_resolver().resource_dir() {
+        debug!(
+            target = "ultimate_downloader",
+            root = %resource_root.display(),
+            "resource root"
+        );
+        for relative in candidate_relatives() {
+            for filename in &filenames {
+                let path = resource_root.join(&relative).join(filename);
+                debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    "trying resource path"
+                );
+                if path.exists() {
+                    debug!(
+                        target = "ultimate_downloader",
+                        path = %path.display(),
+                        "selected resource binary"
+                    );
+                    return Some(path);
+                }
+            }
+        }
+    }
+
+    let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
+    for relative in candidate_relatives() {
+        for filename in &filenames {
+            let path = dev_root.join(&relative).join(filename);
+            debug!(
+                target = "ultimate_downloader",
+                path = %path.display(),
+                "trying dev path"
+            );
+            if path.exists() {
+                debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    "selected dev binary"
+                );
+                return Some(path);
+            }
+        }
+    }
+
+    if let Some(path) = find_in_path(&filenames) {
+        debug!(
+            target = "ultimate_downloader",
+            path = %path.display(),
+            "using system binary"
+        );
+        return Some(path);
+    }
+
+    None
+}
+
+fn candidate_relatives() -> Vec<PathBuf> {
+    let mut dirs = vec![PathBuf::from("bin")];
+    let os = std::env::consts::OS;
+    let arch = std::env::consts::ARCH;
+
+    match (os, arch) {
+        ("windows", "x86_64") | ("windows", "amd64") => {
+            dirs.push(PathBuf::from("bin/win-x64"));
+        }
+        ("windows", "aarch64") | ("windows", "arm64") => {
+            dirs.push(PathBuf::from("bin/win-arm64"));
+        }
+        ("windows", arch) if arch.starts_with("x86") => {
+            dirs.push(PathBuf::from("bin/win-x86"));
+        }
+        ("linux", "x86_64") => {
+            dirs.push(PathBuf::from("bin/linux-x64"));
+        }
+        ("linux", "aarch64") | ("linux", "arm64") => {
+            dirs.push(PathBuf::from("bin/linux-arm64"));
+        }
+        ("macos", "aarch64") | ("macos", "arm64") => {
+            dirs.push(PathBuf::from("bin/macos-arm64"));
+        }
+        ("macos", "x86_64") => {
+            dirs.push(PathBuf::from("bin/macos-x64"));
+        }
+        _ => {}
+    }
+
+    dirs
+}
+
+fn candidate_filenames(kind: BinaryKind) -> Vec<String> {
+    let mut names = vec![kind.filename().to_string()];
+
+    match kind {
+        BinaryKind::YtDlp => {
+            push_unique(&mut names, "yt-dlp");
+            push_unique(&mut names, "yt-dlp.exe");
+            push_unique(&mut names, "yt-dlp_macos");
+            push_unique(&mut names, "yt-dlp_linux");
+        }
+        BinaryKind::Ffmpeg => {
+            push_unique(&mut names, "ffmpeg");
+            push_unique(&mut names, "ffmpeg.exe");
+        }
+        BinaryKind::LibVlc => {
+            push_unique(&mut names, "libvlc.dll");
+            push_unique(&mut names, "libvlc.so");
+            push_unique(&mut names, "libvlc.dylib");
+        }
+    }
+
+    names
+}
+
+fn push_unique(names: &mut Vec<String>, candidate: &str) {
+    if !names.iter().any(|existing| existing == candidate) {
+        names.push(candidate.to_string());
+    }
+}
+
+fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
+    let path_var = env::var_os("PATH")?;
+
+    for dir in env::split_paths(&path_var) {
+        for name in filenames {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
+
+fn extract_version(path: &PathBuf, kind: BinaryKind) -> Option<String> {
+    let args = kind.version_args()?;
+    let output = Command::new(path).args(args).output().ok()?;
+
+    if output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if !stdout.is_empty() {
+            return Some(stdout);
+        }
+    }
+    None
+}
+
+pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
+    let path =
+        resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
+    if !path.exists() {
+        return Err(anyhow!("yt-dlp introuvable"));
+    }
+
+    let output = TokioCommand::new(&path)
+        .args(["--dump-json", url])
+        .output()
+        .await?;
+
+    if !output.status.success() {
+        return Err(anyhow!("yt-dlp a retourne un code d'erreur"));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let value: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    Ok(value)
+}
+
+pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
+    resolve_binary(app, kind)
+}
+
+pub fn default_output_dir(target: &str) -> PathBuf {
+    let candidate = if target.eq_ignore_ascii_case("audio") {
+        dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
+    } else {
+        dirs::video_dir().or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
+    };
+
+    candidate.unwrap_or_else(|| std::env::temp_dir().join("UltimateDownloader"))
+}
+
+pub async fn discover_downloaded_file(
+    output_dir: &PathBuf,
+    job_id: &str,
+) -> Result<Option<PathBuf>> {
+    let mut entries = fs::read_dir(output_dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let file_name = entry.file_name();
+        let file_name = file_name.to_string_lossy();
+        if file_name.starts_with(job_id) && !file_name.ends_with(".part") {
+            return Ok(Some(entry.path()));
+        }
+    }
+    Ok(None)
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct DownloadRequest {
+    pub url: String,
+    pub target: String,
+    pub audio_format: Option<String>,
+    pub video_format: Option<String>,
+    pub output_dir: Option<PathBuf>,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadOutcome {
+    pub output_path: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+}
+
+#[allow(dead_code)]
+pub async fn download_media(
+    _app: &AppHandle,
+    _request: DownloadRequest,
+) -> Result<DownloadOutcome> {
+    Err(anyhow!("download pipeline not implemented"))
+}

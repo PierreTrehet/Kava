@@ -1,0 +1,10 @@
+/node_modules
+/dist
+/target
+/.tauri
+/src-tauri/target
+/.idea
+.DS_Store
+pnpm-lock.yaml
+yarn.lock
+package-lock.json

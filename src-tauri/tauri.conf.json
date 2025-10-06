@@ -1,0 +1,76 @@
+{
+  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/v1/schema.json",
+  "package": {
+    "productName": "Ultimate Downloader",
+    "version": "0.1.0"
+  },
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devPath": "http://localhost:1420",
+    "distDir": "../dist"
+  },
+  "tauri": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Ultimate Downloader",
+        "fullscreen": false,
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1024,
+        "minHeight": 720,
+        "resizable": true
+      }
+    ],
+    "bundle": {
+      "active": true,
+      "targets": [
+        "nsis",
+        "msi"
+      ],
+      "resources": [
+        "resources/bin/**/*"
+      ],
+      "identifier": "com.example.ultimatedownloader",
+      "icon": [
+        "icons/icon.ico",
+        "icons/icon.png"
+      ],
+      "windows": {
+        "wix": {
+          "language": "fr-FR"
+        },
+        "digestAlgorithm": "sha256",
+        "timestampUrl": "http://timestamp.digicert.com",
+        "certificateThumbprint": ""
+      }
+    },
+    "security": {
+      "csp": null
+    },
+    "allowlist": {
+      "fs": {
+        "all": true
+      },
+      "path": {
+        "all": true
+      },
+      "dialog": {
+        "all": true
+      },
+      "shell": {
+        "scope": [
+          {
+            "name": "yt-dlp",
+            "cmd": "yt-dlp"
+          },
+          {
+            "name": "ffmpeg",
+            "cmd": "ffmpeg"
+          }
+        ]
+      }
+    }
+  }
+}

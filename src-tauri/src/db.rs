@@ -1,0 +1,165 @@
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use chrono::Utc;
+use directories::ProjectDirs;
+use parking_lot::Mutex;
+use rusqlite::{params, Connection};
+
+use crate::state::{DownloadJob, JobError};
+
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+impl Database {
+    pub fn new() -> Result<Self> {
+        let base_dir = resolve_data_dir()?;
+        std::fs::create_dir_all(&base_dir).context("unable to create data directory")?;
+        let db_path = base_dir.join("ultimate_downloader.db");
+        let conn = Connection::open(db_path).context("failed to open sqlite connection")?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.ensure_schema()?;
+        Ok(db)
+    }
+
+    fn ensure_schema(&self) -> Result<()> {
+        let statements = [
+            r#"CREATE TABLE IF NOT EXISTS downloads (
+                id TEXT PRIMARY KEY,
+                video_id TEXT,
+                source TEXT CHECK(source IN ('youtube','soundcloud','tiktok','twitch','instagram','twitter','rss','unknown')),
+                kind TEXT CHECK(kind IN ('audio','video')),
+                title TEXT,
+                uploader TEXT,
+                license_label TEXT,
+                webpage_url TEXT,
+                status TEXT CHECK(status IN ('queued','probing','downloading','postproc','paused','done','error')),
+                fmt TEXT,
+                path TEXT,
+                duration_sec INTEGER,
+                size_bytes INTEGER,
+                created_at TEXT,
+                updated_at TEXT,
+                error_code TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS thumbnails (
+                id TEXT PRIMARY KEY,
+                video_id TEXT,
+                local_path TEXT,
+                source_url TEXT,
+                w INTEGER,
+                h INTEGER,
+                created_at TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS prefs (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                out_dir TEXT,
+                audio_default TEXT,
+                video_default TEXT,
+                theme TEXT,
+                lang TEXT,
+                filename_tpl TEXT,
+                norm_loudness INTEGER,
+                telemetry INTEGER
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS license (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                token TEXT,
+                plan TEXT,
+                status TEXT,
+                expires_at TEXT,
+                last_checked_at TEXT,
+                device_count INTEGER,
+                device_limit INTEGER
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS feeds (
+                id TEXT PRIMARY KEY,
+                url TEXT UNIQUE,
+                title TEXT,
+                last_sync_at TEXT
+            );"#,
+        ];
+
+        let conn = self.conn.lock();
+        for statement in &statements {
+            conn.execute(statement, [])
+                .with_context(|| format!("failed to execute schema statement: {statement}"))?;
+        }
+        Ok(())
+    }
+
+    pub fn upsert_download(&self, job: &DownloadJob) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO downloads (
+                id, video_id, source, kind, title, uploader, license_label, webpage_url,
+                status, fmt, path, duration_sec, size_bytes, created_at, updated_at, error_code
+            ) VALUES (
+                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :webpage_url,
+                :status, :fmt, :path, :duration_sec, :size_bytes, :created_at, :updated_at, :error_code
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                video_id = excluded.video_id,
+                source = excluded.source,
+                kind = excluded.kind,
+                title = excluded.title,
+                uploader = excluded.uploader,
+                license_label = excluded.license_label,
+                webpage_url = excluded.webpage_url,
+                status = excluded.status,
+                fmt = excluded.fmt,
+                path = excluded.path,
+                duration_sec = excluded.duration_sec,
+                size_bytes = excluded.size_bytes,
+                updated_at = excluded.updated_at,
+                error_code = excluded.error_code;
+            "#,
+            params![
+                job.id,
+                job.video_id.as_deref(),
+                job.source.as_str(),
+                job.target.as_str(),
+                job.title.as_deref(),
+                job.uploader.as_deref(),
+                job.license_label.as_deref(),
+                job.webpage_url.as_deref(),
+                job.state.as_str(),
+                job.fmt.as_deref(),
+                job.path.as_deref(),
+                job.duration_sec,
+                job.size_bytes,
+                job.created_at,
+                job.updated_at,
+                job.error.as_ref().map(JobError::as_str),
+            ],
+        )
+        .context("failed to insert or update download")?;
+        Ok(())
+    }
+
+    pub fn delete_download(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
+            .context("failed to delete download")?;
+        Ok(())
+    }
+}
+
+fn resolve_data_dir() -> Result<PathBuf> {
+    if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    {
+        return Ok(project_dirs.data_dir().to_path_buf());
+    }
+
+    let fallback = std::env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".ultimate_downloader");
+    Ok(fallback)
+}
+
+pub fn utc_now_string() -> String {
+    Utc::now().to_rfc3339()
+}
