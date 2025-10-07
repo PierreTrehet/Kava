@@ -16,6 +16,7 @@ Application desktop Windows basee sur Tauri + React conforme au cahier des charg
 - `npm run build` : build de production.
 - `npm run tauri` : proxy vers `tauri` (CLI a installer).
 - `npm run lint` : lint TypeScript/React.
+- `npm run setup:wsl` : prepare l'environnement natif (Rust, dependances GTK/WebKit, symlinks) sous WSL/Ubuntu.
 
 ## Prochaines etapes
 

@@ -232,7 +232,12 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
     }
 
     let output = TokioCommand::new(&path)
-        .args(["--dump-json", url])
+        .args([
+            "--dump-json",
+            "--no-playlist",
+            "--no-warnings",
+            url,
+        ])
         .output()
         .await?;
 

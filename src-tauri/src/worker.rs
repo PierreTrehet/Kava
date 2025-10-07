@@ -111,7 +111,14 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
 
         match run_download(&app, &app_state, &job_id, &job, request).await {
             Ok(outcome) => {
-                if let Ok(Some(job)) = app_state.modify_job(&job_id, |job| {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    job_id = %job_id,
+                    output_path = ?outcome.output_path,
+                    size_bytes = ?outcome.size_bytes,
+                    "download completed"
+                );
+                match app_state.modify_job(&job_id, |job| {
                     job.state = JobState::Done;
                     job.progress = 100.0;
                     job.rate_bps = None;
@@ -125,7 +132,24 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                     job.error = None;
                     job.updated_at = crate::db::utc_now_string();
                 }) {
-                    emit_job_event(&app, &job);
+                    Ok(Some(job)) => {
+                        emit_job_event(&app, &job);
+                    }
+                    Ok(None) => {
+                        tracing::warn!(
+                            target = "ultimate_downloader",
+                            job_id = %job_id,
+                            "job missing while finalizing download"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::error!(
+                            target = "ultimate_downloader",
+                            job_id = %job_id,
+                            %error,
+                            "failed to finalize download"
+                        );
+                    }
                 }
 
                 // TODO: decrement freemium quota ici.

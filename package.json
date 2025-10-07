@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "eslint --ext .ts,.tsx src",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "setup:wsl": "bash scripts/setup-wsl.sh"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.0.5",
