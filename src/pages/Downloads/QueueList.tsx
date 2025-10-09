@@ -2,8 +2,8 @@ import { DownloadCard } from "./DownloadCard";
 import type { QueueItem } from "./types";
 
 type QueueListProps = {
-  queueItems: QueueItem[];
-  activeItems: QueueItem[];
+  downloadingItems: QueueItem[];
+  completedItems: QueueItem[];
   loading?: boolean;
   selectedId?: string | null;
   onSelect: (item: QueueItem) => void;
@@ -13,8 +13,8 @@ type QueueListProps = {
 };
 
 export function QueueList({
-  queueItems,
-  activeItems,
+  downloadingItems,
+  completedItems,
   loading = false,
   selectedId,
   onSelect,
@@ -25,9 +25,9 @@ export function QueueList({
   return (
     <div className="flex-1 space-y-6 overflow-y-auto pr-2">
       <Section
-        title="Queue"
-        items={queueItems}
-        emptyMessage="Aucun élément dans la file. Collez un lien pour commencer."
+        title="Downloading"
+        items={downloadingItems}
+        emptyMessage="Aucun téléchargement en cours ou en attente."
         loading={loading}
         selectedId={selectedId}
         onSelect={onSelect}
@@ -36,9 +36,9 @@ export function QueueList({
         onCancel={onCancel}
       />
       <Section
-        title="Downloading"
-        items={activeItems}
-        emptyMessage="Aucun téléchargement actif pour le moment."
+        title="Completed"
+        items={completedItems}
+        emptyMessage="Aucun téléchargement terminé pour le moment."
         loading={loading}
         selectedId={selectedId}
         onSelect={onSelect}

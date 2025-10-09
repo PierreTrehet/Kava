@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PasteBar } from "./PasteBar";
 import { QueueList } from "./QueueList";
@@ -28,7 +28,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
-  const { queueItems, activeItems, loading, error, actions } = useDownloadsState(sortKey);
+  const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState(sortKey);
+  const lastEnqueuedRef = useRef<{ id: string; url: string } | null>(null);
 
   const allItems = useMemo(() => [...queueItems, ...activeItems], [queueItems, activeItems]);
 
@@ -75,8 +76,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     [onAnalysisMetaChange]
   );
 
+  const latestAnalysisRef = useRef(0);
+
   useEffect(() => {
-    if (!draftUrl.trim()) {
+    const normalizedUrl = draftUrl.trim();
+    if (!normalizedUrl) {
+      if (pendingSelection) {
+        return;
+      }
       setAnalysisStatus("idle");
       setAnalysisMeta(null);
       setAnalysisError(null);
@@ -84,58 +91,76 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       return;
     }
 
-    let cancelled = false;
-    const urlToAnalyze = draftUrl.trim();
+    const requestId = Date.now();
+    latestAnalysisRef.current = requestId;
 
     setAnalysisStatus("loading");
+    setAnalysisMeta(null);
     setAnalysisError(null);
-    notifyAnalysis({ status: "loading", meta: null, error: null, url: urlToAnalyze });
+    notifyAnalysis({ status: "loading", meta: null, error: null, url: normalizedUrl });
 
-    const timeout = window.setTimeout(async () => {
-      try {
-        const meta = await analyzeMedia(urlToAnalyze);
-        if (cancelled) {
+    analyzeMedia(normalizedUrl)
+      .then((meta) => {
+        if (latestAnalysisRef.current !== requestId) {
           return;
         }
         setAnalysisStatus("success");
         setAnalysisMeta(meta);
-        notifyAnalysis({ status: "success", meta, error: null, url: urlToAnalyze });
-      } catch (err) {
-        if (cancelled) {
+        setAnalysisError(null);
+        notifyAnalysis({ status: "success", meta, error: null, url: normalizedUrl });
+      })
+      .catch((err) => {
+        if (latestAnalysisRef.current !== requestId) {
           return;
         }
         const message = err instanceof Error ? err.message : "Analyse impossible";
         setAnalysisStatus("error");
         setAnalysisMeta(null);
         setAnalysisError(message);
-        notifyAnalysis({ status: "error", meta: null, error: message, url: urlToAnalyze });
-      }
-    }, 450);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timeout);
-    };
-  }, [draftUrl, notifyAnalysis]);
+        notifyAnalysis({ status: "error", meta: null, error: message, url: normalizedUrl });
+      });
+  }, [draftUrl, notifyAnalysis, pendingSelection]);
 
   const handleDownload = async () => {
-    if (!draftUrl.trim()) {
+    const normalizedUrl = draftUrl.trim();
+    if (!normalizedUrl) {
       toast.error("Collez une URL avant de lancer le téléchargement.");
+      return;
+    }
+
+    const existing = [...queueItems, ...activeItems].find((item) => {
+      const itemUrl = item.meta?.url ?? item.url;
+      return itemUrl === normalizedUrl;
+    });
+
+    if (existing) {
+      toast.info("Téléchargement déjà en file ou en cours.");
+      return;
+    }
+
+    const lastEnqueued = lastEnqueuedRef.current;
+    if (lastEnqueued && lastEnqueued.url === normalizedUrl) {
+      toast.info("Téléchargement déjà ajouté récemment.");
       return;
     }
 
     try {
       setDownloadBusy(true);
-      const id = await enqueueDownload(draftUrl.trim(), format);
+      const id = await enqueueDownload(normalizedUrl, format, analysisMeta ?? undefined);
+      lastEnqueuedRef.current = { id, url: normalizedUrl };
       const meta = analysisMeta;
       toast.success("Téléchargement ajouté", {
-        description: meta ? `${meta.title} • ${meta.uploader}` : draftUrl.trim()
+        description: meta ? `${meta.title} • ${meta.uploader}` : normalizedUrl
       });
       setPendingSelection(id);
       actions.refresh().catch((err) => {
         console.error("downloads: refresh after enqueue failed", err);
       });
       setDraftUrl("");
+      setAnalysisStatus("idle");
+      setAnalysisMeta(null);
+      setAnalysisError(null);
+      notifyAnalysis({ status: "idle", meta: null, error: null, url: "" });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Impossible de démarrer le téléchargement";
       toast.error(message);
@@ -143,6 +168,17 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       setDownloadBusy(false);
     }
   };
+
+  useEffect(() => {
+    const lastEnqueued = lastEnqueuedRef.current;
+    if (!lastEnqueued) {
+      return;
+    }
+    const stillPresent = [...queueItems, ...activeItems].some((item) => item.id === lastEnqueued.id);
+    if (!stillPresent) {
+      lastEnqueuedRef.current = null;
+    }
+  }, [queueItems, activeItems]);
 
   const handleSelect = (item: QueueItem) => {
     onSelectItem(item);
@@ -183,8 +219,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       ) : null}
 
       <QueueList
-        queueItems={queueItems}
-        activeItems={activeItems}
+        downloadingItems={allItems}
+        completedItems={completedItems}
         loading={loading}
         selectedId={selectedItem?.id}
         onSelect={handleSelect}

@@ -6,7 +6,6 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::AppHandle;
 use tokio::fs;
-use tokio::process::Command as TokioCommand;
 use tracing::debug;
 
 #[derive(Debug, Clone, Copy)]
@@ -231,22 +230,35 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
         return Err(anyhow!("yt-dlp introuvable"));
     }
 
-    let output = TokioCommand::new(&path)
-        .args([
-            "--dump-json",
-            "--no-playlist",
-            "--no-warnings",
-            url,
-        ])
-        .output()
-        .await?;
+    let binary_path = path.clone();
+    let url_owned = url.to_string();
+
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        Command::new(binary_path)
+            .arg("--dump-json")
+            .arg("--no-playlist")
+            .arg("--no-warnings")
+            .arg(&url_owned)
+            .output()
+    })
+    .await
+    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))??;
 
     if !output.status.success() {
-        return Err(anyhow!("yt-dlp a retourne un code d'erreur"));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if stderr.is_empty() {
+            return Err(anyhow!("yt-dlp a retourne un code d'erreur"));
+        }
+        return Err(anyhow!("yt-dlp a retourne un code d'erreur : {}", stderr));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let value: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    let stdout_trimmed = stdout.trim();
+    if stdout_trimmed.is_empty() {
+        return Err(anyhow!("yt-dlp a retourne un resultat vide"));
+    }
+    let value: serde_json::Value = serde_json::from_str(stdout_trimmed)?;
     Ok(value)
 }
 

@@ -1,6 +1,18 @@
 import { cn } from "@/lib/cn";
-import { Pause, Play, MoreHorizontal } from "lucide-react";
+import { Pause, Play, Square } from "lucide-react";
 import type { QueueItem } from "./types";
+
+const STATUS_LABELS: Record<QueueItem["state"], string> = {
+  queued: "En file",
+  analyzing: "Analyse",
+  ready: "Prêt",
+  downloading: "Téléchargement",
+  postprocessing: "Post-traitement",
+  completed: "Terminé",
+  paused: "En pause",
+  canceled: "Annulé",
+  error: "Erreur"
+};
 
 const formatDuration = (seconds?: number) => {
   if (!seconds) {
@@ -33,14 +45,18 @@ type DownloadCardProps = {
 export function DownloadCard({ item, selected = false, onSelect, onPause, onResume, onCancel }: DownloadCardProps) {
   const { meta, state, progress = 0 } = item;
   const isDownloading = state === "downloading" || state === "postprocessing";
+  const isQueued = state === "queued" || state === "analyzing" || state === "ready";
   const isPaused = state === "paused";
-  const isInactive = state === "completed" || state === "error";
-  const shouldPause = isDownloading && !isPaused;
-  const PrimaryIcon = shouldPause ? Pause : Play;
+  const isCanceled = state === "canceled";
+  const isError = state === "error";
+  const isInactive = state === "completed" || isError || isCanceled;
+  const showPause = !isPaused && (isDownloading || isQueued);
+  const PrimaryIcon = showPause ? Pause : Play;
 
   const handleCardClick = () => onSelect();
 
-  const progressLabel = `${Math.round(progress)}%`;
+  const progressLabel = isCanceled ? STATUS_LABELS.canceled : isError ? STATUS_LABELS.error : `${Math.round(progress)}%`;
+  const progressClasses = isCanceled || isError ? "bg-coral/20 text-coral" : isDownloading ? "bg-emerald/15 text-emerald" : "bg-mint/40 text-emerald/80";
 
   return (
     <article
@@ -64,14 +80,7 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
             <p className="truncate text-sm text-ink/70">{meta?.uploader ?? "Inconnu"}</p>
           </div>
           <div className="flex items-center gap-3 text-sm text-emerald/70">
-            <span
-              className={cn(
-                "rounded-full px-3 py-1 font-semibold",
-                isDownloading ? "bg-emerald/15 text-emerald" : "bg-mint/40 text-emerald/80"
-              )}
-            >
-              {progressLabel}
-            </span>
+            <span className={cn("rounded-full px-3 py-1 font-semibold", progressClasses)}>{progressLabel}</span>
             <span className="hidden text-emerald/40 sm:inline">•</span>
             <span className="hidden sm:inline">{formatRate(item.rateKBps)}</span>
           </div>
@@ -93,14 +102,14 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
             if (isInactive) {
               return;
             }
-            if (shouldPause) {
+            if (showPause) {
               onPause();
             } else {
               onResume();
             }
           }}
           className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/50 text-emerald transition hover:bg-mint/70 disabled:opacity-50"
-          disabled={isInactive}
+          disabled={isInactive || (!showPause && !isPaused)}
         >
           <PrimaryIcon className="h-5 w-5" strokeWidth={2.2} />
         </button>
@@ -108,11 +117,14 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            onCancel();
+            if (!isInactive) {
+              onCancel();
+            }
           }}
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/30 text-emerald transition hover:bg-mint/50"
+          className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/30 text-emerald transition hover:bg-mint/50 disabled:opacity-40"
+          disabled={isInactive}
         >
-          <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
+          <Square className="h-5 w-5" strokeWidth={2.2} />
         </button>
       </div>
     </article>

@@ -48,7 +48,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
   };
 }
 
-export async function enqueueFromUrl(url: string, format: DownloadFormat) {
+export async function enqueueFromUrl(url: string, format: DownloadFormat, meta?: AnalyzeMeta) {
   const mapping = FORMAT_MAP[format] ?? FORMAT_MAP.mp3;
   const payload: EnqueueDownloadPayload = {
     url,
@@ -59,6 +59,17 @@ export async function enqueueFromUrl(url: string, format: DownloadFormat) {
     payload.audioFmt = mapping.audioFmt ?? "mp3";
   } else {
     payload.videoFmt = mapping.videoFmt ?? "mp4";
+  }
+
+  if (meta) {
+    payload.meta = {
+      videoId: meta.videoId,
+      title: meta.title,
+      uploader: meta.uploader,
+      durationSec: meta.duration,
+      licenseLabel: meta.license,
+      thumbUrl: meta.thumbUrl
+    };
   }
 
   const { id } = await invokeEnqueueDownload(payload);

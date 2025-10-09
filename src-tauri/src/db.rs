@@ -35,6 +35,7 @@ impl Database {
                 title TEXT,
                 uploader TEXT,
                 license_label TEXT,
+                thumb_url TEXT,
                 webpage_url TEXT,
                 status TEXT CHECK(status IN ('queued','probing','downloading','postproc','paused','done','error')),
                 fmt TEXT,
@@ -88,6 +89,8 @@ impl Database {
             conn.execute(statement, [])
                 .with_context(|| format!("failed to execute schema statement: {statement}"))?;
         }
+        // Ensure new columns exist on older schemas (ignore errors when already present).
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN thumb_url TEXT", []);
         Ok(())
     }
 
@@ -95,10 +98,10 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             r#"INSERT INTO downloads (
-                id, video_id, source, kind, title, uploader, license_label, webpage_url,
+                id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
                 status, fmt, path, duration_sec, size_bytes, created_at, updated_at, error_code
             ) VALUES (
-                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :webpage_url,
+                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
                 :status, :fmt, :path, :duration_sec, :size_bytes, :created_at, :updated_at, :error_code
             )
             ON CONFLICT(id) DO UPDATE SET
@@ -108,6 +111,7 @@ impl Database {
                 title = excluded.title,
                 uploader = excluded.uploader,
                 license_label = excluded.license_label,
+                thumb_url = excluded.thumb_url,
                 webpage_url = excluded.webpage_url,
                 status = excluded.status,
                 fmt = excluded.fmt,
@@ -125,6 +129,7 @@ impl Database {
                 job.title.as_deref(),
                 job.uploader.as_deref(),
                 job.license_label.as_deref(),
+                job.thumb_url.as_deref(),
                 job.webpage_url.as_deref(),
                 job.state.as_str(),
                 job.fmt.as_deref(),

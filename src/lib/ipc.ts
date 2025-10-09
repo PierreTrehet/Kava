@@ -34,6 +34,16 @@ export type EnqueueDownloadPayload = {
   audioFmt?: "mp3" | "flac" | "aac" | "ogg" | "wav";
   videoFmt?: "mp4" | "webm";
   outTemplate?: string;
+  meta?: EnqueueDownloadMeta;
+};
+
+export type EnqueueDownloadMeta = {
+  videoId?: string;
+  title?: string;
+  uploader?: string;
+  durationSec?: number;
+  licenseLabel?: string;
+  thumbUrl?: string;
 };
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {
@@ -73,6 +83,7 @@ export type DownloadJob = {
   title?: string;
   uploader?: string;
   license_label?: string;
+  thumb_url?: string;
   webpage_url?: string;
   fmt?: string;
   path?: string;

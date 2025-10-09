@@ -1,10 +1,10 @@
 import { useEffect, useMemo } from "react";
 import type { DownloadJob } from "@/lib/ipc";
 import { useQueueStore } from "@/store/queueStore";
-import type { DownloadFormat, DownloadState, QueueItem } from "./types";
+import type { AnalyzeMeta, DownloadFormat, DownloadState, QueueItem } from "./types";
 import { enqueueFromUrl } from "./ipc";
 
-const QUEUE_STATES: DownloadState[] = ["queued", "analyzing", "ready", "paused"];
+const QUEUE_STATES: DownloadState[] = ["queued", "analyzing", "ready", "paused", "canceled", "error"];
 const ACTIVE_STATES: DownloadState[] = ["downloading", "postprocessing"];
 const COMPLETED_STATES: DownloadState[] = ["completed"];
 
@@ -31,6 +31,9 @@ const normalizeLicense = (label?: string | null) => {
 };
 
 const toDownloadState = (state: DownloadJob["state"]): DownloadState => {
+  if (state === "error") {
+    return "error";
+  }
   switch (state) {
     case "queued":
       return "queued";
@@ -66,6 +69,8 @@ const deriveFormat = (job: DownloadJob): DownloadFormat => {
 };
 
 const toQueueItem = (job: DownloadJob): QueueItem => {
+  const state = job.error === "INTERRUPTED" ? "canceled" : toDownloadState(job.state);
+
   return {
     id: job.id,
     url: job.webpage_url ?? job.url,
@@ -77,7 +82,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
           uploader: job.uploader ?? "Inconnu",
           duration: job.duration_sec ?? 0,
           license: normalizeLicense(job.license_label),
-          thumbUrl: undefined
+          thumbUrl: job.thumb_url ?? undefined
         }
       : undefined,
     format: deriveFormat(job),
@@ -85,7 +90,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
     progress: job.progress,
     rateKBps: job.rate_bps ? Math.round(job.rate_bps / 1000) : undefined,
     etaSec: job.eta_sec ?? undefined,
-    state: toDownloadState(job.state),
+    state: state,
     createdAt: Date.parse(job.created_at ?? new Date().toISOString()),
     errorReason: job.error ?? undefined
   };
@@ -153,6 +158,6 @@ export function useDownloadsState(sortKey: SortKey) {
   };
 }
 
-export function enqueueDownload(url: string, format: DownloadFormat) {
-  return enqueueFromUrl(url, format);
+export function enqueueDownload(url: string, format: DownloadFormat, meta?: AnalyzeMeta) {
+  return enqueueFromUrl(url, format, meta);
 }

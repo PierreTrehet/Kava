@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useShortcut } from "@/hooks/useShortcut";
 import type { AppView } from "@/types/app";
@@ -18,6 +18,18 @@ function App() {
     error?: string | null;
     url: string;
   }>({ status: "idle", meta: null, error: null, url: "" });
+
+  const handleAnalysisMetaChange = useCallback(
+    (payload: { status: AnalysisStatus; meta: AnalyzeMeta | null; error?: string | null; url: string }) => {
+      setAnalysisPreview({
+        status: payload.status,
+        meta: payload.meta,
+        error: payload.error ?? null,
+        url: payload.url
+      });
+    },
+    []
+  );
 
   useShortcut("ctrl+j", () => setActiveView("downloads"));
   useShortcut("ctrl+l", () => setActiveView("library"));
@@ -40,9 +52,7 @@ function App() {
         <DownloadsPage
           selectedItem={selectedQueueItem}
           onSelectItem={setSelectedQueueItem}
-          onAnalysisMetaChange={({ status, meta, error, url }) => {
-            setAnalysisPreview({ status, meta, error, url });
-          }}
+          onAnalysisMetaChange={handleAnalysisMetaChange}
         />
       );
       rightPane = <DetailPane item={selectedQueueItem} analysis={analysisPreview} />;

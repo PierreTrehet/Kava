@@ -87,6 +87,21 @@ pub struct EnqueueDownloadPayload {
     pub video_fmt: Option<VideoFormat>,
     #[serde(rename = "outTemplate")]
     pub out_template: Option<String>,
+    pub meta: Option<EnqueueDownloadMeta>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EnqueueDownloadMeta {
+    #[serde(rename = "videoId")]
+    pub video_id: Option<String>,
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    #[serde(rename = "durationSec")]
+    pub duration_sec: Option<u64>,
+    #[serde(rename = "licenseLabel")]
+    pub license_label: Option<String>,
+    #[serde(rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -135,6 +150,14 @@ pub async fn enqueue_download(
             .map(VideoFormat::as_str)
             .map(str::to_string),
     };
+    if let Some(meta) = payload.meta {
+        job.video_id = meta.video_id;
+        job.title = meta.title;
+        job.uploader = meta.uploader;
+        job.duration_sec = meta.duration_sec;
+        job.license_label = meta.license_label;
+        job.thumb_url = meta.thumb_url;
+    }
 
     let job_clone = job.clone();
 
