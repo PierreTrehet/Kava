@@ -1,40 +1,71 @@
 import { useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
-import { AnalysisPanel } from "@/features/analysis/AnalysisPanel";
-import { QueuePanel } from "@/features/downloads/QueuePanel";
-import { LibraryPanel } from "@/features/library/LibraryPanel";
-import { PlayerPanel } from "@/features/player/PlayerPanel";
-import { SettingsSheet } from "@/features/settings/SettingsSheet";
 import { useShortcut } from "@/hooks/useShortcut";
-
-export type ActiveTab = "queue" | "library";
+import type { AppView } from "@/types/app";
+import { DownloadsPage } from "@/pages/Downloads/DownloadsPage";
+import { DetailPane } from "@/pages/Downloads/DetailPane";
+import { LibraryPage } from "@/pages/Library/LibraryPage";
+import { SettingsPage } from "@/pages/Settings/SettingsPage";
+import { HelpPage } from "@/pages/Help/HelpPage";
+import type { QueueItem, AnalyzeMeta, AnalysisStatus } from "@/pages/Downloads/types";
 
 function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("queue");
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activeView, setActiveView] = useState<AppView>("downloads");
+  const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(null);
+  const [analysisPreview, setAnalysisPreview] = useState<{
+    status: AnalysisStatus;
+    meta: AnalyzeMeta | null;
+    error?: string | null;
+    url: string;
+  }>({ status: "idle", meta: null, error: null, url: "" });
 
-  useShortcut("ctrl+j", () => setActiveTab("queue"));
-  useShortcut(["ctrl+,", "ctrl+;"], () => setSettingsOpen(true));
-  useShortcut("ctrl+l", () => setActiveTab("library"));
+  useShortcut("ctrl+j", () => setActiveView("downloads"));
+  useShortcut("ctrl+l", () => setActiveView("library"));
+  useShortcut(["ctrl+;", "ctrl+,"], () => setActiveView("settings"));
+  useShortcut(["f1", "ctrl+shift+?"], () => setActiveView("help"));
+
+  const handleNavigate = (view: AppView) => {
+    setActiveView(view);
+    if (view !== "downloads") {
+      setSelectedQueueItem(null);
+    }
+  };
+
+  let mainContent: JSX.Element = <div />;
+  let rightPane: JSX.Element | undefined;
+
+  switch (activeView) {
+    case "downloads":
+      mainContent = (
+        <DownloadsPage
+          selectedItem={selectedQueueItem}
+          onSelectItem={setSelectedQueueItem}
+          onAnalysisMetaChange={({ status, meta, error, url }) => {
+            setAnalysisPreview({ status, meta, error, url });
+          }}
+        />
+      );
+      rightPane = <DetailPane item={selectedQueueItem} analysis={analysisPreview} />;
+      break;
+    case "library":
+      mainContent = <LibraryPage />;
+      rightPane = undefined;
+      break;
+    case "settings":
+      mainContent = <SettingsPage />;
+      rightPane = undefined;
+      break;
+    case "help":
+      mainContent = <HelpPage />;
+      rightPane = undefined;
+      break;
+    default:
+      mainContent = <DownloadsPage selectedItem={selectedQueueItem} onSelectItem={setSelectedQueueItem} />;
+      rightPane = <DetailPane item={selectedQueueItem} />;
+  }
 
   return (
-    <AppShell
-      activeTab={activeTab}
-      onTabChange={setActiveTab}
-      onOpenSettings={() => setSettingsOpen(true)}
-    >
-      <div className="grid h-full grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <div className="flex flex-col gap-4">
-          <AnalysisPanel onShowLibrary={() => setActiveTab("library")} />
-          <QueuePanel />
-        </div>
-        <div className="flex flex-col gap-4">
-          <LibraryPanel />
-          <PlayerPanel />
-        </div>
-      </div>
-      <SettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
-    </AppShell>
+    <AppShell activeView={activeView} onNavigate={handleNavigate} main={mainContent} right={rightPane} />
   );
 }
 

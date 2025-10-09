@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
-import { ColumnDef, createColumnHelper } from "@tanstack/react-table";
-import { useReactTable, flexRender, getCoreRowModel, getSortedRowModel } from "@tanstack/react-table";
+import { ColumnDef, useReactTable, flexRender, getCoreRowModel, getSortedRowModel } from "@tanstack/react-table";
 
 export type LibraryItem = {
   id: string;
@@ -10,8 +9,6 @@ export type LibraryItem = {
   createdAt: string;
   license: string;
 };
-
-const columnHelper = createColumnHelper<LibraryItem>();
 
 const DEFAULT_ITEMS: LibraryItem[] = [
   {
@@ -28,25 +25,30 @@ export function LibraryPanel() {
   const [items] = useState(DEFAULT_ITEMS);
   const [sorting, setSorting] = useState([{ id: "createdAt", desc: true }]);
 
-  const columns = useMemo<Array<ColumnDef<LibraryItem>>>(
+  const columns = useMemo<ColumnDef<LibraryItem, unknown>[]>(
     () => [
-      columnHelper.accessor("title", {
+      {
+        accessorKey: "title",
         header: "Titre"
-      }),
-      columnHelper.accessor("source", {
+      },
+      {
+        accessorKey: "source",
         header: "Source"
-      }),
-      columnHelper.accessor("kind", {
+      },
+      {
+        accessorKey: "kind",
         header: "Type",
         cell: (info) => (info.getValue() === "audio" ? "Audio" : "Video")
-      }),
-      columnHelper.accessor("license", {
+      },
+      {
+        accessorKey: "license",
         header: "Licence"
-      }),
-      columnHelper.accessor("createdAt", {
+      },
+      {
+        accessorKey: "createdAt",
         header: "Ajoute le",
-        cell: (info) => new Date(info.getValue()).toLocaleString()
-      })
+        cell: (info) => new Date(String(info.getValue())).toLocaleString()
+      }
     ],
     []
   );

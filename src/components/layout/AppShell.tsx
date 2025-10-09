@@ -1,69 +1,105 @@
 import { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import type { ActiveTab } from "@/App";
+import type { AppView } from "@/types/app";
+import type { LucideIcon } from "lucide-react";
+import { Download, Library, Settings, LifeBuoy } from "lucide-react";
 
-const NAV_TABS: Array<{ id: ActiveTab; label: string; shortcut: string }> = [
-  { id: "queue", label: "File d'attente", shortcut: "Ctrl+J" },
-  { id: "library", label: "Bibliotheque", shortcut: "Ctrl+L" }
+const NAV_ITEMS: Array<{ id: AppView; label: string; description: string; icon: LucideIcon }>
+ = [
+  { id: "downloads", label: "Downloads", description: "Analyse & file d'attente", icon: Download },
+  { id: "library", label: "Library", description: "Bibliothèque locale", icon: Library },
+  { id: "settings", label: "Settings", description: "Préférences & diagnostics", icon: Settings },
+  { id: "help", label: "Help", description: "Assistance & FAQ", icon: LifeBuoy }
 ];
 
 type AppShellProps = {
-  children: ReactNode;
-  activeTab: ActiveTab;
-  onTabChange: (tab: ActiveTab) => void;
-  onOpenSettings: () => void;
+  activeView: AppView;
+  onNavigate: (view: AppView) => void;
+  main: ReactNode;
+  right?: ReactNode;
 };
 
-export function AppShell({ children, activeTab, onTabChange, onOpenSettings }: AppShellProps) {
+export function AppShell({ activeView, onNavigate, main, right }: AppShellProps) {
+  const hasRight = Boolean(right);
+
   return (
-    <div className="flex h-screen flex-col bg-background text-foreground">
-      <header className="border-b border-white/5 bg-black/30 backdrop-blur px-4 py-3">
-        <div className="flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <span className="text-lg font-semibold tracking-tight">Ultimate Downloader</span>
-            <span className="rounded-full border border-white/10 px-3 py-1 text-xs uppercase text-white/70">
+    <div className="relative mx-auto flex min-h-screen w-full max-w-[1600px] flex-col px-6 py-10 xl:px-8">
+      <div
+        className={cn(
+          "main-container grid w-full flex-1 grid-cols-1 gap-6 rounded-[24px] bg-white/35 p-6 shadow-soft backdrop-blur-md backdrop-saturate-[120%]",
+          hasRight
+            ? "xl:grid-cols-[250px_minmax(0,1fr)_320px]"
+            : "xl:grid-cols-[250px_minmax(0,1fr)]"
+        )}
+      >
+        <aside className="sidebar relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-b from-sage to-mint p-6 text-ink shadow-soft">
+          <div className="relative z-10">
+            <div className="mb-8 flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/60 text-emerald shadow-inner">
+                <span className="text-2xl font-semibold">K</span>
+              </div>
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">Kava</p>
+                <p className="text-lg font-semibold text-emerald">Ultimate Downloader</p>
+              </div>
+            </div>
+            <nav className="space-y-2">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeView === item.id;
+
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onNavigate(item.id)}
+                    className={cn(
+                      "flex w-full items-center justify-between rounded-xl px-4 py-3 text-left transition-transform duration-200",
+                      "hover:-translate-y-[2px]",
+                      isActive
+                        ? "bg-white/70 text-emerald shadow-soft"
+                        : "bg-white/20 text-emerald/80 hover:bg-white/30"
+                    )}
+                  >
+                    <span className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/50 text-emerald">
+                        <Icon className="h-5 w-5" strokeWidth={2.2} />
+                      </span>
+                      <span>
+                        <span className="block text-sm font-semibold">{item.label}</span>
+                        <span className="block text-xs text-emerald/70">{item.description}</span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </nav>
+          </div>
+
+          <div className="relative z-10 mt-10 rounded-2xl bg-white/20 p-4 text-xs text-emerald/80 shadow-innerSoft">
+            <p className="font-semibold text-emerald">Freemium : 10 téléchargements restants</p>
+            <p className="mt-2 leading-relaxed text-emerald/70">
               Licence : CC / Standard / Inconnue (information)
-            </span>
+            </p>
           </div>
-          <nav className="flex items-center gap-1">
-            {NAV_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => onTabChange(tab.id)}
-                className={cn(
-                  "rounded-md px-3 py-1.5 text-sm transition",
-                  activeTab === tab.id
-                    ? "bg-white/15 text-white shadow"
-                    : "text-white/60 hover:bg-white/10 hover:text-white"
-                )}
-              >
-                <span className="font-medium">{tab.label}</span>
-                <span className="ml-2 text-xs text-white/40">{tab.shortcut}</span>
-              </button>
-            ))}
-          </nav>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="rounded-md border border-white/10 px-3 py-1.5 text-sm text-white/80 hover:bg-white/10"
-            >
-              Parametres (Ctrl+,)
-            </button>
-          </div>
-        </div>
-      </header>
-      <main className="flex-1 overflow-hidden px-4 py-4">
-        <div className="h-full overflow-auto rounded-xl border border-white/5 bg-black/20 p-4">
-          {children}
-        </div>
-      </main>
-      <footer className="border-t border-white/5 bg-black/30 px-4 py-3 text-xs text-white/60">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>Vous etes responsable de l'usage de l'application et de la verification de vos droits sur les contenus telecharges.</span>
-          <span>Raccourcis : Ctrl+V coller  -  Entree analyser/telecharger  -  Space/P lecture</span>
-        </div>
+
+          <div className="pointer-events-none absolute inset-0 z-0 after:absolute after:inset-0 after:bg-[url('/textures/hibiscus.svg')] after:bg-[length:140%] after:bg-bottom after:bg-no-repeat after:opacity-[0.04]" />
+        </aside>
+
+        <section className="relative flex flex-col overflow-hidden rounded-2xl bg-white/70 p-6 text-ink shadow-soft">
+          {main}
+        </section>
+
+        {hasRight ? (
+          <aside className="relative hidden overflow-hidden rounded-2xl bg-white/60 p-6 text-ink shadow-soft xl:block">
+            {right}
+          </aside>
+        ) : null}
+      </div>
+
+      <footer className="mt-6 text-center text-xs text-ink/70">
+        Kava ne bloque pas les téléchargements selon la licence du contenu. L’utilisateur est responsable de
+        vérifier ses droits d’utilisation.
       </footer>
     </div>
   );

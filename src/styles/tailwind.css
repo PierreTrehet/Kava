@@ -3,33 +3,45 @@
 @tailwind utilities;
 
 :root {
-  --background: 222 47% 11%;
-  --foreground: 210 40% 98%;
-  --muted: 217 33% 17%;
-  --accent: 217 91% 60%;
-  --primary: 222 47% 11%;
-  --primary-foreground: 210 40% 98%;
-  --secondary: 217 32% 17%;
-  --secondary-foreground: 210 40% 96%;
-  --radius: 12px;
-}
-
-[data-theme="light"] {
-  --background: 210 40% 98%;
-  --foreground: 222 47% 11%;
-  --muted: 214 32% 91%;
-  --accent: 221 83% 53%;
-  --primary: 221 83% 53%;
-  --primary-foreground: 210 40% 98%;
-  --secondary: 214 32% 91%;
-  --secondary-foreground: 222 47% 11%;
+  --background: 39 56% 94%;
+  --foreground: 162 11% 39%;
+  --muted: 160 28% 88%;
+  --accent: 168 49% 39%;
+  --primary: 168 49% 39%;
+  --primary-foreground: 43 57% 95%;
+  --secondary: 23 53% 82%;
+  --secondary-foreground: 162 11% 39%;
+  --radius: 20px;
 }
 
 body {
   font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  min-height: 100vh;
+  color: hsl(var(--foreground));
+  background: radial-gradient(circle at 70% 30%, #E9F3EE 0%, #F5F1E9 40%, #FBE8D3 100%);
+  background-attachment: fixed;
+  overflow: hidden;
+  position: relative;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQYGWNgYGD4DwABBAEAfAfFsQAAAABJRU5ErkJggg==");
+  opacity: 0.03;
+  mix-blend-mode: soft-light;
+  z-index: 0;
+}
+
+#root {
+  min-height: 100vh;
+  position: relative;
+  z-index: 1;
 }
 
 *:focus-visible {
-  outline: 2px solid hsl(var(--accent));
-  outline-offset: 2px;
+  outline: 2px solid rgba(31, 109, 88, 0.4);
+  outline-offset: 3px;
 }
