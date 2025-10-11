@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useShortcut } from "@/hooks/useShortcut";
 import type { AppView } from "@/types/app";
@@ -18,6 +18,7 @@ function App() {
     error?: string | null;
     url: string;
   }>({ status: "idle", meta: null, error: null, url: "" });
+  const [libraryRightPane, setLibraryRightPane] = useState<ReactNode | null>(null);
 
   const handleAnalysisMetaChange = useCallback(
     (payload: { status: AnalysisStatus; meta: AnalyzeMeta | null; error?: string | null; url: string }) => {
@@ -44,7 +45,7 @@ function App() {
   };
 
   let mainContent: JSX.Element = <div />;
-  let rightPane: JSX.Element | undefined;
+  let rightPane: ReactNode | undefined;
 
   switch (activeView) {
     case "downloads":
@@ -58,8 +59,8 @@ function App() {
       rightPane = <DetailPane item={selectedQueueItem} analysis={analysisPreview} />;
       break;
     case "library":
-      mainContent = <LibraryPage />;
-      rightPane = undefined;
+      mainContent = <LibraryPage onRightPaneChange={setLibraryRightPane} />;
+      rightPane = libraryRightPane ?? undefined;
       break;
     case "settings":
       mainContent = <SettingsPage />;

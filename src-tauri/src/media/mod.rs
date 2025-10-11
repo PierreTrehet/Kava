@@ -120,6 +120,37 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
         }
     }
 
+    if matches!(kind, BinaryKind::LibVlc) {
+        for dir in libvlc_candidate_dirs() {
+            if dir.is_file() {
+                let path = dir;
+                debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    "selected libVLC from explicit file path"
+                );
+                return Some(path);
+            }
+
+            for filename in &filenames {
+                let path = dir.join(filename);
+                debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    "trying libVLC system path"
+                );
+                if path.exists() {
+                    debug!(
+                        target = "ultimate_downloader",
+                        path = %path.display(),
+                        "selected libVLC system binary"
+                    );
+                    return Some(path);
+                }
+            }
+        }
+    }
+
     if let Some(path) = find_in_path(&filenames) {
         debug!(
             target = "ultimate_downloader",
@@ -264,6 +295,145 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
 
 pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
     resolve_binary(app, kind)
+}
+
+fn libvlc_candidate_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    for path in libvlc_dirs_from_env() {
+        push_unique_dir(&mut dirs, path);
+    }
+    for path in libvlc_dirs_from_os() {
+        push_unique_dir(&mut dirs, path);
+    }
+
+    dirs
+}
+
+fn libvlc_dirs_from_env() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Ok(value) = env::var("VLC_PATH") {
+        dirs.extend(split_paths(value));
+    }
+    if let Ok(value) = env::var("LIBVLC_PATH") {
+        dirs.extend(split_paths(value));
+    }
+    if let Ok(value) = env::var("VLC_PLUGIN_PATH") {
+        for plugin_dir in split_paths(value) {
+            if let Some(parent) = plugin_dir.parent() {
+                let parent = parent.to_path_buf();
+                if parent.exists() {
+                    dirs.push(parent);
+                }
+            }
+        }
+    }
+    if let Ok(value) = env::var("VLC_SDK_PATH") {
+        let base = PathBuf::from(value);
+        let mut candidates = vec![base.clone()];
+        candidates.push(base.join("lib"));
+        candidates.push(base.join("sdk").join("lib"));
+        for candidate in candidates {
+            if candidate.exists() {
+                dirs.push(candidate);
+            }
+        }
+    }
+
+    dirs
+}
+
+#[cfg(target_os = "windows")]
+fn libvlc_dirs_from_os() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+
+    if let Some(program_files) = env::var_os("ProgramFiles") {
+        dirs.push(PathBuf::from(program_files).join("VideoLAN").join("VLC"));
+    }
+    if let Some(program_files_x86) = env::var_os("ProgramFiles(x86)") {
+        dirs.push(
+            PathBuf::from(program_files_x86)
+                .join("VideoLAN")
+                .join("VLC"),
+        );
+    }
+    if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
+        dirs.push(
+            PathBuf::from(local_app_data)
+                .join("Programs")
+                .join("VideoLAN")
+                .join("VLC"),
+        );
+    }
+
+    dirs
+}
+
+#[cfg(all(target_os = "linux", not(target_os = "windows")))]
+fn libvlc_dirs_from_os() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let arch_dir = match env::var("VLC_LIB_ARCH_DIR") {
+        Ok(value) if !value.trim().is_empty() => Some(PathBuf::from(value)),
+        _ => None,
+    };
+    if let Some(dir) = arch_dir {
+        dirs.push(dir);
+    }
+
+    let candidates = [
+        PathBuf::from("/usr/lib/x86_64-linux-gnu"),
+        PathBuf::from("/usr/lib64"),
+        PathBuf::from("/usr/lib"),
+        PathBuf::from("/usr/local/lib"),
+    ];
+    for candidate in candidates {
+        if candidate.exists() {
+            dirs.push(candidate);
+        }
+    }
+
+    let plugin_candidates = [
+        PathBuf::from("/usr/lib/x86_64-linux-gnu/vlc"),
+        PathBuf::from("/usr/lib64/vlc"),
+        PathBuf::from("/usr/lib/vlc"),
+        PathBuf::from("/usr/local/lib/vlc"),
+    ];
+    for plugin_dir in plugin_candidates {
+        if plugin_dir.exists() {
+            dirs.push(plugin_dir);
+        }
+    }
+
+    dirs
+}
+
+#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
+fn libvlc_dirs_from_os() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+fn push_unique_dir(target: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !candidate.exists() {
+        return;
+    }
+
+    let canonical = if candidate.is_file() {
+        candidate
+    } else {
+        candidate
+    };
+
+    if !target.iter().any(|existing| existing == &canonical) {
+        target.push(canonical);
+    }
+}
+
+fn split_paths(value: String) -> Vec<PathBuf> {
+    let os_value = std::ffi::OsString::from(value);
+    env::split_paths(&os_value)
+        .filter(|path| !path.as_os_str().is_empty())
+        .collect()
 }
 
 pub fn default_output_dir(target: &str) -> PathBuf {

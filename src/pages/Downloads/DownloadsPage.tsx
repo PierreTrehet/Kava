@@ -219,7 +219,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       ) : null}
 
       <QueueList
-        downloadingItems={allItems}
+        downloadingItems={[...queueItems, ...activeItems]}
         completedItems={completedItems}
         loading={loading}
         selectedId={selectedItem?.id}
@@ -227,6 +227,13 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         onPause={actions.pause}
         onResume={actions.resume}
         onCancel={actions.cancel}
+        onClean={(id) => actions.remove(id)}
+        onCleanAll={async () => {
+          await Promise.all(completedItems.map((item) => actions.remove(item.id)));
+          actions.refresh().catch((err) => {
+            console.error("downloads: refresh after clean all failed", err);
+          });
+        }}
       />
 
       <div className="xl:hidden">

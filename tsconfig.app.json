@@ -22,6 +22,7 @@
       "@/hooks/*": ["src/hooks/*"],
       "@/lib/*": ["src/lib/*"],
       "@/store/*": ["src/store/*"],
+      "@/data/*": ["src/data/*"],
       "@/pages/*": ["src/pages/*"],
       "@/types/*": ["src/types/*"]
     }

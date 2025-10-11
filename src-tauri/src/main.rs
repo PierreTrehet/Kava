@@ -2,6 +2,7 @@ mod commands;
 mod db;
 mod diagnostics;
 mod media;
+mod player;
 mod state;
 mod worker;
 
@@ -20,7 +21,16 @@ fn main() {
             commands::resume_job,
             commands::cancel_job,
             commands::remove_job,
-            commands::diagnostics_get
+            commands::diagnostics_get,
+            commands::library_get_items,
+            commands::library_remove_items,
+            commands::player_load,
+            commands::player_play,
+            commands::player_pause,
+            commands::player_stop,
+            commands::player_seek,
+            commands::player_set_volume,
+            commands::player_state
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");

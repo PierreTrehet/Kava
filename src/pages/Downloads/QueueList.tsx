@@ -10,6 +10,8 @@ type QueueListProps = {
   onPause: (id: string) => Promise<void> | void;
   onResume: (id: string) => Promise<void> | void;
   onCancel: (id: string) => Promise<void> | void;
+  onClean: (id: string) => Promise<void> | void;
+  onCleanAll: () => Promise<void> | void;
 };
 
 export function QueueList({
@@ -20,7 +22,9 @@ export function QueueList({
   onSelect,
   onPause,
   onResume,
-  onCancel
+  onCancel,
+  onClean,
+  onCleanAll
 }: QueueListProps) {
   return (
     <div className="flex-1 space-y-6 overflow-y-auto pr-2">
@@ -34,6 +38,7 @@ export function QueueList({
         onPause={onPause}
         onResume={onResume}
         onCancel={onCancel}
+        variant="downloading"
       />
       <Section
         title="Completed"
@@ -45,6 +50,9 @@ export function QueueList({
         onPause={onPause}
         onResume={onResume}
         onCancel={onCancel}
+        onClean={onClean}
+        onCleanAll={onCleanAll}
+        variant="completed"
       />
     </div>
   );
@@ -60,6 +68,9 @@ type SectionProps = {
   onPause: (id: string) => Promise<void> | void;
   onResume: (id: string) => Promise<void> | void;
   onCancel: (id: string) => Promise<void> | void;
+  onClean?: (id: string) => Promise<void> | void;
+  onCleanAll?: () => Promise<void> | void;
+  variant: "downloading" | "completed";
 };
 
 function Section({
@@ -71,20 +82,44 @@ function Section({
   onSelect,
   onPause,
   onResume,
-  onCancel
+  onCancel,
+  onClean,
+  onCleanAll,
+  variant
 }: SectionProps) {
+  const hasItems = items.length > 0;
+  const isCompleted = variant === "completed";
+
   return (
     <section className="space-y-3">
       <header className="flex items-center justify-between text-emerald">
         <h3 className="text-lg font-semibold text-ink">{title}</h3>
-        {loading ? <span className="text-xs text-emerald/60">Actualisation...</span> : null}
+        <div className="flex items-center gap-3">
+          {loading ? <span className="text-xs text-emerald/60">Actualisation...</span> : null}
+          {isCompleted && hasItems ? (
+            <button
+              type="button"
+              onClick={() => handleAsync(onCleanAll ?? (() => Promise.resolve()))}
+              className="rounded-full bg-mint/50 px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/70"
+            >
+              Clean all
+            </button>
+          ) : null}
+        </div>
       </header>
-      {items.length === 0 ? (
+      {!hasItems ? (
         <p className="rounded-xl border border-dashed border-emerald/20 bg-mint/20 px-4 py-8 text-center text-sm text-emerald/70">
           {loading ? "Chargement..." : emptyMessage}
         </p>
       ) : (
-        <div className="space-y-3">
+        <div
+          className={
+            isCompleted
+              ? "space-y-3 overflow-y-auto pr-1"
+              : "space-y-3"
+          }
+          style={isCompleted ? { maxHeight: "45vh" } : undefined}
+        >
           {items.map((item) => (
             <DownloadCard
               key={item.id}
@@ -94,6 +129,11 @@ function Section({
               onPause={() => handleAsync(() => onPause(item.id))}
               onResume={() => handleAsync(() => onResume(item.id))}
               onCancel={() => handleAsync(() => onCancel(item.id))}
+              onClean={
+                isCompleted && onClean
+                  ? () => handleAsync(() => onClean(item.id))
+                  : undefined
+              }
             />
           ))}
         </div>

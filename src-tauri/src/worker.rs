@@ -232,8 +232,7 @@ async fn run_download(
         .arg("--output")
         .arg(&output_template)
         .arg("--continue")
-        .arg("--force-overwrites")
-        .arg("--no-playlist");
+        .arg("--force-overwrites");
 
     if let Some(ref path) = ffmpeg_path {
         command.arg("--ffmpeg-location").arg(path);

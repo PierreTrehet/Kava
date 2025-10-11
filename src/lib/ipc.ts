@@ -38,12 +38,12 @@ export type EnqueueDownloadPayload = {
 };
 
 export type EnqueueDownloadMeta = {
-  videoId?: string;
-  title?: string;
-  uploader?: string;
-  durationSec?: number;
-  licenseLabel?: string;
-  thumbUrl?: string;
+  videoId?: string | null;
+  title?: string | null;
+  uploader?: string | null;
+  durationSec?: number | null;
+  licenseLabel?: string | null;
+  thumbUrl?: string | null;
 };
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {

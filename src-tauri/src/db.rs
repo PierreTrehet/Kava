@@ -6,7 +6,23 @@ use directories::ProjectDirs;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 
-use crate::state::{DownloadJob, JobError};
+use crate::state::{DownloadJob, JobError, Source, TargetKind};
+
+#[derive(Debug, Clone)]
+pub struct LibraryRecord {
+    pub id: String,
+    pub video_id: Option<String>,
+    pub source: Source,
+    pub target: TargetKind,
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    pub license_label: Option<String>,
+    pub thumb_url: Option<String>,
+    pub path: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub created_at: String,
+}
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -150,6 +166,62 @@ impl Database {
         conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
             .context("failed to delete download")?;
         Ok(())
+    }
+
+    pub fn list_library_items(&self) -> Result<Vec<LibraryRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                id,
+                video_id,
+                source,
+                kind,
+                title,
+                uploader,
+                license_label,
+                thumb_url,
+                path,
+                duration_sec,
+                size_bytes,
+                created_at,
+                status
+            FROM downloads
+            ORDER BY datetime(created_at) DESC
+            "#,
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let duration_opt: Option<i64> = row.get(9)?;
+            let size_opt: Option<i64> = row.get(10)?;
+            let status: String = row.get(12)?;
+            if !status.eq_ignore_ascii_case("done") {
+                return Ok(None);
+            }
+            Ok(Some(LibraryRecord {
+                id: row.get(0)?,
+                video_id: row.get(1)?,
+                source: Source::from_str(row.get::<_, String>(2)?.as_str()),
+                target: TargetKind::from_str(row.get::<_, String>(3)?.as_str()),
+                title: row.get(4)?,
+                uploader: row.get(5)?,
+                license_label: row.get(6)?,
+                thumb_url: row.get(7)?,
+                path: row.get(8)?,
+                duration_sec: duration_opt.map(|value| value.max(0) as u64),
+                size_bytes: size_opt.map(|value| value.max(0) as u64),
+                created_at: row.get(11)?,
+            }))
+        })?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            if let Some(record) = row? {
+                records.push(record);
+            }
+        }
+
+        Ok(records)
     }
 }
 

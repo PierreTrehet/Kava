@@ -14,7 +14,7 @@ tauri = { version = "1.5", features = ["dialog-all", "fs-all", "path-all"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 chrono = { version = "0.4", features = ["serde"] }
 walkdir = "2.5"
 thiserror = "1.0"
@@ -22,3 +22,4 @@ parking_lot = "0.12"
 dirs = "5.0"
 directories = "5.0"
 rusqlite = { version = "0.31", features = ["bundled"] }
+vlc-rs = "0.3"

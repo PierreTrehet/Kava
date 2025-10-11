@@ -23,13 +23,13 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
   const hasRight = Boolean(right);
 
   return (
-    <div className="relative mx-auto flex min-h-screen w-full max-w-[1600px] flex-col px-6 py-10 xl:px-8">
+    <div className="relative mx-auto flex min-h-screen w-full max-w-[1280px] flex-col px-6 py-10 xl:px-10">
       <div
         className={cn(
           "main-container grid w-full flex-1 grid-cols-1 gap-6 rounded-[24px] bg-white/35 p-6 shadow-soft backdrop-blur-md backdrop-saturate-[120%]",
           hasRight
-            ? "xl:grid-cols-[250px_minmax(0,1fr)_320px]"
-            : "xl:grid-cols-[250px_minmax(0,1fr)]"
+            ? "xl:grid-cols-[260px_minmax(0,1fr)_360px]"
+            : "xl:grid-cols-[260px_minmax(0,1fr)]"
         )}
       >
         <aside className="sidebar relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-b from-sage to-mint p-6 text-ink shadow-soft">

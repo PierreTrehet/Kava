@@ -6,7 +6,10 @@ use chrono::Utc;
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{utc_now_string, Database};
+use crate::{
+    db::{utc_now_string, Database, LibraryRecord},
+    player::PlayerController,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -16,6 +19,7 @@ pub struct AppState {
 struct AppStateInner {
     queue: Mutex<QueueState>,
     db: Database,
+    player: Mutex<PlayerController>,
 }
 
 impl Default for AppState {
@@ -24,6 +28,7 @@ impl Default for AppState {
         let inner = AppStateInner {
             queue: Mutex::new(QueueState::default()),
             db,
+            player: Mutex::new(PlayerController::new()),
         };
         Self {
             inner: Arc::new(inner),
@@ -179,6 +184,21 @@ impl AppState {
     fn queue_mut(&self) -> MutexGuard<'_, QueueState> {
         self.inner.queue.lock()
     }
+
+    pub fn player(&self) -> MutexGuard<'_, PlayerController> {
+        self.inner.player.lock()
+    }
+
+    pub fn delete_download_record(&self, id: &str) -> Result<()> {
+        self.inner
+            .db
+            .delete_download(id)
+            .context("failed to delete download record")
+    }
+
+    pub fn library_items(&self) -> Result<Vec<LibraryRecord>> {
+        self.inner.db.list_library_items()
+    }
 }
 
 #[derive(Default)]
@@ -314,6 +334,13 @@ impl TargetKind {
             TargetKind::Video => "video",
         }
     }
+
+    pub fn from_str(value: &str) -> Self {
+        match value.to_ascii_lowercase().as_str() {
+            "video" => TargetKind::Video,
+            _ => TargetKind::Audio,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -378,6 +405,18 @@ impl JobState {
             JobState::Paused => "paused",
         }
     }
+
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "probing" => JobState::Probing,
+            "downloading" => JobState::Downloading,
+            "postproc" => JobState::Postproc,
+            "done" => JobState::Done,
+            "error" => JobState::Error,
+            "paused" => JobState::Paused,
+            _ => JobState::Queued,
+        }
+    }
 }
 
 impl Default for JobState {
@@ -416,6 +455,23 @@ impl JobError {
             JobError::PathInvalid => "PATH_INVALID",
             JobError::Interrupted => "INTERRUPTED",
             JobError::AuthRequired => "AUTH_REQUIRED",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "LICENSE_UNKNOWN" => Some(JobError::LicenseUnknown),
+            "YTDLP_ERROR" => Some(JobError::YtdlpError),
+            "NETWORK_ERROR" => Some(JobError::NetworkError),
+            "DISK_FULL" => Some(JobError::DiskFull),
+            "FFMPEG_MISSING" => Some(JobError::FfmpegMissing),
+            "VLC_MISSING" => Some(JobError::VlcMissing),
+            "UPDATE_REQUIRED" => Some(JobError::UpdateRequired),
+            "PERMISSION_DENIED" => Some(JobError::PermissionDenied),
+            "PATH_INVALID" => Some(JobError::PathInvalid),
+            "INTERRUPTED" => Some(JobError::Interrupted),
+            "AUTH_REQUIRED" => Some(JobError::AuthRequired),
+            _ => None,
         }
     }
 }

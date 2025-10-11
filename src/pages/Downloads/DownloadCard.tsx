@@ -40,16 +40,26 @@ type DownloadCardProps = {
   onPause: () => void;
   onResume: () => void;
   onCancel: () => void;
+  onClean?: () => void;
 };
 
-export function DownloadCard({ item, selected = false, onSelect, onPause, onResume, onCancel }: DownloadCardProps) {
+export function DownloadCard({
+  item,
+  selected = false,
+  onSelect,
+  onPause,
+  onResume,
+  onCancel,
+  onClean
+}: DownloadCardProps) {
   const { meta, state, progress = 0 } = item;
   const isDownloading = state === "downloading" || state === "postprocessing";
   const isQueued = state === "queued" || state === "analyzing" || state === "ready";
   const isPaused = state === "paused";
   const isCanceled = state === "canceled";
   const isError = state === "error";
-  const isInactive = state === "completed" || isError || isCanceled;
+  const isCompleted = state === "completed";
+  const isInactive = isCompleted || isError || isCanceled;
   const showPause = !isPaused && (isDownloading || isQueued);
   const PrimaryIcon = showPause ? Pause : Play;
 
@@ -62,7 +72,7 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
     <article
       onClick={handleCardClick}
       className={cn(
-        "group flex cursor-pointer items-center gap-4 rounded-xl bg-white/70 p-4 text-ink shadow-soft transition-transform duration-200 hover:-translate-y-[2px] hover:shadow-lg",
+        "group relative flex cursor-pointer items-center gap-4 rounded-xl border border-emerald/20 bg-white p-4 text-ink shadow-soft transition-transform duration-200 hover:-translate-y-[2px] hover:shadow-lg",
         selected && "ring-2 ring-emerald/40"
       )}
     >
@@ -80,9 +90,22 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
             <p className="truncate text-sm text-ink/70">{meta?.uploader ?? "Inconnu"}</p>
           </div>
           <div className="flex items-center gap-3 text-sm text-emerald/70">
-            <span className={cn("rounded-full px-3 py-1 font-semibold", progressClasses)}>{progressLabel}</span>
+            <span
+              className={cn(
+                "inline-flex min-w-[4.25rem] justify-center rounded-full px-3 py-1 font-semibold",
+                progressClasses
+              )}
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {progressLabel}
+            </span>
             <span className="hidden text-emerald/40 sm:inline">•</span>
-            <span className="hidden sm:inline">{formatRate(item.rateKBps)}</span>
+            <span
+              className="hidden sm:inline-flex min-w-[5.5rem] justify-end text-right"
+              style={{ fontVariantNumeric: "tabular-nums" }}
+            >
+              {formatRate(item.rateKBps)}
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-3 text-xs text-ink/60">
@@ -95,37 +118,52 @@ export function DownloadCard({ item, selected = false, onSelect, onPause, onResu
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (isInactive) {
-              return;
-            }
-            if (showPause) {
-              onPause();
-            } else {
-              onResume();
-            }
-          }}
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/50 text-emerald transition hover:bg-mint/70 disabled:opacity-50"
-          disabled={isInactive || (!showPause && !isPaused)}
-        >
-          <PrimaryIcon className="h-5 w-5" strokeWidth={2.2} />
-        </button>
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            if (!isInactive) {
-              onCancel();
-            }
-          }}
-          className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/30 text-emerald transition hover:bg-mint/50 disabled:opacity-40"
-          disabled={isInactive}
-        >
-          <Square className="h-5 w-5" strokeWidth={2.2} />
-        </button>
+        {isCompleted && onClean ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onClean();
+            }}
+            className="flex h-10 items-center justify-center rounded-xl bg-mint/40 px-4 text-sm font-semibold text-emerald transition hover:bg-mint/60"
+          >
+            Clean
+          </button>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (isInactive) {
+                  return;
+                }
+                if (showPause) {
+                  onPause();
+                } else {
+                  onResume();
+                }
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/50 text-emerald transition hover:bg-mint/70 disabled:opacity-50"
+              disabled={isInactive || (!showPause && !isPaused)}
+            >
+              <PrimaryIcon className="h-5 w-5" strokeWidth={2.2} />
+            </button>
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (!isInactive) {
+                  onCancel();
+                }
+              }}
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-mint/30 text-emerald transition hover:bg-mint/50 disabled:opacity-40"
+              disabled={isInactive}
+            >
+              <Square className="h-5 w-5" strokeWidth={2.2} />
+            </button>
+          </>
+        )}
       </div>
     </article>
   );
