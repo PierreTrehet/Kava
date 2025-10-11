@@ -71,6 +71,7 @@ export interface QueueItem {
   state: DownloadState;
   createdAt: number;
   errorReason?: string;
+  sourceLabel: string;
   playlistProgress?: {
     done: number;
     total: number;

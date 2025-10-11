@@ -15,6 +15,8 @@ type PasteBarProps = {
   showExpertButton: boolean;
   expertDisabled: boolean;
   onExpertClick: () => void;
+  showPlaylistButton?: boolean;
+  onOpenPlaylist?: () => void;
 };
 
 export function PasteBar({
@@ -30,11 +32,13 @@ export function PasteBar({
   standardDisabled,
   showExpertButton,
   expertDisabled,
-  onExpertClick
+  onExpertClick,
+  showPlaylistButton = false,
+  onOpenPlaylist
 }: PasteBarProps) {
   const [hasFocus, setHasFocus] = useState(false);
   const noStandardOptions = showStandardControls && standardChoices.length === 0;
-  const hasRightControls = showStandardControls || showExpertButton;
+  const hasRightControls = showStandardControls || showExpertButton || showPlaylistButton;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -93,6 +97,19 @@ export function PasteBar({
         </div>
       );
     }
+    if (showPlaylistButton) {
+      return (
+        <div className="flex w-full flex-col gap-2 sm:ml-auto sm:w-auto sm:flex-row sm:items-center sm:justify-end">
+          <button
+            type="button"
+            onClick={() => onOpenPlaylist?.()}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-2 text-sm font-semibold text-white transition sm:w-auto hover:bg-emerald/90"
+          >
+            Gérer la playlist
+          </button>
+        </div>
+      );
+    }
     return null;
   }, [
     showStandardControls,
@@ -105,7 +122,9 @@ export function PasteBar({
     downloadBusy,
     showExpertButton,
     expertDisabled,
-    onExpertClick
+    onExpertClick,
+    showPlaylistButton,
+    onOpenPlaylist
   ]);
 
   return (

@@ -1,7 +1,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { X } from "lucide-react";
+import { AlertTriangle, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/cn";
 import { PasteBar } from "./PasteBar";
@@ -13,7 +13,7 @@ import { DetailPane } from "./DetailPane";
 import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
 import type { MediaFormat } from "@/lib/ipc";
 import { describeFormat, formatResolution, humanizeBitrate, humanizeBytes } from "@/features/analysis/format-utils";
-import { usePreferencesStore } from "@/store/preferencesStore";
+import { usePreferencesStore, type DownloadQuality } from "@/store/preferencesStore";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
@@ -115,24 +115,29 @@ const formatTypeLabel = (format: MediaFormat) => {
 };
 
 export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange }: DownloadsPageProps) {
+  const downloadQuality = usePreferencesStore((state) => state.downloadQuality);
+  const qualityKey = (downloadQuality in QUALITY_BADGE_LABEL ? downloadQuality : "high") as keyof typeof QUALITY_BADGE_LABEL;
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [draftUrl, setDraftUrl] = useState("");
   const [downloadMode, setDownloadMode] = useState<"standard" | "expert">("standard");
   const [selectedStandardChoice, setSelectedStandardChoice] = useState<string | null>(null);
   const [showFormatModal, setShowFormatModal] = useState(false);
+  const [showPlaylistModal, setShowPlaylistModal] = useState(false);
+  const [playlistSelection, setPlaylistSelection] = useState<Record<string, boolean>>({});
+  const [playlistTarget, setPlaylistTarget] = useState<"audio" | "video">("audio");
+  const [playlistQuality, setPlaylistQuality] = useState<DownloadQuality>(qualityKey);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
-  const downloadQuality = usePreferencesStore((state) => state.downloadQuality);
   const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState("createdAt");
   const lastEnqueuedRef = useRef<{ id: string; url: string } | null>(null);
   const latestAnalysisRef = useRef(0);
   const lastModalMetaRef = useRef<string | null>(null);
   const isStandardMode = downloadMode === "standard";
-  const qualityKey = (downloadQuality in QUALITY_BADGE_LABEL ? downloadQuality : "high") as keyof typeof QUALITY_BADGE_LABEL;
+  const isPlaylist = analysisMeta?.kind === "playlist";
 
   const allItems = useMemo(() => [...queueItems, ...activeItems], [queueItems, activeItems]);
 
@@ -190,6 +195,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       setAnalysisError(null);
       setAudioChoices({});
       lastModalMetaRef.current = null;
+      setShowPlaylistModal(false);
+      setPlaylistSelection({});
       notifyAnalysis({ status: "idle", meta: null, error: null, url: "" });
       return;
     }
@@ -230,7 +237,15 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (downloadMode !== "expert" && showFormatModal) {
       setShowFormatModal(false);
     }
-  }, [downloadMode, showFormatModal]);
+    if (downloadMode !== "standard" && isPlaylist) {
+      setDownloadMode("standard");
+    }
+  }, [downloadMode, showFormatModal, isPlaylist]);
+  useEffect(() => {
+    if (isPlaylist && downloadMode !== "standard") {
+      setDownloadMode("standard");
+    }
+  }, [isPlaylist, downloadMode]);
 
   const progressiveFormats = useMemo(() => {
     if (!analysisMeta) {
@@ -309,6 +324,20 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         plan: { format: audioChoice },
         kind: "audio"
       });
+    } else if (analysisMeta.kind === "playlist") {
+      const fallbackFormat: MediaFormat = {
+        formatId: "bestaudio",
+        kind: "audio",
+        isDrm: false,
+        displayExt: "mp3",
+        containerExt: "mp3"
+      };
+      choices.push({
+        id: "audio-bestaudio",
+        label: `Audio (qualité ${qualityText})`,
+        plan: { format: fallbackFormat },
+        kind: "audio"
+      });
     }
 
     let videoChoice = pickByQuality(progressiveFormats, quality);
@@ -361,14 +390,101 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     return standardChoices.find((choice) => choice.id === selectedStandardChoice) ?? null;
   }, [standardChoices, selectedStandardChoice]);
 
+  const playlistEntries = useMemo(() => analysisMeta?.playlist?.entries ?? [], [analysisMeta]);
+  const allPlaylistKeys = useMemo(
+    () => playlistEntries.map((entry) => entry.videoId ?? entry.url),
+    [playlistEntries]
+  );
+
+  const selectedPlaylistCount = useMemo(
+    () => allPlaylistKeys.filter((key) => playlistSelection[key]).length,
+    [allPlaylistKeys, playlistSelection]
+  );
+
+  const togglePlaylistEntry = useCallback((key: string, value: boolean) => {
+    setPlaylistSelection((prev) => ({ ...prev, [key]: value }));
+  }, []);
+
+  const selectAllPlaylist = useCallback(() => {
+    const next: Record<string, boolean> = {};
+    allPlaylistKeys.forEach((key) => {
+      next[key] = true;
+    });
+    setPlaylistSelection(next);
+  }, [allPlaylistKeys]);
+
+  const deselectAllPlaylist = useCallback(() => {
+    const next: Record<string, boolean> = {};
+    allPlaylistKeys.forEach((key) => {
+      next[key] = false;
+    });
+    setPlaylistSelection(next);
+  }, [allPlaylistKeys]);
+
+  const formatPlaylistDuration = useCallback((value?: number) => {
+    if (!value) {
+      return "—";
+    }
+    const minutes = Math.floor(value / 60);
+    const seconds = value % 60;
+    return `${minutes}:${String(seconds).padStart(2, "0")}`;
+  }, []);
+
+  const buildAudioPlan = useCallback(
+    (quality: DownloadQuality): DownloadPlan | null => {
+      const audioChoice = pickByQuality(audioFormats, quality);
+      if (audioChoice) {
+        return { format: audioChoice };
+      }
+      return {
+        format: {
+          formatId: "bestaudio",
+          kind: "audio",
+          isDrm: false,
+          displayExt: "mp3",
+          containerExt: "mp3"
+        }
+      };
+    },
+    [audioFormats]
+  );
+
+  const buildVideoPlan = useCallback(
+    (quality: DownloadQuality): DownloadPlan | null => {
+      const progressiveChoice = pickByQuality(progressiveFormats, quality);
+      if (progressiveChoice) {
+        return { format: progressiveChoice };
+      }
+      const adaptiveChoice = pickByQuality(adaptiveVideoFormats, quality);
+      if (adaptiveChoice) {
+        const pairedAudio = pickBestAudio(adaptiveChoice, audioFormats);
+        if (pairedAudio) {
+          return { format: adaptiveChoice, audioId: pairedAudio.formatId };
+        }
+      }
+      if (progressiveFormats.length > 0) {
+        return { format: progressiveFormats[0] };
+      }
+      if (adaptiveVideoFormats.length > 0) {
+        const fallbackAudio = pickBestAudio(adaptiveVideoFormats[0], audioFormats);
+        if (fallbackAudio) {
+          return { format: adaptiveVideoFormats[0], audioId: fallbackAudio.formatId };
+        }
+      }
+      return null;
+    },
+    [adaptiveVideoFormats, audioFormats, progressiveFormats]
+  );
+
   const handleDownloadFormat = useCallback(
-    async (choice: DownloadPlan) => {
+    async (choice: DownloadPlan, metaOverride?: AnalyzeMeta) => {
       const normalizedUrl = draftUrl.trim();
       if (!normalizedUrl) {
         toast.error("Collez une URL avant de lancer le téléchargement.");
         return;
       }
-      if (!analysisMeta) {
+      const metaToUse = metaOverride ?? analysisMeta;
+      if (!metaToUse) {
         toast.error("Analyse en cours. Veuillez patienter.");
         return;
       }
@@ -413,15 +529,15 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           target,
           audioFmt: undefined,
           videoFmt,
-          meta: analysisMeta
+          meta: metaToUse
         });
 
         lastEnqueuedRef.current = { id, url: normalizedUrl };
-        const playlistCount = analysisMeta.kind === "playlist" ? analysisMeta.playlist?.entries.length ?? 0 : 0;
+        const playlistCount = metaToUse.kind === "playlist" ? metaToUse.playlist?.entries.length ?? 0 : 0;
         toast.success(
-          analysisMeta.kind === "playlist" ? `Playlist ajoutée (${playlistCount} éléments)` : "Téléchargement ajouté",
+          metaToUse.kind === "playlist" ? `Playlist ajoutée (${playlistCount} éléments)` : "Téléchargement ajouté",
           {
-            description: `${analysisMeta.title} • ${analysisMeta.uploader}`
+            description: `${metaToUse.title} • ${metaToUse.uploader}`
           }
         );
 
@@ -447,6 +563,51 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
     handleDownloadFormat(selectedStandardPlan.plan);
   }, [handleDownloadFormat, selectedStandardPlan]);
+
+  const currentPlaylistPlan = useMemo(
+    () => (playlistTarget === "audio" ? buildAudioPlan(playlistQuality) : buildVideoPlan(playlistQuality)),
+    [buildAudioPlan, buildVideoPlan, playlistQuality, playlistTarget]
+  );
+
+  const handlePlaylistDownload = useCallback(() => {
+    if (!analysisMeta || analysisMeta.kind !== "playlist") {
+      toast.error("Analyse playlist introuvable.");
+      return;
+    }
+    if (selectedPlaylistCount === 0) {
+      toast.error("Sélectionnez au moins un élément de la playlist.");
+      return;
+    }
+
+    const filteredEntries = analysisMeta.playlist?.entries.filter((entry) => {
+      const key = entry.videoId ?? entry.url;
+      return playlistSelection[key];
+    });
+
+    if (!filteredEntries || filteredEntries.length === 0) {
+      toast.error("Sélectionnez au moins un élément de la playlist.");
+      return;
+    }
+
+    if (!currentPlaylistPlan) {
+      toast.error("Aucun format disponible pour cette combinaison.");
+      return;
+    }
+
+    const filteredMeta: AnalyzeMeta = {
+      ...analysisMeta,
+      playlist: analysisMeta.playlist
+        ? {
+            ...analysisMeta.playlist,
+            entries: filteredEntries,
+            count: filteredEntries.length
+          }
+        : undefined
+    };
+
+    handleDownloadFormat(currentPlaylistPlan, filteredMeta);
+    setShowPlaylistModal(false);
+  }, [analysisMeta, currentPlaylistPlan, handleDownloadFormat, playlistSelection, selectedPlaylistCount]);
 
   useEffect(() => {
     const lastEnqueued = lastEnqueuedRef.current;
@@ -684,7 +845,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   ]);
 
   const hasExpertFormats = formatSections.sections.length > 0;
-  const allowStandardControls = isStandardMode && analysisStatus === "success";
+  const allowStandardControls = isStandardMode && analysisStatus === "success" && !isPlaylist;
   const standardChoiceOptions = standardChoices.map((choice) => ({ id: choice.id, label: choice.label }));
   const expertModalDisabled = Boolean(formatSections.emptyMessage) || !hasExpertFormats;
 
@@ -692,15 +853,37 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (analysisStatus !== "success") {
       lastModalMetaRef.current = null;
       setShowFormatModal(false);
+      setShowPlaylistModal(false);
+      setPlaylistSelection({});
+      setPlaylistTarget("audio");
+      setPlaylistQuality(qualityKey);
       return;
     }
+
+    if (isPlaylist) {
+      if (analysisMeta?.playlist) {
+        const initialSelection: Record<string, boolean> = {};
+        analysisMeta.playlist.entries.forEach((entry) => {
+          const key = entry.videoId ?? entry.url;
+          initialSelection[key] = true;
+        });
+        setPlaylistSelection(initialSelection);
+      }
+      setPlaylistTarget("audio");
+      setPlaylistQuality(qualityKey);
+      setShowPlaylistModal(true);
+      setShowFormatModal(false);
+      lastModalMetaRef.current = analysisMeta?.videoId ?? null;
+      return;
+    }
+
     if (downloadMode === "expert" && analysisMeta && hasExpertFormats) {
       if (lastModalMetaRef.current !== analysisMeta.videoId) {
         setShowFormatModal(true);
         lastModalMetaRef.current = analysisMeta.videoId;
       }
     }
-  }, [analysisStatus, analysisMeta, downloadMode, hasExpertFormats]);
+  }, [analysisStatus, analysisMeta, downloadMode, hasExpertFormats, isPlaylist, qualityKey]);
 
   return (
     <div className="flex h-full flex-col gap-6">
@@ -721,7 +904,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald/20 bg-white/70 px-4 py-3 shadow-soft">
         <div>
           <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">Mode de téléchargement</p>
-          <p className="text-sm text-ink/70">Basculer entre un choix rapide ou la sélection experte des formats.</p>
+          <p className="text-sm text-ink/70">
+            {isPlaylist ? "Gestion standard appliquée aux playlists." : "Basculer entre un choix rapide ou la sélection experte des formats."}
+          </p>
         </div>
         <div className="flex items-center overflow-hidden rounded-full border border-emerald/20 bg-white">
           <button
@@ -734,16 +919,18 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           >
             Mode standard
           </button>
-          <button
-            type="button"
-            onClick={() => setDownloadMode("expert")}
-            className={cn(
-              "px-4 py-2 text-sm font-semibold transition",
-              !isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
-            )}
-          >
-            Mode expert
-          </button>
+          {!isPlaylist ? (
+            <button
+              type="button"
+              onClick={() => setDownloadMode("expert")}
+              className={cn(
+                "px-4 py-2 text-sm font-semibold transition",
+                !isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
+              )}
+            >
+              Mode expert
+            </button>
+          ) : null}
         </div>
       </section>
 
@@ -758,10 +945,18 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         onSelectStandardChoice={(id) => setSelectedStandardChoice(id)}
         onStandardDownload={handleStandardDownload}
         standardDisabled={downloadBusy || !selectedStandardPlan}
-        showExpertButton={downloadMode === "expert" && analysisStatus === "success"}
+        showExpertButton={!isPlaylist && downloadMode === "expert" && analysisStatus === "success"}
         expertDisabled={expertModalDisabled}
         onExpertClick={() => setShowFormatModal(true)}
+        showPlaylistButton={isPlaylist && analysisStatus === "success"}
+        onOpenPlaylist={() => setShowPlaylistModal(true)}
       />
+      {isPlaylist ? (
+        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 shadow-innerSoft">
+          <AlertTriangle className="h-4 w-4 text-amber-500" />
+          <span>Playlist chargée, uniquement le mode standard est disponible.</span>
+        </div>
+      ) : null}
 
       {analysisStatus === "error" && analysisError ? (
         <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
@@ -825,6 +1020,118 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
               ) : (
                 formatSections.sections
               )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root open={showPlaylistModal} onOpenChange={setShowPlaylistModal}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/20 backdrop-blur-sm" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-5xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
+            <header className="flex items-start justify-between gap-4">
+              <div>
+                <Dialog.Title className="text-2xl font-semibold text-ink">Playlist : sélection des éléments</Dialog.Title>
+                <Dialog.Description className="flex flex-wrap items-center gap-4 text-sm text-ink/60">
+                  <span>
+                    Format :
+                    <select
+                      value={playlistTarget}
+                      onChange={(event) => setPlaylistTarget(event.target.value as "audio" | "video")}
+                      className="ml-2 rounded-full border border-emerald/30 bg-white px-3 py-1 text-xs font-semibold text-emerald focus:outline-none focus:ring-2 focus:ring-emerald/30"
+                    >
+                      <option value="audio">Audio</option>
+                      <option value="video">Vidéo</option>
+                    </select>
+                  </span>
+                  <span>
+                    Qualité :
+                    <select
+                      value={playlistQuality}
+                      onChange={(event) => setPlaylistQuality(event.target.value as DownloadQuality)}
+                      className="ml-2 rounded-full border border-emerald/30 bg-white px-3 py-1 text-xs font-semibold text-emerald focus:outline-none focus:ring-2 focus:ring-emerald/30"
+                    >
+                      <option value="high">Élevée</option>
+                      <option value="medium">Moyenne</option>
+                      <option value="low">Faible</option>
+                    </select>
+                  </span>
+                  <span>
+                    Sélection : {selectedPlaylistCount}/{allPlaylistKeys.length}
+                  </span>
+                </Dialog.Description>
+              </div>
+              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+                <X className="h-4 w-4" strokeWidth={2.5} />
+              </Dialog.Close>
+            </header>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-sm text-ink/70">
+                <button
+                  type="button"
+                  onClick={selectAllPlaylist}
+                  className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/50"
+                >
+                  <Check className="h-3 w-3" /> Tout sélectionner
+                </button>
+                <button
+                  type="button"
+                  onClick={deselectAllPlaylist}
+                  className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-white px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/30"
+                >
+                  Tout désélectionner
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handlePlaylistDownload}
+                disabled={downloadBusy || selectedPlaylistCount === 0 || !currentPlaylistPlan}
+                className={cn(
+                  "inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-2 text-sm font-semibold text-white transition",
+                  (downloadBusy || selectedPlaylistCount === 0 || !currentPlaylistPlan) && "cursor-not-allowed opacity-50"
+                )}
+              >
+                {downloadBusy ? "En cours…" : "Télécharger la sélection"}
+              </button>
+            </div>
+
+            <div className="mt-5 max-h-[60vh] overflow-y-auto rounded-2xl border border-white/20">
+              <table className="min-w-full table-fixed bg-white/5 text-sm text-ink">
+                <thead className="bg-black/5 text-xs font-semibold uppercase text-ink/60">
+                  <tr>
+                    <th className="w-12 px-3 py-2 text-left">Choix</th>
+                    <th className="w-[55%] px-3 py-2 text-left">Titre</th>
+                    <th className="w-[23%] px-3 py-2 text-left">Artiste / Chaîne</th>
+                    <th className="w-[15%] px-3 py-2 text-left">Durée</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {playlistEntries.map((entry) => {
+                    const key = entry.videoId ?? entry.url;
+                    const checked = playlistSelection[key] ?? true;
+                    return (
+                      <tr key={key} className="border-t border-white/10 bg-white/5">
+                        <td className="px-3 py-2 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(event) => togglePlaylistEntry(key, event.target.checked)}
+                            className="h-4 w-4 rounded border-emerald/40 text-emerald focus:ring-emerald/40"
+                          />
+                        </td>
+                        <td className="px-3 py-2 align-middle text-sm font-semibold text-ink">
+                          <p>{entry.title ?? "Sans titre"}</p>
+                        </td>
+                        <td className="px-3 py-2 align-middle text-sm text-ink/70">{entry.uploader ?? "Inconnu"}</td>
+                        <td className="px-3 py-2 align-middle text-xs text-ink/60">
+                          {formatPlaylistDuration(entry.duration)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           </Dialog.Content>
         </Dialog.Portal>

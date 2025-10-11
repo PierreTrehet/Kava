@@ -3,6 +3,7 @@ import type { DownloadJob } from "@/lib/ipc";
 import { useQueueStore } from "@/store/queueStore";
 import type { AnalyzeMeta, DownloadFormat, DownloadState, QueueItem } from "./types";
 import { enqueueWithFormat } from "./ipc";
+import { PLATFORM_ENTRIES } from "@/data/platforms";
 
 const QUEUE_STATES: DownloadState[] = ["queued", "analyzing", "ready", "paused", "canceled", "error"];
 const ACTIVE_STATES: DownloadState[] = ["downloading", "postprocessing"];
@@ -80,11 +81,71 @@ const deriveFormat = (job: DownloadJob): DownloadFormat => {
   return fmt as DownloadFormat;
 };
 
+const GENERIC_TOKENS = new Set(["video", "videos", "live", "music", "news", "player", "media", "radio", "tv"]);
+
+type PlatformPattern = {
+  label: string;
+  tokens: string[];
+};
+
+const normalizeToken = (value: string) => value.replace(/[^a-z0-9]+/g, "");
+
+const PLATFORM_LOOKUP = new Map<string, string>();
+const PLATFORM_PATTERNS: PlatformPattern[] = PLATFORM_ENTRIES.map((entry) => {
+  PLATFORM_LOOKUP.set(entry.id.toLowerCase(), entry.name);
+  const baseTokens = new Set<string>();
+  baseTokens.add(entry.id.toLowerCase());
+  baseTokens.add(entry.id.replace(/-/g, "").toLowerCase());
+  baseTokens.add(normalizeToken(entry.name.toLowerCase()));
+
+  const tokens = Array.from(baseTokens).filter((token) => token.length >= 3 && !GENERIC_TOKENS.has(token));
+  return {
+    label: entry.name,
+    tokens
+  };
+}).filter((pattern) => pattern.tokens.length > 0);
+
+const detectSourceFromUrl = (url: string | undefined): string => {
+  if (!url) {
+    return "Inconnue";
+  }
+
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const normalizedUrl = url.toLowerCase();
+
+    const matched = PLATFORM_PATTERNS.find((pattern) =>
+      pattern.tokens.some((token) => token.length >= 3 && (host.includes(token) || normalizedUrl.includes(token)))
+    );
+
+    if (matched) {
+      return matched.label;
+    }
+  } catch (error) {
+    console.warn("downloads: source detection failed", error);
+  }
+
+  return "Inconnue";
+};
+
+const resolveSourceLabel = (job: DownloadJob): string => {
+  if (job.source && job.source !== "unknown") {
+    const normalized = job.source.toLowerCase();
+    const mapped = PLATFORM_LOOKUP.get(normalized) || PLATFORM_LOOKUP.get(normalizeToken(normalized));
+    if (mapped) {
+      return mapped;
+    }
+  }
+  return detectSourceFromUrl(job.webpage_url ?? job.url);
+};
+
 const toQueueItem = (job: DownloadJob): QueueItem => {
   const state = job.error === "INTERRUPTED" ? "canceled" : toDownloadState(job.state);
   const isPlaylist = (job.playlist_total ?? 0) > 0;
   const playlistTotal = job.playlist_total ?? 0;
   const playlistCompleted = job.playlist_completed ?? 0;
+  const sourceLabel = resolveSourceLabel(job);
 
   return {
     id: job.id,
@@ -120,6 +181,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
     state: state,
     createdAt: Date.parse(job.created_at ?? new Date().toISOString()),
     errorReason: job.error ?? undefined,
+    sourceLabel,
     playlistProgress: isPlaylist
       ? {
           done: Math.min(playlistCompleted, playlistTotal),

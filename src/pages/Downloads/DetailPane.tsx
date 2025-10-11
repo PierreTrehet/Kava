@@ -67,7 +67,7 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
   ];
 
   return (
-    <div className="flex h-full flex-col gap-6">
+    <div className="flex h-full flex-col gap-6 overflow-y-auto pr-1">
       <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
         <div className="aspect-square w-full overflow-hidden rounded-2xl bg-mint/40">
           {meta?.thumbUrl ? (

@@ -32,6 +32,12 @@ const renderStatusBadge = (item: QueueItem) => {
   );
 };
 
+const renderSourceBadge = (label: string) => (
+  <span className="inline-flex items-center rounded-full border border-emerald/25 bg-mint/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald">
+    Source : {label}
+  </span>
+);
+
 const formatProgress = (item: QueueItem) => {
   if (item.state === "completed") {
     return "100%";
@@ -170,15 +176,15 @@ const renderTable = (
         </p>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-white/10">
-          <table className="min-w-full bg-white/5 text-sm text-ink">
+          <table className="min-w-full table-fixed bg-white/5 text-sm text-ink">
             <thead className="bg-black/10 text-xs font-semibold text-ink/70">
               <tr>
-                <th className="px-3 py-2 text-left align-middle">Titre</th>
-                <th className="px-3 py-2 text-left align-middle">Format</th>
-                <th className="px-3 py-2 text-left align-middle">Progression</th>
-                <th className="px-3 py-2 text-left align-middle">Débit</th>
-                <th className="px-3 py-2 text-left align-middle">Ajouté</th>
-                <th className="px-3 py-2 text-right align-middle">Actions</th>
+                <th className="w-[36%] px-3 py-2 text-left align-middle">Titre</th>
+                <th className="w-[12%] px-3 py-2 text-left align-middle">Format</th>
+                <th className="w-[16%] px-3 py-2 text-left align-middle">Progression</th>
+                <th className="w-[12%] px-3 py-2 text-left align-middle">Débit</th>
+                <th className="w-[14%] px-3 py-2 text-left align-middle">Ajouté</th>
+                <th className="w-[10%] px-3 py-2 text-right align-middle">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -195,20 +201,21 @@ const renderTable = (
                       selected && "bg-emerald/15"
                     )}
                   >
-                    <td className="px-3 py-2">
+                    <td className="w-[36%] px-3 py-2 align-top">
                       <p className="font-semibold text-ink">{metaTitle}</p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        {metaUploader ? <p className="text-xs text-ink/60">{metaUploader}</p> : null}
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                        {metaUploader ? <p className="text-ink/60">{metaUploader}</p> : null}
                         {renderStatusBadge(item)}
+                        {renderSourceBadge(item.sourceLabel)}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
-                    <td className="px-3 py-2 text-ink/70">{formatProgress(item)}</td>
-                    <td className="px-3 py-2 text-ink/70">
+                    <td className="w-[12%] px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
+                    <td className="w-[16%] px-3 py-2 text-ink/70">{formatProgress(item)}</td>
+                    <td className="w-[12%] px-3 py-2 text-ink/70">
                       {item.rateKBps ? `${item.rateKBps} kB/s` : "--"}
                     </td>
-                    <td className="px-3 py-2 text-ink/70">{formatQueueDate(item.createdAt)}</td>
-                    <td className="px-3 py-2 text-right">
+                    <td className="w-[14%] px-3 py-2 text-ink/70">{formatQueueDate(item.createdAt)}</td>
+                    <td className="w-[10%] px-3 py-2 text-right">
                       {renderActionButtons(item, actionHandlers)}
                     </td>
                   </tr>
