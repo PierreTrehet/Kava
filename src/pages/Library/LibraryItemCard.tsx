@@ -165,9 +165,9 @@ export function LibraryItemCard({
         onClick={handleCardClick}
         onContextMenu={handleContextMenu}
         className={cn(
-          "group relative flex items-center gap-3 rounded-2xl border border-transparent bg-white/80 p-3 transition-all duration-150 hover:-translate-y-[1px] hover:border-emerald/30 hover:shadow-lg",
+          "group relative grid w-full grid-cols-[auto_1fr_auto] items-center gap-4 overflow-hidden rounded-2xl border border-emerald/10 bg-white/70 p-4 text-ink shadow-soft transition-shadow duration-150",
           "cursor-pointer",
-          selected ? "border-emerald/50 bg-emerald/10 shadow-lg" : "shadow-soft",
+          selected ? "border-emerald/50 bg-emerald/10 shadow-lg" : "hover:shadow-lg",
           primary ? "ring-2 ring-emerald/40" : ""
         )}
       >
@@ -190,7 +190,7 @@ export function LibraryItemCard({
           )}
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="min-w-0 space-y-2">
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-ink" title={entry.title}>
@@ -211,7 +211,7 @@ export function LibraryItemCard({
           ) : null}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 justify-self-end">
           <span className="rounded-full bg-mint/30 px-3 py-1 text-[11px] font-semibold tracking-wide text-emerald/80">
             {formatLabel}
           </span>

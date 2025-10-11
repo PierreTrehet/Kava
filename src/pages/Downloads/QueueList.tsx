@@ -27,7 +27,7 @@ export function QueueList({
   onCleanAll
 }: QueueListProps) {
   return (
-    <div className="flex-1 space-y-6 overflow-y-auto pr-2">
+    <div className="flex-1 space-y-6 overflow-hidden pr-2 min-h-0">
       <Section
         title="Downloading"
         items={downloadingItems}
@@ -113,12 +113,8 @@ function Section({
         </p>
       ) : (
         <div
-          className={
-            isCompleted
-              ? "space-y-3 overflow-y-auto pr-1"
-              : "space-y-3"
-          }
-          style={isCompleted ? { maxHeight: "45vh" } : undefined}
+          className="space-y-3 overflow-y-auto pr-1"
+          style={{ maxHeight: "45vh" }}
         >
           {items.map((item) => (
             <DownloadCard

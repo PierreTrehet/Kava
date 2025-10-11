@@ -54,7 +54,7 @@ export function LibraryList({
 }: LibraryListProps) {
   if (items.length === 0) {
     return (
-      <div className="rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
+      <div className="w-full rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
         <p>Aucun média ne correspond à votre recherche.</p>
         {!hasAnyItems ? (
           <p className="mt-2 text-xs text-emerald/50">
@@ -68,7 +68,7 @@ export function LibraryList({
   const selectionSet = new Set(selectedIds);
 
   return (
-    <div className="space-y-3">
+    <div className="w-full space-y-3">
       {items.map((entry) => {
         const artworkUrl = resolveFileUrl(entry.artworkPath);
         const isSelected = selectionSet.has(entry.id);

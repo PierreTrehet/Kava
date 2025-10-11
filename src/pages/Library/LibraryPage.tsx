@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { toast } from "sonner";
-import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
 import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
 import { LibraryList } from "./LibraryList";
 import { LibraryPlayerPane } from "./LibraryPlayerPane";
@@ -81,7 +80,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [primarySelectedId, setPrimarySelectedId] = useState<string | null>(null);
-  const [showSupportModal, setShowSupportModal] = useState(false);
   const [showPlaylistDialog, setShowPlaylistDialog] = useState(false);
 
   const isPlaying = status === "playing";
@@ -236,21 +234,14 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
   }, [handlePlay, onRightPaneChange, primarySelectedId, visibleItems]);
 
   return (
-    <div className="flex h-full flex-col gap-6">
-      <header className="flex flex-col gap-4 rounded-3xl bg-white/80 p-6 shadow-soft">
+    <div className="flex min-h-0 flex-col">
+      <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setShowSupportModal(true)}
-              className="rounded-full border border-emerald/20 px-3 py-2 text-xs font-semibold text-emerald transition hover:border-emerald/40 hover:bg-mint/20"
-            >
-              Plateformes prises en charge
-            </button>
             <PlaylistFilterButton
               playlists={playlists}
               activePlaylistId={activePlaylistId}
@@ -258,7 +249,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             />
           </div>
         </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -272,33 +263,35 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         </div>
       </header>
 
-      {error ? (
-        <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">{error}</div>
-      ) : null}
+      <section className="mt-4 rounded-[24px] border border-emerald/10 bg-white/70 p-4 shadow-soft md:p-6">
+        <div className="w-full space-y-4">
+          {error ? (
+            <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">{error}</div>
+          ) : null}
+          <LibraryList
+            items={visibleItems}
+            playlists={playlists}
+            hasAnyItems={hasAnyItems}
+            selectedIds={selectedIds}
+            primarySelectedId={primarySelectedId}
+            activeId={activeId}
+            isPlaying={isPlaying}
+            onItemClick={(entry, event) => {
+              event.preventDefault();
+              handleSelect(entry);
+            }}
+            onItemContextMenu={handleContextMenu}
+            onPlay={handlePlay}
+            onPause={handlePause}
+            onAddToPlaylist={handleAddToPlaylist}
+            onRequestManagePlaylists={() => setShowPlaylistDialog(true)}
+            onDeleteEntry={(entry) => handleDelete([entry.id])}
+          />
+        </div>
+      </section>
 
-      <div className="flex flex-1 flex-col gap-4 overflow-hidden">
-        <LibraryList
-          items={visibleItems}
-          playlists={playlists}
-          hasAnyItems={hasAnyItems}
-          selectedIds={selectedIds}
-          primarySelectedId={primarySelectedId}
-          activeId={activeId}
-          isPlaying={isPlaying}
-          onItemClick={(entry, event) => {
-            event.preventDefault();
-            handleSelect(entry);
-          }}
-          onItemContextMenu={handleContextMenu}
-          onPlay={handlePlay}
-          onPause={handlePause}
-          onAddToPlaylist={handleAddToPlaylist}
-          onRequestManagePlaylists={() => setShowPlaylistDialog(true)}
-          onDeleteEntry={(entry) => handleDelete([entry.id])}
-        />
-      </div>
+      <div className="h-8" />
 
-      <PlatformSupportModal open={showSupportModal} onOpenChange={setShowSupportModal} />
       <PlaylistManagerDialog
         open={showPlaylistDialog}
         onOpenChange={setShowPlaylistDialog}

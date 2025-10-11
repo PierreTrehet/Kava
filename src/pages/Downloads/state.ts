@@ -1,15 +1,8 @@
 import { useEffect, useMemo } from "react";
 import type { DownloadJob } from "@/lib/ipc";
 import { useQueueStore } from "@/store/queueStore";
-import demoData from "./demo.json";
 import type { AnalyzeMeta, DownloadFormat, DownloadState, QueueItem } from "./types";
 import { enqueueFromUrl } from "./ipc";
-
-const DEMO_ITEMS: QueueItem[] = (demoData as QueueItem[]).map((item) => ({
-  ...item,
-  rateKBps: item.rateKBps ?? undefined,
-  etaSec: item.etaSec ?? undefined
-}));
 
 const QUEUE_STATES: DownloadState[] = ["queued", "analyzing", "ready", "paused", "canceled", "error"];
 const ACTIVE_STATES: DownloadState[] = ["downloading", "postprocessing"];
@@ -146,43 +139,18 @@ export function useDownloadsState(sortKey: SortKey) {
     [sorted]
   );
 
-  const hasRealData = queueItems.length + activeItems.length + completedItems.length > 0;
-
-  const safePause = hasRealData
-    ? pause
-    : async () => {
-        /* noop demo state */
-      };
-  const safeResume = hasRealData
-    ? resume
-    : async () => {
-        /* noop demo state */
-      };
-  const safeCancel = hasRealData
-    ? cancel
-    : async () => {
-        /* noop demo state */
-      };
-  const safeRemove = hasRealData
-    ? remove
-    : async () => {
-        /* noop demo state */
-      };
-
   return {
-    queueItems: hasRealData ? queueItems : DEMO_ITEMS.filter((item) => QUEUE_STATES.includes(item.state)),
-    activeItems: hasRealData
-      ? activeItems
-      : DEMO_ITEMS.filter((item) => ACTIVE_STATES.includes(item.state)),
+    queueItems,
+    activeItems,
     completedItems,
     loading,
     error,
     actions: {
       refresh,
-      pause: safePause,
-      resume: safeResume,
-      cancel: safeCancel,
-      remove: safeRemove
+      pause,
+      resume,
+      cancel,
+      remove
     }
   };
 }

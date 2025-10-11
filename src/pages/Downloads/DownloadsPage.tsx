@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { PasteBar } from "./PasteBar";
 import { QueueList } from "./QueueList";
-import { SortMenu } from "./SortMenu";
-import { enqueueDownload, useDownloadsState, type SortKey } from "./state";
+import { enqueueDownload, useDownloadsState } from "./state";
 import type { QueueItem, DownloadFormat, AnalyzeMeta, AnalysisStatus } from "./types";
 import { analyzeMedia } from "./ipc";
 import { DetailPane } from "./DetailPane";
+import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
@@ -20,7 +20,6 @@ type DownloadsPageProps = {
 };
 
 export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange }: DownloadsPageProps) {
-  const [sortKey, setSortKey] = useState<SortKey>("title");
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [draftUrl, setDraftUrl] = useState("");
   const [format, setFormat] = useState<DownloadFormat>("mp3");
@@ -28,7 +27,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
-  const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState(sortKey);
+  const [showSupportModal, setShowSupportModal] = useState(false);
+  const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState("createdAt");
   const lastEnqueuedRef = useRef<{ id: string; url: string } | null>(null);
 
   const allItems = useMemo(() => [...queueItems, ...activeItems], [queueItems, activeItems]);
@@ -190,7 +190,13 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         <p className="text-xs uppercase tracking-[0.3em] text-emerald/60">Manage</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-3xl font-semibold text-ink">Downloads</h2>
-          <SortMenu value={sortKey} onChange={setSortKey} />
+          <button
+            type="button"
+            onClick={() => setShowSupportModal(true)}
+            className="rounded-full border border-emerald/20 px-3 py-2 text-xs font-semibold text-emerald transition hover:border-emerald/40 hover:bg-mint/20"
+          >
+            Plateformes prises en charge
+          </button>
         </div>
         <p className="text-sm text-ink/70">Collez une URL YouTube, SoundCloud, TikTok, Twitch, Instagram, Twitter ou un flux RSS.</p>
       </header>
@@ -242,6 +248,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           analysis={{ status: analysisStatus, meta: analysisMeta, error: analysisError, url: draftUrl.trim() }}
         />
       </div>
+
+      <PlatformSupportModal open={showSupportModal} onOpenChange={setShowSupportModal} />
     </div>
   );
 }
