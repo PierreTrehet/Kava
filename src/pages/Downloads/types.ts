@@ -1,3 +1,5 @@
+import type { MediaFormat } from "@/lib/ipc";
+
 export type LicenseLabel = "Creative Commons" | "Standard" | "Unknown";
 
 export interface PlaylistEntrySummary {
@@ -29,6 +31,7 @@ export interface AnalyzeMeta {
   license: LicenseLabel;
   thumbUrl?: string;
   playlist?: PlaylistSummary;
+  formats: MediaFormat[];
 }
 
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
@@ -38,6 +41,8 @@ export type DownloadFormat =
   | "m4a"
   | "opus"
   | "mp4"
+  | "webm"
+  | "mkv"
   | "flac"
   | "aac"
   | "ogg"

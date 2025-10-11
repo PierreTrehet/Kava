@@ -49,9 +49,53 @@ pub struct MediaMeta {
     pub license_label: Option<String>,
     #[serde(rename = "thumbUrl")]
     pub thumb_url: Option<String>,
-    pub formats: Vec<String>,
+    pub formats: Vec<MediaFormat>,
     #[serde(rename = "webpageUrl")]
     pub webpage_url: String,
+}
+
+#[derive(Debug, Serialize, Clone)]
+pub struct MediaFormat {
+    #[serde(rename = "formatId")]
+    pub format_id: String,
+    pub kind: MediaFormatKind,
+    #[serde(rename = "displayExt")]
+    pub ext: Option<String>,
+    #[serde(rename = "audioCodec")]
+    pub acodec: Option<String>,
+    #[serde(rename = "videoCodec")]
+    pub vcodec: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub fps: Option<f64>,
+    pub tbr: Option<f64>,
+    pub abr: Option<f64>,
+    pub vbr: Option<f64>,
+    pub filesize: Option<u64>,
+    #[serde(rename = "filesizeApprox")]
+    pub filesize_approx: Option<u64>,
+    #[serde(rename = "formatNote")]
+    pub format_note: Option<String>,
+    #[serde(rename = "dynamicRange")]
+    pub dynamic_range: Option<String>,
+    pub language: Option<String>,
+    pub protocol: Option<String>,
+    #[serde(rename = "audioChannels")]
+    pub audio_channels: Option<u32>,
+    #[serde(rename = "isDrm")]
+    pub is_drm: bool,
+    #[serde(rename = "containerExt")]
+    pub container_ext: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaFormatKind {
+    Audio,
+    Video,
+    Progressive,
+    Subtitle,
+    Other,
 }
 
 #[derive(Debug, Serialize)]
@@ -144,6 +188,8 @@ pub struct EnqueueDownloadPayload {
     pub audio_fmt: Option<AudioFormat>,
     #[serde(rename = "videoFmt")]
     pub video_fmt: Option<VideoFormat>,
+    #[serde(rename = "formatId")]
+    pub format_id: Option<String>,
     #[serde(rename = "outTemplate")]
     pub out_template: Option<String>,
     pub meta: Option<EnqueueDownloadMeta>,
@@ -207,6 +253,7 @@ pub async fn enqueue_download(
         target,
         audio_fmt,
         video_fmt,
+        format_id,
         out_template: _,
         meta,
         playlist,
@@ -241,18 +288,21 @@ pub async fn enqueue_download(
     job.audio_fmt = audio_fmt.clone();
     job.video_fmt = video_fmt.clone();
     job.webpage_url = Some(url.clone());
-    job.fmt = match job.target {
-        TargetKind::Audio => job
-            .audio_fmt
-            .as_ref()
-            .map(AudioFormat::as_str)
-            .map(str::to_string),
-        TargetKind::Video => job
-            .video_fmt
-            .as_ref()
-            .map(VideoFormat::as_str)
-            .map(str::to_string),
-    };
+    job.fmt = format_id.clone();
+    if job.fmt.is_none() {
+        job.fmt = match job.target {
+            TargetKind::Audio => job
+                .audio_fmt
+                .as_ref()
+                .map(AudioFormat::as_str)
+                .map(str::to_string),
+            TargetKind::Video => job
+                .video_fmt
+                .as_ref()
+                .map(VideoFormat::as_str)
+                .map(str::to_string),
+        };
+    }
 
     if let Some(ref meta) = meta {
         job.video_id = meta.video_id.clone();
@@ -853,18 +903,7 @@ fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
         .get("duration")
         .and_then(Value::as_f64)
         .map(|d| d as u64);
-    let formats = value
-        .get("formats")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|format| format.get("format_id").or_else(|| format.get("ext")))
-                .filter_map(Value::as_str)
-                .map(|s| s.to_string())
-                .collect::<Vec<_>>()
-        })
-        .filter(|items| !items.is_empty())
-        .unwrap_or_else(|| vec!["audio/mp3".into(), "video/mp4".into()]);
+    let formats = parse_formats(value);
     let webpage_url = value
         .get("webpage_url")
         .and_then(Value::as_str)
@@ -920,7 +959,7 @@ fn map_playlist_meta(url: &str, details: &PlaylistDetails) -> MediaMeta {
         },
         license_label: None,
         thumb_url,
-        formats: vec!["playlist".into()],
+        formats: Vec::new(),
         webpage_url: url.to_string(),
     }
 }
@@ -954,6 +993,203 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
         uploader,
         thumb_url,
     }
+}
+
+fn parse_formats(value: &Value) -> Vec<MediaFormat> {
+    let Some(items) = value.get("formats").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+
+    let mut seen = HashSet::new();
+    let mut result = Vec::new();
+
+    for entry in items {
+        let Some(format_id) = entry.get("format_id").and_then(Value::as_str) else {
+            continue;
+        };
+        let format_id = format_id.to_string();
+        if !seen.insert(format_id.clone()) {
+            continue;
+        }
+
+        let ext = entry
+            .get("ext")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let container_ext = entry
+            .get("container")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let vcodec = normalize_codec(entry.get("vcodec"));
+        let acodec = normalize_codec(entry.get("acodec"));
+        let format_note = entry
+            .get("format_note")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let dynamic_range = entry
+            .get("dynamic_range")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let language = entry
+            .get("language")
+            .or_else(|| entry.get("audio_language"))
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+        let protocol = entry
+            .get("protocol")
+            .and_then(Value::as_str)
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty());
+
+        let width = entry.get("width").and_then(value_to_u32);
+        let height = entry.get("height").and_then(value_to_u32);
+        let fps = entry.get("fps").and_then(value_to_f64);
+        let tbr = entry.get("tbr").and_then(value_to_f64);
+        let abr = entry
+            .get("abr")
+            .or_else(|| entry.get("audio_bitrate"))
+            .and_then(value_to_f64);
+        let vbr = entry.get("vbr").and_then(value_to_f64);
+        let filesize = entry.get("filesize").and_then(value_to_u64);
+        let filesize_approx = entry
+            .get("filesize_approx")
+            .or_else(|| entry.get("filesizeApprox"))
+            .and_then(value_to_u64);
+        let audio_channels = entry
+            .get("audio_channels")
+            .or_else(|| entry.get("channels"))
+            .and_then(value_to_u32);
+        let is_drm = entry
+            .get("is_drm")
+            .or_else(|| entry.get("drm"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        let kind = classify_format(
+            acodec.as_deref(),
+            vcodec.as_deref(),
+            ext.as_deref(),
+            format_note.as_deref(),
+        );
+
+        result.push(MediaFormat {
+            format_id,
+            kind,
+            ext,
+            acodec,
+            vcodec,
+            width,
+            height,
+            fps,
+            tbr,
+            abr,
+            vbr,
+            filesize,
+            filesize_approx,
+            format_note,
+            dynamic_range,
+            language,
+            protocol,
+            audio_channels,
+            is_drm,
+            container_ext,
+        });
+    }
+
+    result
+}
+
+fn normalize_codec(value: Option<&Value>) -> Option<String> {
+    value
+        .and_then(Value::as_str)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+        .map(|s| s.to_string())
+}
+
+fn classify_format(
+    acodec: Option<&str>,
+    vcodec: Option<&str>,
+    ext: Option<&str>,
+    format_note: Option<&str>,
+) -> MediaFormatKind {
+    let has_audio = acodec.is_some();
+    let has_video = vcodec.is_some();
+
+    if has_audio && has_video {
+        return MediaFormatKind::Progressive;
+    }
+    if has_video {
+        return MediaFormatKind::Video;
+    }
+    if has_audio {
+        return MediaFormatKind::Audio;
+    }
+
+    let subtitle_exts = [
+        "srt", "vtt", "ttml", "tt", "ass", "ssa", "lrc", "json", "dfxp", "xml", "scc", "sbv",
+    ];
+    if let Some(ext) = ext {
+        if subtitle_exts
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+        {
+            return MediaFormatKind::Subtitle;
+        }
+    }
+    if let Some(note) = format_note {
+        let note = note.to_ascii_lowercase();
+        if note.contains("subtitle") || note.contains("subrip") || note.contains("captions") {
+            return MediaFormatKind::Subtitle;
+        }
+    }
+
+    MediaFormatKind::Other
+}
+
+fn value_to_u32(value: &Value) -> Option<u32> {
+    if let Some(u) = value.as_u64() {
+        return Some(u.min(u32::MAX as u64) as u32);
+    }
+    if let Some(i) = value.as_i64() {
+        if i >= 0 {
+            return Some((i as u64).min(u32::MAX as u64) as u32);
+        }
+    }
+    None
+}
+
+fn value_to_u64(value: &Value) -> Option<u64> {
+    if let Some(u) = value.as_u64() {
+        return Some(u);
+    }
+    if let Some(i) = value.as_i64() {
+        if i >= 0 {
+            return Some(i as u64);
+        }
+    }
+    value.as_f64().and_then(|f| {
+        if f.is_finite() && f >= 0.0 {
+            Some(f as u64)
+        } else {
+            None
+        }
+    })
+}
+
+fn value_to_f64(value: &Value) -> Option<f64> {
+    if let Some(f) = value.as_f64() {
+        return Some(f);
+    }
+    if let Some(i) = value.as_i64() {
+        return Some(i as f64);
+    }
+    value.as_str().and_then(|s| s.parse::<f64>().ok())
 }
 
 fn normalize_source(raw: &str) -> &'static str {

@@ -3,24 +3,13 @@ import {
   enqueueDownload as invokeEnqueueDownload,
   type EnqueueDownloadPayload
 } from "@/lib/ipc";
-import type { AnalyzeMeta, DownloadFormat, LicenseLabel } from "./types";
+import type { AnalyzeMeta, LicenseLabel } from "./types";
 
 const LICENSE_MAP: Record<string, LicenseLabel> = {
   "creative commons": "Creative Commons",
   "cc": "Creative Commons",
   "standard": "Standard",
   "": "Unknown"
-};
-
-const FORMAT_MAP: Record<DownloadFormat, { target: "audio" | "video"; audioFmt?: EnqueueDownloadPayload["audioFmt"]; videoFmt?: EnqueueDownloadPayload["videoFmt"]; }> = {
-  mp3: { target: "audio", audioFmt: "mp3" },
-  m4a: { target: "audio", audioFmt: "aac" },
-  opus: { target: "audio", audioFmt: "ogg" },
-  flac: { target: "audio", audioFmt: "flac" },
-  aac: { target: "audio", audioFmt: "aac" },
-  ogg: { target: "audio", audioFmt: "ogg" },
-  wav: { target: "audio", audioFmt: "wav" },
-  mp4: { target: "video", videoFmt: "mp4" }
 };
 
 const normalizeLicense = (label?: string | null): LicenseLabel => {
@@ -67,23 +56,33 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
     duration: meta.durationSec ?? 0,
     license: normalizeLicense(meta.licenseLabel),
     thumbUrl: meta.thumbUrl ?? undefined,
-    playlist: normalizedPlaylist
+    playlist: normalizedPlaylist,
+    formats: meta.formats ?? []
   };
 }
 
-export async function enqueueFromUrl(url: string, format: DownloadFormat, meta?: AnalyzeMeta) {
-  const mapping = FORMAT_MAP[format] ?? FORMAT_MAP.mp3;
+export async function enqueueWithFormat(options: {
+  url: string;
+  formatSelector: string;
+  target: "audio" | "video";
+  audioFmt?: string;
+  videoFmt?: string;
+  meta?: AnalyzeMeta;
+}) {
   const payload: EnqueueDownloadPayload = {
-    url,
-    target: mapping.target
+    url: options.url,
+    target: options.target,
+    formatId: options.formatSelector
   };
 
-  if (mapping.target === "audio") {
-    payload.audioFmt = mapping.audioFmt ?? "mp3";
-  } else {
-    payload.videoFmt = mapping.videoFmt ?? "mp4";
+  if (options.audioFmt) {
+    payload.audioFmt = options.audioFmt as EnqueueDownloadPayload["audioFmt"];
+  }
+  if (options.videoFmt) {
+    payload.videoFmt = options.videoFmt as EnqueueDownloadPayload["videoFmt"];
   }
 
+  const meta = options.meta;
   if (meta) {
     payload.meta = {
       videoId: meta.videoId,

@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import type { DownloadJob } from "@/lib/ipc";
 import { useQueueStore } from "@/store/queueStore";
 import type { AnalyzeMeta, DownloadFormat, DownloadState, QueueItem } from "./types";
-import { enqueueFromUrl } from "./ipc";
+import { enqueueWithFormat } from "./ipc";
 
 const QUEUE_STATES: DownloadState[] = ["queued", "analyzing", "ready", "paused", "canceled", "error"];
 const ACTIVE_STATES: DownloadState[] = ["downloading", "postprocessing"];
@@ -53,9 +53,24 @@ const toDownloadState = (state: DownloadJob["state"]): DownloadState => {
 
 const deriveFormat = (job: DownloadJob): DownloadFormat => {
   if (job.target === "video") {
+    const candidate = job.video_fmt ?? (job.fmt && !job.fmt.includes("+") ? job.fmt : undefined);
+    const fmt = typeof candidate === "string" ? candidate.toLowerCase() : undefined;
+    if (fmt) {
+      if (fmt.includes("mkv")) {
+        return "mkv";
+      }
+      if (fmt.includes("webm")) {
+        return "webm";
+      }
+      if (fmt.includes("mp4")) {
+        return "mp4";
+      }
+    }
     return "mp4";
   }
-  const fmt = job.audio_fmt ?? job.fmt ?? "mp3";
+
+  const rawFmt = job.audio_fmt ?? (job.fmt && !job.fmt.includes("+") ? job.fmt : undefined) ?? "mp3";
+  const fmt = typeof rawFmt === "string" ? rawFmt.toLowerCase() : "mp3";
   if (fmt === "aac") {
     return "m4a";
   }
@@ -84,6 +99,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
           duration: job.duration_sec ?? 0,
           license: normalizeLicense(job.license_label),
           thumbUrl: job.thumb_url ?? undefined,
+          formats: [],
           playlist: isPlaylist
             ? {
                 id: job.video_id ?? job.id,
@@ -175,6 +191,20 @@ export function useDownloadsState(sortKey: SortKey) {
   };
 }
 
-export function enqueueDownload(url: string, format: DownloadFormat, meta?: AnalyzeMeta) {
-  return enqueueFromUrl(url, format, meta);
+export function enqueueDownloadRequest(options: {
+  url: string;
+  formatSelector: string;
+  target: "audio" | "video";
+  audioFmt?: string;
+  videoFmt?: string;
+  meta?: AnalyzeMeta;
+}) {
+  return enqueueWithFormat({
+    url: options.url,
+    formatSelector: options.formatSelector,
+    target: options.target,
+    audioFmt: options.audioFmt,
+    videoFmt: options.videoFmt,
+    meta: options.meta
+  });
 }

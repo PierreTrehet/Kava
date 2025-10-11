@@ -315,8 +315,9 @@ pub async fn prepare_html5(
     id: &str,
     source: &str,
 ) -> Result<Html5ConversionResult> {
-    let ffmpeg_path = binary_path(app, BinaryKind::Ffmpeg)
-        .ok_or_else(|| anyhow!("ffmpeg introuvable. Ajoutez le bundle ffmpeg dans resources/bin."))?;
+    let ffmpeg_path = binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| {
+        anyhow!("ffmpeg introuvable. Ajoutez le bundle ffmpeg dans resources/bin.")
+    })?;
 
     if !ffmpeg_path.exists() {
         return Err(anyhow!(
@@ -558,6 +559,7 @@ pub struct DownloadRequest {
     pub target: String,
     pub audio_format: Option<String>,
     pub video_format: Option<String>,
+    pub format_selector: Option<String>,
     pub output_dir: Option<PathBuf>,
 }
 

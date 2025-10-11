@@ -82,30 +82,20 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
             "download worker started"
         );
 
-        let (audio_format, video_format, expected_format) = match job.target {
-            TargetKind::Audio => {
-                let fmt = job
-                    .audio_fmt
-                    .as_ref()
-                    .map(|fmt| fmt.as_str().to_string())
-                    .unwrap_or_else(|| "mp3".into());
-                (Some(fmt.clone()), None, Some(fmt))
-            }
-            TargetKind::Video => {
-                let fmt = job
-                    .video_fmt
-                    .as_ref()
-                    .map(|fmt| fmt.as_str().to_string())
-                    .unwrap_or_else(|| "mp4".into());
-                (None, Some(fmt.clone()), Some(fmt))
-            }
-        };
+        let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+        let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+        let format_selector = job.fmt.clone();
+        let expected_format = format_selector
+            .clone()
+            .or_else(|| audio_format.clone())
+            .or_else(|| video_format.clone());
 
         let request = DownloadRequest {
             url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
             target: job.target.as_str().to_string(),
             audio_format,
             video_format,
+            format_selector,
             output_dir: None,
         };
 
@@ -253,22 +243,33 @@ async fn run_download(
         command.arg("--ffmpeg-location").arg(path);
     }
 
+    if let Some(selector) = request.format_selector.as_deref() {
+        command.arg("-f").arg(selector);
+    } else if matches!(job.target, TargetKind::Video) {
+        command.arg("-f").arg("bv*+ba/b");
+    }
+
     match job.target {
         TargetKind::Audio => {
-            let fmt = request.audio_format.as_deref().unwrap_or("mp3");
-            command
-                .arg("-x")
-                .arg("--audio-format")
-                .arg(fmt)
-                .arg("--audio-quality")
-                .arg("0")
-                .arg("--embed-thumbnail")
-                .arg("--add-metadata");
+            if let Some(fmt) = request.audio_format.as_deref() {
+                command
+                    .arg("-x")
+                    .arg("--audio-format")
+                    .arg(fmt)
+                    .arg("--audio-quality")
+                    .arg("0");
+            }
+            command.arg("--embed-thumbnail").arg("--add-metadata");
         }
         TargetKind::Video => {
-            command.arg("-f").arg("bv*+ba/b");
-            let fmt = request.video_format.as_deref().unwrap_or("mp4");
-            command.arg("--merge-output-format").arg(fmt);
+            if let Some(fmt) = request.video_format.as_deref() {
+                if !fmt.eq_ignore_ascii_case("auto") {
+                    command.arg("--merge-output-format").arg(fmt);
+                }
+            } else if request.format_selector.is_none() {
+                command.arg("--merge-output-format").arg("mp4");
+            }
+            command.arg("--embed-thumbnail").arg("--add-metadata");
         }
     }
 

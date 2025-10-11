@@ -383,6 +383,7 @@ pub enum AudioFormat {
     Aac,
     Ogg,
     Wav,
+    Opus,
 }
 
 impl AudioFormat {
@@ -393,6 +394,7 @@ impl AudioFormat {
             AudioFormat::Aac => "aac",
             AudioFormat::Ogg => "ogg",
             AudioFormat::Wav => "wav",
+            AudioFormat::Opus => "opus",
         }
     }
 }
@@ -402,6 +404,7 @@ impl AudioFormat {
 pub enum VideoFormat {
     Mp4,
     Webm,
+    Mkv,
 }
 
 impl VideoFormat {
@@ -409,6 +412,7 @@ impl VideoFormat {
         match self {
             VideoFormat::Mp4 => "mp4",
             VideoFormat::Webm => "webm",
+            VideoFormat::Mkv => "mkv",
         }
     }
 }

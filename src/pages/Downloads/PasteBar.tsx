@@ -21,6 +21,7 @@ type PasteBarProps = {
   onValueChange: (value: string) => void;
   onFormatChange: (value: DownloadFormat) => void;
   onDownload: () => void | Promise<void>;
+  showActions?: boolean;
 };
 
 export function PasteBar({
@@ -31,12 +32,16 @@ export function PasteBar({
   downloadDisabled,
   onValueChange,
   onFormatChange,
-  onDownload
+  onDownload,
+  showActions = true
 }: PasteBarProps) {
   const [hasFocus, setHasFocus] = useState(false);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!showActions) {
+      return;
+    }
     onDownload();
   };
 
@@ -65,25 +70,29 @@ export function PasteBar({
           placeholder="https://"
           className="flex-1 rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
         />
-        <select
-          value={format}
-          onChange={(event) => onFormatChange(event.target.value as DownloadFormat)}
-          className="w-full rounded-2xl border border-emerald/20 bg-mint/20 px-3 py-3 text-sm font-semibold text-emerald shadow-innerSoft transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/20 sm:w-40"
-        >
-          {FORMATS.map((option) => (
-            <option key={option.value} value={option.value} className="text-ink">
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          disabled={downloadDisabled || downloadBusy}
-          className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:cursor-not-allowed disabled:bg-emerald/40"
-        >
-          <Download className="h-4 w-4" strokeWidth={2.4} />
-          Download
-        </button>
+        {showActions ? (
+          <>
+            <select
+              value={format}
+              onChange={(event) => onFormatChange(event.target.value as DownloadFormat)}
+              className="w-full rounded-2xl border border-emerald/20 bg-mint/20 px-3 py-3 text-sm font-semibold text-emerald shadow-innerSoft transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/20 sm:w-40"
+            >
+              {FORMATS.map((option) => (
+                <option key={option.value} value={option.value} className="text-ink">
+                  {option.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={downloadDisabled || downloadBusy}
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:cursor-not-allowed disabled:bg-emerald/40"
+            >
+              <Download className="h-4 w-4" strokeWidth={2.4} />
+              Download
+            </button>
+          </>
+        ) : null}
       </div>
     </form>
   );

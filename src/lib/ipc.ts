@@ -12,6 +12,31 @@ export type AnalyzeUrlResponse = {
   reason?: string;
 };
 
+export type MediaFormatKind = "audio" | "video" | "progressive" | "subtitle" | "other";
+
+export type MediaFormat = {
+  formatId: string;
+  kind: MediaFormatKind;
+  displayExt?: string;
+  audioCodec?: string;
+  videoCodec?: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  tbr?: number;
+  abr?: number;
+  vbr?: number;
+  filesize?: number;
+  filesizeApprox?: number;
+  formatNote?: string;
+  dynamicRange?: string;
+  language?: string;
+  protocol?: string;
+  audioChannels?: number;
+  isDrm: boolean;
+  containerExt?: string;
+};
+
 export type MediaMeta = {
   id: string;
   source: "youtube" | "soundcloud" | "tiktok" | "twitch" | "instagram" | "twitter" | "rss";
@@ -20,7 +45,7 @@ export type MediaMeta = {
   durationSec?: number;
   licenseLabel?: string;
   thumbUrl?: string;
-  formats: string[];
+  formats: MediaFormat[];
   webpageUrl: string;
 };
 
@@ -50,8 +75,9 @@ export type EnqueueDownloadPayload = {
   url: string;
   source?: MediaMeta["source"];
   target: "audio" | "video";
-  audioFmt?: "mp3" | "flac" | "aac" | "ogg" | "wav";
-  videoFmt?: "mp4" | "webm";
+  formatId?: string;
+  audioFmt?: "mp3" | "flac" | "aac" | "ogg" | "wav" | "opus";
+  videoFmt?: "mp4" | "webm" | "mkv";
   outTemplate?: string;
   meta?: EnqueueDownloadMeta;
   playlist?: EnqueueDownloadPlaylist;
