@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
@@ -355,6 +355,18 @@ pub struct PlayerVolumePayload {
     pub volume: i32,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct PlayerPrepareHtml5Payload {
+    pub id: String,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlayerPrepareHtml5Response {
+    pub path: String,
+    pub fresh: bool,
+}
+
 #[derive(Debug, Serialize)]
 pub struct LibraryItem {
     pub id: String,
@@ -553,7 +565,10 @@ pub async fn cancel_job(
 }
 
 #[tauri::command]
-pub async fn library_get_items(state: State<'_, AppState>) -> Result<Vec<LibraryItem>, String> {
+pub async fn library_get_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<LibraryItem>, String> {
     let records = state.library_items().map_err(|err| err.to_string())?;
 
     let mut items = Vec::new();
@@ -587,6 +602,8 @@ pub async fn library_get_items(state: State<'_, AppState>) -> Result<Vec<Library
             .unwrap_or_else(|| "Inconnu".to_string());
 
         let token_candidate = canonical_token(Path::new(&path));
+
+        let _ = app.fs_scope().allow_file(Path::new(&path));
 
         items.push(LibraryItem {
             id: record.id.clone(),
@@ -728,6 +745,21 @@ pub async fn player_set_volume(
 pub async fn player_state(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
     let mut controller = state.player();
     Ok(controller.snapshot())
+}
+
+#[tauri::command]
+pub async fn player_prepare_html5(
+    app: AppHandle,
+    payload: PlayerPrepareHtml5Payload,
+) -> Result<PlayerPrepareHtml5Response, String> {
+    let result = media::prepare_html5(&app, &payload.id, &payload.path)
+        .await
+        .map_err(|err| err.to_string())?;
+
+    Ok(PlayerPrepareHtml5Response {
+        path: result.path,
+        fresh: result.fresh,
+    })
 }
 
 #[tauri::command]

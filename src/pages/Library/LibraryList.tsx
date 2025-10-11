@@ -72,6 +72,12 @@ export function LibraryList({
   onRequestManagePlaylists,
   onDeleteEntry
 }: LibraryListProps) {
+  const selectionSet = new Set(selectedIds);
+  const playlistOptions = useMemo(
+    () => playlists.map((playlist) => ({ label: playlist.name, value: playlist.id })),
+    [playlists]
+  );
+
   if (items.length === 0) {
     return (
       <div className="w-full rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
@@ -84,12 +90,6 @@ export function LibraryList({
       </div>
     );
   }
-
-  const selectionSet = new Set(selectedIds);
-  const playlistOptions = useMemo(
-    () => playlists.map((playlist) => ({ label: playlist.name, value: playlist.id })),
-    [playlists]
-  );
 
   return (
     <div

@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 type RepeatMode = "off" | "all" | "one";
 type PlayerStatus = "idle" | "loading" | "playing" | "paused";
+type PlaybackEngine = "none" | "vlc" | "html5";
 
 type PlayerSnapshotPayload = {
   state: "idle" | "playing" | "paused" | "stopped" | "error";
@@ -17,12 +18,14 @@ type PlayerStore = {
   currentId: string | null;
   queue: string[];
   status: PlayerStatus;
+  engine: PlaybackEngine;
+  htmlElement: HTMLMediaElement | null;
   shuffle: boolean;
   repeat: RepeatMode;
   volume: number;
   progressSec: number;
   durationSec: number;
-  load: (id: string, queue: string[]) => void;
+  load: (id: string, queue: string[], engine?: PlaybackEngine) => void;
   setQueue: (queue: string[]) => void;
   play: () => void;
   pause: () => void;
@@ -30,6 +33,8 @@ type PlayerStore = {
   setProgress: (value: number) => void;
   setDuration: (value: number) => void;
   setVolume: (value: number) => void;
+  setEngine: (engine: PlaybackEngine) => void;
+  setHtmlElement: (element: HTMLMediaElement | null) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
   next: () => string | null;
@@ -62,18 +67,21 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   currentId: null,
   queue: [],
   status: "idle",
+  engine: "none",
+  htmlElement: null,
   shuffle: false,
   repeat: "off",
   volume: 0.8,
   progressSec: 0,
   durationSec: 0,
-  load: (id, queue) => {
+  load: (id, queue, engine = "vlc") => {
     set({
       currentId: id,
       queue,
       status: "loading",
       progressSec: 0,
-      durationSec: 0
+      durationSec: 0,
+      engine
     });
   },
   setQueue: (queue) =>
@@ -87,16 +95,19 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   setProgress: (value) => set({ progressSec: value }),
   setDuration: (value) => set({ durationSec: value }),
   setVolume: (value) => set({ volume: Math.min(Math.max(value, 0), 1) }),
+  setEngine: (engine) => set({ engine }),
+  setHtmlElement: (element) => set({ htmlElement: element }),
   applySnapshot: (snapshot) => {
     const normalizedStatus: PlayerStatus =
       snapshot.state === "playing" ? "playing" : snapshot.state === "paused" ? "paused" : "idle";
 
-    set({
+    set((state) => ({
       status: normalizedStatus,
       progressSec: Math.max(snapshot.positionMs, 0) / 1000,
       durationSec: Math.max(snapshot.durationMs, 0) / 1000,
-      volume: Math.min(Math.max(snapshot.volume / 100, 0), 1)
-    });
+      volume: Math.min(Math.max(snapshot.volume / 100, 0), 1),
+      engine: snapshot.usingVlc ? "vlc" : state.engine
+    }));
   },
   toggleShuffle: () =>
     set((state) => ({

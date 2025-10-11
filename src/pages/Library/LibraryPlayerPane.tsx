@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { open as openExternal } from "@tauri-apps/api/shell";
 import { toast } from "sonner";
@@ -43,6 +43,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
   const {
     currentId,
     status,
+    engine,
     shuffle,
     repeat,
     volume,
@@ -54,10 +55,14 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     setVolume,
     setProgress,
     next,
-    previous
+    previous,
+    setStatus,
+    setDuration,
+    setHtmlElement
   } = usePlayerStore((state) => ({
     currentId: state.currentId,
     status: state.status,
+    engine: state.engine,
     shuffle: state.shuffle,
     repeat: state.repeat,
     volume: state.volume,
@@ -69,8 +74,13 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     setVolume: state.setVolume,
     setProgress: state.setProgress,
     next: state.next,
-    previous: state.previous
+    previous: state.previous,
+    setStatus: state.setStatus,
+    setDuration: state.setDuration,
+    setHtmlElement: state.setHtmlElement
   }));
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const currentEntry = useMemo(
     () => items.find((item) => item.id === currentId) ?? null,
@@ -87,7 +97,32 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     displayEntry != null && currentEntry != null ? displayEntry.id === currentEntry.id : currentEntry != null;
 
   useEffect(() => {
+    setHtmlElement(videoRef.current);
+    return () => setHtmlElement(null);
+  }, [setHtmlElement]);
+
+  useEffect(() => {
+    if (engine === "html5") {
+      return;
+    }
+    const element = videoRef.current;
+    if (element) {
+      element.pause();
+      element.removeAttribute("src");
+      try {
+        element.load();
+      } catch (error) {
+        console.warn("player: html5 element reset failed", error);
+      }
+    }
+  }, [engine]);
+
+  useEffect(() => {
     if (!currentId) {
+      return;
+    }
+
+    if (engine === "html5") {
       return;
     }
 
@@ -112,13 +147,78 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
       cancelled = true;
       clearInterval(interval);
     };
-  }, [currentId, applySnapshot]);
+  }, [currentId, applySnapshot, engine]);
+
+  useEffect(() => {
+    const element = videoRef.current;
+    if (!element) {
+      return;
+    }
+
+    const handleTimeUpdate = () => {
+      if (engine !== "html5") {
+        return;
+      }
+      setProgress(element.currentTime);
+    };
+
+    const handleLoadedMetadata = () => {
+      if (engine !== "html5") {
+        return;
+      }
+      const duration = Number.isFinite(element.duration) ? element.duration : 0;
+      setDuration(duration);
+    };
+
+    const handlePlayEvent = () => {
+      if (engine === "html5") {
+        setStatus("playing");
+      }
+    };
+
+    const handlePauseEvent = () => {
+      if (engine === "html5") {
+        setStatus("paused");
+      }
+    };
+
+    element.addEventListener("timeupdate", handleTimeUpdate);
+    element.addEventListener("loadedmetadata", handleLoadedMetadata);
+    element.addEventListener("play", handlePlayEvent);
+    element.addEventListener("pause", handlePauseEvent);
+
+    return () => {
+      element.removeEventListener("timeupdate", handleTimeUpdate);
+      element.removeEventListener("loadedmetadata", handleLoadedMetadata);
+      element.removeEventListener("play", handlePlayEvent);
+      element.removeEventListener("pause", handlePauseEvent);
+    };
+  }, [engine, setDuration, setProgress, setStatus]);
 
   const handleTogglePlay = async () => {
     if (!displayEntry) {
       return;
     }
     if (isPreviewCurrent) {
+      if (engine === "html5") {
+        const element = videoRef.current;
+        if (!element) {
+          return;
+        }
+        try {
+          if (status === "playing") {
+            element.pause();
+          } else {
+            await element.play();
+          }
+        } catch (error) {
+          console.error("toggle play failed (html5)", error);
+          toast.error("Lecture impossible", {
+            description: "Le lecteur intégré ne peut pas lire ce fichier."
+          });
+        }
+        return;
+      }
       try {
         const snapshot = status === "playing" ? await playerPause() : await playerPlay();
         applySnapshot(snapshot);
@@ -139,6 +239,14 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
       return;
     }
     const positionMs = Math.round(value * 1000);
+    if (engine === "html5") {
+      const element = videoRef.current;
+      if (element) {
+        element.currentTime = Math.max(value, 0);
+        setProgress(element.currentTime);
+      }
+      return;
+    }
     try {
       const snapshot = await playerSeek(positionMs);
       applySnapshot(snapshot);
@@ -150,6 +258,14 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
 
   const handleVolume = async (value: number) => {
     const percent = Math.round(value * 100);
+    if (engine === "html5") {
+      const element = videoRef.current;
+      if (element) {
+        element.volume = Math.min(Math.max(value, 0), 1);
+      }
+      setVolume(value);
+      return;
+    }
     try {
       const snapshot = await playerSetVolume(percent);
       applySnapshot(snapshot);
@@ -187,6 +303,15 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
   return (
     <div className="flex flex-col gap-5 rounded-[28px] bg-white/90 p-6 shadow-soft">
       <div className="relative overflow-hidden rounded-3xl bg-mint/30">
+        <video
+          ref={videoRef}
+          className={cn(
+            "absolute inset-0 h-full w-full object-cover",
+            engine === "html5" && displayEntry?.kind === "video" && isPreviewCurrent ? "opacity-100" : "opacity-0"
+          )}
+          controls={false}
+          playsInline
+        />
         {artwork ? (
           <img src={artwork} alt={displayEntry?.title ?? "Artwork"} className="aspect-square w-full object-cover" />
         ) : (
@@ -196,7 +321,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
         )}
         {displayEntry?.kind === "video" && isPreviewCurrent ? (
           <div className="absolute inset-x-0 bottom-0 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-widest text-white">
-            Vidéo en lecture via libVLC
+            {engine === "html5" ? "Vidéo en lecture via lecteur intégré" : "Vidéo en lecture via libVLC"}
           </div>
         ) : null}
       </div>
@@ -322,7 +447,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           className="rounded-full bg-mint/40 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald transition hover:bg-mint/60 disabled:opacity-50"
           disabled={!displayEntry}
         >
-          Ouvrir dans VLC
+          Ouvrir via lecteur système
         </button>
       </div>
 

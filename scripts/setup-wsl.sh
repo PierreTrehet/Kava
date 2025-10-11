@@ -23,6 +23,11 @@ APT_PACKAGES=(
   librsvg2-dev
   libsoup2.4-dev
   ffmpeg
+  gstreamer1.0-libav
+  gstreamer1.0-plugins-bad
+  gstreamer1.0-plugins-base
+  gstreamer1.0-plugins-good
+  gstreamer1.0-plugins-ugly
 )
 
 echo "[setup] Updating apt repositories"
