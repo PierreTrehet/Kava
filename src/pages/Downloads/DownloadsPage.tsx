@@ -9,10 +9,7 @@ import { analyzeMedia } from "./ipc";
 import { DetailPane } from "./DetailPane";
 import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
 import type { MediaFormat } from "@/lib/ipc";
-import {
-  FormatListSection,
-  describeFormat
-} from "../analysis/format-utils";
+import { FormatListSection, describeFormat } from "@/features/analysis/format-utils";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
