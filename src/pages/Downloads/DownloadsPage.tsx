@@ -29,6 +29,9 @@ type DownloadsPageProps = {
 type DownloadPlan = {
   format: MediaFormat;
   audioId?: string | null;
+  formatSelector?: string;
+  audioOutputFormat?: "mp3" | "flac" | "aac" | "ogg" | "wav" | "opus";
+  isConversion?: boolean;
 };
 
 type StandardChoice = {
@@ -112,6 +115,31 @@ const formatTypeLabel = (format: MediaFormat) => {
     default:
       return "Autre";
   }
+};
+
+const getFormatExtension = (format: MediaFormat) =>
+  (format.displayExt ?? format.containerExt ?? "").toLowerCase();
+
+const createMp3ConversionPlan = (source: MediaFormat | null): DownloadPlan => {
+  const reference = source ? describeFormat(source) || source.formatId : "la meilleure piste audio disponible";
+  return {
+    format: {
+      formatId: `mp3-convert-${source?.formatId ?? "fallback"}`,
+      kind: "audio",
+      isDrm: false,
+      displayExt: "mp3",
+      containerExt: "mp3",
+      audioCodec: "mp3",
+      abr: source?.abr ?? source?.tbr,
+      tbr: source?.tbr,
+      filesize: source?.filesize,
+      filesizeApprox: source?.filesizeApprox,
+      formatNote: `Conversion depuis ${reference}`
+    },
+    formatSelector: source?.formatId ?? "bestaudio/best",
+    audioOutputFormat: "mp3",
+    isConversion: true
+  };
 };
 
 export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange }: DownloadsPageProps) {
@@ -274,6 +302,16 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       .sort((a, b) => (b.abr ?? b.tbr ?? 0) - (a.abr ?? a.tbr ?? 0));
   }, [analysisMeta]);
 
+  const hasNativeMp3 = useMemo(
+    () => audioFormats.some((format) => getFormatExtension(format) === "mp3"),
+    [audioFormats]
+  );
+
+  const mp3ConversionPlan = useMemo(
+    () => (!hasNativeMp3 ? createMp3ConversionPlan(audioFormats[0] ?? null) : null),
+    [audioFormats, hasNativeMp3]
+  );
+
   const subtitleFormats = useMemo(() => {
     if (!analysisMeta) {
       return [] as MediaFormat[];
@@ -316,26 +354,35 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     const quality = qualityKey;
     const qualityText = QUALITY_BADGE_LABEL[quality].toLowerCase();
     const audioChoice = pickByQuality(audioFormats, quality);
+
     if (audioChoice) {
-      const label = describeFormat(audioChoice) ?? `Audio ${audioChoice.displayExt?.toUpperCase() ?? audioChoice.containerExt?.toUpperCase() ?? ""}`;
+      const label =
+        describeFormat(audioChoice) ??
+        `Audio ${audioChoice.displayExt?.toUpperCase() ?? audioChoice.containerExt?.toUpperCase() ?? ""}`;
       choices.push({
         id: `audio-${audioChoice.formatId}`,
         label: `Audio (${label}, qualité ${qualityText})`,
-        plan: { format: audioChoice },
+        plan: { format: audioChoice, formatSelector: audioChoice.formatId },
         kind: "audio"
       });
-    } else if (analysisMeta.kind === "playlist") {
-      const fallbackFormat: MediaFormat = {
-        formatId: "bestaudio",
-        kind: "audio",
-        isDrm: false,
-        displayExt: "mp3",
-        containerExt: "mp3"
-      };
+    }
+
+    const conversionSource = audioChoice ?? audioFormats[0] ?? null;
+    const mp3Plan = !hasNativeMp3 ? createMp3ConversionPlan(conversionSource) : null;
+
+    if (analysisMeta.kind === "playlist" && !audioChoice) {
+      const fallbackPlan = mp3Plan ?? createMp3ConversionPlan(null);
       choices.push({
         id: "audio-bestaudio",
-        label: `Audio (qualité ${qualityText})`,
-        plan: { format: fallbackFormat },
+        label: `Audio MP3 (conversion, qualité ${qualityText})`,
+        plan: fallbackPlan,
+        kind: "audio"
+      });
+    } else if (mp3Plan) {
+      choices.push({
+        id: "audio-mp3-convert",
+        label: `Audio MP3 (conversion, qualité ${qualityText})`,
+        plan: mp3Plan,
         kind: "audio"
       });
     }
@@ -368,7 +415,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     return choices;
-  }, [analysisMeta, audioFormats, progressiveFormats, adaptiveVideoFormats, qualityKey]);
+  }, [analysisMeta, audioFormats, progressiveFormats, adaptiveVideoFormats, hasNativeMp3, qualityKey]);
 
   useEffect(() => {
     if (standardChoices.length === 0) {
@@ -434,17 +481,10 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     (quality: DownloadQuality): DownloadPlan | null => {
       const audioChoice = pickByQuality(audioFormats, quality);
       if (audioChoice) {
-        return { format: audioChoice };
+        return { format: audioChoice, formatSelector: audioChoice.formatId };
       }
-      return {
-        format: {
-          formatId: "bestaudio",
-          kind: "audio",
-          isDrm: false,
-          displayExt: "mp3",
-          containerExt: "mp3"
-        }
-      };
+      const fallbackSource = audioFormats[0] ?? null;
+      return createMp3ConversionPlan(fallbackSource);
     },
     [audioFormats]
   );
@@ -504,7 +544,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         return;
       }
 
-      const { format, audioId } = choice;
+      const { format, audioId, formatSelector: planSelector, audioOutputFormat } = choice;
       const isVideo = format.kind === "video" || format.kind === "progressive";
       const isAudio = format.kind === "audio";
 
@@ -513,13 +553,15 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         return;
       }
 
-      let formatSelector = format.formatId;
-      if (format.kind === "video" && audioId) {
-        formatSelector = `${format.formatId}+${audioId}`;
+      let formatSelector = planSelector ?? format.formatId;
+      if (isVideo && audioId) {
+        const baseSelector = planSelector ?? format.formatId;
+        formatSelector = baseSelector.includes("+") ? baseSelector : `${baseSelector}+${audioId}`;
       }
 
       const target = isAudio ? "audio" : "video";
       const videoFmt = isVideo ? resolveContainer(format) : undefined;
+      const audioFmt = isAudio ? audioOutputFormat : undefined;
 
       try {
         setDownloadBusy(true);
@@ -527,7 +569,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           url: normalizedUrl,
           formatSelector,
           target,
-          audioFmt: undefined,
+          audioFmt,
           videoFmt,
           meta: metaToUse
         });
@@ -778,7 +820,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         <section key="audio" className="space-y-2">
           <header className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-ink">Pistes audio</h4>
-            <span className="text-xs text-ink/60">Téléchargez l'audio sans conversion.</span>
+            <span className="text-xs text-ink/60">Téléchargez l'audio disponible ou convertissez en MP3.</span>
           </header>
           <div className="overflow-hidden rounded-2xl border border-white/10">
             <table className="min-w-full bg-white/5 text-sm text-ink">
@@ -808,6 +850,25 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                     </button>
                   )
                 )}
+                {!hasNativeMp3 && mp3ConversionPlan
+                  ? renderRow(
+                      mp3ConversionPlan.format,
+                      <button
+                        type="button"
+                        disabled={downloadBusy}
+                        onClick={() => handleDownloadFormat(mp3ConversionPlan)}
+                        className={cn(
+                          "rounded-full bg-emerald px-3 py-1 text-xs font-semibold text-white transition",
+                          downloadBusy && "opacity-50"
+                        )}
+                      >
+                        {downloadBusy ? "En cours…" : "Télécharger en MP3"}
+                      </button>,
+                      <p className="mt-2 text-[11px] text-ink/60">
+                        Conversion automatique en MP3 après le téléchargement.
+                      </p>
+                    )
+                  : null}
               </tbody>
             </table>
           </div>
@@ -841,7 +902,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     subtitleFormats,
     downloadBusy,
     audioChoices,
-    handleDownloadFormat
+    handleDownloadFormat,
+    hasNativeMp3,
+    mp3ConversionPlan
   ]);
 
   const hasExpertFormats = formatSections.sections.length > 0;
