@@ -561,6 +561,7 @@ pub struct DownloadRequest {
     pub video_format: Option<String>,
     pub format_selector: Option<String>,
     pub output_dir: Option<PathBuf>,
+    pub playlist_items: Option<String>,
 }
 
 #[allow(dead_code)]
@@ -579,6 +580,7 @@ pub struct PlaylistEntry {
     pub duration_sec: Option<u64>,
     pub uploader: Option<String>,
     pub thumb_url: Option<String>,
+    pub index: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -664,7 +666,7 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         .map(|value| value.to_string());
 
     let mut entries = Vec::new();
-    for entry in entries_value {
+    for (position, entry) in entries_value.iter().enumerate() {
         let id = match entry.get("id").and_then(Value::as_str) {
             Some(id) => id.to_string(),
             None => continue,
@@ -700,6 +702,13 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
                     .find_map(|thumb| thumb.get("url").and_then(Value::as_str))
             })
             .map(|value| value.to_string());
+        let index = entry
+            .get("playlist_index")
+            .or_else(|| entry.get("playlistIndex"))
+            .or_else(|| entry.get("index"))
+            .and_then(Value::as_u64)
+            .map(|value| value as u32)
+            .or_else(|| Some(position as u32 + 1));
 
         entries.push(PlaylistEntry {
             id,
@@ -708,6 +717,7 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
             duration_sec,
             uploader,
             thumb_url,
+            index,
         });
     }
 

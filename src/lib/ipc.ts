@@ -65,6 +65,7 @@ export type PlaylistEntryMeta = {
   durationSec?: number;
   uploader?: string;
   thumbUrl?: string;
+  index?: number;
 };
 
 export async function analyzeUrl(payload: AnalyzeUrlPayload) {
@@ -108,6 +109,7 @@ export type EnqueueDownloadPlaylistEntry = {
   durationSec?: number | null;
   licenseLabel?: string | null;
   thumbUrl?: string | null;
+  index?: number | null;
 };
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {

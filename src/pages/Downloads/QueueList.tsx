@@ -210,7 +210,14 @@ const renderTable = (
                       </div>
                     </td>
                     <td className="w-[12%] px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
-                    <td className="w-[16%] px-3 py-2 text-ink/70">{formatProgress(item)}</td>
+                    <td className="w-[16%] px-3 py-2 text-ink/70">
+                      <p>{formatProgress(item)}</p>
+                      {item.playlistProgress ? (
+                        <p className="text-xs text-ink/50">
+                          {item.playlistProgress.done}/{item.playlistProgress.total} éléments
+                        </p>
+                      ) : null}
+                    </td>
                     <td className="w-[12%] px-3 py-2 text-ink/70">
                       {item.rateKBps ? `${item.rateKBps} kB/s` : "--"}
                     </td>

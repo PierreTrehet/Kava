@@ -119,6 +119,7 @@ pub struct PlaylistEntryInfo {
     pub uploader: Option<String>,
     #[serde(rename = "thumbUrl")]
     pub thumb_url: Option<String>,
+    pub index: Option<u32>,
 }
 
 #[tauri::command]
@@ -233,6 +234,7 @@ pub struct EnqueueDownloadPlaylistEntry {
     pub license_label: Option<String>,
     #[serde(rename = "thumbUrl")]
     pub thumb_url: Option<String>,
+    pub index: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -268,6 +270,26 @@ pub async fn enqueue_download(
         .as_ref()
         .map(|list| list.entries.len())
         .unwrap_or(0);
+
+    let playlist_items_arg = playlist.as_ref().and_then(|list| {
+        let mut indices: Vec<u32> = list
+            .entries
+            .iter()
+            .filter_map(|entry| entry.index)
+            .collect();
+        if indices.is_empty() {
+            None
+        } else {
+            indices.sort_unstable();
+            Some(
+                indices
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect::<Vec<_>>()
+                    .join(","),
+            )
+        }
+    });
 
     tracing::info!(
         target = "ultimate_downloader",
@@ -346,6 +368,9 @@ pub async fn enqueue_download(
         }
         if job.title.is_none() {
             job.title = playlist.title.clone();
+        }
+        if let Some(ref items) = playlist_items_arg {
+            job.playlist_items = Some(items.clone());
         }
     }
 
@@ -982,6 +1007,7 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
             duration_sec: entry.duration_sec,
             uploader: entry.uploader,
             thumb_url: entry.thumb_url,
+            index: entry.index,
         })
         .collect();
 

@@ -9,6 +9,7 @@ export interface PlaylistEntrySummary {
   uploader?: string;
   duration: number;
   thumbUrl?: string;
+  index?: number;
   license?: LicenseLabel;
 }
 

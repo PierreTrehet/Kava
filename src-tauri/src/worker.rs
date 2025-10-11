@@ -98,6 +98,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
             video_format,
             format_selector,
             output_dir: None,
+            playlist_items: job.playlist_items.clone(),
         };
 
         match run_download(&app, &app_state, &job_id, &job, request).await {
@@ -253,15 +254,34 @@ async fn run_download(
 
     match job.target {
         TargetKind::Audio => {
+            command.arg("-x");
+
+            let mut embed_thumbnail = false;
+
             if let Some(fmt) = request.audio_format.as_deref() {
                 command
-                    .arg("-x")
                     .arg("--audio-format")
                     .arg(fmt)
                     .arg("--audio-quality")
                     .arg("0");
+
+                let normalized_value = fmt.trim().to_ascii_lowercase();
+                let normalized = match normalized_value.as_str() {
+                    "aac" => "m4a",
+                    other => other,
+                };
+
+                embed_thumbnail = matches!(
+                    normalized,
+                    "mp3" | "m4a" | "mkv" | "mka" | "ogg" | "opus" | "flac"
+                );
             }
-            command.arg("--embed-thumbnail").arg("--add-metadata");
+
+            if embed_thumbnail {
+                command.arg("--embed-thumbnail");
+            }
+
+            command.arg("--add-metadata");
         }
         TargetKind::Video => {
             if let Some(fmt) = request.video_format.as_deref() {
@@ -272,6 +292,12 @@ async fn run_download(
                 command.arg("--merge-output-format").arg("mp4");
             }
             command.arg("--embed-thumbnail").arg("--add-metadata");
+        }
+    }
+
+    if let Some(items) = request.playlist_items.as_deref() {
+        if !items.is_empty() {
+            command.arg("--playlist-items").arg(items);
         }
     }
 
@@ -445,49 +471,64 @@ async fn run_download(
         };
 
         let final_path = {
-            let extension = output_path
-                .extension()
+            let original_name = output_path
+                .file_name()
                 .and_then(|value| value.to_str())
                 .unwrap_or("");
             let prefix = format!("{}__", job_id);
 
-            let title = job
-                .title
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("Sans titre");
-            let uploader = job
-                .uploader
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .unwrap_or("Inconnu");
-            let base_name = match job.target {
-                TargetKind::Audio => format!("{} - {}", title, uploader),
-                TargetKind::Video => format!("{} - {}", title, uploader),
+            let (base_part, extension) = match original_name.rsplit_once('.') {
+                Some((base, ext)) => (base.to_string(), ext.to_string()),
+                None => (original_name.to_string(), String::new()),
             };
-            let base_name = base_name.trim().trim_matches('-').trim();
-            let sanitized_base = if base_name.is_empty() {
-                sanitize(job_id)
+
+            let stripped_base = if let Some(stripped) = base_part.strip_prefix(&prefix) {
+                stripped.trim().trim_matches('-').trim().to_string()
             } else {
-                sanitize(base_name)
+                base_part.trim().to_string()
+            };
+
+            let desired_base = if !stripped_base.is_empty() {
+                sanitize(stripped_base)
+            } else {
+                let title = job
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Sans titre");
+                let uploader = job
+                    .uploader
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or("Inconnu");
+                let fallback = format!("{} - {}", title, uploader)
+                    .trim()
+                    .trim_matches('-')
+                    .trim()
+                    .to_string();
+                let sanitized = sanitize(if fallback.is_empty() {
+                    job_id.to_string()
+                } else {
+                    fallback
+                });
+                if sanitized.is_empty() {
+                    sanitize(job_id)
+                } else {
+                    sanitized
+                }
             };
 
             let final_name = if extension.is_empty() {
-                sanitized_base
+                desired_base.clone()
             } else {
-                format!("{}.{}", sanitized_base, extension)
+                format!("{}.{}", desired_base, extension)
             };
 
             let desired_path = output_path.with_file_name(&final_name);
 
-            let needs_rename = match desired_path.file_name().and_then(|value| value.to_str()) {
-                Some(name) => !name.starts_with(&prefix),
-                None => true,
-            };
-
-            if needs_rename {
+            if desired_path != output_path {
                 match tokio::fs::rename(&output_path, &desired_path).await {
                     Ok(_) => desired_path,
                     Err(err) => {
@@ -500,7 +541,7 @@ async fn run_download(
                     }
                 }
             } else {
-                desired_path
+                output_path
             }
         };
 

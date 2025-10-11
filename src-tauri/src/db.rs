@@ -60,6 +60,7 @@ impl Database {
                 size_bytes INTEGER,
                 playlist_total INTEGER,
                 playlist_completed INTEGER,
+                playlist_items TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 error_code TEXT
@@ -117,6 +118,7 @@ impl Database {
             "ALTER TABLE downloads ADD COLUMN playlist_completed INTEGER",
             [],
         );
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_items TEXT", []);
         Ok(())
     }
 
@@ -125,10 +127,10 @@ impl Database {
         conn.execute(
             r#"INSERT INTO downloads (
                 id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
-                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, created_at, updated_at, error_code
+                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code
             ) VALUES (
                 :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
-                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :created_at, :updated_at, :error_code
+                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code
             )
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
@@ -146,6 +148,7 @@ impl Database {
                 size_bytes = excluded.size_bytes,
                 playlist_total = excluded.playlist_total,
                 playlist_completed = excluded.playlist_completed,
+                playlist_items = excluded.playlist_items,
                 updated_at = excluded.updated_at,
                 error_code = excluded.error_code;
             "#,
@@ -166,6 +169,7 @@ impl Database {
                 job.size_bytes,
                 job.playlist_total.map(|value| value as i64),
                 job.playlist_completed.map(|value| value as i64),
+                job.playlist_items.as_deref(),
                 job.created_at,
                 job.updated_at,
                 job.error.as_ref().map(JobError::as_str),

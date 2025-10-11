@@ -268,6 +268,7 @@ pub struct DownloadJob {
     pub size_bytes: Option<u64>,
     pub playlist_total: Option<u32>,
     pub playlist_completed: Option<u32>,
+    pub playlist_items: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -299,6 +300,7 @@ impl DownloadJob {
             size_bytes: None,
             playlist_total: None,
             playlist_completed: None,
+            playlist_items: None,
             created_at: now.clone(),
             updated_at: now,
         }

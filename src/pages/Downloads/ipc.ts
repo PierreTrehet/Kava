@@ -61,6 +61,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
             uploader: entry.uploader ?? undefined,
             duration: entry.durationSec ?? 0,
             thumbUrl: entry.thumbUrl ?? undefined,
+            index: entry.index ?? undefined,
             license: "Unknown" as LicenseLabel
           }))
         }
@@ -124,7 +125,8 @@ export async function enqueueWithFormat(options: {
           uploader: entry.uploader ?? null,
           durationSec: entry.duration,
           licenseLabel: entry.license ?? null,
-          thumbUrl: entry.thumbUrl ?? null
+          thumbUrl: entry.thumbUrl ?? null,
+          index: entry.index ?? null
         }))
       };
     }
