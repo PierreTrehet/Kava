@@ -16,6 +16,9 @@ use crate::state::{AppState, DownloadJob, JobError, JobState, TargetKind};
 
 pub const QUEUE_EVENT: &str = "queue://job";
 
+const MAX_DOWNLOAD_ATTEMPTS: u8 = 2;
+const RETRY_DELAY_SECONDS: u64 = 4;
+
 #[derive(Clone, Serialize)]
 pub struct QueueEventPayload {
     pub job: DownloadJob,
@@ -65,102 +68,213 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
         let app_state = state_handle.clone();
         drop(state_handle);
 
-        let job = match app_state.get_job(&job_id) {
-            Some(job) => job,
-            None => {
-                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, "job not found for download worker");
-                return;
-            }
-        };
-
-        if let Ok(Some(job)) = app_state.update_job_state(&job_id, JobState::Probing) {
-            emit_job_event(&app, &job);
-        }
-
         tracing::debug!(
             target = "ultimate_downloader",
             job_id = %job_id,
             "download worker started"
         );
 
-        let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
-        let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
-        let format_selector = job.fmt.clone();
-        let expected_format = format_selector
-            .clone()
-            .or_else(|| audio_format.clone())
-            .or_else(|| video_format.clone());
+        let mut attempt: u8 = 0;
 
-        let request = DownloadRequest {
-            url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
-            target: job.target.as_str().to_string(),
-            audio_format,
-            video_format,
-            format_selector,
-            output_dir: None,
-            playlist_items: job.playlist_items.clone(),
-        };
+        loop {
+            attempt += 1;
 
-        match run_download(&app, &app_state, &job_id, &job, request).await {
-            Ok(outcome) => {
+            let current_job = match app_state.get_job(&job_id) {
+                Some(job) => job,
+                None => {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        "job not found before attempt"
+                    );
+                    return;
+                }
+            };
+
+            if matches!(current_job.state, JobState::Paused) {
                 tracing::debug!(
                     target = "ultimate_downloader",
                     job_id = %job_id,
-                    output_path = ?outcome.output_path,
-                    size_bytes = ?outcome.size_bytes,
-                    "download completed"
+                    attempt,
+                    "job paused before download attempt"
                 );
-                match app_state.modify_job(&job_id, |job| {
-                    job.state = JobState::Done;
-                    job.progress = 100.0;
-                    job.rate_bps = None;
-                    job.eta_sec = Some(0);
-                    job.path = outcome.output_path.clone();
-                    job.size_bytes = outcome.size_bytes;
-                    if let Some(ref fmt_value) = expected_format {
-                        job.fmt = Some(fmt_value.clone());
+                return;
+            }
+
+            let job = match app_state.modify_job(&job_id, |job| {
+                job.state = JobState::Probing;
+                job.progress = 0.0;
+                job.rate_bps = None;
+                job.eta_sec = None;
+                job.error = None;
+                job.updated_at = crate::db::utc_now_string();
+            }) {
+                Ok(Some(job)) => {
+                    emit_job_event(&app, &job);
+                    job
+                }
+                Ok(None) => {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        "job disappeared during attempt preparation"
+                    );
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        %error,
+                        "failed to prepare job for download attempt"
+                    );
+                    return;
+                }
+            };
+
+            let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+            let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+            let format_selector = job.fmt.clone();
+            let expected_format = format_selector
+                .clone()
+                .or_else(|| audio_format.clone())
+                .or_else(|| video_format.clone());
+
+            let request = DownloadRequest {
+                url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
+                target: job.target.as_str().to_string(),
+                audio_format,
+                video_format,
+                format_selector,
+                output_dir: None,
+                playlist_items: job.playlist_items.clone(),
+            };
+
+            match run_download(&app, &app_state, &job_id, &job, request).await {
+                Ok(outcome) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        output_path = ?outcome.output_path,
+                        size_bytes = ?outcome.size_bytes,
+                        "download completed"
+                    );
+                    match app_state.modify_job(&job_id, |job| {
+                        job.state = JobState::Done;
+                        job.progress = 100.0;
+                        job.rate_bps = None;
+                        job.eta_sec = Some(0);
+                        job.path = outcome.output_path.clone();
+                        job.size_bytes = outcome.size_bytes;
+                        if let Some(ref fmt_value) = expected_format {
+                            job.fmt = Some(fmt_value.clone());
+                        }
+                        job.duration_sec = job.duration_sec.or(outcome.duration_sec);
+                        if let Some(total) = job.playlist_total {
+                            job.playlist_completed = Some(total);
+                        }
+                        job.error = None;
+                        job.updated_at = crate::db::utc_now_string();
+                    }) {
+                        Ok(Some(job)) => {
+                            emit_job_event(&app, &job);
+                        }
+                        Ok(None) => {
+                            tracing::warn!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                "job missing while finalizing download"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::error!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                %error,
+                                "failed to finalize download"
+                            );
+                        }
                     }
-                    job.duration_sec = job.duration_sec.or(outcome.duration_sec);
-                    if let Some(total) = job.playlist_total {
-                        job.playlist_completed = Some(total);
-                    }
-                    job.error = None;
-                    job.updated_at = crate::db::utc_now_string();
-                }) {
-                    Ok(Some(job)) => {
-                        emit_job_event(&app, &job);
-                    }
-                    Ok(None) => {
+
+                    // TODO: decrement freemium quota ici.
+                    break;
+                }
+                Err(DownloadFlowError::Paused) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        "download paused by user"
+                    );
+                    break;
+                }
+                Err(DownloadFlowError::Cancelled(_code)) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        "download cancelled"
+                    );
+                    break;
+                }
+                Err(DownloadFlowError::Failed(error)) => {
+                    if attempt < MAX_DOWNLOAD_ATTEMPTS {
                         tracing::warn!(
                             target = "ultimate_downloader",
                             job_id = %job_id,
-                            "job missing while finalizing download"
+                            %error,
+                            attempt,
+                            max_attempts = MAX_DOWNLOAD_ATTEMPTS,
+                            "download attempt failed, retrying after delay"
                         );
-                    }
-                    Err(error) => {
-                        tracing::error!(
+                        sleep(Duration::from_secs(RETRY_DELAY_SECONDS)).await;
+
+                        if let Some(job) = app_state.get_job(&job_id) {
+                            if matches!(job.state, JobState::Paused) {
+                                tracing::debug!(
+                                    target = "ultimate_downloader",
+                                    job_id = %job_id,
+                                    attempt,
+                                    "retry aborted because job paused"
+                                );
+                                return;
+                            }
+                            if matches!(job.state, JobState::Error) && job.error.is_some() {
+                                tracing::debug!(
+                                    target = "ultimate_downloader",
+                                    job_id = %job_id,
+                                    attempt,
+                                    "retry aborted because job already in error state"
+                                );
+                                return;
+                            }
+                        } else {
+                            tracing::warn!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                attempt,
+                                "job missing before retry, aborting"
+                            );
+                            return;
+                        }
+
+                        continue;
+                    } else {
+                        tracing::warn!(
                             target = "ultimate_downloader",
                             job_id = %job_id,
                             %error,
-                            "failed to finalize download"
+                            attempt,
+                            "download worker failed after retries"
                         );
+                        if let Ok(Some(job)) =
+                            app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
+                        {
+                            emit_job_event(&app, &job);
+                        }
+                        break;
                     }
-                }
-
-                // TODO: decrement freemium quota ici.
-            }
-            Err(DownloadFlowError::Paused) => {
-                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download paused by user");
-            }
-            Err(DownloadFlowError::Cancelled(_code)) => {
-                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download cancelled");
-            }
-            Err(DownloadFlowError::Failed(error)) => {
-                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, %error, "download worker failed");
-                if let Ok(Some(job)) =
-                    app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
-                {
-                    emit_job_event(&app, &job);
                 }
             }
         }
