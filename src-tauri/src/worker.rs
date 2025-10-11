@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -213,11 +214,12 @@ async fn run_download(
     let mut playlist_completed = job.playlist_completed.unwrap_or(0);
     let is_playlist = playlist_total > 0;
 
-    let output_template_path = if is_playlist {
-        output_dir.join("%(uploader)s - %(title)s [%(id)s].%(ext)s")
-    } else {
-        output_dir.join(format!("{}.%(ext)s", job_id))
+    let name_template = match job.target {
+        TargetKind::Audio => format!("{}__%(title)s - %(uploader)s", job_id),
+        TargetKind::Video => format!("{}__%(title)s - %(uploader)s", job_id),
     };
+
+    let output_template_path = output_dir.join(format!("{}.%(ext)s", name_template));
     let output_template = output_template_path.to_string_lossy().into_owned();
 
     const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
@@ -442,13 +444,73 @@ async fn run_download(
             }
         };
 
-        let size_bytes = tokio::fs::metadata(&output_path)
+        let final_path = {
+            let extension = output_path
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("");
+            let prefix = format!("{}__", job_id);
+
+            let title = job
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("Sans titre");
+            let uploader = job
+                .uploader
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("Inconnu");
+            let base_name = match job.target {
+                TargetKind::Audio => format!("{} - {}", title, uploader),
+                TargetKind::Video => format!("{} - {}", title, uploader),
+            };
+            let base_name = base_name.trim().trim_matches('-').trim();
+            let sanitized_base = if base_name.is_empty() {
+                sanitize(job_id)
+            } else {
+                sanitize(base_name)
+            };
+
+            let final_name = if extension.is_empty() {
+                sanitized_base
+            } else {
+                format!("{}.{}", sanitized_base, extension)
+            };
+
+            let desired_path = output_path.with_file_name(&final_name);
+
+            let needs_rename = match desired_path.file_name().and_then(|value| value.to_str()) {
+                Some(name) => !name.starts_with(&prefix),
+                None => true,
+            };
+
+            if needs_rename {
+                match tokio::fs::rename(&output_path, &desired_path).await {
+                    Ok(_) => desired_path,
+                    Err(err) => {
+                        tracing::warn!(
+                            target = "ultimate_downloader",
+                            error = %err,
+                            "unable to rename downloaded file, keeping original name"
+                        );
+                        output_path
+                    }
+                }
+            } else {
+                desired_path
+            }
+        };
+
+        let size_bytes = tokio::fs::metadata(&final_path)
             .await
             .map(|meta| meta.len())
             .ok();
 
         Ok(DownloadOutcome {
-            output_path: Some(output_path.display().to_string()),
+            output_path: Some(final_path.display().to_string()),
             duration_sec: job.duration_sec,
             size_bytes,
         })
