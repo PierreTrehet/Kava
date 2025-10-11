@@ -63,8 +63,7 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
   const infoRows = [
     { label: "État", value: STATE_LABELS[item.state] ?? item.state },
     { label: "Format", value: item.format.toUpperCase() },
-    { label: "Durée", value: formatDuration(meta?.duration) },
-    { label: "Licence", value: meta?.license ?? "Unknown" }
+    { label: "Durée", value: formatDuration(meta?.duration) }
   ];
 
   return (
@@ -109,13 +108,6 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
         </div>
       </div>
 
-      <div className="rounded-2xl bg-mint/20 p-4 text-sm text-emerald/80 shadow-innerSoft">
-        <p className="font-semibold text-emerald">Conseil</p>
-        <p className="mt-2 leading-relaxed">
-          Vous pouvez mettre en pause ou reprendre un job depuis la liste principale. Les téléchargements terminés
-          apparaîtront dans votre bibliothèque.
-        </p>
-      </div>
     </div>
   );
 }

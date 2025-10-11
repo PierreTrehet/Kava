@@ -1,49 +1,112 @@
-import { FormEvent, useState } from "react";
-import { Download } from "lucide-react";
-import type { DownloadFormat } from "./types";
-
-const FORMATS: Array<{ label: string; value: DownloadFormat }> = [
-  { label: "MP3", value: "mp3" },
-  { label: "M4A", value: "m4a" },
-  { label: "FLAC", value: "flac" },
-  { label: "AAC", value: "aac" },
-  { label: "OGG", value: "ogg" },
-  { label: "WAV", value: "wav" },
-  { label: "MP4", value: "mp4" }
-];
+import { FormEvent, useMemo, useState } from "react";
+import { cn } from "@/lib/cn";
 
 type PasteBarProps = {
   value: string;
-  format: DownloadFormat;
   analyzing: boolean;
   downloadBusy: boolean;
-  downloadDisabled: boolean;
   onValueChange: (value: string) => void;
-  onFormatChange: (value: DownloadFormat) => void;
-  onDownload: () => void | Promise<void>;
-  showActions?: boolean;
+  showStandardControls: boolean;
+  standardChoices: Array<{ id: string; label: string }>;
+  selectedStandardChoice: string | null;
+  onSelectStandardChoice: (id: string) => void;
+  onStandardDownload: () => void;
+  standardDisabled: boolean;
+  showExpertButton: boolean;
+  expertDisabled: boolean;
+  onExpertClick: () => void;
 };
 
 export function PasteBar({
   value,
-  format,
   analyzing,
   downloadBusy,
-  downloadDisabled,
   onValueChange,
-  onFormatChange,
-  onDownload,
-  showActions = true
+  showStandardControls,
+  standardChoices,
+  selectedStandardChoice,
+  onSelectStandardChoice,
+  onStandardDownload,
+  standardDisabled,
+  showExpertButton,
+  expertDisabled,
+  onExpertClick
 }: PasteBarProps) {
   const [hasFocus, setHasFocus] = useState(false);
+  const noStandardOptions = showStandardControls && standardChoices.length === 0;
+  const hasRightControls = showStandardControls || showExpertButton;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!showActions) {
-      return;
-    }
-    onDownload();
   };
+
+  const renderRightControls = useMemo(() => {
+    if (showStandardControls) {
+      if (noStandardOptions) {
+        return (
+          <p className="rounded-xl border border-dashed border-emerald/30 bg-white/60 px-3 py-2 text-xs text-emerald/70 sm:ml-auto sm:text-right">
+            Aucun format compatible n'a été détecté pour cette URL.
+          </p>
+        );
+      }
+      return (
+        <div className="flex w-full flex-col gap-2 sm:ml-auto sm:w-auto sm:flex-row sm:items-center sm:justify-end sm:gap-3">
+          <select
+            value={selectedStandardChoice ?? ""}
+            onChange={(event) => onSelectStandardChoice(event.target.value)}
+            className="w-full rounded-2xl border border-emerald/20 bg-white px-3 py-2 text-sm text-ink shadow-innerSoft transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/20 sm:w-56"
+          >
+            {standardChoices.map((choice) => (
+              <option key={choice.id} value={choice.id} className="text-ink">
+                {choice.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={onStandardDownload}
+            disabled={standardDisabled}
+            className={cn(
+              "inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-2 text-sm font-semibold text-white transition sm:w-auto",
+              standardDisabled && "cursor-not-allowed opacity-50"
+            )}
+          >
+            {downloadBusy ? "En cours…" : "Télécharger"}
+          </button>
+        </div>
+      );
+    }
+    if (showExpertButton) {
+      return (
+        <div className="flex w-full flex-col gap-2 sm:ml-auto sm:w-auto sm:flex-row sm:items-center sm:justify-end">
+          <button
+            type="button"
+            onClick={onExpertClick}
+            disabled={expertDisabled}
+            className={cn(
+              "inline-flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald/30 px-5 py-2 text-sm font-semibold text-emerald transition sm:w-auto",
+              expertDisabled ? "cursor-not-allowed opacity-50" : "hover:border-emerald/50 hover:bg-mint/40"
+            )}
+          >
+            Ouvrir les formats disponibles
+          </button>
+        </div>
+      );
+    }
+    return null;
+  }, [
+    showStandardControls,
+    noStandardOptions,
+    standardChoices,
+    selectedStandardChoice,
+    onSelectStandardChoice,
+    onStandardDownload,
+    standardDisabled,
+    downloadBusy,
+    showExpertButton,
+    expertDisabled,
+    onExpertClick
+  ]);
 
   return (
     <form
@@ -68,31 +131,12 @@ export function PasteBar({
           onBlur={() => setHasFocus(false)}
           type="url"
           placeholder="https://"
-          className="flex-1 rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+          className={cn(
+            "flex-1 rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20",
+            hasRightControls ? "sm:max-w-[420px]" : "sm:max-w-full"
+          )}
         />
-        {showActions ? (
-          <>
-            <select
-              value={format}
-              onChange={(event) => onFormatChange(event.target.value as DownloadFormat)}
-              className="w-full rounded-2xl border border-emerald/20 bg-mint/20 px-3 py-3 text-sm font-semibold text-emerald shadow-innerSoft transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/20 sm:w-40"
-            >
-              {FORMATS.map((option) => (
-                <option key={option.value} value={option.value} className="text-ink">
-                  {option.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              disabled={downloadDisabled || downloadBusy}
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-3 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:cursor-not-allowed disabled:bg-emerald/40"
-            >
-              <Download className="h-4 w-4" strokeWidth={2.4} />
-              Download
-            </button>
-          </>
-        ) : null}
+        {renderRightControls}
       </div>
     </form>
   );

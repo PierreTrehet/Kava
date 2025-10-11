@@ -20,10 +20,29 @@ const normalizeLicense = (label?: string | null): LicenseLabel => {
   return LICENSE_MAP[key] ?? "Standard";
 };
 
+const formatAnalyzeErrorMessage = (reason?: string) => {
+  if (!reason) {
+    return "Analyse impossible. Vérifiez le lien et réessayez.";
+  }
+  const lower = reason.toLowerCase();
+  if (lower.includes("not a valid url") || lower.includes("invalid url")) {
+    return "URL invalide. Vérifiez le lien puis réessayez.";
+  }
+  const withoutPrefix = reason.replace(/^ytdlp_error:\s*/i, "").trim();
+  if (withoutPrefix.length === 0) {
+    return "Analyse impossible : yt-dlp a retourné une erreur.";
+  }
+  if (/^yt-?dlp a (retourne|retourné)/i.test(withoutPrefix)) {
+    const afterCode = withoutPrefix.replace(/^yt-?dlp a (retourne|retourné) un code d'erreur\s*:\s*/i, "").trim();
+    return afterCode.length > 0 ? `Analyse impossible : ${afterCode}` : "Analyse impossible : yt-dlp a retourné une erreur.";
+  }
+  return withoutPrefix;
+};
+
 export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
   const response = await invokeAnalyzeUrl({ url });
   if (!response.ok || !response.meta) {
-    throw new Error(response.reason ?? "Analyse impossible");
+    throw new Error(formatAnalyzeErrorMessage(response.reason));
   }
   const meta = response.meta;
   const playlist = response.playlist;

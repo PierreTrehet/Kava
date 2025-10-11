@@ -1,16 +1,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/cn";
 import { PasteBar } from "./PasteBar";
 import { QueueList } from "./QueueList";
 import { enqueueDownloadRequest, useDownloadsState } from "./state";
-import type { QueueItem, AnalyzeMeta, AnalysisStatus, DownloadFormat } from "./types";
+import type { QueueItem, AnalyzeMeta, AnalysisStatus } from "./types";
 import { analyzeMedia } from "./ipc";
 import { DetailPane } from "./DetailPane";
 import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
 import type { MediaFormat } from "@/lib/ipc";
 import { describeFormat, formatResolution, humanizeBitrate, humanizeBytes } from "@/features/analysis/format-utils";
+import { usePreferencesStore } from "@/store/preferencesStore";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
@@ -26,6 +29,13 @@ type DownloadsPageProps = {
 type DownloadPlan = {
   format: MediaFormat;
   audioId?: string | null;
+};
+
+type StandardChoice = {
+  id: string;
+  label: string;
+  plan: DownloadPlan;
+  kind: "audio" | "video";
 };
 
 const pickBestAudio = (video: MediaFormat, audios: MediaFormat[]): MediaFormat | undefined => {
@@ -64,6 +74,31 @@ const resolveContainer = (format: MediaFormat): string | undefined => {
   return undefined;
 };
 
+const pickByQuality = <T,>(items: T[], quality: "low" | "medium" | "high"): T | undefined => {
+  if (!items.length) {
+    return undefined;
+  }
+  if (items.length === 1) {
+    return items[0];
+  }
+  switch (quality) {
+    case "low":
+      return items[items.length - 1];
+    case "medium": {
+      const index = Math.min(items.length - 1, Math.max(0, Math.floor(items.length / 2)));
+      return items[index];
+    }
+    default:
+      return items[0];
+  }
+};
+
+const QUALITY_BADGE_LABEL: Record<"low" | "medium" | "high", string> = {
+  low: "Faible",
+  medium: "Moyenne",
+  high: "Élevée"
+};
+
 const formatTypeLabel = (format: MediaFormat) => {
   switch (format.kind) {
     case "progressive":
@@ -82,16 +117,22 @@ const formatTypeLabel = (format: MediaFormat) => {
 export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange }: DownloadsPageProps) {
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [draftUrl, setDraftUrl] = useState("");
-  const [selectedPasteFormat, setSelectedPasteFormat] = useState<DownloadFormat>("mp3");
+  const [downloadMode, setDownloadMode] = useState<"standard" | "expert">("standard");
+  const [selectedStandardChoice, setSelectedStandardChoice] = useState<string | null>(null);
+  const [showFormatModal, setShowFormatModal] = useState(false);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
+  const downloadQuality = usePreferencesStore((state) => state.downloadQuality);
   const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState("createdAt");
   const lastEnqueuedRef = useRef<{ id: string; url: string } | null>(null);
   const latestAnalysisRef = useRef(0);
+  const lastModalMetaRef = useRef<string | null>(null);
+  const isStandardMode = downloadMode === "standard";
+  const qualityKey = (downloadQuality in QUALITY_BADGE_LABEL ? downloadQuality : "high") as keyof typeof QUALITY_BADGE_LABEL;
 
   const allItems = useMemo(() => [...queueItems, ...activeItems], [queueItems, activeItems]);
 
@@ -148,6 +189,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       setAnalysisMeta(null);
       setAnalysisError(null);
       setAudioChoices({});
+      lastModalMetaRef.current = null;
       notifyAnalysis({ status: "idle", meta: null, error: null, url: "" });
       return;
     }
@@ -183,6 +225,12 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         notifyAnalysis({ status: "error", meta: null, error: message, url: normalizedUrl });
       });
   }, [draftUrl, notifyAnalysis, pendingSelection]);
+
+  useEffect(() => {
+    if (downloadMode !== "expert" && showFormatModal) {
+      setShowFormatModal(false);
+    }
+  }, [downloadMode, showFormatModal]);
 
   const progressiveFormats = useMemo(() => {
     if (!analysisMeta) {
@@ -241,8 +289,77 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     setAnalysisMeta(null);
     setAnalysisError(null);
     setAudioChoices({});
+    setSelectedStandardChoice(null);
     notifyAnalysis({ status: "idle", meta: null, error: null, url: "" });
   }, [notifyAnalysis]);
+
+  const standardChoices = useMemo(() => {
+    if (!analysisMeta) {
+      return [] as StandardChoice[];
+    }
+    const choices: StandardChoice[] = [];
+    const quality = qualityKey;
+    const qualityText = QUALITY_BADGE_LABEL[quality].toLowerCase();
+    const audioChoice = pickByQuality(audioFormats, quality);
+    if (audioChoice) {
+      const label = describeFormat(audioChoice) ?? `Audio ${audioChoice.displayExt?.toUpperCase() ?? audioChoice.containerExt?.toUpperCase() ?? ""}`;
+      choices.push({
+        id: `audio-${audioChoice.formatId}`,
+        label: `Audio (${label}, qualité ${qualityText})`,
+        plan: { format: audioChoice },
+        kind: "audio"
+      });
+    }
+
+    let videoChoice = pickByQuality(progressiveFormats, quality);
+    let videoPlan: DownloadPlan | null = null;
+    if (videoChoice) {
+      videoPlan = { format: videoChoice };
+    } else {
+      const adaptiveChoice = pickByQuality(adaptiveVideoFormats, quality);
+      if (adaptiveChoice) {
+        const pairedAudio = pickBestAudio(adaptiveChoice, audioFormats);
+        if (pairedAudio) {
+          videoChoice = adaptiveChoice;
+          videoPlan = { format: adaptiveChoice, audioId: pairedAudio.formatId };
+        }
+      }
+    }
+
+    if (videoChoice && videoPlan) {
+      const label =
+        describeFormat(videoChoice) ??
+        `Vidéo ${videoChoice.displayExt?.toUpperCase() ?? videoChoice.containerExt?.toUpperCase() ?? ""}`;
+      choices.push({
+        id: `video-${videoChoice.formatId}-${videoPlan.audioId ?? "solo"}`,
+        label: `Vidéo (${label}, qualité ${qualityText})`,
+        plan: videoPlan,
+        kind: "video"
+      });
+    }
+
+    return choices;
+  }, [analysisMeta, audioFormats, progressiveFormats, adaptiveVideoFormats, qualityKey]);
+
+  useEffect(() => {
+    if (standardChoices.length === 0) {
+      setSelectedStandardChoice(null);
+      return;
+    }
+    setSelectedStandardChoice((prev) => {
+      if (prev && standardChoices.some((choice) => choice.id === prev)) {
+        return prev;
+      }
+      return standardChoices[0].id;
+    });
+  }, [standardChoices]);
+
+  const selectedStandardPlan = useMemo(() => {
+    if (!selectedStandardChoice) {
+      return null;
+    }
+    return standardChoices.find((choice) => choice.id === selectedStandardChoice) ?? null;
+  }, [standardChoices, selectedStandardChoice]);
 
   const handleDownloadFormat = useCallback(
     async (choice: DownloadPlan) => {
@@ -323,6 +440,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     [actions, activeItems, analysisMeta, draftUrl, queueItems, resetAnalysisState]
   );
 
+  const handleStandardDownload = useCallback(() => {
+    if (!selectedStandardPlan) {
+      toast.error("Aucun format sélectionné.");
+      return;
+    }
+    handleDownloadFormat(selectedStandardPlan.plan);
+  }, [handleDownloadFormat, selectedStandardPlan]);
+
   useEffect(() => {
     const lastEnqueued = lastEnqueuedRef.current;
     if (!lastEnqueued) {
@@ -338,42 +463,17 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     onSelectItem(item);
   };
 
-  const getQuickChoice = useCallback((): DownloadPlan | null => {
-    if (progressiveFormats.length > 0) {
-      return { format: progressiveFormats[0] };
-    }
-    if (adaptiveVideoFormats.length > 0) {
-      const video = adaptiveVideoFormats[0];
-      const audioId = audioChoices[video.formatId] ?? pickBestAudio(video, audioFormats)?.formatId ?? null;
-      return { format: video, audioId };
-    }
-    if (audioFormats.length > 0) {
-      return { format: audioFormats[0] };
-    }
-    return null;
-  }, [progressiveFormats, adaptiveVideoFormats, audioChoices, audioFormats]);
-
-  const handleQuickDownload = useCallback(() => {
-    const choice = getQuickChoice();
-    if (!choice) {
-      toast.error("Aucun format disponible pour cette URL.");
-      return;
-    }
-    handleDownloadFormat(choice);
-  }, [getQuickChoice, handleDownloadFormat]);
-
-  const renderFormatsTable = () => {
+  const formatSections = useMemo(() => {
     if (!analysisMeta || analysisStatus !== "success") {
-      return null;
+      return { sections: [] as React.ReactNode[], emptyMessage: null as string | null };
     }
     const nothingAvailable =
       progressiveFormats.length === 0 && adaptiveVideoFormats.length === 0 && audioFormats.length === 0;
     if (nothingAvailable) {
-      return (
-        <p className="rounded-2xl border border-dashed border-emerald/30 bg-mint/10 px-4 py-6 text-sm text-emerald/70">
-          Aucun format exploitable n'a été détecté pour cette URL.
-        </p>
-      );
+      return {
+        sections: [],
+        emptyMessage: "Aucun format exploitable n'a été détecté pour cette URL."
+      };
     }
 
     const renderRow = (format: MediaFormat, action: React.ReactNode, extra?: React.ReactNode) => (
@@ -402,10 +502,10 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       </tr>
     );
 
-    const tables: React.ReactNode[] = [];
+    const sections: React.ReactNode[] = [];
 
     if (progressiveFormats.length > 0) {
-      tables.push(
+      sections.push(
         <section key="progressive" className="space-y-2">
           <header className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-ink">Vidéo progressive</h4>
@@ -447,7 +547,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     if (adaptiveVideoFormats.length > 0) {
-      tables.push(
+      sections.push(
         <section key="adaptive" className="space-y-2">
           <header className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-ink">Vidéo adaptative</h4>
@@ -513,7 +613,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     if (audioFormats.length > 0) {
-      tables.push(
+      sections.push(
         <section key="audio" className="space-y-2">
           <header className="flex items-center justify-between">
             <h4 className="text-sm font-semibold text-ink">Pistes audio</h4>
@@ -555,7 +655,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     if (subtitleFormats.length > 0) {
-      tables.push(
+      sections.push(
         <section key="subtitles" className="space-y-1 rounded-2xl border border-dashed border-emerald/30 bg-mint/10 p-3 text-xs text-ink/70">
           <p className="font-semibold text-ink">Sous-titres détectés</p>
           <ul className="list-inside list-disc space-y-1">
@@ -570,8 +670,37 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       );
     }
 
-    return <div className="space-y-5">{tables}</div>;
-  };
+    return { sections, emptyMessage: null as string | null };
+  }, [
+    analysisMeta,
+    analysisStatus,
+    progressiveFormats,
+    adaptiveVideoFormats,
+    audioFormats,
+    subtitleFormats,
+    downloadBusy,
+    audioChoices,
+    handleDownloadFormat
+  ]);
+
+  const hasExpertFormats = formatSections.sections.length > 0;
+  const allowStandardControls = isStandardMode && analysisStatus === "success";
+  const standardChoiceOptions = standardChoices.map((choice) => ({ id: choice.id, label: choice.label }));
+  const expertModalDisabled = Boolean(formatSections.emptyMessage) || !hasExpertFormats;
+
+  useEffect(() => {
+    if (analysisStatus !== "success") {
+      lastModalMetaRef.current = null;
+      setShowFormatModal(false);
+      return;
+    }
+    if (downloadMode === "expert" && analysisMeta && hasExpertFormats) {
+      if (lastModalMetaRef.current !== analysisMeta.videoId) {
+        setShowFormatModal(true);
+        lastModalMetaRef.current = analysisMeta.videoId;
+      }
+    }
+  }, [analysisStatus, analysisMeta, downloadMode, hasExpertFormats]);
 
   return (
     <div className="flex h-full flex-col gap-6">
@@ -589,37 +718,50 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         </div>
       </header>
 
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald/20 bg-white/70 px-4 py-3 shadow-soft">
+        <div>
+          <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">Mode de téléchargement</p>
+          <p className="text-sm text-ink/70">Basculer entre un choix rapide ou la sélection experte des formats.</p>
+        </div>
+        <div className="flex items-center overflow-hidden rounded-full border border-emerald/20 bg-white">
+          <button
+            type="button"
+            onClick={() => setDownloadMode("standard")}
+            className={cn(
+              "px-4 py-2 text-sm font-semibold transition",
+              isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
+            )}
+          >
+            Mode standard
+          </button>
+          <button
+            type="button"
+            onClick={() => setDownloadMode("expert")}
+            className={cn(
+              "px-4 py-2 text-sm font-semibold transition",
+              !isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
+            )}
+          >
+            Mode expert
+          </button>
+        </div>
+      </section>
+
       <PasteBar
         value={draftUrl}
-        format={selectedPasteFormat}
         analyzing={analysisStatus === "loading"}
         downloadBusy={downloadBusy}
-        downloadDisabled={!draftUrl.trim() || downloadBusy}
         onValueChange={setDraftUrl}
-        onFormatChange={setSelectedPasteFormat}
-        onDownload={handleQuickDownload}
-        showActions={analysisStatus === "success" && !!analysisMeta}
+        showStandardControls={allowStandardControls}
+        standardChoices={standardChoiceOptions}
+        selectedStandardChoice={selectedStandardChoice}
+        onSelectStandardChoice={(id) => setSelectedStandardChoice(id)}
+        onStandardDownload={handleStandardDownload}
+        standardDisabled={downloadBusy || !selectedStandardPlan}
+        showExpertButton={downloadMode === "expert" && analysisStatus === "success"}
+        expertDisabled={expertModalDisabled}
+        onExpertClick={() => setShowFormatModal(true)}
       />
-
-      {analysisStatus === "success" && analysisMeta ? (
-        <div className="space-y-4 rounded-2xl border border-white/10 bg-white/70 p-4 shadow-soft">
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="space-y-1">
-              <h3 className="text-lg font-semibold text-ink">{analysisMeta.title}</h3>
-              <p className="text-sm text-ink/70">{analysisMeta.uploader}</p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-ink/60">
-              <span className="rounded-full border border-emerald/20 px-3 py-1 uppercase text-emerald">
-                Source : {analysisMeta.kind === "playlist" ? "Playlist" : "Single"}
-              </span>
-              <span className="rounded-full border border-emerald/20 px-3 py-1 uppercase text-emerald">
-                Licence : {analysisMeta.license}
-              </span>
-            </div>
-          </div>
-          {renderFormatsTable()}
-        </div>
-      ) : null}
 
       {analysisStatus === "error" && analysisError ? (
         <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
@@ -659,6 +801,34 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       </div>
 
       <PlatformSupportModal open={showSupportModal} onOpenChange={setShowSupportModal} />
+
+      <Dialog.Root open={showFormatModal} onOpenChange={setShowFormatModal}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
+          <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-5xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
+            <header className="flex items-start justify-between gap-4">
+              <div>
+                <Dialog.Title className="text-2xl font-semibold text-ink">Formats disponibles</Dialog.Title>
+                <Dialog.Description className="text-sm text-ink/60">
+                  Choisissez un format et utilisez le bouton "Télécharger" associé.
+                </Dialog.Description>
+              </div>
+              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+                <X className="h-4 w-4" strokeWidth={2.5} />
+              </Dialog.Close>
+            </header>
+            <div className="mt-5 max-h-[70vh] space-y-5 overflow-y-auto pr-2">
+              {formatSections.emptyMessage ? (
+                <p className="rounded-2xl border border-dashed border-emerald/30 bg-mint/10 px-4 py-6 text-sm text-emerald/70">
+                  {formatSections.emptyMessage}
+                </p>
+              ) : (
+                formatSections.sections
+              )}
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 }

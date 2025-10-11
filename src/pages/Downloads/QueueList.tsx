@@ -3,29 +3,33 @@ import { fr } from "date-fns/locale";
 import { cn } from "@/lib/cn";
 import type { QueueItem } from "./types";
 
-const formatStateLabel = (item: QueueItem) => {
-  switch (item.state) {
-    case "queued":
-      return "En file";
-    case "analyzing":
-      return "Analyse";
-    case "ready":
-      return "Prêt";
-    case "downloading":
-      return "Téléchargement";
-    case "postprocessing":
-      return "Post-traitement";
+const getStatusBadge = (state: QueueItem["state"]) => {
+  switch (state) {
     case "completed":
-      return "Terminé";
+      return { label: "Terminé", classes: "border-emerald/30 bg-emerald/10 text-emerald" };
     case "paused":
-      return "En pause";
+      return { label: "En pause", classes: "border-amber-300/60 bg-amber-200/40 text-amber-700" };
     case "canceled":
-      return "Annulé";
+      return { label: "Arrêté", classes: "border-ink/20 bg-ink/10 text-ink" };
     case "error":
-      return "Erreur";
+      return { label: "Erreur", classes: "border-coral/40 bg-coral/10 text-coral" };
     default:
-      return item.state;
+      return { label: "En cours", classes: "border-emerald/25 bg-mint/40 text-emerald" };
   }
+};
+
+const renderStatusBadge = (item: QueueItem) => {
+  const variant = getStatusBadge(item.state);
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wide",
+        variant.classes
+      )}
+    >
+      {variant.label}
+    </span>
+  );
 };
 
 const formatProgress = (item: QueueItem) => {
@@ -34,6 +38,12 @@ const formatProgress = (item: QueueItem) => {
   }
   if (item.state === "error") {
     return item.errorReason ?? "Erreur";
+  }
+  if (item.state === "canceled") {
+    return item.progress ? `${Math.round(item.progress)}%` : "Arrêté";
+  }
+  if (item.state === "paused") {
+    return item.progress ? `${Math.round(item.progress)}%` : "En pause";
   }
   if (typeof item.progress === "number") {
     return `${Math.round(item.progress)}%`;
@@ -81,9 +91,16 @@ const renderActionButtons = (
       label: "Pause",
       onClick: () => handleAsync(() => handlers.onPause(item.id))
     });
-  } else if (item.state === "paused") {
+  }
+
+  if (item.state === "paused" || item.state === "canceled") {
     buttons.push({
       label: "Reprendre",
+      onClick: () => handleAsync(() => handlers.onResume(item.id))
+    });
+  } else if (item.state === "error") {
+    buttons.push({
+      label: "Réessayer",
       onClick: () => handleAsync(() => handlers.onResume(item.id))
     });
   }
@@ -95,7 +112,7 @@ const renderActionButtons = (
     });
   }
 
-  if (item.state === "completed" && handlers.onClean) {
+  if ((item.state === "completed" || item.state === "canceled") && handlers.onClean) {
     buttons.push({
       label: "Retirer",
       onClick: () => handleAsync(() => handlers.onClean?.(item.id))
@@ -154,15 +171,14 @@ const renderTable = (
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-white/10">
           <table className="min-w-full bg-white/5 text-sm text-ink">
-            <thead className="bg-black/10 text-xs uppercase text-ink/60">
+            <thead className="bg-black/10 text-xs font-semibold text-ink/70">
               <tr>
-                <th className="px-3 py-2 text-left">Titre</th>
-                <th className="px-3 py-2 text-left">Format</th>
-                <th className="px-3 py-2 text-left">Progression</th>
-                <th className="px-3 py-2 text-left">État</th>
-                <th className="px-3 py-2 text-left">Débit</th>
-                <th className="px-3 py-2 text-left">Ajouté</th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-3 py-2 text-left align-middle">Titre</th>
+                <th className="px-3 py-2 text-left align-middle">Format</th>
+                <th className="px-3 py-2 text-left align-middle">Progression</th>
+                <th className="px-3 py-2 text-left align-middle">Débit</th>
+                <th className="px-3 py-2 text-left align-middle">Ajouté</th>
+                <th className="px-3 py-2 text-right align-middle">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -181,11 +197,13 @@ const renderTable = (
                   >
                     <td className="px-3 py-2">
                       <p className="font-semibold text-ink">{metaTitle}</p>
-                      {metaUploader ? <p className="text-xs text-ink/60">{metaUploader}</p> : null}
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        {metaUploader ? <p className="text-xs text-ink/60">{metaUploader}</p> : null}
+                        {renderStatusBadge(item)}
+                      </div>
                     </td>
                     <td className="px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
                     <td className="px-3 py-2 text-ink/70">{formatProgress(item)}</td>
-                    <td className="px-3 py-2 text-ink/70">{formatStateLabel(item)}</td>
                     <td className="px-3 py-2 text-ink/70">
                       {item.rateKBps ? `${item.rateKBps} kB/s` : "--"}
                     </td>
@@ -216,36 +234,28 @@ export function QueueList({
   onClean,
   onCleanAll
 }: QueueListProps) {
+  const combinedItems = [...downloadingItems, ...completedItems].sort((a, b) => b.createdAt - a.createdAt);
+  const hasCompleted = completedItems.length > 0;
+
   return (
     <div className="min-h-0 flex-1 space-y-6 overflow-hidden pr-2">
       {renderTable(
         "Téléchargements",
-        downloadingItems,
-        "Aucun téléchargement en cours ou en attente.",
-        loading,
-        selectedId ?? null,
-        onSelect,
-        { onPause, onResume, onCancel },
-        undefined
-      )}
-
-      {renderTable(
-        "Terminés",
-        completedItems,
-        "Aucun téléchargement terminé pour le moment.",
+        combinedItems,
+        "Aucun téléchargement pour le moment.",
         loading,
         selectedId ?? null,
         onSelect,
         { onPause, onResume, onCancel, onClean },
         () =>
-          completedItems.length > 0 && onCleanAll
+          hasCompleted && onCleanAll
             ? (
                 <button
                   type="button"
                   onClick={() => handleAsync(onCleanAll)}
                   className="rounded-full border border-emerald/30 px-2.5 py-1 text-xs font-semibold text-emerald transition hover:bg-emerald/10"
                 >
-                  Tout nettoyer
+                  Nettoyer les terminés
                 </button>
               )
             : null
