@@ -113,7 +113,8 @@ impl AppState {
             job.progress = progress.clamp(0.0, 100.0);
             job.rate_bps = rate_bps;
             job.eta_sec = eta_sec;
-            if progress >= 100.0 {
+            let is_playlist = job.playlist_total.unwrap_or(0) > 0;
+            if !is_playlist && progress >= 100.0 {
                 job.state = JobState::Done;
             }
         });
@@ -165,6 +166,33 @@ impl AppState {
                 .upsert_download(job)
                 .context("failed to persist job mutation")?;
         }
+        Ok(maybe_job)
+    }
+
+    pub fn update_playlist_progress(
+        &self,
+        id: &str,
+        completed: u32,
+        total: u32,
+    ) -> Result<Option<DownloadJob>> {
+        if total == 0 {
+            return Ok(None);
+        }
+        let capped_completed = completed.min(total);
+        let maybe_job = self.with_job(id, |job| {
+            job.playlist_total = Some(total);
+            job.playlist_completed = Some(capped_completed);
+            let progress = (capped_completed as f32 / total as f32) * 100.0;
+            job.progress = progress.clamp(0.0, 100.0);
+        });
+
+        if let Some(job) = maybe_job.as_ref() {
+            self.inner
+                .db
+                .upsert_download(job)
+                .context("failed to persist playlist progress update")?;
+        }
+
         Ok(maybe_job)
     }
 
@@ -238,6 +266,8 @@ pub struct DownloadJob {
     pub path: Option<String>,
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
+    pub playlist_total: Option<u32>,
+    pub playlist_completed: Option<u32>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -267,6 +297,8 @@ impl DownloadJob {
             path: None,
             duration_sec: None,
             size_bytes: None,
+            playlist_total: None,
+            playlist_completed: None,
             created_at: now.clone(),
             updated_at: now,
         }

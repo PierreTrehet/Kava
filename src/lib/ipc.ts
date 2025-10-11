@@ -8,6 +8,7 @@ export type AnalyzeUrlPayload = {
 export type AnalyzeUrlResponse = {
   ok: boolean;
   meta?: MediaMeta;
+  playlist?: PlaylistMeta;
   reason?: string;
 };
 
@@ -23,6 +24,24 @@ export type MediaMeta = {
   webpageUrl: string;
 };
 
+export type PlaylistMeta = {
+  id: string;
+  title: string;
+  count: number;
+  entries: PlaylistEntryMeta[];
+  uploader?: string;
+  thumbUrl?: string;
+};
+
+export type PlaylistEntryMeta = {
+  id: string;
+  title: string;
+  url: string;
+  durationSec?: number;
+  uploader?: string;
+  thumbUrl?: string;
+};
+
 export async function analyzeUrl(payload: AnalyzeUrlPayload) {
   return invoke<AnalyzeUrlResponse>("analyze_url", { payload });
 }
@@ -35,6 +54,7 @@ export type EnqueueDownloadPayload = {
   videoFmt?: "mp4" | "webm";
   outTemplate?: string;
   meta?: EnqueueDownloadMeta;
+  playlist?: EnqueueDownloadPlaylist;
 };
 
 export type EnqueueDownloadMeta = {
@@ -46,8 +66,26 @@ export type EnqueueDownloadMeta = {
   thumbUrl?: string | null;
 };
 
+export type EnqueueDownloadPlaylist = {
+  id?: string | null;
+  title?: string | null;
+  entries: EnqueueDownloadPlaylistEntry[];
+  uploader?: string | null;
+  thumbUrl?: string | null;
+};
+
+export type EnqueueDownloadPlaylistEntry = {
+  videoId?: string | null;
+  url: string;
+  title?: string | null;
+  uploader?: string | null;
+  durationSec?: number | null;
+  licenseLabel?: string | null;
+  thumbUrl?: string | null;
+};
+
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {
-  return invoke<{ id: string }>("enqueue_download", { payload });
+  return invoke<{ id: string; ids: string[] }>("enqueue_download", { payload });
 }
 
 export type JobState = "queued" | "probing" | "downloading" | "postproc" | "done" | "error" | "paused";
@@ -89,6 +127,8 @@ export type DownloadJob = {
   path?: string;
   duration_sec?: number;
   size_bytes?: number;
+  playlist_total?: number;
+  playlist_completed?: number;
   created_at: string;
   updated_at: string;
 };

@@ -37,14 +37,37 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
     throw new Error(response.reason ?? "Analyse impossible");
   }
   const meta = response.meta;
+  const playlist = response.playlist;
+  const normalizedPlaylist =
+    playlist && playlist.entries.length > 0
+      ? {
+          id: playlist.id,
+          title: playlist.title,
+          count: playlist.count,
+          uploader: playlist.uploader ?? undefined,
+          thumbUrl: playlist.thumbUrl ?? undefined,
+          entries: playlist.entries.map((entry) => ({
+            videoId: entry.id,
+            url: entry.url,
+            title: entry.title,
+            uploader: entry.uploader ?? undefined,
+            duration: entry.durationSec ?? 0,
+            thumbUrl: entry.thumbUrl ?? undefined,
+            license: "Unknown" as LicenseLabel
+          }))
+        }
+      : undefined;
+
   return {
+    kind: normalizedPlaylist ? "playlist" : "single",
     videoId: meta.id,
     url: meta.webpageUrl ?? url,
     title: meta.title,
     uploader: meta.uploader,
     duration: meta.durationSec ?? 0,
     license: normalizeLicense(meta.licenseLabel),
-    thumbUrl: meta.thumbUrl ?? undefined
+    thumbUrl: meta.thumbUrl ?? undefined,
+    playlist: normalizedPlaylist
   };
 }
 
@@ -70,8 +93,25 @@ export async function enqueueFromUrl(url: string, format: DownloadFormat, meta?:
       licenseLabel: meta.license,
       thumbUrl: meta.thumbUrl
     };
+    if (meta.kind === "playlist" && meta.playlist && meta.playlist.entries.length > 0) {
+      payload.playlist = {
+        id: meta.playlist.id,
+        title: meta.playlist.title,
+        uploader: meta.playlist.uploader ?? meta.uploader,
+        thumbUrl: meta.playlist.thumbUrl ?? meta.thumbUrl,
+        entries: meta.playlist.entries.map((entry) => ({
+          videoId: entry.videoId,
+          url: entry.url,
+          title: entry.title,
+          uploader: entry.uploader ?? null,
+          durationSec: entry.duration,
+          licenseLabel: entry.license ?? null,
+          thumbUrl: entry.thumbUrl ?? null
+        }))
+      };
+    }
   }
 
-  const { id } = await invokeEnqueueDownload(payload);
-  return id;
+  const { id, ids } = await invokeEnqueueDownload(payload);
+  return { id, ids };
 }

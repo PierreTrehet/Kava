@@ -3,7 +3,7 @@ use std::{env, path::PathBuf, process::Command};
 use anyhow::{anyhow, Result};
 use dirs;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Deserializer, Value};
 use tauri::AppHandle;
 use tokio::fs;
 use tracing::debug;
@@ -268,7 +268,10 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
         Command::new(binary_path)
             .arg("--dump-json")
             .arg("--no-playlist")
+            .arg("--playlist-items")
+            .arg("1")
             .arg("--no-warnings")
+            .arg("--ignore-config")
             .arg(&url_owned)
             .output()
     })
@@ -289,8 +292,12 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
     if stdout_trimmed.is_empty() {
         return Err(anyhow!("yt-dlp a retourne un resultat vide"));
     }
-    let value: serde_json::Value = serde_json::from_str(stdout_trimmed)?;
-    Ok(value)
+    let mut stream = Deserializer::from_str(stdout_trimmed).into_iter::<Value>();
+    match stream.next() {
+        Some(Ok(value)) => Ok(value),
+        Some(Err(error)) => Err(anyhow!(error)),
+        None => Err(anyhow!("yt-dlp a retourne un resultat vide")),
+    }
 }
 
 pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
@@ -479,10 +486,166 @@ pub struct DownloadOutcome {
     pub size_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone)]
+pub struct PlaylistEntry {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    pub duration_sec: Option<u64>,
+    pub uploader: Option<String>,
+    pub thumb_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaylistDetails {
+    pub id: String,
+    pub title: String,
+    pub uploader: Option<String>,
+    pub thumb_url: Option<String>,
+    pub entries: Vec<PlaylistEntry>,
+}
+
 #[allow(dead_code)]
 pub async fn download_media(
     _app: &AppHandle,
     _request: DownloadRequest,
 ) -> Result<DownloadOutcome> {
     Err(anyhow!("download pipeline not implemented"))
+}
+
+pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<PlaylistDetails>> {
+    let path =
+        resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
+    if !path.exists() {
+        return Err(anyhow!("yt-dlp introuvable"));
+    }
+
+    let binary_path = path.clone();
+    let url_owned = url.to_string();
+
+    let output = tauri::async_runtime::spawn_blocking(move || {
+        Command::new(binary_path)
+            .arg("--dump-single-json")
+            .arg("--flat-playlist")
+            .arg("--no-warnings")
+            .arg("--ignore-config")
+            .arg(&url_owned)
+            .output()
+    })
+    .await
+    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))??;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if stderr.is_empty() {
+            return Err(anyhow!("yt-dlp a retourne un code d'erreur"));
+        }
+        return Err(anyhow!("yt-dlp a retourne un code d'erreur : {}", stderr));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stdout_trimmed = stdout.trim();
+    if stdout_trimmed.is_empty() {
+        return Ok(None);
+    }
+    let value: Value = serde_json::from_str(stdout_trimmed)?;
+    let kind = value
+        .get("_type")
+        .and_then(Value::as_str)
+        .unwrap_or("video")
+        .to_ascii_lowercase();
+    if kind != "playlist" {
+        return Ok(None);
+    }
+
+    let entries_value = match value.get("entries").and_then(Value::as_array) {
+        Some(entries) => entries,
+        None => return Ok(None),
+    };
+
+    let playlist_thumb = value
+        .get("thumbnails")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .find_map(|thumb| thumb.get("url").and_then(Value::as_str))
+        })
+        .map(|value| value.to_string());
+    let playlist_uploader = value
+        .get("uploader")
+        .or_else(|| value.get("channel"))
+        .and_then(Value::as_str)
+        .map(|value| value.to_string());
+
+    let mut entries = Vec::new();
+    for entry in entries_value {
+        let id = match entry.get("id").and_then(Value::as_str) {
+            Some(id) => id.to_string(),
+            None => continue,
+        };
+        let title = entry
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("Sans titre")
+            .to_string();
+        let url_value = entry
+            .get("url")
+            .or_else(|| entry.get("webpage_url"))
+            .and_then(Value::as_str);
+        let url = match url_value {
+            Some(url) if !url.is_empty() => url.to_string(),
+            _ => continue,
+        };
+
+        let duration_sec = entry
+            .get("duration")
+            .and_then(Value::as_f64)
+            .map(|value| value.max(0.0) as u64);
+        let uploader = entry
+            .get("uploader")
+            .or_else(|| entry.get("channel"))
+            .and_then(Value::as_str)
+            .map(|value| value.to_string());
+        let thumb_url = entry
+            .get("thumbnails")
+            .and_then(Value::as_array)
+            .and_then(|list| {
+                list.iter()
+                    .find_map(|thumb| thumb.get("url").and_then(Value::as_str))
+            })
+            .map(|value| value.to_string());
+
+        entries.push(PlaylistEntry {
+            id,
+            title,
+            url,
+            duration_sec,
+            uploader,
+            thumb_url,
+        });
+    }
+
+    if entries.is_empty() {
+        return Ok(None);
+    }
+
+    let playlist_title = value
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("Playlist")
+        .to_string();
+    let playlist_id = value
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("playlist")
+        .to_string();
+
+    Ok(Some(PlaylistDetails {
+        id: playlist_id,
+        title: playlist_title,
+        uploader: playlist_uploader,
+        thumb_url: playlist_thumb,
+        entries,
+    }))
 }

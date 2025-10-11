@@ -67,19 +67,33 @@ const deriveFormat = (job: DownloadJob): DownloadFormat => {
 
 const toQueueItem = (job: DownloadJob): QueueItem => {
   const state = job.error === "INTERRUPTED" ? "canceled" : toDownloadState(job.state);
+  const isPlaylist = (job.playlist_total ?? 0) > 0;
+  const playlistTotal = job.playlist_total ?? 0;
+  const playlistCompleted = job.playlist_completed ?? 0;
 
   return {
     id: job.id,
     url: job.webpage_url ?? job.url,
     meta: job.title
       ? {
+          kind: isPlaylist ? "playlist" : "single",
           videoId: job.video_id ?? job.id,
           url: job.webpage_url ?? job.url,
           title: job.title,
           uploader: job.uploader ?? "Inconnu",
           duration: job.duration_sec ?? 0,
           license: normalizeLicense(job.license_label),
-          thumbUrl: job.thumb_url ?? undefined
+          thumbUrl: job.thumb_url ?? undefined,
+          playlist: isPlaylist
+            ? {
+                id: job.video_id ?? job.id,
+                title: job.title,
+                count: playlistTotal,
+                entries: [],
+                uploader: job.uploader ?? undefined,
+                thumbUrl: job.thumb_url ?? undefined
+              }
+            : undefined
         }
       : undefined,
     format: deriveFormat(job),
@@ -89,7 +103,13 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
     etaSec: job.eta_sec ?? undefined,
     state: state,
     createdAt: Date.parse(job.created_at ?? new Date().toISOString()),
-    errorReason: job.error ?? undefined
+    errorReason: job.error ?? undefined,
+    playlistProgress: isPlaylist
+      ? {
+          done: Math.min(playlistCompleted, playlistTotal),
+          total: playlistTotal
+        }
+      : undefined
   };
 };
 

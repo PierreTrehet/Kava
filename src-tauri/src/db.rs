@@ -58,6 +58,8 @@ impl Database {
                 path TEXT,
                 duration_sec INTEGER,
                 size_bytes INTEGER,
+                playlist_total INTEGER,
+                playlist_completed INTEGER,
                 created_at TEXT,
                 updated_at TEXT,
                 error_code TEXT
@@ -107,6 +109,14 @@ impl Database {
         }
         // Ensure new columns exist on older schemas (ignore errors when already present).
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN thumb_url TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN playlist_total INTEGER",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN playlist_completed INTEGER",
+            [],
+        );
         Ok(())
     }
 
@@ -115,10 +125,10 @@ impl Database {
         conn.execute(
             r#"INSERT INTO downloads (
                 id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
-                status, fmt, path, duration_sec, size_bytes, created_at, updated_at, error_code
+                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, created_at, updated_at, error_code
             ) VALUES (
                 :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
-                :status, :fmt, :path, :duration_sec, :size_bytes, :created_at, :updated_at, :error_code
+                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :created_at, :updated_at, :error_code
             )
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
@@ -134,6 +144,8 @@ impl Database {
                 path = excluded.path,
                 duration_sec = excluded.duration_sec,
                 size_bytes = excluded.size_bytes,
+                playlist_total = excluded.playlist_total,
+                playlist_completed = excluded.playlist_completed,
                 updated_at = excluded.updated_at,
                 error_code = excluded.error_code;
             "#,
@@ -152,6 +164,8 @@ impl Database {
                 job.path.as_deref(),
                 job.duration_sec,
                 job.size_bytes,
+                job.playlist_total.map(|value| value as i64),
+                job.playlist_completed.map(|value| value as i64),
                 job.created_at,
                 job.updated_at,
                 job.error.as_ref().map(JobError::as_str),

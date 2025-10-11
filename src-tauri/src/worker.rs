@@ -129,6 +129,9 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         job.fmt = Some(fmt_value.clone());
                     }
                     job.duration_sec = job.duration_sec.or(outcome.duration_sec);
+                    if let Some(total) = job.playlist_total {
+                        job.playlist_completed = Some(total);
+                    }
                     job.error = None;
                     job.updated_at = crate::db::utc_now_string();
                 }) {
@@ -216,8 +219,16 @@ async fn run_download(
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
-    let output_template = output_dir.join(format!("{}.%(ext)s", job_id));
-    let output_template = output_template.to_string_lossy().into_owned();
+    let playlist_total = job.playlist_total.unwrap_or(0);
+    let mut playlist_completed = job.playlist_completed.unwrap_or(0);
+    let is_playlist = playlist_total > 0;
+
+    let output_template_path = if is_playlist {
+        output_dir.join("%(uploader)s - %(title)s [%(id)s].%(ext)s")
+    } else {
+        output_dir.join(format!("{}.%(ext)s", job_id))
+    };
+    let output_template = output_template_path.to_string_lossy().into_owned();
 
     const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
 
@@ -233,6 +244,10 @@ async fn run_download(
         .arg(&output_template)
         .arg("--continue")
         .arg("--force-overwrites");
+
+    if !is_playlist {
+        command.arg("--no-playlist");
+    }
 
     if let Some(ref path) = ffmpeg_path {
         command.arg("--ffmpeg-location").arg(path);
@@ -301,6 +316,35 @@ async fn run_download(
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?
     {
+        if is_playlist {
+            if let Some((current, total)) = parse_playlist_item_line(&line) {
+                if total > 0 {
+                    let completed = current.saturating_sub(1) as u32;
+                    if completed > playlist_completed && completed <= playlist_total {
+                        playlist_completed = completed;
+                        if let Ok(Some(master_job)) = app_state.update_playlist_progress(
+                            job_id,
+                            playlist_completed,
+                            playlist_total,
+                        ) {
+                            emit_job_event(app, &master_job);
+                        }
+                    }
+                }
+            } else if line.contains("Finished downloading playlist") {
+                playlist_completed = playlist_total;
+                if playlist_total > 0 {
+                    if let Ok(Some(master_job)) = app_state.update_playlist_progress(
+                        job_id,
+                        playlist_completed,
+                        playlist_total,
+                    ) {
+                        emit_job_event(app, &master_job);
+                    }
+                }
+            }
+        }
+
         if let Some(event) = parse_progress_line(&line) {
             if event.status == "downloading" {
                 if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Downloading) {
@@ -367,30 +411,47 @@ async fn run_download(
         )));
     }
 
-    let output_path = media::discover_downloaded_file(&output_dir, job_id)
-        .await
-        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
-
-    let output_path = match output_path {
-        Some(path) => path,
-        None => {
-            return Err(DownloadFlowError::Failed(anyhow!(
-                "fichier final introuvable dans {}",
-                output_dir.display()
-            )));
+    if is_playlist && playlist_total > 0 && playlist_completed < playlist_total {
+        playlist_completed = playlist_total;
+        if let Ok(Some(master_job)) =
+            app_state.update_playlist_progress(job_id, playlist_completed, playlist_total)
+        {
+            emit_job_event(app, &master_job);
         }
-    };
+    }
 
-    let size_bytes = tokio::fs::metadata(&output_path)
-        .await
-        .map(|meta| meta.len())
-        .ok();
+    if is_playlist {
+        Ok(DownloadOutcome {
+            output_path: None,
+            duration_sec: job.duration_sec,
+            size_bytes: None,
+        })
+    } else {
+        let output_path = media::discover_downloaded_file(&output_dir, job_id)
+            .await
+            .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
-    Ok(DownloadOutcome {
-        output_path: Some(output_path.display().to_string()),
-        duration_sec: job.duration_sec,
-        size_bytes,
-    })
+        let output_path = match output_path {
+            Some(path) => path,
+            None => {
+                return Err(DownloadFlowError::Failed(anyhow!(
+                    "fichier final introuvable dans {}",
+                    output_dir.display()
+                )));
+            }
+        };
+
+        let size_bytes = tokio::fs::metadata(&output_path)
+            .await
+            .map(|meta| meta.len())
+            .ok();
+
+        Ok(DownloadOutcome {
+            output_path: Some(output_path.display().to_string()),
+            duration_sec: job.duration_sec,
+            size_bytes,
+        })
+    }
 }
 
 fn parse_progress_line(line: &str) -> Option<ProgressEvent> {
@@ -420,6 +481,29 @@ fn value_to_f64(value: &Value) -> Option<f64> {
         Value::String(text) => text.parse::<f64>().ok(),
         _ => None,
     }
+}
+
+fn parse_playlist_item_line(line: &str) -> Option<(u32, u32)> {
+    const MARKER: &str = "Downloading item ";
+    let start = line.find(MARKER)?;
+    let remainder = &line[start + MARKER.len()..];
+    let of_idx = remainder.find(" of ")?;
+    let current_str = remainder[..of_idx].trim();
+    let current = current_str.parse::<u32>().ok()?;
+    let after_of = &remainder[of_idx + 4..];
+    let mut total_digits = String::new();
+    for ch in after_of.chars() {
+        if ch.is_ascii_digit() {
+            total_digits.push(ch);
+        } else {
+            break;
+        }
+    }
+    if total_digits.is_empty() {
+        return None;
+    }
+    let total = total_digits.parse::<u32>().ok()?;
+    Some((current, total))
 }
 
 enum ControlFlow {

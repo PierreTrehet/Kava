@@ -1,6 +1,26 @@
 export type LicenseLabel = "Creative Commons" | "Standard" | "Unknown";
 
+export interface PlaylistEntrySummary {
+  videoId: string;
+  url: string;
+  title: string;
+  uploader?: string;
+  duration: number;
+  thumbUrl?: string;
+  license?: LicenseLabel;
+}
+
+export interface PlaylistSummary {
+  id: string;
+  title: string;
+  count: number;
+  entries: PlaylistEntrySummary[];
+  uploader?: string;
+  thumbUrl?: string;
+}
+
 export interface AnalyzeMeta {
+  kind: "single" | "playlist";
   videoId: string;
   url: string;
   title: string;
@@ -8,6 +28,7 @@ export interface AnalyzeMeta {
   duration: number;
   license: LicenseLabel;
   thumbUrl?: string;
+  playlist?: PlaylistSummary;
 }
 
 export type AnalysisStatus = "idle" | "loading" | "success" | "error";
@@ -45,4 +66,8 @@ export interface QueueItem {
   state: DownloadState;
   createdAt: number;
   errorReason?: string;
+  playlistProgress?: {
+    done: number;
+    total: number;
+  };
 }

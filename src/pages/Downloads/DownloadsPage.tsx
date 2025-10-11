@@ -146,13 +146,19 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
     try {
       setDownloadBusy(true);
-      const id = await enqueueDownload(normalizedUrl, format, analysisMeta ?? undefined);
+      const { id, ids } = await enqueueDownload(normalizedUrl, format, analysisMeta ?? undefined);
       lastEnqueuedRef.current = { id, url: normalizedUrl };
       const meta = analysisMeta;
-      toast.success("Téléchargement ajouté", {
-        description: meta ? `${meta.title} • ${meta.uploader}` : normalizedUrl
-      });
-      setPendingSelection(id);
+      const playlistCount = meta?.kind === "playlist" ? meta.playlist?.entries.length ?? 0 : 0;
+      toast.success(
+        meta?.kind === "playlist"
+          ? `Playlist ajoutée (${playlistCount} éléments)`
+          : "Téléchargement ajouté",
+        {
+          description: meta ? `${meta.title} • ${meta.uploader}` : normalizedUrl
+        }
+      );
+      setPendingSelection(ids[0] ?? id);
       actions.refresh().catch((err) => {
         console.error("downloads: refresh after enqueue failed", err);
       });

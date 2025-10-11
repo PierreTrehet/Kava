@@ -52,7 +52,8 @@ export function DownloadCard({
   onCancel,
   onClean
 }: DownloadCardProps) {
-  const { meta, state, progress = 0 } = item;
+  const { meta, state, progress = 0, playlistProgress } = item;
+  const displayThumb = meta?.thumbUrl ?? meta?.playlist?.thumbUrl;
   const isDownloading = state === "downloading" || state === "postprocessing";
   const isQueued = state === "queued" || state === "analyzing" || state === "ready";
   const isPaused = state === "paused";
@@ -65,7 +66,13 @@ export function DownloadCard({
 
   const handleCardClick = () => onSelect();
 
-  const progressLabel = isCanceled ? STATUS_LABELS.canceled : isError ? STATUS_LABELS.error : `${Math.round(progress)}%`;
+  const progressLabel = isCanceled
+    ? STATUS_LABELS.canceled
+    : isError
+    ? STATUS_LABELS.error
+    : playlistProgress
+    ? `${playlistProgress.done}/${playlistProgress.total}`
+    : `${Math.round(progress)}%`;
   const progressClasses = isCanceled || isError ? "bg-coral/20 text-coral" : isDownloading ? "bg-emerald/15 text-emerald" : "bg-mint/40 text-emerald/80";
 
   return (
@@ -77,8 +84,8 @@ export function DownloadCard({
       )}
     >
       <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-mint/50">
-        {meta?.thumbUrl ? (
-          <img src={meta.thumbUrl} alt="Thumbnail" className="h-full w-full object-cover" loading="lazy" />
+        {displayThumb ? (
+          <img src={displayThumb} alt={meta?.title ?? item.url} className="h-full w-full object-cover" loading="lazy" />
         ) : (
           <span className="text-lg font-semibold text-emerald/80">{(meta?.title ?? "?").slice(0, 2).toUpperCase()}</span>
         )}
@@ -110,7 +117,16 @@ export function DownloadCard({
         </div>
         <div className="flex items-center gap-3 text-xs text-ink/60">
           <span className="rounded-full bg-mint/40 px-3 py-1 font-medium text-emerald/80">{item.format.toUpperCase()}</span>
-          <span>Durée {formatDuration(meta?.duration)}</span>
+          {meta?.kind === "playlist" ? (
+            <span>
+              Titres {" "}
+              {playlistProgress
+                ? `${playlistProgress.done}/${playlistProgress.total}`
+                : `${meta.playlist?.count ?? 0}`}
+            </span>
+          ) : (
+            <span>Durée {formatDuration(meta?.duration)}</span>
+          )}
           <span>Licence {meta?.license ?? "Unknown"}</span>
         </div>
         <div className="h-2 overflow-hidden rounded-full bg-mint/30">

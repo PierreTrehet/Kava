@@ -88,7 +88,7 @@ export const useQueueStore = create<QueueStore>((set) => {
         console.log("[queue] enqueue", payload);
         const response = await enqueueDownload(payload);
         console.log("[queue] enqueue success", response);
-        return response.id;
+        return response.ids?.[0] ?? response.id;
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));

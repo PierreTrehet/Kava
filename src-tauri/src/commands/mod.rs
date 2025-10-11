@@ -8,9 +8,9 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, State};
+use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
-use tracing::warn;
 
 use crate::db::LibraryRecord;
 use crate::state::{
@@ -18,7 +18,7 @@ use crate::state::{
 };
 use crate::worker::{emit_job_event, emit_job_removed, spawn_download_worker};
 use crate::{
-    media::{self, BinaryStatus},
+    media::{self, BinaryStatus, PlaylistDetails},
     player::{MediaKind, PlayerSnapshot},
 };
 
@@ -33,6 +33,7 @@ pub struct AnalyzeUrlPayload {
 pub struct AnalyzeUrlResponse {
     pub ok: bool,
     pub meta: Option<MediaMeta>,
+    pub playlist: Option<PlaylistInfo>,
     pub reason: Option<String>,
 }
 
@@ -53,6 +54,29 @@ pub struct MediaMeta {
     pub webpage_url: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct PlaylistInfo {
+    pub id: String,
+    pub title: String,
+    pub count: usize,
+    pub entries: Vec<PlaylistEntryInfo>,
+    pub uploader: Option<String>,
+    #[serde(rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlaylistEntryInfo {
+    pub id: String,
+    pub title: String,
+    pub url: String,
+    #[serde(rename = "durationSec")]
+    pub duration_sec: Option<u64>,
+    pub uploader: Option<String>,
+    #[serde(rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
+}
+
 #[tauri::command]
 pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeUrlResponse {
     tracing::info!(
@@ -60,16 +84,37 @@ pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeU
         url = %payload.url,
         "analyze_url invoked"
     );
+    let playlist_result = media::inspect_playlist(&app, &payload.url).await;
+    if let Ok(Some(details)) = playlist_result {
+        let playlist_info = map_playlist_details(details.clone());
+        let meta = map_playlist_meta(&payload.url, &details);
+        return AnalyzeUrlResponse {
+            ok: true,
+            meta: Some(meta),
+            playlist: Some(playlist_info),
+            reason: None,
+        };
+    } else if let Err(error) = playlist_result.as_ref() {
+        tracing::debug!(
+            target = "ultimate_downloader",
+            url = %payload.url,
+            %error,
+            "playlist inspection failed; attempting single-item analysis"
+        );
+    }
+
     match media::analyze_with_ytdlp(&app, &payload.url).await {
         Ok(value) => match map_meta(&payload.url, &value) {
             Some(meta) => AnalyzeUrlResponse {
                 ok: true,
                 meta: Some(meta),
+                playlist: None,
                 reason: None,
             },
             None => AnalyzeUrlResponse {
                 ok: false,
                 meta: None,
+                playlist: None,
                 reason: Some("Metadata incomplete".into()),
             },
         },
@@ -83,6 +128,7 @@ pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeU
             AnalyzeUrlResponse {
                 ok: false,
                 meta: None,
+                playlist: None,
                 reason: Some(format!("YTDLP_ERROR: {}", error)),
             }
         }
@@ -101,6 +147,7 @@ pub struct EnqueueDownloadPayload {
     #[serde(rename = "outTemplate")]
     pub out_template: Option<String>,
     pub meta: Option<EnqueueDownloadMeta>,
+    pub playlist: Option<EnqueueDownloadPlaylist>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,9 +164,35 @@ pub struct EnqueueDownloadMeta {
     pub thumb_url: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct EnqueueDownloadPlaylist {
+    pub id: Option<String>,
+    pub title: Option<String>,
+    pub entries: Vec<EnqueueDownloadPlaylistEntry>,
+    pub uploader: Option<String>,
+    #[serde(rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EnqueueDownloadPlaylistEntry {
+    #[serde(rename = "videoId")]
+    pub video_id: Option<String>,
+    pub url: String,
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    #[serde(rename = "durationSec")]
+    pub duration_sec: Option<u64>,
+    #[serde(rename = "licenseLabel")]
+    pub license_label: Option<String>,
+    #[serde(rename = "thumbUrl")]
+    pub thumb_url: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct EnqueueDownloadResponse {
     pub id: String,
+    pub ids: Vec<String>,
 }
 
 #[tauri::command]
@@ -128,29 +201,46 @@ pub async fn enqueue_download(
     state: State<'_, AppState>,
     payload: EnqueueDownloadPayload,
 ) -> Result<EnqueueDownloadResponse, String> {
-    tracing::info!(
-        target = "ultimate_downloader",
-        url = %payload.url,
-        target_kind = %payload.target.as_str(),
-        "enqueue_download invoked"
-    );
+    let EnqueueDownloadPayload {
+        url,
+        source: payload_source,
+        target,
+        audio_fmt,
+        video_fmt,
+        out_template: _,
+        meta,
+        playlist,
+    } = payload;
 
-    let id = Uuid::new_v4().to_string();
-    let source = payload
-        .source
+    let source = payload_source
         .as_deref()
         .map(Source::from_str)
         .unwrap_or_default();
 
-    let mut job = DownloadJob::new(
-        id.clone(),
-        payload.url.clone(),
-        source,
-        payload.target.clone(),
+    let playlist_entries = playlist
+        .as_ref()
+        .map(|list| list.entries.len())
+        .unwrap_or(0);
+
+    tracing::info!(
+        target = "ultimate_downloader",
+        url = %url,
+        target_kind = %target.as_str(),
+        playlist_entries = playlist_entries,
+        "enqueue_download invoked"
     );
-    job.audio_fmt = payload.audio_fmt;
-    job.video_fmt = payload.video_fmt;
-    job.webpage_url = Some(payload.url.clone());
+
+    if let Some(ref playlist) = playlist {
+        if playlist.entries.is_empty() {
+            return Err("Playlist vide ou invalide".into());
+        }
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let mut job = DownloadJob::new(id.clone(), url.clone(), source, target.clone());
+    job.audio_fmt = audio_fmt.clone();
+    job.video_fmt = video_fmt.clone();
+    job.webpage_url = Some(url.clone());
     job.fmt = match job.target {
         TargetKind::Audio => job
             .audio_fmt
@@ -164,13 +254,49 @@ pub async fn enqueue_download(
             .map(str::to_string),
     };
 
-    if let Some(meta) = payload.meta {
-        job.video_id = meta.video_id;
-        job.title = meta.title;
-        job.uploader = meta.uploader;
+    if let Some(ref meta) = meta {
+        job.video_id = meta.video_id.clone();
+        job.title = meta.title.clone();
+        job.uploader = meta.uploader.clone();
         job.duration_sec = meta.duration_sec;
-        job.license_label = meta.license_label;
-        job.thumb_url = meta.thumb_url;
+        job.license_label = meta.license_label.clone();
+        job.thumb_url = meta.thumb_url.clone();
+    }
+
+    if let Some(ref playlist) = playlist {
+        let total = playlist.entries.len() as u32;
+        job.playlist_total = Some(total);
+        job.playlist_completed = Some(0);
+        if job.duration_sec.is_none() {
+            let total_duration: u64 = playlist
+                .entries
+                .iter()
+                .filter_map(|entry| entry.duration_sec)
+                .sum();
+            if total_duration > 0 {
+                job.duration_sec = Some(total_duration);
+            }
+        }
+        if job.thumb_url.is_none() {
+            job.thumb_url = playlist
+                .entries
+                .iter()
+                .find_map(|entry| entry.thumb_url.clone());
+            if job.thumb_url.is_none() {
+                job.thumb_url = playlist.thumb_url.clone();
+            }
+        }
+        if job.uploader.is_none() {
+            job.uploader = playlist
+                .entries
+                .iter()
+                .find_map(|entry| entry.uploader.clone())
+                .or_else(|| playlist.uploader.clone())
+                .or_else(|| meta.as_ref().and_then(|m| m.uploader.clone()));
+        }
+        if job.title.is_none() {
+            job.title = playlist.title.clone();
+        }
     }
 
     let job_clone = job.clone();
@@ -180,8 +306,8 @@ pub async fn enqueue_download(
     tracing::info!(
         target = "ultimate_downloader",
         job_id = %id,
-        url = %payload.url,
-        target = %payload.target.as_str(),
+        url = %url,
+        target = %target.as_str(),
         "job enqueued"
     );
 
@@ -189,7 +315,10 @@ pub async fn enqueue_download(
 
     spawn_download_worker(app, id.clone());
 
-    Ok(EnqueueDownloadResponse { id })
+    Ok(EnqueueDownloadResponse {
+        id: id.clone(),
+        ids: vec![id],
+    })
 }
 
 #[derive(Debug, Deserialize)]
@@ -721,6 +850,78 @@ fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
         formats,
         webpage_url,
     })
+}
+
+fn map_playlist_meta(url: &str, details: &PlaylistDetails) -> MediaMeta {
+    let source = normalize_source("youtube").to_string();
+    let duration_sec = details
+        .entries
+        .iter()
+        .filter_map(|entry| entry.duration_sec)
+        .sum::<u64>();
+    let uploader = details
+        .uploader
+        .clone()
+        .or_else(|| {
+            details
+                .entries
+                .iter()
+                .find_map(|entry| entry.uploader.clone())
+        })
+        .unwrap_or_else(|| "Inconnu".into());
+    let thumb_url = details.thumb_url.clone().or_else(|| {
+        details
+            .entries
+            .first()
+            .and_then(|entry| entry.thumb_url.clone())
+    });
+
+    MediaMeta {
+        id: details.id.clone(),
+        source,
+        title: details.title.clone(),
+        uploader,
+        duration_sec: if duration_sec > 0 {
+            Some(duration_sec)
+        } else {
+            None
+        },
+        license_label: None,
+        thumb_url,
+        formats: vec!["playlist".into()],
+        webpage_url: url.to_string(),
+    }
+}
+
+fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
+    let PlaylistDetails {
+        id,
+        title,
+        uploader,
+        thumb_url,
+        entries,
+    } = details;
+
+    let entries: Vec<PlaylistEntryInfo> = entries
+        .into_iter()
+        .map(|entry| PlaylistEntryInfo {
+            id: entry.id,
+            title: entry.title,
+            url: entry.url,
+            duration_sec: entry.duration_sec,
+            uploader: entry.uploader,
+            thumb_url: entry.thumb_url,
+        })
+        .collect();
+
+    PlaylistInfo {
+        id,
+        title,
+        count: entries.len(),
+        entries,
+        uploader,
+        thumb_url,
+    }
 }
 
 fn normalize_source(raw: &str) -> &'static str {

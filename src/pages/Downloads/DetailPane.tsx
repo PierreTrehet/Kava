@@ -152,12 +152,13 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
 
   if (status === "success" && analysis?.meta) {
     const meta = analysis.meta;
+    const displayThumb = meta.thumbUrl ?? meta.playlist?.thumbUrl;
     return (
       <div className="flex h-full flex-col gap-6">
         <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
           <div className="aspect-square w-full overflow-hidden rounded-2xl bg-mint/40">
-            {meta.thumbUrl ? (
-              <img src={meta.thumbUrl} alt={meta.title} className="h-full w-full object-cover" loading="lazy" />
+            {displayThumb ? (
+              <img src={displayThumb} alt={meta.title} className="h-full w-full object-cover" loading="lazy" />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-4xl font-semibold text-emerald/80">
                 {meta.title.slice(0, 1).toUpperCase()}
@@ -178,6 +179,41 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
             </div>
           </dl>
         </div>
+
+        {meta.kind === "playlist" && meta.playlist ? (
+          <div className="rounded-2xl bg-white/70 p-4 text-sm text-ink shadow-innerSoft">
+            <header className="mb-3 flex items-center justify-between">
+              <h4 className="text-base font-semibold text-ink">Playlist</h4>
+              <span className="rounded-full bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald">
+                {meta.playlist.count} titres
+              </span>
+            </header>
+            {meta.playlist.entries.length === 0 ? (
+              <p className="text-xs text-ink/60">Les détails des pistes seront disponibles après le téléchargement.</p>
+            ) : (
+              <>
+                <ol className="space-y-2">
+                  {meta.playlist.entries.slice(0, 6).map((entry, index) => (
+                    <li
+                      key={entry.videoId}
+                      className="flex items-start justify-between gap-3 rounded-xl bg-mint/15 px-3 py-2"
+                    >
+                      <span className="text-xs font-semibold text-emerald/70">{index + 1}</span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-ink">{entry.title}</p>
+                        <p className="truncate text-xs text-ink/60">{entry.uploader ?? meta.uploader}</p>
+                      </div>
+                      <span className="text-xs text-emerald/70">{formatDuration(entry.duration)}</span>
+                    </li>
+                  ))}
+                </ol>
+                {meta.playlist.entries.length > 6 ? (
+                  <p className="mt-3 text-xs text-ink/60">… et {meta.playlist.entries.length - 6} autres titres.</p>
+                ) : null}
+              </>
+            )}
+          </div>
+        ) : null}
 
         <div className="rounded-2xl bg-mint/20 p-4 text-sm text-emerald/80 shadow-innerSoft">
           <p className="font-semibold text-emerald">Prêt à télécharger</p>
