@@ -52,6 +52,7 @@ export type MediaMeta = {
 export type PlaylistMeta = {
   id: string;
   title: string;
+  source: MediaMeta["source"] | "unknown";
   count: number;
   entries: PlaylistEntryMeta[];
   uploader?: string;

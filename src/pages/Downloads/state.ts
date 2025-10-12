@@ -260,6 +260,7 @@ export function enqueueDownloadRequest(options: {
   audioFmt?: string;
   videoFmt?: string;
   meta?: AnalyzeMeta;
+  source?: AnalyzeMeta["source"];
 }) {
   return enqueueWithFormat({
     url: options.url,
@@ -267,6 +268,7 @@ export function enqueueDownloadRequest(options: {
     target: options.target,
     audioFmt: options.audioFmt,
     videoFmt: options.videoFmt,
-    meta: options.meta
+    meta: options.meta,
+    source: options.source ?? options.meta?.source
   });
 }

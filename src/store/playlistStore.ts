@@ -10,6 +10,7 @@ export type Playlist = {
 
 type PlaylistStore = {
   playlists: Playlist[];
+  setAll: (entries: Playlist[]) => void;
   create: (name: string) => string;
   rename: (id: string, name: string) => void;
   remove: (id: string) => void;
@@ -29,6 +30,10 @@ const generateId = () => {
 
 export const usePlaylistStore = create<PlaylistStore>((set) => ({
   playlists: [],
+  setAll: (entries) =>
+    set(() => ({
+      playlists: entries
+    })),
   create: (name) => {
     const id = generateId();
     const timestamp = nowIso();

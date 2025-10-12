@@ -7,7 +7,7 @@ use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db::{utc_now_string, Database, LibraryRecord},
+    db::{utc_now_string, Database, LibraryRecord, PlaylistRecord},
     player::PlayerController,
 };
 
@@ -226,6 +226,14 @@ impl AppState {
 
     pub fn library_items(&self) -> Result<Vec<LibraryRecord>> {
         self.inner.db.list_library_items()
+    }
+
+    pub fn playlists(&self) -> Result<Vec<PlaylistRecord>> {
+        self.inner.db.list_playlists()
+    }
+
+    pub fn save_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
+        self.inner.db.replace_playlists(playlists)
     }
 }
 

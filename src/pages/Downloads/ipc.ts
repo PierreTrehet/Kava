@@ -51,6 +51,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
       ? {
           id: playlist.id,
           title: playlist.title,
+          source: playlist.source,
           count: playlist.count,
           uploader: playlist.uploader ?? undefined,
           thumbUrl: playlist.thumbUrl ?? undefined,
@@ -70,6 +71,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
   return {
     kind: normalizedPlaylist ? "playlist" : "single",
     videoId: meta.id,
+    source: meta.source,
     url: meta.webpageUrl ?? url,
     title: meta.title,
     uploader: meta.uploader,
@@ -88,6 +90,7 @@ export async function enqueueWithFormat(options: {
   audioFmt?: string;
   videoFmt?: string;
   meta?: AnalyzeMeta;
+  source?: AnalyzeMeta["source"];
 }) {
   const payload: EnqueueDownloadPayload = {
     url: options.url,
@@ -103,6 +106,11 @@ export async function enqueueWithFormat(options: {
   }
 
   const meta = options.meta;
+  const inferredSource = options.source ?? meta?.source;
+  if (inferredSource) {
+    payload.source = inferredSource as EnqueueDownloadPayload["source"];
+  }
+
   if (meta) {
     payload.meta = {
       videoId: meta.videoId,

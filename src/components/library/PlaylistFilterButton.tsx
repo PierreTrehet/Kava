@@ -86,14 +86,14 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
         type="button"
         onClick={handleToggle}
         className={cn(
-          "inline-flex items-center gap-2 rounded-full border border-emerald/20 bg-white px-4 py-2 text-sm font-semibold text-emerald transition",
+          "inline-flex items-center gap-2 rounded-full border border-emerald/20 bg-white px-4 py-2 text-sm font-semibold text-emerald transition whitespace-nowrap",
           "hover:border-emerald/40 hover:bg-mint/30"
         )}
         aria-haspopup="true"
         aria-expanded={open}
       >
         <Filter className="h-4 w-4" strokeWidth={2.2} />
-        <span className="max-w-[140px] truncate text-left">{activeLabel}</span>
+        <span className="text-left">{activeLabel}</span>
         <ChevronDown className="h-4 w-4" strokeWidth={2.2} />
       </button>
 

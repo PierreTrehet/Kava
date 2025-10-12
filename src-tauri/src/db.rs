@@ -5,6 +5,7 @@ use chrono::Utc;
 use directories::ProjectDirs;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection};
+use serde_json;
 
 use crate::state::{DownloadJob, JobError, Source, TargetKind};
 
@@ -22,6 +23,15 @@ pub struct LibraryRecord {
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
     pub created_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaylistRecord {
+    pub id: String,
+    pub name: String,
+    pub item_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 pub struct Database {
@@ -100,6 +110,13 @@ impl Database {
                 url TEXT UNIQUE,
                 title TEXT,
                 last_sync_at TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_playlists (
+                id TEXT PRIMARY KEY,
+                name TEXT,
+                item_ids TEXT,
+                created_at TEXT,
+                updated_at TEXT
             );"#,
         ];
 
@@ -240,6 +257,69 @@ impl Database {
         }
 
         Ok(records)
+    }
+
+    pub fn list_playlists(&self) -> Result<Vec<PlaylistRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, item_ids, created_at, updated_at FROM library_playlists ORDER BY datetime(created_at) ASC",
+            )
+            .context("failed to prepare playlist query")?;
+        let mut rows = stmt.query([]).context("failed to execute playlist query")?;
+        let mut results = Vec::new();
+
+        while let Some(row) = rows.next().context("failed to iterate playlist rows")? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let item_ids_raw: String = row.get(2)?;
+            let created_at: String = row.get(3)?;
+            let updated_at: String = row.get(4)?;
+            let item_ids: Vec<String> = serde_json::from_str(&item_ids_raw).unwrap_or_default();
+            results.push(PlaylistRecord {
+                id,
+                name,
+                item_ids,
+                created_at,
+                updated_at,
+            });
+        }
+
+        Ok(results)
+    }
+
+    pub fn replace_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction()
+            .context("failed to open playlist transaction")?;
+
+        tx.execute("DELETE FROM library_playlists", [])
+            .context("failed to clear playlists")?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO library_playlists (id, name, item_ids, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .context("failed to prepare playlist insert")?;
+            for playlist in playlists {
+                let item_ids_json = serde_json::to_string(&playlist.item_ids)
+                    .context("failed to serialize playlist items")?;
+                stmt.execute(params![
+                    &playlist.id,
+                    &playlist.name,
+                    item_ids_json,
+                    &playlist.created_at,
+                    &playlist.updated_at
+                ])
+                .context("failed to insert playlist")?;
+            }
+        }
+
+        tx.commit()
+            .context("failed to commit playlist transaction")?;
+        Ok(())
     }
 }
 

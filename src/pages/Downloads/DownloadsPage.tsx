@@ -571,7 +571,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           target,
           audioFmt,
           videoFmt,
-          meta: metaToUse
+          meta: metaToUse,
+          source: metaToUse.source
         });
 
         lastEnqueuedRef.current = { id, url: normalizedUrl };

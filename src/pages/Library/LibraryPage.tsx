@@ -6,11 +6,18 @@ import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton"
 import { LibraryList } from "./LibraryList";
 import { LibraryPlayerPane } from "./LibraryPlayerPane";
 import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
-import { fetchLibraryItems, removeLibraryItems, type LibraryItemDTO } from "./ipc";
+import {
+  fetchLibraryItems,
+  fetchLibraryPlaylists,
+  removeLibraryItems,
+  saveLibraryPlaylists,
+  type LibraryItemDTO,
+  type LibraryPlaylistDTO
+} from "./ipc";
 import { playerLoad, playerPause, playerPlay, playerPrepareHtml5 } from "./player-ipc";
 import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { usePlaylistStore } from "@/store/playlistStore";
+import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
 import { readBinaryFile } from "@tauri-apps/api/fs";
 
 const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
@@ -26,6 +33,14 @@ const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
   durationSec: item.durationSec ?? undefined,
   sizeBytes: item.sizeBytes ?? undefined,
   createdAt: item.createdAt
+});
+
+const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO): Playlist => ({
+  id: playlist.id,
+  name: playlist.name,
+  itemIds: playlist.itemIds,
+  createdAt: playlist.createdAt,
+  updatedAt: playlist.updatedAt
 });
 
 type LibraryPageProps = {
@@ -45,6 +60,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   const {
     playlists,
+    setAll: setPlaylists,
     create: createPlaylist,
     rename: renamePlaylist,
     remove: deletePlaylist,
@@ -52,6 +68,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     removeItems: removeItemsFromPlaylists
   } = usePlaylistStore((state) => ({
     playlists: state.playlists,
+    setAll: state.setAll,
     create: state.create,
     rename: state.rename,
     remove: state.remove,
@@ -96,6 +113,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [primarySelectedId, setPrimarySelectedId] = useState<string | null>(null);
   const [showPlaylistDialog, setShowPlaylistDialog] = useState(false);
+  const [formatFilter, setFormatFilter] = useState<string>("all");
+  const [sourceFilter, setSourceFilter] = useState<string>("all");
 
   const [preferVlc, setPreferVlc] = useState(false);
   const [vlcForced, setVlcForced] = useState(false);
@@ -120,11 +139,23 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   const isPlaying = status === "playing";
 
+  const deriveFormat = useCallback((entry: LibraryEntry) => {
+    if (!entry.path) {
+      return entry.kind === "video" ? "mp4" : "mp3";
+    }
+    const extension = entry.path.split(".").pop();
+    if (extension && extension.trim().length > 0) {
+      return extension.toLowerCase();
+    }
+    return entry.kind === "video" ? "mp4" : "mp3";
+  }, []);
+
   useEffect(() => {
     setLoading(true);
-    fetchLibraryItems()
-      .then((records) => {
+    Promise.all([fetchLibraryItems(), fetchLibraryPlaylists()])
+      .then(([records, playlistRecords]) => {
         setItems(records.map(mapDtoToEntry));
+        setPlaylists(playlistRecords.map(mapPlaylistDtoToEntry));
         setError(null);
       })
       .catch((err) => {
@@ -132,7 +163,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
         setError("Impossible de charger la bibliothèque.");
       })
       .finally(() => setLoading(false));
-  }, [setItems]);
+  }, [setItems, setPlaylists]);
 
   const filteredByPlaylist = useMemo(() => {
     if (!activePlaylistId) {
@@ -146,21 +177,77 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     return items.filter((entry) => allowed.has(entry.id));
   }, [items, playlists, activePlaylistId]);
 
+  const formatOptions = useMemo(() => {
+    const formats = new Set<string>();
+    filteredByPlaylist.forEach((entry) => formats.add(deriveFormat(entry)));
+    return Array.from(formats).sort();
+  }, [filteredByPlaylist, deriveFormat]);
+
+  const sourceOptions = useMemo(() => {
+    const sources = new Set<string>();
+    filteredByPlaylist.forEach((entry) => sources.add(entry.source));
+    return Array.from(sources).sort();
+  }, [filteredByPlaylist]);
+
+  useEffect(() => {
+    if (formatFilter !== "all" && !formatOptions.includes(formatFilter)) {
+      setFormatFilter("all");
+    }
+  }, [formatFilter, formatOptions]);
+
+  useEffect(() => {
+    if (sourceFilter !== "all" && !sourceOptions.includes(sourceFilter)) {
+      setSourceFilter("all");
+    }
+  }, [sourceFilter, sourceOptions]);
+
+  const filteredByCriteria = useMemo(
+    () =>
+      filteredByPlaylist.filter((entry) => {
+        const formatKey = deriveFormat(entry);
+        const matchesFormat = formatFilter === "all" || formatKey === formatFilter;
+        const matchesSource = sourceFilter === "all" || entry.source === sourceFilter;
+        return matchesFormat && matchesSource;
+      }),
+    [filteredByPlaylist, formatFilter, sourceFilter, deriveFormat]
+  );
+
   const visibleItems = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) {
-      return filteredByPlaylist;
+      return filteredByCriteria;
     }
-    return filteredByPlaylist.filter((entry) => {
+    return filteredByCriteria.filter((entry) => {
       const haystack = `${entry.title} ${entry.uploader}`.toLowerCase();
       return haystack.includes(term);
     });
-  }, [filteredByPlaylist, search]);
+  }, [filteredByCriteria, search]);
 
   const queueIds = useMemo(() => visibleItems.map((entry) => entry.id), [visibleItems]);
   const conversionTasks = useRef<Map<string, Promise<string>>>(new Map());
   const conversionCache = useRef<Map<string, string>>(new Map());
   const objectUrlCache = useRef<Map<string, string>>(new Map());
+
+  const persistPlaylists = useCallback(async () => {
+    const snapshot = usePlaylistStore.getState().playlists;
+    const payload: LibraryPlaylistDTO[] = snapshot.map((playlist) => ({
+      id: playlist.id,
+      name: playlist.name,
+      itemIds: playlist.itemIds,
+      createdAt: playlist.createdAt,
+      updatedAt: playlist.updatedAt
+    }));
+    await saveLibraryPlaylists(payload);
+  }, []);
+
+  const syncPlaylists = useCallback(async () => {
+    try {
+      await persistPlaylists();
+    } catch (error) {
+      console.error("library: persist playlists failed", error);
+      toast.error("Impossible d'enregistrer les playlists.");
+    }
+  }, [persistPlaylists]);
 
   const guessMime = useCallback((path: string, kind: LibraryEntry["kind"]): string => {
     const ext = path.split(".").pop()?.toLowerCase();
@@ -454,6 +541,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         await removeLibraryItems(ids, true);
         removeMany(ids);
         removeItemsFromPlaylists(ids);
+        await syncPlaylists();
         setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
         if (primarySelectedId && ids.includes(primarySelectedId)) {
           setPrimarySelectedId(null);
@@ -463,15 +551,16 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         toast.error("Impossible de supprimer le média");
       }
     },
-    [primarySelectedId, removeItemsFromPlaylists, removeMany]
+    [primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists]
   );
 
   const handleAddToPlaylist = useCallback(
     (entry: LibraryEntry, playlistId: string) => {
       addPlaylistItem(playlistId, entry.id);
+      void syncPlaylists();
       toast.success("Ajouté à la playlist", { description: entry.title });
     },
-    [addPlaylistItem]
+    [addPlaylistItem, syncPlaylists]
   );
 
   const handleCreatePlaylist = useCallback(
@@ -480,8 +569,25 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       if (primarySelectedId) {
         addPlaylistItem(id, primarySelectedId);
       }
+      void syncPlaylists();
     },
-    [addPlaylistItem, createPlaylist, primarySelectedId]
+    [addPlaylistItem, createPlaylist, primarySelectedId, syncPlaylists]
+  );
+
+  const handleRenamePlaylist = useCallback(
+    (id: string, name: string) => {
+      renamePlaylist(id, name);
+      void syncPlaylists();
+    },
+    [renamePlaylist, syncPlaylists]
+  );
+
+  const handleDeletePlaylist = useCallback(
+    (id: string) => {
+      deletePlaylist(id);
+      void syncPlaylists();
+    },
+    [deletePlaylist, syncPlaylists]
   );
 
   const entriesById = useMemo(() => {
@@ -513,25 +619,25 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <PlaylistFilterButton
-              playlists={playlists}
-              activePlaylistId={activePlaylistId}
-              onChange={setActivePlaylistId}
-            />
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
+            <div className="flex items-center gap-3">
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                type="search"
+                placeholder="Rechercher un titre ou un artiste"
+                className="w-full sm:w-[360px] lg:w-[460px] rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+              />
+              <PlaylistFilterButton
+                playlists={playlists}
+                activePlaylistId={activePlaylistId}
+                onChange={setActivePlaylistId}
+              />
+            </div>
+            <span className="text-xs text-emerald/60">
+              {loading ? "Chargement..." : `${visibleItems.length} éléments`}
+            </span>
           </div>
-        </div>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            type="search"
-            placeholder="Rechercher un titre ou un artiste"
-            className="w-full rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
-          />
-          <span className="text-xs text-emerald/60">
-            {loading ? "Chargement..." : `${visibleItems.length} éléments`}
-          </span>
         </div>
       </header>
 
@@ -548,6 +654,12 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             primarySelectedId={primarySelectedId}
             activeId={activeId}
             isPlaying={isPlaying}
+            formatFilter={formatFilter}
+            formatOptions={formatOptions}
+            sourceFilter={sourceFilter}
+            sourceOptions={sourceOptions}
+            onFormatFilterChange={(value) => setFormatFilter(value)}
+            onSourceFilterChange={(value) => setSourceFilter(value)}
             onItemClick={(entry, event) => {
               event.preventDefault();
               handleSelect(entry);
@@ -570,8 +682,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         playlists={playlists}
         entriesById={entriesById}
         onCreate={handleCreatePlaylist}
-        onRename={renamePlaylist}
-        onDelete={deletePlaylist}
+        onRename={handleRenamePlaylist}
+        onDelete={handleDeletePlaylist}
       />
     </div>
   );

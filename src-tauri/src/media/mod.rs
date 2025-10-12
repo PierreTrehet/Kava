@@ -8,6 +8,27 @@ use tauri::{AppHandle, Manager};
 use tokio::fs;
 use tracing::debug;
 
+pub fn normalize_source(raw: &str) -> &'static str {
+    let lower = raw.to_ascii_lowercase();
+    if lower.contains("youtube") {
+        "youtube"
+    } else if lower.contains("soundcloud") {
+        "soundcloud"
+    } else if lower.contains("tiktok") {
+        "tiktok"
+    } else if lower.contains("twitch") {
+        "twitch"
+    } else if lower.contains("instagram") {
+        "instagram"
+    } else if lower.contains("twitter") || lower.contains("x:") {
+        "twitter"
+    } else if lower.contains("podcast") || lower.contains("rss") {
+        "rss"
+    } else {
+        "unknown"
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum BinaryKind {
     YtDlp,
@@ -590,6 +611,7 @@ pub struct PlaylistDetails {
     pub uploader: Option<String>,
     pub thumb_url: Option<String>,
     pub entries: Vec<PlaylistEntry>,
+    pub source: String,
 }
 
 #[allow(dead_code)]
@@ -645,6 +667,13 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
     if kind != "playlist" {
         return Ok(None);
     }
+
+    let source_raw = value
+        .get("extractor")
+        .or_else(|| value.get("extractor_key"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let source = normalize_source(source_raw).to_string();
 
     let entries_value = match value.get("entries").and_then(Value::as_array) {
         Some(entries) => entries,
@@ -742,5 +771,6 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         uploader: playlist_uploader,
         thumb_url: playlist_thumb,
         entries,
+        source,
     }))
 }

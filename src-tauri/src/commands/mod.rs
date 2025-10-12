@@ -12,13 +12,13 @@ use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::db::LibraryRecord;
+use crate::db::{LibraryRecord, PlaylistRecord};
 use crate::state::{
     AppState, AudioFormat, DownloadJob, JobError, JobState, Source, TargetKind, VideoFormat,
 };
 use crate::worker::{emit_job_event, emit_job_removed, spawn_download_worker};
 use crate::{
-    media::{self, BinaryStatus, PlaylistDetails},
+    media::{self, normalize_source, BinaryStatus, PlaylistDetails},
     player::{MediaKind, PlayerSnapshot},
 };
 
@@ -102,6 +102,7 @@ pub enum MediaFormatKind {
 pub struct PlaylistInfo {
     pub id: String,
     pub title: String,
+    pub source: String,
     pub count: usize,
     pub entries: Vec<PlaylistEntryInfo>,
     pub uploader: Option<String>,
@@ -464,6 +465,18 @@ pub struct LibraryItem {
     pub created_at: String,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LibraryPlaylist {
+    pub id: String,
+    pub name: String,
+    #[serde(rename = "itemIds")]
+    pub item_ids: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
 const AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "alac",
 ];
@@ -705,6 +718,24 @@ pub async fn library_get_items(
     Ok(items)
 }
 
+#[tauri::command]
+pub async fn library_get_playlists(
+    state: State<'_, AppState>,
+) -> Result<Vec<LibraryPlaylist>, String> {
+    let records = state.playlists().map_err(|err| err.to_string())?;
+    let playlists = records
+        .into_iter()
+        .map(|record| LibraryPlaylist {
+            id: record.id,
+            name: record.name,
+            item_ids: record.item_ids,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        })
+        .collect();
+    Ok(playlists)
+}
+
 #[derive(Debug, Deserialize)]
 pub struct LibraryRemovePayload {
     pub ids: Vec<String>,
@@ -741,16 +772,28 @@ pub async fn library_remove_items(
 
         if delete_files {
             if let Some(path) = &record.path {
-                if let Err(error) = fs::remove_file(path) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        warn!(
-                            target = "ultimate_downloader",
-                            library_id = %id,
-                            file = %path,
-                            error = %error,
-                            "library_remove_items: failed to delete media file"
-                        );
+                let media_path = PathBuf::from(path);
+                if media_path.exists() {
+                    if let Err(error) = fs::remove_file(&media_path) {
+                        return Err(format!("DELETE_FAILED: {}", error));
                     }
+                }
+                if let Some(parent) = media_path.parent() {
+                    if parent.starts_with(crate::media::default_output_dir("audio"))
+                        || parent.starts_with(crate::media::default_output_dir("video"))
+                    {
+                        if let Ok(mut entries) = fs::read_dir(parent) {
+                            if entries.next().is_none() {
+                                let _ = fs::remove_dir(parent);
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(artwork_path) = &record.thumb_url {
+                let artwork_candidate = PathBuf::from(artwork_path);
+                if artwork_candidate.exists() && artwork_candidate.is_file() {
+                    let _ = fs::remove_file(artwork_candidate);
                 }
             }
         }
@@ -759,6 +802,35 @@ pub async fn library_remove_items(
             .delete_download_record(id)
             .map_err(|err| err.to_string())?;
     }
+
+    Ok(CommandStatus { ok: true })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LibrarySavePlaylistsPayload {
+    pub playlists: Vec<LibraryPlaylist>,
+}
+
+#[tauri::command]
+pub async fn library_save_playlists(
+    state: State<'_, AppState>,
+    payload: LibrarySavePlaylistsPayload,
+) -> Result<CommandStatus, String> {
+    let records: Vec<PlaylistRecord> = payload
+        .playlists
+        .into_iter()
+        .map(|playlist| PlaylistRecord {
+            id: playlist.id,
+            name: playlist.name,
+            item_ids: playlist.item_ids,
+            created_at: playlist.created_at,
+            updated_at: playlist.updated_at,
+        })
+        .collect();
+
+    state
+        .save_playlists(&records)
+        .map_err(|err| err.to_string())?;
 
     Ok(CommandStatus { ok: true })
 }
@@ -949,7 +1021,7 @@ fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
 }
 
 fn map_playlist_meta(url: &str, details: &PlaylistDetails) -> MediaMeta {
-    let source = normalize_source("youtube").to_string();
+    let source = details.source.clone();
     let duration_sec = details
         .entries
         .iter()
@@ -993,6 +1065,7 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
     let PlaylistDetails {
         id,
         title,
+        source,
         uploader,
         thumb_url,
         entries,
@@ -1014,6 +1087,7 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
     PlaylistInfo {
         id,
         title,
+        source,
         count: entries.len(),
         entries,
         uploader,
@@ -1216,25 +1290,4 @@ fn value_to_f64(value: &Value) -> Option<f64> {
         return Some(i as f64);
     }
     value.as_str().and_then(|s| s.parse::<f64>().ok())
-}
-
-fn normalize_source(raw: &str) -> &'static str {
-    let lower = raw.to_ascii_lowercase();
-    if lower.contains("youtube") {
-        "youtube"
-    } else if lower.contains("soundcloud") {
-        "soundcloud"
-    } else if lower.contains("tiktok") {
-        "tiktok"
-    } else if lower.contains("twitch") {
-        "twitch"
-    } else if lower.contains("instagram") {
-        "instagram"
-    } else if lower.contains("twitter") || lower.contains("x:") {
-        "twitter"
-    } else if lower.contains("podcast") || lower.contains("rss") {
-        "rss"
-    } else {
-        "unknown"
-    }
 }

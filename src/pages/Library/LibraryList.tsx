@@ -14,6 +14,12 @@ type LibraryListProps = {
   primarySelectedId?: string | null;
   activeId?: string | null;
   isPlaying: boolean;
+  formatFilter: string;
+  formatOptions: string[];
+  sourceFilter: string;
+  sourceOptions: string[];
+  onFormatFilterChange: (value: string) => void;
+  onSourceFilterChange: (value: string) => void;
   onItemClick: (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => void;
   onItemContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => void;
   onPlay: (entry: LibraryEntry) => void | Promise<void>;
@@ -64,6 +70,12 @@ export function LibraryList({
   primarySelectedId,
   activeId,
   isPlaying,
+  formatFilter,
+  formatOptions,
+  sourceFilter,
+  sourceOptions,
+  onFormatFilterChange,
+  onSourceFilterChange,
   onItemClick,
   onItemContextMenu,
   onPlay,
@@ -103,8 +115,36 @@ export function LibraryList({
       >
         <span>Média</span>
         <span>Durée</span>
-        <span>Format</span>
-        <span>Source</span>
+        <span className="flex flex-col gap-1">
+          <span>Format</span>
+          <select
+            value={formatFilter}
+            onChange={(event) => onFormatFilterChange(event.target.value)}
+            className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+          >
+            <option value="all">Tous</option>
+            {formatOptions.map((option) => (
+              <option key={option} value={option}>
+                {option.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </span>
+        <span className="flex flex-col gap-1">
+          <span>Source</span>
+          <select
+            value={sourceFilter}
+            onChange={(event) => onSourceFilterChange(event.target.value)}
+            className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+          >
+            <option value="all">Toutes</option>
+            {sourceOptions.map((option) => (
+              <option key={option} value={option}>
+                {SOURCE_LABELS[option as LibraryEntry["source"]] ?? option.toUpperCase()}
+              </option>
+            ))}
+          </select>
+        </span>
         <span>Playlists</span>
         <span className="text-right">Actions</span>
       </div>

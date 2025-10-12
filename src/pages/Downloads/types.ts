@@ -16,6 +16,7 @@ export interface PlaylistEntrySummary {
 export interface PlaylistSummary {
   id: string;
   title: string;
+  source: string;
   count: number;
   entries: PlaylistEntrySummary[];
   uploader?: string;
@@ -25,6 +26,7 @@ export interface PlaylistSummary {
 export interface AnalyzeMeta {
   kind: "single" | "playlist";
   videoId: string;
+  source: string;
   url: string;
   title: string;
   uploader: string;
