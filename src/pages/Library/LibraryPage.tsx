@@ -692,6 +692,13 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     }
   }, [applySnapshot, engine, htmlElement, pause]);
 
+  const entriesById = useMemo(() => {
+    return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
+      acc[entry.id] = entry;
+      return acc;
+    }, {});
+  }, [items]);
+
   const handleDelete = useCallback(
     async (ids: string[]) => {
       if (ids.length === 0) {
@@ -933,13 +940,6 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     },
     [deletePlaylist, syncPlaylists]
   );
-
-  const entriesById = useMemo(() => {
-    return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
-      acc[entry.id] = entry;
-      return acc;
-    }, {});
-  }, [items]);
 
   const hasAnyItems = items.length > 0;
   const activeId = currentId ?? null;
