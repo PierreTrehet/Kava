@@ -987,9 +987,29 @@ pub async fn library_delete_folder(
     state: State<'_, AppState>,
     payload: LibraryDeleteFolderPayload,
 ) -> Result<CommandStatus, String> {
-    let updated_jobs = state
-        .delete_folder(&payload.id)
-        .map_err(|err| err.to_string())?;
+    let folder = state
+        .get_folder(&payload.id)
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "Dossier introuvable".to_string())?;
+
+    let path_buf = PathBuf::from(&folder.path);
+    let mut removed_path = false;
+    if path_buf.is_dir() {
+        if let Err(err) = fs::remove_dir_all(&path_buf) {
+            return Err(format!("DELETE_FOLDER_FS_FAILED: {}", err));
+        }
+        removed_path = true;
+    }
+
+    let updated_jobs = match state.delete_folder(&payload.id) {
+        Ok(jobs) => jobs,
+        Err(err) => {
+            if removed_path {
+                let _ = fs::create_dir_all(&path_buf);
+            }
+            return Err(err.to_string());
+        }
+    };
 
     for job in updated_jobs {
         emit_job_event(&app, &job);

@@ -239,10 +239,18 @@ export function LibraryList({
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
-                    onRequestPlaylist(entry);
+                    if (entry.kind === "audio") {
+                      onRequestPlaylist(entry);
+                    }
                   }}
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                  className={cn(
+                    "flex h-9 w-9 items-center justify-center rounded-full border text-emerald transition",
+                    entry.kind === "audio"
+                      ? "border-emerald/30 hover:border-emerald/50 hover:bg-mint/20"
+                      : "cursor-not-allowed border-emerald/15 text-emerald/30"
+                  )}
                   aria-label="Associer à une playlist"
+                  disabled={entry.kind !== "audio"}
                 >
                   <ListMusic className="h-4 w-4" strokeWidth={2.2} />
                 </button>

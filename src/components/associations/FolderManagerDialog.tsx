@@ -4,6 +4,8 @@ import { open as openDialog } from "@tauri-apps/api/dialog";
 import { FolderOpen, FolderPlus, Pencil, Save, Trash2, X, ExternalLink } from "lucide-react";
 import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
 import { composeFolderPath, deriveBasePath, sanitizeFolderName, splitFolderPath } from "@/utils/folderPath";
+import { cn } from "@/lib/cn";
+import { createPortal } from "react-dom";
 
 type FolderManagerDialogProps = {
   open: boolean;
@@ -45,6 +47,8 @@ export function FolderManagerDialog({
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [folderToDelete, setFolderToDelete] = useState<LibraryFolder | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -135,42 +139,105 @@ export function FolderManagerDialog({
     }
   };
 
-  const handleDelete = async (folder: LibraryFolder) => {
+  const requestDelete = (folder: LibraryFolder) => {
     if (deletingId) {
       return;
     }
-    if (typeof window !== "undefined" && !window.confirm(`Supprimer le dossier "${folder.name}" ?`)) {
+    setFolderToDelete(folder);
+    setDeleteError(null);
+  };
+
+  const cancelDelete = () => {
+    if (deletingId) {
       return;
     }
-    setDeletingId(folder.id);
+    setFolderToDelete(null);
+    setDeleteError(null);
+  };
+
+  const confirmDelete = async () => {
+    if (!folderToDelete) {
+      return;
+    }
+    setDeletingId(folderToDelete.id);
+    setDeleteError(null);
     try {
-      await onDelete(folder.id);
-      if (editingId === folder.id) {
+      await onDelete(folderToDelete.id);
+      if (editingId === folderToDelete.id) {
         setEditingId(null);
         setEditError(null);
       }
+      setFolderToDelete(null);
     } catch (err) {
       const message = err instanceof Error ? err.message : "Suppression impossible.";
-      if (editingId === folder.id) {
-        setEditError(message);
-      } else {
-        setCreateError(message);
-      }
+      setDeleteError(message);
     } finally {
       setDeletingId(null);
     }
   };
 
+  const deleteDialog =
+    typeof document !== "undefined" && folderToDelete
+      ? createPortal(
+          <div
+            className="fixed inset-0 z-[999] flex items-center justify-center bg-black/30 backdrop-blur-sm"
+            onClick={cancelDelete}
+          >
+            <div
+              className="w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="folder-delete-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <h3 id="folder-delete-title" className="text-xl font-semibold text-ink">
+                Supprimer le dossier&nbsp;?
+              </h3>
+              <p className="mt-3 text-sm text-ink/70">
+                Tous les médias associés à ce dossier seront supprimés de votre bibliothèque. Les fichiers présents sur votre
+                disque resteront intacts.
+              </p>
+              {deleteError ? <p className="mt-3 text-sm text-coral">{deleteError}</p> : null}
+              <div className="mt-6 flex justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={cancelDelete}
+                  className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20 disabled:opacity-60"
+                  disabled={Boolean(deletingId)}
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDelete}
+                  className="rounded-full bg-coral px-4 py-2 text-sm font-semibold text-white transition hover:bg-coral/90 disabled:opacity-60"
+                  disabled={Boolean(deletingId)}
+                >
+                  Supprimer
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white shadow-2xl focus:outline-none">
-          <div className="flex flex-col max-h-[80vh]">
-            <header className="flex items-start justify-between gap-4 border-b border-emerald/10 px-6 py-4">
-              <div>
-                <Dialog.Title className="text-2xl font-semibold text-ink">Gérer les dossiers</Dialog.Title>
-                <Dialog.Description className="text-sm text-ink/60">
+    <>
+      <Dialog.Root modal={!folderToDelete} open={open} onOpenChange={onOpenChange}>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
+          <Dialog.Content
+            className={cn(
+              "fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white shadow-2xl focus:outline-none",
+              folderToDelete ? "pointer-events-none" : ""
+            )}
+          >
+            <div className="flex flex-col max-h-[80vh]">
+              <header className="flex items-start justify-between gap-4 border-b border-emerald/10 px-6 py-4">
+                <div>
+                  <Dialog.Title className="text-2xl font-semibold text-ink">Gérer les dossiers</Dialog.Title>
+                  <Dialog.Description className="text-sm text-ink/60">
                   Créez et ajustez vos dossiers personnalisés pour organiser les téléchargements.
                 </Dialog.Description>
               </div>
@@ -340,7 +407,7 @@ export function FolderManagerDialog({
                                   </button>
                                   <button
                                     type="button"
-                                    onClick={() => handleDelete(folder)}
+                                    onClick={() => requestDelete(folder)}
                                     className="rounded-full border border-coral/40 p-2 text-coral transition hover:border-coral/60 hover:bg-coral/10"
                                     aria-label="Supprimer le dossier"
                                     disabled={deletingId === folder.id}
@@ -364,7 +431,9 @@ export function FolderManagerDialog({
             </div>
           </div>
         </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+        </Dialog.Portal>
+      </Dialog.Root>
+      {deleteDialog}
+    </>
   );
 }

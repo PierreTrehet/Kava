@@ -884,7 +884,12 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
+            <div className="flex items-center gap-3">
+              <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
+              <span className="text-sm text-emerald/60">
+                {loading ? "Chargement..." : `${visibleItems.length} éléments`}
+              </span>
+            </div>
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
@@ -929,9 +934,6 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
                 Gérer les dossiers
               </button>
             </div>
-            <span className="text-xs text-emerald/60">
-              {loading ? "Chargement..." : `${visibleItems.length} éléments`}
-            </span>
           </div>
         </div>
       </header>
