@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { platform as detectPlatform } from "@tauri-apps/api/os";
 import { toast } from "sonner";
 import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
+import { FolderFilterButton } from "@/components/library/FolderFilterButton";
 import { LibraryList } from "./LibraryList";
 import { LibraryPlayerPane } from "./LibraryPlayerPane";
 import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
@@ -958,22 +959,41 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
   return (
     <div className="flex min-h-0 flex-col">
       <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <div className="flex items-start gap-3">
-              <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
-              <span className="text-sm text-emerald/60">
-                {loading ? "Chargement..." : `${visibleItems.length} éléments`}
-              </span>
-            </div>
+        <div className="flex flex-col gap-4">
+          <div className="space-y-1">
+            <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
-          <div className="flex w-full flex-col gap-3 sm:w-auto sm:items-end sm:justify-end">
+          <div className="flex w-full flex-wrap items-center gap-3">
+            <PlaylistFilterButton
+              playlists={playlists}
+              activePlaylistId={activePlaylistId}
+              onChange={setActivePlaylistId}
+            />
+            <FolderFilterButton
+              folders={folders}
+              activeFolderId={activeFolderId}
+              onChange={setActiveFolderId}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPlaylistDialog(true)}
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+            >
+              Gérer les playlists
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFolderDialog(true)}
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+            >
+              Gérer les dossiers
+            </button>
             {activeConversions.length > 0 ? (
               <button
                 type="button"
                 onClick={() => setShowConversionProgress(true)}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50 sm:w-auto"
+                className="inline-flex h-10 shrink-0 min-w-[168px] items-center justify-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
                 Conversions en cours
@@ -982,47 +1002,6 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
                 </span>
               </button>
             ) : null}
-            <div className="flex flex-wrap items-start gap-3 sm:items-center sm:justify-end">
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                type="search"
-                placeholder="Rechercher un titre ou un artiste"
-                className="w-full sm:w-[360px] lg:w-[460px] rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
-              />
-              <PlaylistFilterButton
-                playlists={playlists}
-                activePlaylistId={activePlaylistId}
-                onChange={setActivePlaylistId}
-              />
-              <select
-                value={activeFolderId}
-                onChange={(event) => setActiveFolderId(event.target.value)}
-                className="rounded-2xl border border-emerald/20 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
-              >
-                <option value="all">Tous les dossiers</option>
-                <option value="__none">Sans dossier</option>
-                {folders.map((folder) => (
-                  <option key={folder.id} value={folder.id}>
-                    {folder.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => setShowPlaylistDialog(true)}
-                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              >
-                Gérer les playlists
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowFolderDialog(true)}
-                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              >
-                Gérer les dossiers
-              </button>
-            </div>
           </div>
         </div>
       </header>
@@ -1043,8 +1022,10 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             formatOptions={formatOptions}
             sourceFilter={sourceFilter}
             sourceOptions={sourceOptions}
+            search={search}
             onFormatFilterChange={(value) => setFormatFilter(value)}
             onSourceFilterChange={(value) => setSourceFilter(value)}
+            onSearchChange={setSearch}
             onItemClick={(entry, event) => {
               event.preventDefault();
               handleSelect(entry);

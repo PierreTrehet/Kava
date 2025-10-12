@@ -16,8 +16,10 @@ type LibraryListProps = {
   formatOptions: string[];
   sourceFilter: string;
   sourceOptions: string[];
+  search: string;
   onFormatFilterChange: (value: string) => void;
   onSourceFilterChange: (value: string) => void;
+  onSearchChange: (value: string) => void;
   onItemClick: (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => void;
   onItemContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => void;
   onPlay: (entry: LibraryEntry) => void | Promise<void>;
@@ -72,8 +74,10 @@ export function LibraryList({
   formatOptions,
   sourceFilter,
   sourceOptions,
+  search,
   onFormatFilterChange,
   onSourceFilterChange,
+  onSearchChange,
   onItemClick,
   onItemContextMenu,
   onPlay,
@@ -107,7 +111,17 @@ export function LibraryList({
         role="row"
         className="grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
       >
-        <span>Média</span>
+        <span className="flex flex-col gap-2">
+          <span>Média</span>
+          <input
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+            type="search"
+            placeholder="Rechercher un titre ou un artiste"
+            className="h-9 w-full rounded-full border border-emerald/20 bg-white px-3 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20 placeholder:text-ink/40"
+            aria-label="Rechercher un titre ou un artiste"
+          />
+        </span>
         <span>Durée</span>
         <span className="flex flex-col gap-1">
           <span>Format</span>

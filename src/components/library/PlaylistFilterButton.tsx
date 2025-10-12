@@ -79,6 +79,8 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
       ? playlists.find((playlist) => playlist.id === activePlaylistId)?.name ?? "Playlist inconnue"
       : "Toutes les playlists";
 
+  const displayLabel = activeLabel.length > 24 ? `${activeLabel.slice(0, 21).trimEnd()}…` : activeLabel;
+
   return (
     <>
       <button
@@ -86,14 +88,15 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
         type="button"
         onClick={handleToggle}
         className={cn(
-          "inline-flex items-center gap-2 rounded-full border border-emerald/20 bg-white px-4 py-2 text-sm font-semibold text-emerald transition whitespace-nowrap",
-          "hover:border-emerald/40 hover:bg-mint/30"
+          "inline-flex h-10 w-full min-w-0 items-center gap-2 rounded-full border border-emerald/20 bg-white px-4 text-sm font-semibold text-emerald transition",
+          "hover:border-emerald/40 hover:bg-mint/30",
+          "sm:w-auto sm:min-w-[11rem] sm:shrink-0"
         )}
         aria-haspopup="true"
         aria-expanded={open}
       >
         <Filter className="h-4 w-4" strokeWidth={2.2} />
-        <span className="text-left">{activeLabel}</span>
+        <span className="flex-1 truncate text-left">{displayLabel}</span>
         <ChevronDown className="h-4 w-4" strokeWidth={2.2} />
       </button>
 
