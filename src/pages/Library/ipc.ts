@@ -13,6 +13,12 @@ export type LibraryItemDTO = {
   durationSec?: number | null;
   sizeBytes?: number | null;
   createdAt: string;
+  playlistId?: string | null;
+  playlistName?: string | null;
+  folderId?: string | null;
+  folderName?: string | null;
+  folderPath?: string | null;
+  folderKind?: "audio" | "video" | "mixed" | null;
 };
 
 export type LibraryPlaylistDTO = {

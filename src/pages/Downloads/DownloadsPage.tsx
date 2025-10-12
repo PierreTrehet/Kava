@@ -14,6 +14,20 @@ import { PlatformSupportModal } from "@/components/library/PlatformSupportModal"
 import type { MediaFormat } from "@/lib/ipc";
 import { describeFormat, formatResolution, humanizeBitrate, humanizeBytes } from "@/features/analysis/format-utils";
 import { usePreferencesStore, type DownloadQuality } from "@/store/preferencesStore";
+import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAssociationDialog";
+import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
+import {
+  createLibraryFolder,
+  fetchLibraryFolders,
+  getDefaultDownloadPaths,
+  setDownloadFolder,
+  setDownloadPlaylist,
+  type DefaultDownloadPaths,
+  type LibraryFolder
+} from "@/lib/ipc";
+import { fetchLibraryPlaylists, saveLibraryPlaylists, type LibraryPlaylistDTO } from "../Library/ipc";
+import { usePlaylistStore } from "@/store/playlistStore";
+import { useFolderStore } from "@/store/folderStore";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
@@ -40,6 +54,14 @@ type StandardChoice = {
   plan: DownloadPlan;
   kind: "audio" | "video";
 };
+
+const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO) => ({
+  id: playlist.id,
+  name: playlist.name,
+  itemIds: playlist.itemIds,
+  createdAt: playlist.createdAt,
+  updatedAt: playlist.updatedAt
+});
 
 const pickBestAudio = (video: MediaFormat, audios: MediaFormat[]): MediaFormat | undefined => {
   if (!audios.length) {
@@ -160,6 +182,25 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
+  const {
+    playlists,
+    setAll: setPlaylists,
+    create: createPlaylist,
+    remove: removePlaylist
+  } = usePlaylistStore((state) => ({
+    playlists: state.playlists,
+    setAll: state.setAll,
+    create: state.create,
+    remove: state.remove
+  }));
+  const { folders, setAll: setFolders, upsert: upsertFolder } = useFolderStore((state) => ({
+    folders: state.folders,
+    setAll: state.setAll,
+    upsert: state.upsert
+  }));
+  const [playlistDialogItem, setPlaylistDialogItem] = useState<QueueItem | null>(null);
+  const [folderDialogItem, setFolderDialogItem] = useState<QueueItem | null>(null);
+  const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
   const { queueItems, activeItems, completedItems, loading, error, actions } = useDownloadsState("createdAt");
   const lastEnqueuedRef = useRef<{ id: string; url: string } | null>(null);
   const latestAnalysisRef = useRef(0);
@@ -175,6 +216,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     },
     [onAnalysisMetaChange]
   );
+
+  const openPlaylistDialog = useCallback((item: QueueItem) => {
+    setPlaylistDialogItem(item);
+  }, []);
+
+  const openFolderDialog = useCallback((item: QueueItem) => {
+    setFolderDialogItem(item);
+  }, []);
 
   useEffect(() => {
     if (draftUrl.trim()) {
@@ -211,6 +260,73 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       onSelectItem(null);
     }
   }, [draftUrl, onSelectItem]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (playlists.length === 0) {
+      fetchLibraryPlaylists()
+        .then((records) => {
+          if (!cancelled) {
+            setPlaylists(records.map(mapPlaylistDtoToEntry));
+          }
+        })
+        .catch((err) => {
+          console.error("downloads: unable to load playlists", err);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [playlists.length, setPlaylists]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (folders.length === 0) {
+      fetchLibraryFolders()
+        .then((records) => {
+          if (!cancelled) {
+            setFolders(records);
+          }
+        })
+        .catch((err) => {
+          console.error("downloads: unable to load folders", err);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [folders.length, setFolders]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDefaultDownloadPaths()
+      .then((paths) => {
+        if (!cancelled) {
+          setDefaultPaths(paths);
+        }
+      })
+      .catch((err) => {
+        console.error("downloads: unable to determine default paths", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (playlistDialogItem) {
+      const exists = [...queueItems, ...activeItems, ...completedItems].some((item) => item.id === playlistDialogItem.id);
+      if (!exists) {
+        setPlaylistDialogItem(null);
+      }
+    }
+    if (folderDialogItem) {
+      const exists = [...queueItems, ...activeItems, ...completedItems].some((item) => item.id === folderDialogItem.id);
+      if (!exists) {
+        setFolderDialogItem(null);
+      }
+    }
+  }, [playlistDialogItem, folderDialogItem, queueItems, activeItems, completedItems]);
 
   useEffect(() => {
     const normalizedUrl = draftUrl.trim();
@@ -514,6 +630,111 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       return null;
     },
     [adaptiveVideoFormats, audioFormats, progressiveFormats]
+  );
+
+  const handleCreatePlaylistQuick = useCallback(
+    async (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        throw new Error("Nom de playlist requis.");
+      }
+      const newId = createPlaylist(trimmed);
+      const snapshot = usePlaylistStore.getState().playlists;
+      const payload: LibraryPlaylistDTO[] = snapshot.map((playlist) => ({
+        id: playlist.id,
+        name: playlist.name,
+        itemIds: playlist.itemIds,
+        createdAt: playlist.createdAt,
+        updatedAt: playlist.updatedAt
+      }));
+      try {
+        await saveLibraryPlaylists(payload);
+        toast.success(`Playlist ${trimmed} créée`);
+        return { id: newId, name: trimmed };
+      } catch (err) {
+        removePlaylist(newId);
+        const message = err instanceof Error ? err.message : "Création de la playlist impossible.";
+        toast.error("Impossible de créer la playlist", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [createPlaylist, removePlaylist]
+  );
+
+  const handlePlaylistAssociation = useCallback(
+    async (playlistId: string | null) => {
+      const item = playlistDialogItem;
+      if (!item) {
+        throw new Error("Aucun téléchargement sélectionné.");
+      }
+      try {
+        const response = await setDownloadPlaylist({ id: item.id, playlistId: playlistId ?? null });
+        const label = playlistId
+          ? response.playlistName ?? playlists.find((playlist) => playlist.id === playlistId)?.name ?? "Playlist"
+          : null;
+        toast.success(playlistId ? `Associé à la playlist ${label}` : "Playlist dissociée");
+        const latest = await fetchLibraryPlaylists();
+        setPlaylists(latest.map(mapPlaylistDtoToEntry));
+      } catch (err) {
+        console.error("downloads: association playlist failed", err);
+        const message = err instanceof Error ? err.message : "Association playlist impossible.";
+        toast.error("Association impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [playlistDialogItem, playlists, setPlaylists]
+  );
+
+  const handleCreateFolder = useCallback(
+    async ({ name, kind, path }: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => {
+      try {
+        const record = await createLibraryFolder({ name, kind, path });
+        upsertFolder(record);
+        toast.success(`Dossier ${record.name} prêt`);
+        return record;
+      } catch (err) {
+        console.error("downloads: folder creation failed", err);
+        const message = err instanceof Error ? err.message : "Création du dossier impossible.";
+        toast.error("Impossible de créer le dossier", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [upsertFolder]
+  );
+
+  const handleFolderAssociation = useCallback(
+    async (folderId: string | null) => {
+      const item = folderDialogItem;
+      if (!item) {
+        throw new Error("Aucun téléchargement sélectionné.");
+      }
+      try {
+        const response = await setDownloadFolder({ id: item.id, folderId: folderId ?? null });
+        if (response.folderId && response.folderName) {
+          const rawKind = response.folderKind ?? "mixed";
+          const resolvedKind: LibraryFolder["kind"] =
+            rawKind === "audio" || rawKind === "video" || rawKind === "mixed" ? rawKind : "mixed";
+          const timestamp = new Date().toISOString();
+          toast.success(`Associé au dossier ${response.folderName}`);
+          upsertFolder({
+            id: response.folderId,
+            name: response.folderName,
+            path: response.folderPath ?? "",
+            kind: resolvedKind,
+            createdAt: response.folderCreatedAt ?? timestamp,
+            updatedAt: response.folderUpdatedAt ?? timestamp
+          });
+        } else {
+          toast.success("Dossier dissocié");
+        }
+      } catch (err) {
+        console.error("downloads: association folder failed", err);
+        const message = err instanceof Error ? err.message : "Association dossier impossible.";
+        toast.error("Association impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [folderDialogItem, upsertFolder]
   );
 
   const handleDownloadFormat = useCallback(
@@ -1050,6 +1271,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             console.error("downloads: refresh after clean all failed", err);
           });
         }}
+        onRequestPlaylist={openPlaylistDialog}
+        onRequestFolder={openFolderDialog}
       />
 
       <div className="xl:hidden">
@@ -1200,6 +1423,36 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
+
+      <PlaylistAssociationDialog
+        open={playlistDialogItem !== null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setPlaylistDialogItem(null);
+          }
+        }}
+        playlists={playlists}
+        currentPlaylistId={playlistDialogItem?.playlistId ?? null}
+        itemTitle={playlistDialogItem?.meta?.title ?? playlistDialogItem?.url}
+        onConfirm={handlePlaylistAssociation}
+        onCreate={handleCreatePlaylistQuick}
+      />
+
+      <FolderAssociationDialog
+        open={folderDialogItem !== null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setFolderDialogItem(null);
+          }
+        }}
+        folders={folders}
+        currentFolderId={folderDialogItem?.folderId ?? null}
+        itemTitle={folderDialogItem?.meta?.title ?? folderDialogItem?.url}
+        itemKind={folderDialogItem?.kind ?? "audio"}
+        defaultPaths={defaultPaths}
+        onConfirm={handleFolderAssociation}
+        onCreate={handleCreateFolder}
+      />
     </div>
   );
 }

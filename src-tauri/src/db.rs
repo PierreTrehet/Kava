@@ -23,6 +23,12 @@ pub struct LibraryRecord {
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
     pub created_at: String,
+    pub playlist_id: Option<String>,
+    pub playlist_name: Option<String>,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub folder_path: Option<String>,
+    pub folder_kind: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +36,16 @@ pub struct PlaylistRecord {
     pub id: String,
     pub name: String,
     pub item_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderRecord {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -118,6 +134,14 @@ impl Database {
                 created_at TEXT,
                 updated_at TEXT
             );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT CHECK(kind IN ('audio','video','mixed')) NOT NULL,
+                path TEXT UNIQUE NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );"#,
         ];
 
         let conn = self.conn.lock();
@@ -136,6 +160,12 @@ impl Database {
             [],
         );
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_items TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_name TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_name TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_kind TEXT", []);
         Ok(())
     }
 
@@ -144,10 +174,12 @@ impl Database {
         conn.execute(
             r#"INSERT INTO downloads (
                 id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
-                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code
+                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code,
+                playlist_id, playlist_name, folder_id, folder_name, folder_path, folder_kind
             ) VALUES (
                 :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
-                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code
+                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code,
+                :playlist_id, :playlist_name, :folder_id, :folder_name, :folder_path, :folder_kind
             )
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
@@ -167,7 +199,13 @@ impl Database {
                 playlist_completed = excluded.playlist_completed,
                 playlist_items = excluded.playlist_items,
                 updated_at = excluded.updated_at,
-                error_code = excluded.error_code;
+                error_code = excluded.error_code,
+                playlist_id = excluded.playlist_id,
+                playlist_name = excluded.playlist_name,
+                folder_id = excluded.folder_id,
+                folder_name = excluded.folder_name,
+                folder_path = excluded.folder_path,
+                folder_kind = excluded.folder_kind;
             "#,
             params![
                 job.id,
@@ -190,6 +228,12 @@ impl Database {
                 job.created_at,
                 job.updated_at,
                 job.error.as_ref().map(JobError::as_str),
+                job.playlist_id.as_deref(),
+                job.playlist_name.as_deref(),
+                job.folder_id.as_deref(),
+                job.folder_name.as_deref(),
+                job.folder_path.as_deref(),
+                job.folder_kind.as_deref(),
             ],
         )
         .context("failed to insert or update download")?;
@@ -220,7 +264,13 @@ impl Database {
                 duration_sec,
                 size_bytes,
                 created_at,
-                status
+                status,
+                playlist_id,
+                playlist_name,
+                folder_id,
+                folder_name,
+                folder_path,
+                folder_kind
             FROM downloads
             ORDER BY datetime(created_at) DESC
             "#,
@@ -246,6 +296,12 @@ impl Database {
                 duration_sec: duration_opt.map(|value| value.max(0) as u64),
                 size_bytes: size_opt.map(|value| value.max(0) as u64),
                 created_at: row.get(11)?,
+                playlist_id: row.get(13)?,
+                playlist_name: row.get(14)?,
+                folder_id: row.get(15)?,
+                folder_name: row.get(16)?,
+                folder_path: row.get(17)?,
+                folder_kind: row.get(18)?,
             }))
         })?;
 
@@ -320,6 +376,119 @@ impl Database {
         tx.commit()
             .context("failed to commit playlist transaction")?;
         Ok(())
+    }
+
+    pub fn list_folders(&self) -> Result<Vec<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, kind, path, created_at, updated_at FROM library_folders ORDER BY datetime(created_at) ASC",
+            )
+            .context("failed to prepare folder query")?;
+        let mut rows = stmt.query([]).context("failed to execute folder query")?;
+        let mut results = Vec::new();
+        while let Some(row) = rows.next().context("failed to iterate folder rows")? {
+            results.push(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            });
+        }
+        Ok(results)
+    }
+
+    pub fn upsert_folder(&self, folder: &FolderRecord) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO library_folders (id, name, kind, path, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                kind = excluded.kind,
+                path = excluded.path,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                &folder.id,
+                &folder.name,
+                &folder.kind,
+                &folder.path,
+                &folder.created_at,
+                &folder.updated_at
+            ],
+        )
+        .context("failed to insert or update folder")?;
+        Ok(())
+    }
+
+    pub fn delete_folder(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM library_folders WHERE id = ?1", params![id])
+            .context("failed to delete folder")?;
+        Ok(())
+    }
+
+    pub fn clear_folder_references(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET folder_id = NULL, folder_name = NULL, folder_path = NULL, folder_kind = NULL WHERE folder_id = ?1",
+            params![id],
+        )
+        .context("failed to clear folder references")?;
+        Ok(())
+    }
+
+    pub fn find_folder_by_path(&self, path: &str) -> Result<Option<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT id, name, kind, path, created_at, updated_at FROM library_folders WHERE path = ?1 LIMIT 1")
+            .context("failed to prepare folder lookup by path")?;
+        let mut rows = stmt
+            .query(params![path])
+            .context("failed to execute folder lookup")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate folder lookup rows")?
+        {
+            Ok(Some(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn get_folder(&self, id: &str) -> Result<Option<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT id, name, kind, path, created_at, updated_at FROM library_folders WHERE id = ?1 LIMIT 1")
+            .context("failed to prepare folder lookup by id")?;
+        let mut rows = stmt
+            .query(params![id])
+            .context("failed to execute folder lookup by id")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate folder lookup rows")?
+        {
+            Ok(Some(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
     }
 }
 

@@ -155,6 +155,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
           kind: isPlaylist ? "playlist" : "single",
           videoId: job.video_id ?? job.id,
           url: job.webpage_url ?? job.url,
+          source: job.source,
           title: job.title,
           uploader: job.uploader ?? "Inconnu",
           duration: job.duration_sec ?? 0,
@@ -165,6 +166,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
             ? {
                 id: job.video_id ?? job.id,
                 title: job.title,
+                source: job.source,
                 count: playlistTotal,
                 entries: [],
                 uploader: job.uploader ?? undefined,
@@ -174,6 +176,7 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
         }
       : undefined,
     format: deriveFormat(job),
+    kind: job.target,
     outPath: job.path ?? undefined,
     progress: job.progress,
     rateKBps: job.rate_bps ? Math.round(job.rate_bps / 1000) : undefined,
@@ -187,7 +190,13 @@ const toQueueItem = (job: DownloadJob): QueueItem => {
           done: Math.min(playlistCompleted, playlistTotal),
           total: playlistTotal
         }
-      : undefined
+      : undefined,
+    playlistId: job.playlist_id ?? undefined,
+    playlistName: job.playlist_name ?? undefined,
+    folderId: job.folder_id ?? undefined,
+    folderName: job.folder_name ?? undefined,
+    folderPath: job.folder_path ?? undefined,
+    folderKind: job.folder_kind as QueueItem["folderKind"] | undefined
   };
 };
 

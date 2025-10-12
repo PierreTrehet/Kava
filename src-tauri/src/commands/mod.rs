@@ -12,7 +12,7 @@ use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
-use crate::db::{LibraryRecord, PlaylistRecord};
+use crate::db::{utc_now_string, FolderRecord, LibraryRecord, PlaylistRecord};
 use crate::state::{
     AppState, AudioFormat, DownloadJob, JobError, JobState, Source, TargetKind, VideoFormat,
 };
@@ -463,6 +463,18 @@ pub struct LibraryItem {
     pub size_bytes: Option<u64>,
     #[serde(rename = "createdAt")]
     pub created_at: String,
+    #[serde(rename = "playlistId")]
+    pub playlist_id: Option<String>,
+    #[serde(rename = "playlistName")]
+    pub playlist_name: Option<String>,
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<String>,
+    #[serde(rename = "folderName")]
+    pub folder_name: Option<String>,
+    #[serde(rename = "folderPath")]
+    pub folder_path: Option<String>,
+    #[serde(rename = "folderKind")]
+    pub folder_kind: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -471,6 +483,18 @@ pub struct LibraryPlaylist {
     pub name: String,
     #[serde(rename = "itemIds")]
     pub item_ids: Vec<String>,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct LibraryFolder {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
     #[serde(rename = "createdAt")]
     pub created_at: String,
     #[serde(rename = "updatedAt")]
@@ -592,6 +616,12 @@ fn discover_files(known_paths: &mut HashSet<String>) -> Vec<LibraryItem> {
                 duration_sec: None,
                 size_bytes,
                 created_at,
+                playlist_id: None,
+                playlist_name: None,
+                folder_id: None,
+                folder_name: None,
+                folder_path: None,
+                folder_kind: None,
             });
 
             known_paths.insert(token);
@@ -706,6 +736,12 @@ pub async fn library_get_items(
             duration_sec: record.duration_sec,
             size_bytes: record.size_bytes,
             created_at: record.created_at.clone(),
+            playlist_id: record.playlist_id.clone(),
+            playlist_name: record.playlist_name.clone(),
+            folder_id: record.folder_id.clone(),
+            folder_name: record.folder_name.clone(),
+            folder_path: record.folder_path.clone(),
+            folder_kind: record.folder_kind.clone(),
         });
         if let Some(token) = token_candidate {
             known_paths.insert(token);
@@ -734,6 +770,401 @@ pub async fn library_get_playlists(
         })
         .collect();
     Ok(playlists)
+}
+
+#[tauri::command]
+pub async fn library_get_folders(state: State<'_, AppState>) -> Result<Vec<LibraryFolder>, String> {
+    let records = state.folders().map_err(|err| err.to_string())?;
+    let folders = records
+        .into_iter()
+        .map(|record| LibraryFolder {
+            id: record.id,
+            name: record.name,
+            kind: record.kind,
+            path: record.path,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        })
+        .collect();
+    Ok(folders)
+}
+
+#[derive(Debug, Serialize)]
+pub struct DefaultDownloadPaths {
+    pub audio: String,
+    pub video: String,
+}
+
+#[tauri::command]
+pub async fn library_get_default_paths() -> DefaultDownloadPaths {
+    let audio = media::default_output_dir("audio")
+        .to_string_lossy()
+        .to_string();
+    let video = media::default_output_dir("video")
+        .to_string_lossy()
+        .to_string();
+    DefaultDownloadPaths { audio, video }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LibraryCreateFolderPayload {
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub async fn library_create_folder(
+    state: State<'_, AppState>,
+    payload: LibraryCreateFolderPayload,
+) -> Result<LibraryFolder, String> {
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err("Nom du dossier requis".into());
+    }
+
+    let kind = match payload.kind.to_ascii_lowercase().as_str() {
+        "audio" => "audio",
+        "video" => "video",
+        "mixed" => "mixed",
+        _ => return Err("Type de dossier invalide".into()),
+    };
+
+    let raw_path = payload.path.trim();
+    if raw_path.is_empty() {
+        return Err("Chemin de dossier requis".into());
+    }
+
+    let path_buf = PathBuf::from(raw_path);
+    if path_buf.as_os_str().is_empty() {
+        return Err("Chemin de dossier invalide".into());
+    }
+
+    if let Err(error) = fs::create_dir_all(&path_buf) {
+        return Err(format!("CREATE_FOLDER_FAILED: {}", error));
+    }
+
+    let canonical = path_buf.canonicalize().unwrap_or_else(|_| path_buf.clone());
+    let canonical_str = canonical.to_string_lossy().to_string();
+
+    let existing = state
+        .find_folder_by_path(&canonical_str)
+        .map_err(|err| err.to_string())?;
+
+    if let Some(mut record) = existing {
+        let mut updated = false;
+        if record.name != name {
+            record.name = name.to_string();
+            updated = true;
+        }
+        if record.kind != kind {
+            record.kind = kind.to_string();
+            updated = true;
+        }
+        if updated {
+            record.updated_at = utc_now_string();
+            state
+                .upsert_folder(&record)
+                .map_err(|err| err.to_string())?;
+        }
+        return Ok(LibraryFolder {
+            id: record.id,
+            name: record.name,
+            kind: record.kind,
+            path: record.path,
+            created_at: record.created_at,
+            updated_at: record.updated_at,
+        });
+    }
+
+    let now = utc_now_string();
+    let record = FolderRecord {
+        id: Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        path: canonical_str,
+        created_at: now.clone(),
+        updated_at: now,
+    };
+
+    state
+        .upsert_folder(&record)
+        .map_err(|err| err.to_string())?;
+
+    Ok(LibraryFolder {
+        id: record.id,
+        name: record.name,
+        kind: record.kind,
+        path: record.path,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LibraryUpdateFolderPayload {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+}
+
+#[tauri::command]
+pub async fn library_update_folder(
+    state: State<'_, AppState>,
+    payload: LibraryUpdateFolderPayload,
+) -> Result<LibraryFolder, String> {
+    let mut record = state
+        .get_folder(&payload.id)
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "Dossier introuvable".to_string())?;
+
+    let name = payload.name.trim();
+    if name.is_empty() {
+        return Err("Nom du dossier requis".into());
+    }
+
+    let kind = match payload.kind.to_ascii_lowercase().as_str() {
+        "audio" => "audio",
+        "video" => "video",
+        "mixed" => "mixed",
+        _ => return Err("Type de dossier invalide".into()),
+    };
+
+    let candidate_path = payload.path.trim();
+    if candidate_path.is_empty() {
+        return Err("Chemin de dossier requis".into());
+    }
+
+    let path_buf = PathBuf::from(candidate_path);
+    if path_buf.as_os_str().is_empty() {
+        return Err("Chemin de dossier invalide".into());
+    }
+
+    if let Err(error) = fs::create_dir_all(&path_buf) {
+        return Err(format!("CREATE_FOLDER_FAILED: {}", error));
+    }
+
+    let canonical = path_buf.canonicalize().unwrap_or_else(|_| path_buf.clone());
+    let canonical_str = canonical.to_string_lossy().to_string();
+
+    if let Some(existing) = state
+        .find_folder_by_path(&canonical_str)
+        .map_err(|err| err.to_string())?
+    {
+        if existing.id != record.id {
+            return Err("Un autre dossier utilise déjà ce chemin.".into());
+        }
+    }
+
+    record.name = name.to_string();
+    record.kind = kind.to_string();
+    record.path = canonical_str;
+    record.updated_at = utc_now_string();
+
+    state
+        .upsert_folder(&record)
+        .map_err(|err| err.to_string())?;
+
+    Ok(LibraryFolder {
+        id: record.id,
+        name: record.name,
+        kind: record.kind,
+        path: record.path,
+        created_at: record.created_at,
+        updated_at: record.updated_at,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LibraryDeleteFolderPayload {
+    pub id: String,
+}
+
+#[tauri::command]
+pub async fn library_delete_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: LibraryDeleteFolderPayload,
+) -> Result<CommandStatus, String> {
+    let updated_jobs = state
+        .delete_folder(&payload.id)
+        .map_err(|err| err.to_string())?;
+
+    for job in updated_jobs {
+        emit_job_event(&app, &job);
+    }
+
+    Ok(CommandStatus { ok: true })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadSetPlaylistPayload {
+    pub id: String,
+    #[serde(rename = "playlistId")]
+    pub playlist_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PlaylistAssociationResponse {
+    #[serde(rename = "playlistId")]
+    pub playlist_id: Option<String>,
+    #[serde(rename = "playlistName")]
+    pub playlist_name: Option<String>,
+}
+
+#[tauri::command]
+pub async fn downloads_set_playlist(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: DownloadSetPlaylistPayload,
+) -> Result<PlaylistAssociationResponse, String> {
+    let job_id = payload.id.clone();
+    if state.get_job(&job_id).is_none() {
+        return Err("job not found".into());
+    }
+
+    let mut playlists = state.playlists().map_err(|err| err.to_string())?;
+    let mut playlists_changed = false;
+
+    for playlist in playlists.iter_mut() {
+        if playlist.item_ids.iter().any(|value| value == &job_id)
+            && payload
+                .playlist_id
+                .as_ref()
+                .map(|target| target != &playlist.id)
+                .unwrap_or(true)
+        {
+            let before = playlist.item_ids.len();
+            playlist.item_ids.retain(|value| value != &job_id);
+            if playlist.item_ids.len() != before {
+                playlist.updated_at = utc_now_string();
+                playlists_changed = true;
+            }
+        }
+    }
+
+    let mut playlist_name: Option<String> = None;
+    if let Some(ref playlist_id) = payload.playlist_id {
+        let target = playlists
+            .iter_mut()
+            .find(|entry| entry.id == *playlist_id)
+            .ok_or_else(|| "Playlist introuvable".to_string())?;
+        playlist_name = Some(target.name.clone());
+        if !target.item_ids.iter().any(|value| value == &job_id) {
+            target.item_ids.push(job_id.clone());
+            target.updated_at = utc_now_string();
+            playlists_changed = true;
+        }
+    }
+
+    if playlists_changed {
+        state
+            .save_playlists(&playlists)
+            .map_err(|err| err.to_string())?;
+    }
+
+    let assignment_name = playlist_name.clone();
+    let new_playlist_id = payload.playlist_id.clone();
+    let job_result = state
+        .modify_job(&job_id, move |job| {
+            job.playlist_id = new_playlist_id.clone();
+            job.playlist_name = assignment_name.clone();
+        })
+        .map_err(|err| err.to_string())?;
+
+    if let Some(job) = job_result {
+        emit_job_event(&app, &job);
+    } else {
+        return Err("job not found".into());
+    }
+
+    Ok(PlaylistAssociationResponse {
+        playlist_id: payload.playlist_id,
+        playlist_name,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DownloadSetFolderPayload {
+    pub id: String,
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FolderAssociationResponse {
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<String>,
+    #[serde(rename = "folderName")]
+    pub folder_name: Option<String>,
+    #[serde(rename = "folderPath")]
+    pub folder_path: Option<String>,
+    #[serde(rename = "folderKind")]
+    pub folder_kind: Option<String>,
+    #[serde(rename = "folderCreatedAt")]
+    pub folder_created_at: Option<String>,
+    #[serde(rename = "folderUpdatedAt")]
+    pub folder_updated_at: Option<String>,
+}
+
+#[tauri::command]
+pub async fn downloads_set_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: DownloadSetFolderPayload,
+) -> Result<FolderAssociationResponse, String> {
+    let job_id = payload.id.clone();
+    if state.get_job(&job_id).is_none() {
+        return Err("job not found".into());
+    }
+
+    let folder_record = if let Some(ref folder_id) = payload.folder_id {
+        Some(
+            state
+                .get_folder(folder_id)
+                .map_err(|err| err.to_string())?
+                .ok_or_else(|| "Dossier introuvable".to_string())?,
+        )
+    } else {
+        None
+    };
+
+    let folder_snapshot = folder_record.clone();
+    let job_result = state
+        .modify_job(&job_id, move |job| {
+            if let Some(folder) = folder_snapshot.as_ref() {
+                job.folder_id = Some(folder.id.clone());
+                job.folder_name = Some(folder.name.clone());
+                job.folder_path = Some(folder.path.clone());
+                job.folder_kind = Some(folder.kind.clone());
+            } else {
+                job.folder_id = None;
+                job.folder_name = None;
+                job.folder_path = None;
+                job.folder_kind = None;
+            }
+        })
+        .map_err(|err| err.to_string())?;
+
+    if let Some(job) = job_result {
+        emit_job_event(&app, &job);
+    } else {
+        return Err("job not found".into());
+    }
+
+    Ok(FolderAssociationResponse {
+        folder_id: folder_record.as_ref().map(|folder| folder.id.clone()),
+        folder_name: folder_record.as_ref().map(|folder| folder.name.clone()),
+        folder_path: folder_record.as_ref().map(|folder| folder.path.clone()),
+        folder_kind: folder_record.as_ref().map(|folder| folder.kind.clone()),
+        folder_created_at: folder_record
+            .as_ref()
+            .map(|folder| folder.created_at.clone()),
+        folder_updated_at: folder_record
+            .as_ref()
+            .map(|folder| folder.updated_at.clone()),
+    })
 }
 
 #[derive(Debug, Deserialize)]

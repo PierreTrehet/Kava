@@ -24,7 +24,8 @@
       "@/store/*": ["src/store/*"],
       "@/data/*": ["src/data/*"],
       "@/pages/*": ["src/pages/*"],
-      "@/types/*": ["src/types/*"]
+      "@/types/*": ["src/types/*"],
+      "@/utils/*": ["src/utils/*"]
     }
   },
   "include": ["src"],

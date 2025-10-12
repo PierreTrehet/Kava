@@ -13,6 +13,12 @@ export type LibraryEntry = {
   durationSec?: number;
   sizeBytes?: number;
   createdAt: string;
+  playlistId?: string;
+  playlistName?: string;
+  folderId?: string;
+  folderName?: string;
+  folderPath?: string;
+  folderKind?: "audio" | "video" | "mixed";
 };
 
 type LibraryStore = {
@@ -21,6 +27,7 @@ type LibraryStore = {
   upsert: (entry: LibraryEntry) => void;
   remove: (id: string) => void;
   removeMany: (ids: string[]) => void;
+  clearFolder: (folderId: string) => void;
 };
 
 export const useLibraryStore = create<LibraryStore>((set) => ({
@@ -45,5 +52,19 @@ export const useLibraryStore = create<LibraryStore>((set) => ({
       return {
         items: state.items.filter((item) => !blacklist.has(item.id))
       };
-    })
+    }),
+  clearFolder: (folderId) =>
+    set((state) => ({
+      items: state.items.map((item) =>
+        item.folderId === folderId
+          ? {
+              ...item,
+              folderId: undefined,
+              folderName: undefined,
+              folderPath: undefined,
+              folderKind: undefined
+            }
+          : item
+      )
+    }))
 }));

@@ -6,6 +6,9 @@ import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton"
 import { LibraryList } from "./LibraryList";
 import { LibraryPlayerPane } from "./LibraryPlayerPane";
 import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
+import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAssociationDialog";
+import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
+import { FolderManagerDialog } from "@/components/associations/FolderManagerDialog";
 import {
   fetchLibraryItems,
   fetchLibraryPlaylists,
@@ -18,7 +21,20 @@ import { playerLoad, playerPause, playerPlay, playerPrepareHtml5 } from "./playe
 import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
+import { useFolderStore } from "@/store/folderStore";
+import {
+  createLibraryFolder,
+  deleteLibraryFolder,
+  fetchLibraryFolders,
+  getDefaultDownloadPaths,
+  setDownloadFolder,
+  setDownloadPlaylist,
+  updateLibraryFolder,
+  type DefaultDownloadPaths,
+  type LibraryFolder
+} from "@/lib/ipc";
 import { readBinaryFile } from "@tauri-apps/api/fs";
+import { open as openExternal } from "@tauri-apps/api/shell";
 
 const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
   id: item.id,
@@ -32,7 +48,13 @@ const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
   artworkPath: item.artworkPath ?? undefined,
   durationSec: item.durationSec ?? undefined,
   sizeBytes: item.sizeBytes ?? undefined,
-  createdAt: item.createdAt
+  createdAt: item.createdAt,
+  playlistId: item.playlistId ?? undefined,
+  playlistName: item.playlistName ?? undefined,
+  folderId: item.folderId ?? undefined,
+  folderName: item.folderName ?? undefined,
+  folderPath: item.folderPath ?? undefined,
+  folderKind: item.folderKind ?? undefined
 });
 
 const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO): Playlist => ({
@@ -51,11 +73,15 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const {
     items,
     setItems,
-    removeMany
+    removeMany,
+    upsert: upsertEntry,
+    clearFolder: clearFolderAssociations
   } = useLibraryStore((state) => ({
     items: state.items,
     setItems: state.setItems,
-    removeMany: state.removeMany
+    removeMany: state.removeMany,
+    upsert: state.upsert,
+    clearFolder: state.clearFolder
   }));
 
   const {
@@ -74,6 +100,13 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     remove: state.remove,
     addItem: state.addItem,
     removeItems: state.removeItems
+  }));
+
+  const { folders, setAll: setFolders, upsert: upsertFolder, remove: removeFolder } = useFolderStore((state) => ({
+    folders: state.folders,
+    setAll: state.setAll,
+    upsert: state.upsert,
+    remove: state.remove
   }));
 
   const {
@@ -110,23 +143,62 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
+  const [activeFolderId, setActiveFolderId] = useState<string>("all");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [primarySelectedId, setPrimarySelectedId] = useState<string | null>(null);
   const [showPlaylistDialog, setShowPlaylistDialog] = useState(false);
+  const [showFolderDialog, setShowFolderDialog] = useState(false);
   const [formatFilter, setFormatFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
 
   const [preferVlc, setPreferVlc] = useState(false);
   const [vlcForced, setVlcForced] = useState(false);
+  const [playlistDialogEntry, setPlaylistDialogEntry] = useState<LibraryEntry | null>(null);
+  const [folderDialogEntry, setFolderDialogEntry] = useState<LibraryEntry | null>(null);
+  const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
 
   useEffect(() => {
     detectPlatform()
       .then((value) => {
-        setPreferVlc(value === "windows");
+        setPreferVlc(value.toLowerCase().includes("win"));
       })
       .catch(() => {
         setPreferVlc(false);
       });
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (folders.length === 0) {
+      fetchLibraryFolders()
+        .then((records) => {
+          if (!cancelled) {
+            setFolders(records);
+          }
+        })
+        .catch((err) => {
+          console.error("library: unable to load folders", err);
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [folders.length, setFolders]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getDefaultDownloadPaths()
+      .then((paths) => {
+        if (!cancelled) {
+          setDefaultPaths(paths);
+        }
+      })
+      .catch((err) => {
+        console.error("library: unable to determine default paths", err);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -136,6 +208,24 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       cache.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (playlistDialogEntry) {
+      const exists = items.some((entry) => entry.id === playlistDialogEntry.id);
+      if (!exists) {
+        setPlaylistDialogEntry(null);
+      }
+    }
+  }, [items, playlistDialogEntry]);
+
+  useEffect(() => {
+    if (folderDialogEntry) {
+      const exists = items.some((entry) => entry.id === folderDialogEntry.id);
+      if (!exists) {
+        setFolderDialogEntry(null);
+      }
+    }
+  }, [items, folderDialogEntry]);
 
   const isPlaying = status === "playing";
 
@@ -177,17 +267,27 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     return items.filter((entry) => allowed.has(entry.id));
   }, [items, playlists, activePlaylistId]);
 
+  const filteredByFolder = useMemo(() => {
+    if (activeFolderId === "all") {
+      return filteredByPlaylist;
+    }
+    if (activeFolderId === "__none") {
+      return filteredByPlaylist.filter((entry) => !entry.folderId);
+    }
+    return filteredByPlaylist.filter((entry) => entry.folderId === activeFolderId);
+  }, [filteredByPlaylist, activeFolderId]);
+
   const formatOptions = useMemo(() => {
     const formats = new Set<string>();
-    filteredByPlaylist.forEach((entry) => formats.add(deriveFormat(entry)));
+    filteredByFolder.forEach((entry) => formats.add(deriveFormat(entry)));
     return Array.from(formats).sort();
-  }, [filteredByPlaylist, deriveFormat]);
+  }, [filteredByFolder, deriveFormat]);
 
   const sourceOptions = useMemo(() => {
     const sources = new Set<string>();
-    filteredByPlaylist.forEach((entry) => sources.add(entry.source));
+    filteredByFolder.forEach((entry) => sources.add(entry.source));
     return Array.from(sources).sort();
-  }, [filteredByPlaylist]);
+  }, [filteredByFolder]);
 
   useEffect(() => {
     if (formatFilter !== "all" && !formatOptions.includes(formatFilter)) {
@@ -201,15 +301,24 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     }
   }, [sourceFilter, sourceOptions]);
 
+  useEffect(() => {
+    if (activeFolderId !== "all" && activeFolderId !== "__none") {
+      const exists = folders.some((folder) => folder.id === activeFolderId);
+      if (!exists) {
+        setActiveFolderId("all");
+      }
+    }
+  }, [activeFolderId, folders]);
+
   const filteredByCriteria = useMemo(
     () =>
-      filteredByPlaylist.filter((entry) => {
+      filteredByFolder.filter((entry) => {
         const formatKey = deriveFormat(entry);
         const matchesFormat = formatFilter === "all" || formatKey === formatFilter;
         const matchesSource = sourceFilter === "all" || entry.source === sourceFilter;
         return matchesFormat && matchesSource;
       }),
-    [filteredByPlaylist, formatFilter, sourceFilter, deriveFormat]
+    [filteredByFolder, formatFilter, sourceFilter, deriveFormat]
   );
 
   const visibleItems = useMemo(() => {
@@ -287,7 +396,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
         const data = await readBinaryFile(path);
         const buffer = data instanceof Uint8Array ? data : new Uint8Array(data);
         const mime = guessMime(path, kind);
-        const blob = new Blob([buffer], { type: mime });
+        const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+        const blob = new Blob([arrayBuffer], { type: mime });
         const url = URL.createObjectURL(blob);
         objectUrlCache.current.set(path, url);
         return url;
@@ -554,14 +664,172 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     [primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists]
   );
 
-  const handleAddToPlaylist = useCallback(
-    (entry: LibraryEntry, playlistId: string) => {
-      addPlaylistItem(playlistId, entry.id);
-      void syncPlaylists();
-      toast.success("Ajouté à la playlist", { description: entry.title });
+  const handleQuickCreatePlaylist = useCallback(
+    async (name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        throw new Error("Nom de playlist requis.");
+      }
+      const id = createPlaylist(trimmed);
+      try {
+        await syncPlaylists();
+        toast.success(`Playlist ${trimmed} créée`);
+        return { id, name: trimmed };
+      } catch (err) {
+        deletePlaylist(id);
+        const message = err instanceof Error ? err.message : "Création de la playlist impossible.";
+        toast.error("Impossible de créer la playlist", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
     },
-    [addPlaylistItem, syncPlaylists]
+    [createPlaylist, deletePlaylist, syncPlaylists]
   );
+
+  const handlePlaylistAssociation = useCallback(
+    async (playlistId: string | null) => {
+      const entry = playlistDialogEntry;
+      if (!entry) {
+        throw new Error("Aucun média sélectionné.");
+      }
+      try {
+        const response = await setDownloadPlaylist({ id: entry.id, playlistId: playlistId ?? null });
+        const label = playlistId
+          ? response.playlistName ??
+            playlists.find((playlist) => playlist.id === (playlistId ?? ""))?.name ??
+            "Playlist"
+          : null;
+        toast.success(playlistId ? `Associé à la playlist ${label}` : "Playlist dissociée");
+        upsertEntry({
+          ...entry,
+          playlistId: response.playlistId ?? undefined,
+          playlistName: response.playlistName ?? undefined
+        });
+        const latest = await fetchLibraryPlaylists();
+        setPlaylists(latest.map(mapPlaylistDtoToEntry));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Association playlist impossible.";
+        toast.error("Association impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [playlistDialogEntry, playlists, setPlaylists, upsertEntry]
+  );
+
+  const handleCreateFolder = useCallback(
+    async ({ name, kind, path }: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => {
+      try {
+        const record = await createLibraryFolder({ name, kind, path });
+        upsertFolder(record);
+        toast.success(`Dossier ${record.name} prêt`);
+        return record;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Création du dossier impossible.";
+        toast.error("Impossible de créer le dossier", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [upsertFolder]
+  );
+
+  const handleUpdateFolder = useCallback(
+    async ({ id, name, kind, path }: { id: string; name: string; kind: "audio" | "video" | "mixed"; path: string }) => {
+      try {
+        const record = await updateLibraryFolder({ id, name, kind, path });
+        upsertFolder(record);
+        toast.success(`Dossier ${record.name} mis à jour`);
+        return record;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Mise à jour du dossier impossible.";
+        toast.error("Impossible de modifier le dossier", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [upsertFolder]
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (id: string) => {
+      try {
+        await deleteLibraryFolder({ id });
+        removeFolder(id);
+        clearFolderAssociations(id);
+        if (activeFolderId === id) {
+          setActiveFolderId("all");
+        }
+        toast.success("Dossier supprimé");
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Suppression du dossier impossible.";
+        toast.error("Suppression impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [activeFolderId, clearFolderAssociations, removeFolder]
+  );
+
+  const handleFolderAssociation = useCallback(
+    async (folderId: string | null) => {
+      const entry = folderDialogEntry;
+      if (!entry) {
+        throw new Error("Aucun média sélectionné.");
+      }
+      try {
+        const response = await setDownloadFolder({ id: entry.id, folderId: folderId ?? null });
+        if (response.folderId && response.folderName) {
+          const rawKind = response.folderKind ?? "mixed";
+          const resolvedKind: LibraryFolder["kind"] =
+            rawKind === "audio" || rawKind === "video" || rawKind === "mixed" ? rawKind : "mixed";
+          const timestamp = new Date().toISOString();
+          upsertFolder({
+            id: response.folderId,
+            name: response.folderName,
+            path: response.folderPath ?? "",
+            kind: resolvedKind,
+            createdAt: response.folderCreatedAt ?? timestamp,
+            updatedAt: response.folderUpdatedAt ?? timestamp
+          });
+          upsertEntry({
+            ...entry,
+            folderId: response.folderId ?? undefined,
+            folderName: response.folderName ?? undefined,
+            folderPath: response.folderPath ?? undefined,
+            folderKind: resolvedKind
+          });
+          toast.success(`Associé au dossier ${response.folderName}`);
+        } else {
+          upsertEntry({
+            ...entry,
+            folderId: undefined,
+            folderName: undefined,
+            folderPath: undefined,
+            folderKind: undefined
+          });
+          toast.success("Dossier dissocié");
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Association dossier impossible.";
+        toast.error("Association impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [folderDialogEntry, upsertEntry, upsertFolder]
+  );
+
+  const handleOpenPlaylistDialog = useCallback((entry: LibraryEntry) => {
+    setPlaylistDialogEntry(entry);
+  }, []);
+
+  const handleOpenFolderDialog = useCallback((entry: LibraryEntry) => {
+    setFolderDialogEntry(entry);
+  }, []);
+
+  const handleOpenFolderPath = useCallback(async (path: string) => {
+    try {
+      await openExternal(path);
+    } catch (err) {
+      console.error("library: open folder path failed", err);
+      toast.error("Impossible d'ouvrir le dossier");
+    }
+  }, []);
 
   const handleCreatePlaylist = useCallback(
     (name: string) => {
@@ -633,6 +901,33 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
                 activePlaylistId={activePlaylistId}
                 onChange={setActivePlaylistId}
               />
+              <select
+                value={activeFolderId}
+                onChange={(event) => setActiveFolderId(event.target.value)}
+                className="rounded-2xl border border-emerald/20 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+              >
+                <option value="all">Tous les dossiers</option>
+                <option value="__none">Sans dossier</option>
+                {folders.map((folder) => (
+                  <option key={folder.id} value={folder.id}>
+                    {folder.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setShowPlaylistDialog(true)}
+                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+              >
+                Gérer les playlists
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowFolderDialog(true)}
+                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+              >
+                Gérer les dossiers
+              </button>
             </div>
             <span className="text-xs text-emerald/60">
               {loading ? "Chargement..." : `${visibleItems.length} éléments`}
@@ -648,7 +943,6 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
           ) : null}
           <LibraryList
             items={visibleItems}
-            playlists={playlists}
             hasAnyItems={hasAnyItems}
             selectedIds={selectedIds}
             primarySelectedId={primarySelectedId}
@@ -667,8 +961,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             onItemContextMenu={handleContextMenu}
             onPlay={handlePlay}
             onPause={handlePause}
-            onAddToPlaylist={handleAddToPlaylist}
-            onRequestManagePlaylists={() => setShowPlaylistDialog(true)}
+            onRequestPlaylist={handleOpenPlaylistDialog}
+            onRequestFolder={handleOpenFolderDialog}
             onDeleteEntry={(entry) => handleDelete([entry.id])}
           />
         </div>
@@ -684,6 +978,47 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         onCreate={handleCreatePlaylist}
         onRename={handleRenamePlaylist}
         onDelete={handleDeletePlaylist}
+      />
+
+      <FolderManagerDialog
+        open={showFolderDialog}
+        onOpenChange={setShowFolderDialog}
+        folders={folders}
+        defaultPaths={defaultPaths}
+        onCreate={handleCreateFolder}
+        onUpdate={handleUpdateFolder}
+        onDelete={handleDeleteFolder}
+        onOpenFolder={handleOpenFolderPath}
+      />
+
+      <PlaylistAssociationDialog
+        open={playlistDialogEntry !== null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setPlaylistDialogEntry(null);
+          }
+        }}
+        playlists={playlists}
+        currentPlaylistId={playlistDialogEntry?.playlistId ?? null}
+        itemTitle={playlistDialogEntry?.title ?? playlistDialogEntry?.uploader}
+        onConfirm={handlePlaylistAssociation}
+        onCreate={handleQuickCreatePlaylist}
+      />
+
+      <FolderAssociationDialog
+        open={folderDialogEntry !== null}
+        onOpenChange={(value) => {
+          if (!value) {
+            setFolderDialogEntry(null);
+          }
+        }}
+        folders={folders}
+        currentFolderId={folderDialogEntry?.folderId ?? null}
+        itemTitle={folderDialogEntry?.title ?? folderDialogEntry?.uploader}
+        itemKind={folderDialogEntry?.kind ?? "audio"}
+        defaultPaths={defaultPaths}
+        onConfirm={handleFolderAssociation}
+        onCreate={handleCreateFolder}
       />
     </div>
   );

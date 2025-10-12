@@ -1,0 +1,370 @@
+import { useEffect, useMemo, useState } from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import { open as openDialog } from "@tauri-apps/api/dialog";
+import { FolderOpen, FolderPlus, Pencil, Save, Trash2, X, ExternalLink } from "lucide-react";
+import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
+import { composeFolderPath, deriveBasePath, sanitizeFolderName, splitFolderPath } from "@/utils/folderPath";
+
+type FolderManagerDialogProps = {
+  open: boolean;
+  onOpenChange: (value: boolean) => void;
+  folders: LibraryFolder[];
+  defaultPaths?: DefaultDownloadPaths | null;
+  onCreate: (payload: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
+  onUpdate: (payload: { id: string; name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
+  onDelete: (id: string) => Promise<void>;
+  onOpenFolder?: (path: string) => Promise<void>;
+};
+
+const KIND_LABELS: Record<"audio" | "video" | "mixed", string> = {
+  audio: "Audio",
+  video: "Vidéo",
+  mixed: "Mixte"
+};
+
+
+export function FolderManagerDialog({
+  open,
+  onOpenChange,
+  folders,
+  defaultPaths,
+  onCreate,
+  onUpdate,
+  onDelete,
+  onOpenFolder
+}: FolderManagerDialogProps) {
+  const [createName, setCreateName] = useState("");
+  const [createBasePath, setCreateBasePath] = useState("");
+  const [createBusy, setCreateBusy] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editKind, setEditKind] = useState<"audio" | "video" | "mixed">("mixed");
+  const [editBasePath, setEditBasePath] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setCreateName("");
+      setCreateBasePath(defaultPaths?.audio ?? "");
+      setCreateError(null);
+      setCreateBusy(false);
+      setEditingId(null);
+      setEditError(null);
+    } else {
+      setCreateBasePath(defaultPaths?.audio ?? "");
+    }
+  }, [open, defaultPaths]);
+
+  const createPreview = useMemo(
+    () => composeFolderPath(createBasePath, createName).finalPath,
+    [createBasePath, createName]
+  );
+
+  const sortedFolders = useMemo(() => {
+    return [...folders].sort((a, b) => a.path.localeCompare(b.path));
+  }, [folders]);
+
+  const handleCreate = async () => {
+    if (createBusy) {
+      return;
+    }
+    const sanitizedName = sanitizeFolderName(createName);
+    if (!sanitizedName) {
+      setCreateError("Indiquez un nom de dossier.");
+      return;
+    }
+    const basePath = createBasePath.trim();
+    if (!basePath) {
+      setCreateError("Sélectionnez un dossier parent.");
+      return;
+    }
+    const { finalPath, sanitizedName: finalName } = composeFolderPath(basePath, sanitizedName);
+    setCreateBusy(true);
+    setCreateError(null);
+    try {
+      await onCreate({ name: finalName, kind: "mixed", path: finalPath });
+      setCreateName("");
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Création du dossier impossible.";
+      setCreateError(message);
+    } finally {
+      setCreateBusy(false);
+    }
+  };
+
+  const startEditing = (folder: LibraryFolder) => {
+    const { basePath, leaf } = deriveBasePath(folder.path);
+    setEditingId(folder.id);
+    setEditName(folder.name || leaf);
+    setEditKind(folder.kind as "audio" | "video" | "mixed");
+    setEditBasePath(basePath || (folder.kind === "audio" ? defaultPaths?.audio ?? "" : defaultPaths?.video ?? ""));
+    setEditError(null);
+  };
+
+  const editPreview = useMemo(() => composeFolderPath(editBasePath, editName).finalPath, [editBasePath, editName]);
+
+  const handleUpdate = async () => {
+    if (!editingId || editBusy) {
+      return;
+    }
+    const sanitizedName = sanitizeFolderName(editName);
+    if (!sanitizedName) {
+      setEditError("Indiquez un nom de dossier.");
+      return;
+    }
+    const basePath = editBasePath.trim();
+    if (!basePath) {
+      setEditError("Sélectionnez un dossier parent.");
+      return;
+    }
+    const { finalPath, sanitizedName: finalName } = composeFolderPath(basePath, sanitizedName);
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      await onUpdate({ id: editingId, name: finalName, kind: editKind, path: finalPath });
+      setEditingId(null);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Mise à jour impossible.";
+      setEditError(message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleDelete = async (folder: LibraryFolder) => {
+    if (deletingId) {
+      return;
+    }
+    if (typeof window !== "undefined" && !window.confirm(`Supprimer le dossier "${folder.name}" ?`)) {
+      return;
+    }
+    setDeletingId(folder.id);
+    try {
+      await onDelete(folder.id);
+      if (editingId === folder.id) {
+        setEditingId(null);
+        setEditError(null);
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Suppression impossible.";
+      if (editingId === folder.id) {
+        setEditError(message);
+      } else {
+        setCreateError(message);
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white shadow-2xl focus:outline-none">
+          <div className="flex flex-col max-h-[80vh]">
+            <header className="flex items-start justify-between gap-4 border-b border-emerald/10 px-6 py-4">
+              <div>
+                <Dialog.Title className="text-2xl font-semibold text-ink">Gérer les dossiers</Dialog.Title>
+                <Dialog.Description className="text-sm text-ink/60">
+                  Créez et ajustez vos dossiers personnalisés pour organiser les téléchargements.
+                </Dialog.Description>
+              </div>
+              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+                <X className="h-4 w-4" strokeWidth={2.5} />
+              </Dialog.Close>
+            </header>
+
+            <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
+              <section className="rounded-2xl border border-emerald/20 bg-mint/20 p-4">
+                <h3 className="text-sm font-semibold text-ink">Créer un dossier</h3>
+                <label className="mt-3 flex flex-col gap-1 text-sm text-ink">
+                  Nom
+                  <input
+                    value={createName}
+                    onChange={(event) => setCreateName(event.target.value)}
+                    placeholder="Nom du dossier"
+                    className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
+                  />
+                </label>
+                <label className="mt-3 flex flex-col gap-1 text-sm text-ink">
+                  Dossier parent
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={createBasePath}
+                      onChange={(event) => setCreateBasePath(event.target.value)}
+                      placeholder={defaultPaths?.audio ?? "%UserProfile%/Music"}
+                      className="flex-1 rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const selected = await openDialog({
+                            directory: true,
+                            multiple: false
+                          });
+                          if (!selected) {
+                            return;
+                          }
+                          if (typeof selected === "string") {
+                            setCreateBasePath(selected);
+                          }
+                        } catch (err) {
+                          const message = err instanceof Error ? err.message : "Sélection impossible.";
+                          setCreateError(message);
+                        }
+                      }}
+                      className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                    >
+                      Parcourir
+                    </button>
+                  </div>
+                </label>
+                <p className="mt-2 rounded-xl border border-dashed border-emerald/30 bg-white px-3 py-2 text-xs text-emerald/70">
+                  Chemin final : <span className="font-semibold text-emerald">{createPreview}</span>
+                </p>
+                {createError ? <p className="mt-2 text-sm text-coral">{createError}</p> : null}
+                <div className="mt-3 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleCreate}
+                    className="inline-flex items-center gap-2 rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
+                    disabled={createBusy}
+                  >
+                    <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
+                    Créer
+                  </button>
+                </div>
+              </section>
+
+              <section className="space-y-3">
+                <header className="flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-ink">Dossiers enregistrés</h3>
+                  <span className="text-xs text-emerald/60">{folders.length} dossier(s)</span>
+                </header>
+                {folders.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-emerald/25 bg-mint/20 px-4 py-8 text-center text-sm text-emerald/70">
+                    Aucun dossier enregistré pour le moment.
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {sortedFolders.map((folder) => {
+                      const segments = splitFolderPath(folder.path);
+                      const depth = Math.max(0, segments.length - 1);
+                      const isEditing = editingId === folder.id;
+                      return (
+                        <div
+                          key={folder.id}
+                          className="rounded-2xl border border-emerald/15 bg-white p-4 shadow-soft"
+                          style={{ paddingLeft: depth * 12 + 16 }}
+                        >
+                          {isEditing ? (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between gap-2">
+                                <h4 className="text-sm font-semibold text-ink">Modifier {folder.name}</h4>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingId(null);
+                                    setEditError(null);
+                                  }}
+                                  className="rounded-full border border-emerald/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                                >
+                                  Annuler
+                                </button>
+                              </div>
+                              <label className="flex flex-col gap-1 text-sm text-ink">
+                                Nom
+                                <input
+                                  value={editName}
+                                  onChange={(event) => setEditName(event.target.value)}
+                                  className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
+                                />
+                              </label>
+                              <label className="flex flex-col gap-1 text-sm text-ink">
+                                Dossier parent
+                                <input
+                                  value={editBasePath}
+                                  onChange={(event) => setEditBasePath(event.target.value)}
+                                  className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
+                                />
+                              </label>
+                              <p className="rounded-xl border border-dashed border-emerald/20 bg-mint/20 px-3 py-2 text-xs text-emerald/70">
+                                Chemin final : <span className="font-semibold text-emerald">{editPreview}</span>
+                              </p>
+                              {editError ? <p className="text-sm text-coral">{editError}</p> : null}
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={handleUpdate}
+                                  className="inline-flex items-center gap-2 rounded-full bg-emerald px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
+                                  disabled={editBusy}
+                                >
+                                  <Save className="h-4 w-4" strokeWidth={2.2} />
+                                  Enregistrer
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-3">
+                              <div className="flex items-start justify-between gap-3">
+                                <div>
+                                  <p className="text-sm font-semibold text-ink">{folder.name}</p>
+                                  <p className="text-xs uppercase tracking-wide text-emerald/50">
+                                    {KIND_LABELS[folder.kind as "audio" | "video" | "mixed"]} · {folder.path}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {onOpenFolder ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenFolder(folder.path)}
+                                      className="rounded-full border border-emerald/30 p-2 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                                      aria-label="Ouvrir le dossier"
+                                    >
+                                      <ExternalLink className="h-4 w-4" strokeWidth={2.2} />
+                                    </button>
+                                  ) : null}
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditing(folder)}
+                                    className="rounded-full border border-emerald/30 p-2 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                                    aria-label="Modifier le dossier"
+                                  >
+                                    <Pencil className="h-4 w-4" strokeWidth={2.2} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDelete(folder)}
+                                    className="rounded-full border border-coral/40 p-2 text-coral transition hover:border-coral/60 hover:bg-coral/10"
+                                    aria-label="Supprimer le dossier"
+                                    disabled={deletingId === folder.id}
+                                  >
+                                    <Trash2 className="h-4 w-4" strokeWidth={2.2} />
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 text-xs text-emerald/60">
+                                <FolderOpen className="h-4 w-4" />
+                                <span>{folder.path}</span>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          </div>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

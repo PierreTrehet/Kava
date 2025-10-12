@@ -7,7 +7,7 @@ use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db::{utc_now_string, Database, LibraryRecord, PlaylistRecord},
+    db::{utc_now_string, Database, FolderRecord, LibraryRecord, PlaylistRecord},
     player::PlayerController,
 };
 
@@ -235,6 +235,57 @@ impl AppState {
     pub fn save_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
         self.inner.db.replace_playlists(playlists)
     }
+
+    pub fn folders(&self) -> Result<Vec<FolderRecord>> {
+        self.inner.db.list_folders()
+    }
+
+    pub fn upsert_folder(&self, folder: &FolderRecord) -> Result<()> {
+        self.inner.db.upsert_folder(folder)
+    }
+
+    pub fn find_folder_by_path(&self, path: &str) -> Result<Option<FolderRecord>> {
+        self.inner.db.find_folder_by_path(path)
+    }
+
+    pub fn get_folder(&self, id: &str) -> Result<Option<FolderRecord>> {
+        self.inner.db.get_folder(id)
+    }
+
+    pub fn clear_folder_from_jobs(&self, folder_id: &str) -> Result<Vec<DownloadJob>> {
+        let mut queue = self.queue_mut();
+        let mut updated = Vec::new();
+        for job in queue.jobs.iter_mut() {
+            if job.folder_id.as_deref() == Some(folder_id) {
+                job.folder_id = None;
+                job.folder_name = None;
+                job.folder_path = None;
+                job.folder_kind = None;
+                job.updated_at = utc_now_string();
+                updated.push(job.clone());
+            }
+        }
+        Ok(updated)
+    }
+
+    pub fn delete_folder(&self, id: &str) -> Result<Vec<DownloadJob>> {
+        let updated_jobs = self.clear_folder_from_jobs(id)?;
+        for job in &updated_jobs {
+            self.inner
+                .db
+                .upsert_download(job)
+                .context("failed to persist job after folder deletion")?;
+        }
+        self.inner
+            .db
+            .clear_folder_references(id)
+            .context("failed to clear folder references")?;
+        self.inner
+            .db
+            .delete_folder(id)
+            .context("failed to delete folder")?;
+        Ok(updated_jobs)
+    }
 }
 
 #[derive(Default)]
@@ -279,6 +330,12 @@ pub struct DownloadJob {
     pub playlist_items: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub playlist_id: Option<String>,
+    pub playlist_name: Option<String>,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub folder_path: Option<String>,
+    pub folder_kind: Option<String>,
 }
 
 impl DownloadJob {
@@ -311,6 +368,12 @@ impl DownloadJob {
             playlist_items: None,
             created_at: now.clone(),
             updated_at: now,
+            playlist_id: None,
+            playlist_name: None,
+            folder_id: None,
+            folder_name: None,
+            folder_path: None,
+            folder_kind: None,
         }
     }
 }

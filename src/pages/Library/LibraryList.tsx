@@ -1,14 +1,12 @@
 import { convertFileSrc } from "@tauri-apps/api/tauri";
-import { ListPlus, Pause, Play, Trash2 } from "lucide-react";
-import { useMemo, type MouseEvent as ReactMouseEvent } from "react";
+import { FolderPlus, ListMusic, Pause, Play, Trash2 } from "lucide-react";
+import { type MouseEvent as ReactMouseEvent } from "react";
 import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import type { LibraryEntry } from "@/store/libraryStore";
-import type { Playlist } from "@/store/playlistStore";
 import { cn } from "@/lib/cn";
 
 type LibraryListProps = {
   items: LibraryEntry[];
-  playlists: Playlist[];
   hasAnyItems: boolean;
   selectedIds: string[];
   primarySelectedId?: string | null;
@@ -24,8 +22,8 @@ type LibraryListProps = {
   onItemContextMenu: (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => void;
   onPlay: (entry: LibraryEntry) => void | Promise<void>;
   onPause: () => void | Promise<void>;
-  onAddToPlaylist: (entry: LibraryEntry, playlistId: string) => void;
-  onRequestManagePlaylists: (entry?: LibraryEntry) => void;
+  onRequestPlaylist: (entry: LibraryEntry) => void;
+  onRequestFolder: (entry: LibraryEntry) => void;
   onDeleteEntry: (entry: LibraryEntry) => void | Promise<void>;
 };
 
@@ -64,7 +62,6 @@ const extractFormat = (entry: LibraryEntry) => {
 
 export function LibraryList({
   items,
-  playlists,
   hasAnyItems,
   selectedIds,
   primarySelectedId,
@@ -80,16 +77,11 @@ export function LibraryList({
   onItemContextMenu,
   onPlay,
   onPause,
-  onAddToPlaylist,
-  onRequestManagePlaylists,
+  onRequestPlaylist,
+  onRequestFolder,
   onDeleteEntry
 }: LibraryListProps) {
   const selectionSet = new Set(selectedIds);
-  const playlistOptions = useMemo(
-    () => playlists.map((playlist) => ({ label: playlist.name, value: playlist.id })),
-    [playlists]
-  );
-
   if (items.length === 0) {
     return (
       <div className="w-full rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
@@ -111,7 +103,7 @@ export function LibraryList({
     >
       <div
         role="row"
-        className="grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,200px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
+        className="grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
       >
         <span>Média</span>
         <span>Durée</span>
@@ -145,7 +137,7 @@ export function LibraryList({
             ))}
           </select>
         </span>
-        <span>Playlists</span>
+        <span>Dossier / Playlist</span>
         <span className="text-right">Actions</span>
       </div>
       <div className="max-h-[60vh] overflow-y-auto" role="rowgroup">
@@ -231,47 +223,29 @@ export function LibraryList({
               <span className="rounded-full bg-mint/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/70">
                 {sourceLabel}
               </span>
-              <div className="flex items-center gap-2">
-                <select
-                  className="w-full min-w-0 rounded-xl border border-emerald/20 bg-white px-3 py-2 text-xs text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
-                  defaultValue=""
-                  onClick={(event) => event.stopPropagation()}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    event.currentTarget.blur();
-                    if (!value) {
-                      return;
-                    }
-                    if (value === "__create") {
-                      onRequestManagePlaylists(entry);
-                      event.target.value = "";
-                      return;
-                    }
-                    onAddToPlaylist(entry, value);
-                    event.target.value = "";
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRequestFolder(entry);
                   }}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                  aria-label="Associer à un dossier"
                 >
-                  <option value="">Associer…</option>
-                  {playlistOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                  <option value="__create">Créer/Gérer…</option>
-                </select>
-                {playlists.length === 0 ? (
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onRequestManagePlaylists(entry);
-                    }}
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-emerald/40 bg-mint/20 text-emerald transition hover:border-emerald/60 hover:bg-mint/40"
-                    aria-label="Créer une playlist"
-                  >
-                    <ListPlus className="h-4 w-4" strokeWidth={2.2} />
-                  </button>
-                ) : null}
+                  <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRequestPlaylist(entry);
+                  }}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                  aria-label="Associer à une playlist"
+                >
+                  <ListMusic className="h-4 w-4" strokeWidth={2.2} />
+                </button>
               </div>
               <div className="flex justify-end">
                 <button

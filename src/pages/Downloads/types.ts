@@ -67,6 +67,7 @@ export interface QueueItem {
   url: string;
   meta?: AnalyzeMeta;
   format: DownloadFormat;
+  kind: "audio" | "video";
   outPath?: string;
   progress?: number;
   rateKBps?: number;
@@ -79,4 +80,10 @@ export interface QueueItem {
     done: number;
     total: number;
   };
+  playlistId?: string;
+  playlistName?: string;
+  folderId?: string;
+  folderName?: string;
+  folderPath?: string;
+  folderKind?: "audio" | "video" | "mixed";
 }

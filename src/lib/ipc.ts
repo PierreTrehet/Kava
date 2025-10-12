@@ -160,6 +160,12 @@ export type DownloadJob = {
   playlist_completed?: number;
   created_at: string;
   updated_at: string;
+  playlist_id?: string;
+  playlist_name?: string;
+  folder_id?: string;
+  folder_name?: string;
+  folder_path?: string;
+  folder_kind?: "audio" | "video" | "mixed";
 };
 
 export type QueueSnapshot = {
@@ -206,4 +212,83 @@ export async function cancelJob(payload: { id: string }) {
 
 export async function removeJob(payload: { id: string; deleteFile?: boolean }) {
   return invoke<CommandStatus>("remove_job", { payload });
+}
+
+export type DownloadsSetPlaylistPayload = {
+  id: string;
+  playlistId?: string | null;
+};
+
+export type PlaylistAssociationResponse = {
+  playlistId?: string | null;
+  playlistName?: string | null;
+};
+
+export async function setDownloadPlaylist(payload: DownloadsSetPlaylistPayload) {
+  return invoke<PlaylistAssociationResponse>("downloads_set_playlist", { payload });
+}
+
+export type DownloadsSetFolderPayload = {
+  id: string;
+  folderId?: string | null;
+};
+
+export type FolderAssociationResponse = {
+  folderId?: string | null;
+  folderName?: string | null;
+  folderPath?: string | null;
+  folderKind?: "audio" | "video" | "mixed" | null;
+  folderCreatedAt?: string | null;
+  folderUpdatedAt?: string | null;
+};
+
+export async function setDownloadFolder(payload: DownloadsSetFolderPayload) {
+  return invoke<FolderAssociationResponse>("downloads_set_folder", { payload });
+}
+
+export type LibraryFolder = {
+  id: string;
+  name: string;
+  kind: "audio" | "video" | "mixed";
+  path: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export async function fetchLibraryFolders() {
+  return invoke<LibraryFolder[]>("library_get_folders");
+}
+
+export type CreateLibraryFolderPayload = {
+  name: string;
+  kind: "audio" | "video" | "mixed";
+  path: string;
+};
+
+export async function createLibraryFolder(payload: CreateLibraryFolderPayload) {
+  return invoke<LibraryFolder>("library_create_folder", { payload });
+}
+
+export type UpdateLibraryFolderPayload = {
+  id: string;
+  name: string;
+  kind: "audio" | "video" | "mixed";
+  path: string;
+};
+
+export async function updateLibraryFolder(payload: UpdateLibraryFolderPayload) {
+  return invoke<LibraryFolder>("library_update_folder", { payload });
+}
+
+export async function deleteLibraryFolder(payload: { id: string }) {
+  return invoke<CommandStatus>("library_delete_folder", { payload });
+}
+
+export type DefaultDownloadPaths = {
+  audio: string;
+  video: string;
+};
+
+export async function getDefaultDownloadPaths() {
+  return invoke<DefaultDownloadPaths>("library_get_default_paths");
 }

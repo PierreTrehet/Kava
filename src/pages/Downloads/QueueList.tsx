@@ -1,5 +1,6 @@
 import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
+import { FolderPlus, ListMusic } from "lucide-react";
 import { cn } from "@/lib/cn";
 import type { QueueItem } from "./types";
 
@@ -71,6 +72,8 @@ type QueueListProps = {
   onCancel: (id: string) => Promise<void> | void;
   onClean: (id: string) => Promise<void> | void;
   onCleanAll: () => Promise<void> | void;
+  onRequestPlaylist?: (item: QueueItem) => void;
+  onRequestFolder?: (item: QueueItem) => void;
 };
 
 const handleAsync = async (fn: () => Promise<void> | void) => {
@@ -88,12 +91,42 @@ const renderActionButtons = (
     onResume: (id: string) => Promise<void> | void;
     onCancel: (id: string) => Promise<void> | void;
     onClean?: (id: string) => Promise<void> | void;
+    onAssociatePlaylist?: (item: QueueItem) => void;
+    onAssociateFolder?: (item: QueueItem) => void;
   }
 ) => {
-  const buttons: { label: string; onClick: () => void; disabled?: boolean }[] = [];
+  const buttons: {
+    key: string;
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+    icon?: JSX.Element;
+    srLabel?: string;
+  }[] = [];
+
+  if (item.state === "completed" && item.kind === "audio" && handlers.onAssociatePlaylist) {
+    buttons.push({
+      key: "playlist",
+      label: "",
+      srLabel: "Associer à une playlist",
+      onClick: () => handlers.onAssociatePlaylist?.(item),
+      icon: <ListMusic className="h-4 w-4" strokeWidth={2.2} />
+    });
+  }
+
+  if (item.state === "completed" && handlers.onAssociateFolder) {
+    buttons.push({
+      key: "folder",
+      label: "",
+      srLabel: "Associer à un dossier",
+      onClick: () => handlers.onAssociateFolder?.(item),
+      icon: <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
+    });
+  }
 
   if (item.state === "downloading" || item.state === "postprocessing" || item.state === "ready") {
     buttons.push({
+      key: "pause",
       label: "Pause",
       onClick: () => handleAsync(() => handlers.onPause(item.id))
     });
@@ -101,11 +134,13 @@ const renderActionButtons = (
 
   if (item.state === "paused" || item.state === "canceled") {
     buttons.push({
+      key: "resume",
       label: "Reprendre",
       onClick: () => handleAsync(() => handlers.onResume(item.id))
     });
   } else if (item.state === "error") {
     buttons.push({
+      key: "retry",
       label: "Réessayer",
       onClick: () => handleAsync(() => handlers.onResume(item.id))
     });
@@ -113,6 +148,7 @@ const renderActionButtons = (
 
   if (item.state !== "completed" && item.state !== "canceled") {
     buttons.push({
+      key: "cancel",
       label: "Annuler",
       onClick: () => handleAsync(() => handlers.onCancel(item.id))
     });
@@ -120,6 +156,7 @@ const renderActionButtons = (
 
   if ((item.state === "completed" || item.state === "canceled") && handlers.onClean) {
     buttons.push({
+      key: "remove",
       label: "Retirer",
       onClick: () => handleAsync(() => handlers.onClean?.(item.id))
     });
@@ -131,16 +168,30 @@ const renderActionButtons = (
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {buttons.map((button) => (
-        <button
-          key={button.label}
-          type="button"
-          onClick={button.onClick}
-          className="rounded-full border border-emerald/30 px-2.5 py-1 text-xs font-semibold text-emerald transition hover:bg-emerald/10"
-        >
-          {button.label}
-        </button>
-      ))}
+      {buttons.map((button) => {
+        const iconOnly = Boolean(button.icon) && !button.label;
+        return (
+          <button
+            key={button.key}
+            type="button"
+            onClick={button.onClick}
+            className={cn(
+              "rounded-full border border-emerald/30 text-xs font-semibold text-emerald transition hover:bg-emerald/10",
+              iconOnly ? "flex h-9 w-9 items-center justify-center" : "px-2.5 py-1"
+            )}
+            aria-label={button.srLabel}
+          >
+            {button.icon ? (
+              <span className="flex items-center justify-center">
+                {button.icon}
+                {button.label ? <span className="sr-only">{button.label}</span> : null}
+              </span>
+            ) : (
+              button.label
+            )}
+          </button>
+        );
+      })}
     </div>
   );
 };
@@ -157,6 +208,8 @@ const renderTable = (
     onResume: (id: string) => Promise<void> | void;
     onCancel: (id: string) => Promise<void> | void;
     onClean?: (id: string) => Promise<void> | void;
+    onAssociatePlaylist?: (item: QueueItem) => void;
+    onAssociateFolder?: (item: QueueItem) => void;
   },
   extraActions?: () => JSX.Element | null
 ) => {
@@ -207,6 +260,16 @@ const renderTable = (
                         {metaUploader ? <p className="text-ink/60">{metaUploader}</p> : null}
                         {renderStatusBadge(item)}
                         {renderSourceBadge(item.sourceLabel)}
+                        {item.playlistName ? (
+                          <span className="inline-flex items-center rounded-full border border-emerald/20 bg-emerald/10 px-2.5 py-0.5 font-semibold uppercase tracking-wide text-emerald">
+                            Playlist: {item.playlistName}
+                          </span>
+                        ) : null}
+                        {item.folderName ? (
+                          <span className="inline-flex items-center rounded-full border border-ink/15 bg-ink/5 px-2.5 py-0.5 font-semibold uppercase tracking-wide text-ink/70">
+                            Dossier: {item.folderName}
+                          </span>
+                        ) : null}
                       </div>
                     </td>
                     <td className="w-[12%] px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
@@ -246,7 +309,9 @@ export function QueueList({
   onResume,
   onCancel,
   onClean,
-  onCleanAll
+  onCleanAll,
+  onRequestPlaylist,
+  onRequestFolder
 }: QueueListProps) {
   const combinedItems = [...downloadingItems, ...completedItems].sort((a, b) => b.createdAt - a.createdAt);
   const hasCompleted = completedItems.length > 0;
@@ -258,11 +323,18 @@ export function QueueList({
         combinedItems,
         "Aucun téléchargement pour le moment.",
         loading,
-        selectedId ?? null,
-        onSelect,
-        { onPause, onResume, onCancel, onClean },
-        () =>
-          hasCompleted && onCleanAll
+      selectedId ?? null,
+      onSelect,
+      {
+        onPause,
+        onResume,
+        onCancel,
+        onClean,
+        onAssociatePlaylist: onRequestPlaylist,
+        onAssociateFolder: onRequestFolder
+      },
+      () =>
+        hasCompleted && onCleanAll
             ? (
                 <button
                   type="button"
