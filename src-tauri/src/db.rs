@@ -7,7 +7,7 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection};
 use serde_json;
 
-use crate::state::{DownloadJob, JobError, Source, TargetKind};
+use crate::state::{ConversionJob, DownloadJob, JobError, Source, TargetKind};
 
 #[derive(Debug, Clone)]
 pub struct LibraryRecord {
@@ -48,6 +48,29 @@ pub struct FolderRecord {
     pub path: String,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversionRecord {
+    pub id: String,
+    pub source_path: String,
+    pub desired_path: String,
+    pub source_kind: String,
+    pub target_container: String,
+    pub target_path: Option<String>,
+    pub params_json: Option<String>,
+    pub status: String,
+    pub stage: Option<String>,
+    pub progress: f32,
+    pub rate_bps: Option<u64>,
+    pub eta_sec: Option<u64>,
+    pub log_excerpt: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub error_message: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub overwrite: bool,
 }
 
 pub struct Database {
@@ -142,6 +165,27 @@ impl Database {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );"#,
+            r#"CREATE TABLE IF NOT EXISTS conversions (
+                id TEXT PRIMARY KEY,
+                source_path TEXT NOT NULL,
+                desired_path TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                target_container TEXT NOT NULL,
+                target_path TEXT,
+                params_json TEXT,
+                status TEXT CHECK(status IN ('queued','running','paused','error','done','canceled')),
+                stage TEXT,
+                progress REAL,
+                rate_bps INTEGER,
+                eta_sec INTEGER,
+                log_excerpt TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error_message TEXT,
+                duration_sec INTEGER,
+                size_bytes INTEGER,
+                overwrite INTEGER DEFAULT 0
+            );"#,
         ];
 
         let conn = self.conn.lock();
@@ -166,6 +210,30 @@ impl Database {
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_name TEXT", []);
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_path TEXT", []);
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_kind TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN desired_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN source_kind TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN target_container TEXT",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN target_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN params_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN status TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN stage TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN progress REAL", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN rate_bps INTEGER", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN eta_sec INTEGER", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN log_excerpt TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN error_message TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN duration_sec INTEGER",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN size_bytes INTEGER", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN overwrite INTEGER DEFAULT 0",
+            [],
+        );
         Ok(())
     }
 
@@ -244,6 +312,167 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
             .context("failed to delete download")?;
+        Ok(())
+    }
+
+    pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, String)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT path, kind FROM downloads WHERE id = ?1 LIMIT 1")
+            .context("failed to prepare download path lookup")?;
+        let mut rows = stmt
+            .query(params![id])
+            .context("failed to execute download path lookup")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate download path lookup")?
+        {
+            let path: Option<String> = row.get(0)?;
+            let kind: String = row.get(1)?;
+            Ok(Some((path, kind)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET path = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, path, utc_now_string()],
+        )
+        .context("failed to update download path")?;
+        Ok(())
+    }
+
+    pub fn clear_all_playlist_assignments(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET playlist_id = NULL, playlist_name = NULL",
+            [],
+        )
+        .context("failed to clear playlist assignments")?;
+        Ok(())
+    }
+
+    pub fn upsert_conversion(&self, job: &ConversionJob) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO conversions (
+                id, source_path, desired_path, source_kind, target_container, target_path, params_json, status, stage, progress,
+                rate_bps, eta_sec, log_excerpt, created_at, updated_at, error_message, duration_sec, size_bytes, overwrite
+            ) VALUES (
+                :id, :source_path, :desired_path, :source_kind, :target_container, :target_path, :params_json, :status, :stage, :progress,
+                :rate_bps, :eta_sec, :log_excerpt, :created_at, :updated_at, :error_message, :duration_sec, :size_bytes, :overwrite
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                source_path = excluded.source_path,
+                desired_path = excluded.desired_path,
+                source_kind = excluded.source_kind,
+                target_container = excluded.target_container,
+                target_path = excluded.target_path,
+                params_json = excluded.params_json,
+                status = excluded.status,
+                stage = excluded.stage,
+                progress = excluded.progress,
+                rate_bps = excluded.rate_bps,
+                eta_sec = excluded.eta_sec,
+                log_excerpt = excluded.log_excerpt,
+                updated_at = excluded.updated_at,
+                error_message = excluded.error_message,
+                duration_sec = excluded.duration_sec,
+                size_bytes = excluded.size_bytes,
+                overwrite = excluded.overwrite;
+            "#,
+            params![
+                job.id,
+                job.source_path,
+                job.desired_path,
+                job.source_kind,
+                job.target_container,
+                job.output_path.as_deref(),
+                job.params_json,
+                job.status.as_str(),
+                job.stage.as_deref(),
+                job.progress,
+                job.rate_bps.map(|value| value as i64),
+                job.eta_sec.map(|value| value as i64),
+                job.log_excerpt.as_deref(),
+                job.created_at,
+                job.updated_at,
+                job.error_message.as_deref(),
+                job.duration_sec.map(|value| value as i64),
+                job.size_bytes.map(|value| value as i64),
+                if job.overwrite { 1 } else { 0 },
+            ],
+        )
+        .context("failed to insert or update conversion")?;
+        Ok(())
+    }
+
+    pub fn list_conversions(&self) -> Result<Vec<ConversionRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            r#"SELECT
+                id,
+                source_path,
+                desired_path,
+                source_kind,
+                target_container,
+                target_path,
+                params_json,
+                status,
+                stage,
+                progress,
+                rate_bps,
+                eta_sec,
+                log_excerpt,
+                created_at,
+                updated_at,
+                error_message,
+                duration_sec,
+                size_bytes,
+                overwrite
+            FROM conversions
+            ORDER BY datetime(created_at) DESC"#,
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            Ok(ConversionRecord {
+                id: row.get(0)?,
+                source_path: row.get(1)?,
+                desired_path: row.get(2)?,
+                source_kind: row.get(3)?,
+                target_container: row.get(4)?,
+                target_path: row.get(5)?,
+                params_json: row.get(6)?,
+                status: row.get(7)?,
+                stage: row.get(8)?,
+                progress: row.get::<_, Option<f64>>(9)?.unwrap_or(0.0) as f32,
+                rate_bps: row.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
+                eta_sec: row.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u64),
+                log_excerpt: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+                error_message: row.get(15)?,
+                duration_sec: row.get::<_, Option<i64>>(16)?.map(|v| v.max(0) as u64),
+                size_bytes: row.get::<_, Option<i64>>(17)?.map(|v| v.max(0) as u64),
+                overwrite: row.get::<_, Option<i64>>(18)?.unwrap_or(0) != 0,
+            })
+        })?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row?);
+        }
+
+        Ok(records)
+    }
+
+    pub fn delete_conversion(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM conversions WHERE id = ?1", params![id])
+            .context("failed to delete conversion")?;
         Ok(())
     }
 
@@ -489,6 +718,45 @@ impl Database {
         } else {
             Ok(None)
         }
+    }
+
+    pub fn update_download_playlist(
+        &self,
+        id: &str,
+        playlist_id: Option<&str>,
+        playlist_name: Option<&str>,
+    ) -> Result<bool> {
+        let conn = self.conn.lock();
+        let updated_at = utc_now_string();
+        let rows = conn
+            .execute(
+                "UPDATE downloads SET playlist_id = ?2, playlist_name = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, playlist_id, playlist_name, updated_at],
+            )
+            .context("failed to update download playlist association")?;
+        Ok(rows > 0)
+    }
+
+    pub fn update_download_folder(&self, id: &str, folder: Option<&FolderRecord>) -> Result<bool> {
+        let conn = self.conn.lock();
+        let updated_at = utc_now_string();
+        let (folder_id, folder_name, folder_path, folder_kind) = match folder {
+            Some(record) => (
+                Some(record.id.as_str()),
+                Some(record.name.as_str()),
+                Some(record.path.as_str()),
+                Some(record.kind.as_str()),
+            ),
+            None => (None, None, None, None),
+        };
+
+        let rows = conn
+            .execute(
+                "UPDATE downloads SET folder_id = ?2, folder_name = ?3, folder_path = ?4, folder_kind = ?5, updated_at = ?6 WHERE id = ?1",
+                params![id, folder_id, folder_name, folder_path, folder_kind, updated_at],
+            )
+            .context("failed to update download folder association")?;
+        Ok(rows > 0)
     }
 }
 

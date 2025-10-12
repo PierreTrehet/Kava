@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -298,6 +299,147 @@ enum DownloadFlowError {
     Failed(anyhow::Error),
 }
 
+fn compute_name_parts(job: &DownloadJob, file_name: &str) -> Option<(String, Option<String>)> {
+    let prefix = format!("{}__", job.id);
+    let (base_part, extension) = match file_name.rsplit_once('.') {
+        Some((base, ext)) => (base.trim().to_string(), Some(ext.trim().to_string())),
+        None => (file_name.trim().to_string(), None),
+    };
+
+    let stripped_base = if let Some(stripped) = base_part.strip_prefix(&prefix) {
+        stripped.trim().trim_matches('-').trim().to_string()
+    } else {
+        base_part.trim().to_string()
+    };
+
+    let sanitized_base = if !stripped_base.is_empty() {
+        let sanitized = sanitize(&stripped_base);
+        if sanitized.is_empty() {
+            Some(sanitize(&job.id))
+        } else {
+            Some(sanitized)
+        }
+    } else {
+        let title = job
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Sans titre");
+        let uploader = job
+            .uploader
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Inconnu");
+        let fallback = format!("{} - {}", title, uploader)
+            .trim()
+            .trim_matches('-')
+            .trim()
+            .to_string();
+        let sanitized = sanitize(if fallback.is_empty() {
+            job.id.clone()
+        } else {
+            fallback
+        });
+        if sanitized.is_empty() {
+            Some(sanitize(&job.id))
+        } else {
+            Some(sanitized)
+        }
+    }?;
+
+    let normalized_extension = extension
+        .map(|ext| ext.trim().trim_matches('.').to_string())
+        .filter(|ext| !ext.is_empty());
+
+    Some((sanitized_base, normalized_extension))
+}
+
+fn compose_candidate_name(base: &str, extension: Option<&str>, attempt: usize) -> String {
+    match (attempt, extension) {
+        (0, Some(ext)) => format!("{}.{}", base, ext),
+        (0, None) => base.to_string(),
+        (n, Some(ext)) => format!("{} ({}).{}", base, n, ext),
+        (n, None) => format!("{} ({})", base, n),
+    }
+}
+
+async fn rename_with_conflict_resolution(
+    current_path: &Path,
+    base: &str,
+    extension: Option<&str>,
+) -> PathBuf {
+    let parent = match current_path.parent() {
+        Some(dir) => dir.to_path_buf(),
+        None => return current_path.to_path_buf(),
+    };
+
+    let mut attempt: usize = 0;
+    loop {
+        let candidate_name = compose_candidate_name(base, extension, attempt);
+        let target_path = parent.join(&candidate_name);
+        if target_path == current_path {
+            return current_path.to_path_buf();
+        }
+        match tokio::fs::rename(current_path, &target_path).await {
+            Ok(_) => return target_path,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                attempt += 1;
+                if attempt > 100 {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        path = %current_path.display(),
+                        "rename aborted after too many collisions"
+                    );
+                    break;
+                }
+                continue;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target = "ultimate_downloader",
+                    error = %err,
+                    path = %current_path.display(),
+                    "rename failed"
+                );
+                break;
+            }
+        }
+    }
+
+    current_path.to_path_buf()
+}
+
+async fn tidy_playlist_outputs(output_dir: &Path, job: &DownloadJob) -> anyhow::Result<()> {
+    let mut entries = tokio::fs::read_dir(output_dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let metadata = entry.metadata().await.ok();
+        if metadata
+            .as_ref()
+            .map(|meta| !meta.is_file())
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let file_name_os = entry.file_name();
+        let file_name = match file_name_os.to_str() {
+            Some(value) => value.to_string(),
+            None => continue,
+        };
+        let prefix = format!("{}__", job.id);
+        if !file_name.starts_with(&prefix) {
+            continue;
+        }
+
+        if let Some((base, extension)) = compute_name_parts(job, &file_name) {
+            let path = entry.path();
+            let _ = rename_with_conflict_resolution(&path, &base, extension.as_deref()).await;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 struct ProgressEvent {
     status: String,
@@ -317,9 +459,12 @@ async fn run_download(
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
 
     let ffmpeg_path = media::binary_path(app, BinaryKind::Ffmpeg);
-    let output_dir = request
-        .output_dir
-        .unwrap_or_else(|| media::default_output_dir(&request.target));
+    let output_dir = job
+        .folder_path
+        .as_ref()
+        .map(PathBuf::from)
+        .or_else(|| request.output_dir.clone())
+        .unwrap_or_else(|| media::default_output_dir(job.target.as_str()));
 
     tokio::fs::create_dir_all(&output_dir)
         .await
@@ -564,6 +709,14 @@ async fn run_download(
     }
 
     if is_playlist {
+        if let Err(err) = tidy_playlist_outputs(&output_dir, job).await {
+            tracing::warn!(
+                target = "ultimate_downloader",
+                job_id = %job_id,
+                error = %err,
+                "playlist cleanup failed"
+            );
+        }
         Ok(DownloadOutcome {
             output_path: None,
             duration_sec: job.duration_sec,
@@ -588,72 +741,10 @@ async fn run_download(
             let original_name = output_path
                 .file_name()
                 .and_then(|value| value.to_str())
-                .unwrap_or("");
-            let prefix = format!("{}__", job_id);
-
-            let (base_part, extension) = match original_name.rsplit_once('.') {
-                Some((base, ext)) => (base.to_string(), ext.to_string()),
-                None => (original_name.to_string(), String::new()),
-            };
-
-            let stripped_base = if let Some(stripped) = base_part.strip_prefix(&prefix) {
-                stripped.trim().trim_matches('-').trim().to_string()
-            } else {
-                base_part.trim().to_string()
-            };
-
-            let desired_base = if !stripped_base.is_empty() {
-                sanitize(stripped_base)
-            } else {
-                let title = job
-                    .title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("Sans titre");
-                let uploader = job
-                    .uploader
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .unwrap_or("Inconnu");
-                let fallback = format!("{} - {}", title, uploader)
-                    .trim()
-                    .trim_matches('-')
-                    .trim()
-                    .to_string();
-                let sanitized = sanitize(if fallback.is_empty() {
-                    job_id.to_string()
-                } else {
-                    fallback
-                });
-                if sanitized.is_empty() {
-                    sanitize(job_id)
-                } else {
-                    sanitized
-                }
-            };
-
-            let final_name = if extension.is_empty() {
-                desired_base.clone()
-            } else {
-                format!("{}.{}", desired_base, extension)
-            };
-
-            let desired_path = output_path.with_file_name(&final_name);
-
-            if desired_path != output_path {
-                match tokio::fs::rename(&output_path, &desired_path).await {
-                    Ok(_) => desired_path,
-                    Err(err) => {
-                        tracing::warn!(
-                            target = "ultimate_downloader",
-                            error = %err,
-                            "unable to rename downloaded file, keeping original name"
-                        );
-                        output_path
-                    }
-                }
+                .unwrap_or("")
+                .to_string();
+            if let Some((base, extension)) = compute_name_parts(job, &original_name) {
+                rename_with_conflict_resolution(&output_path, &base, extension.as_deref()).await
             } else {
                 output_path
             }

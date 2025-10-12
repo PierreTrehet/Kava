@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/tauri";
-import { open as openExternal } from "@tauri-apps/api/shell";
 import { toast } from "sonner";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { playerPause, playerPlay, playerSeek, playerSetVolume, playerState } from "./player-ipc";
 import { cn } from "@/lib/cn";
 import { Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { openPath } from "@/lib/ipc";
 
 type LibraryPlayerPaneProps = {
   items: LibraryEntry[];
@@ -280,7 +280,10 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
       return;
     }
     try {
-      await openExternal(displayEntry.path);
+      const result = await openPath(displayEntry.path);
+      if (!result.ok) {
+        throw new Error("OPEN_FAILED");
+      }
     } catch (error) {
       console.error("external playback failed", error);
       toast.error("Impossible d'ouvrir le fichier dans le lecteur par défaut.");

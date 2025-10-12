@@ -10,7 +10,7 @@ tauri-build = { version = "1.5", features = [] }
 anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-tauri = { version = "1.5", features = ["dialog-all", "fs-all", "path-all"] }
+tauri = { version = "1.5", features = ["dialog-all", "fs-all", "path-all", "shell-open-api"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -24,3 +24,4 @@ directories = "5.0"
 rusqlite = { version = "0.31", features = ["bundled"] }
 vlc-rs = "0.3"
 sanitize-filename = "0.5"
+once_cell = "1.18"

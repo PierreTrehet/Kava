@@ -181,6 +181,119 @@ export type QueueEventPayload = {
   removed: boolean;
 };
 
+export type ConversionProbeStream = {
+  index: number;
+  kind: string;
+  codec?: string;
+  codec_long?: string;
+  bitrate?: number;
+  channels?: number;
+  sample_rate?: number;
+  width?: number;
+  height?: number;
+  fps?: number;
+};
+
+export type ConversionProbeMeta = {
+  kind: "audio" | "video" | "unknown";
+  container?: string;
+  duration_sec?: number;
+  bitrate?: number;
+  size_bytes?: number;
+  title?: string;
+  artist?: string;
+  album?: string;
+  streams: ConversionProbeStream[];
+};
+
+export type ConversionSuggestion = {
+  id: string;
+  label: string;
+  kind: "audio" | "video";
+  container: string;
+  video_codec?: string;
+  audio_codec?: string;
+  mode: "encode" | "remux";
+};
+
+export type ConversionPreparation = {
+  meta: ConversionProbeMeta;
+  suggestions: ConversionSuggestion[];
+};
+
+export type ConversionTargetParamsPayload = {
+  videoPreset?: string;
+  videoCrf?: number;
+  maxHeight?: number;
+  fps?: number;
+  audioBitrate?: number;
+  audioVbrQuality?: number;
+  sampleRate?: number;
+  channels?: number;
+};
+
+export type ConversionTargetPayload = {
+  container: string;
+  vcodec?: string;
+  acodec?: string;
+  params?: ConversionTargetParamsPayload;
+};
+
+export type ConversionOptionsPayload = {
+  remux?: boolean;
+  loudnorm?: boolean;
+  copySubs?: boolean;
+  copyChapters?: boolean;
+  maxHeight?: number;
+  fps?: number;
+  crf?: number;
+  preset?: string;
+  abitrate?: number;
+  vbrq?: number;
+  ar?: number;
+  channels?: number;
+};
+
+export type ConversionOutputPayload = {
+  dir: string;
+  template: string;
+  overwrite?: boolean;
+};
+
+export type ConversionPlanPayload = {
+  sourcePath: string;
+  target: ConversionTargetPayload;
+  out: ConversionOutputPayload;
+  options?: ConversionOptionsPayload;
+};
+
+export type ConversionJob = {
+  id: string;
+  source_path: string;
+  desired_path: string;
+  output_path?: string | null;
+  params_json: string;
+  status: "queued" | "running" | "paused" | "error" | "done" | "canceled";
+  progress: number;
+  rate_bps?: number | null;
+  eta_sec?: number | null;
+  stage?: string | null;
+  log_excerpt?: string | null;
+  created_at: string;
+  updated_at: string;
+  error_message?: string | null;
+  duration_sec?: number | null;
+  size_bytes?: number | null;
+  overwrite: boolean;
+  source_kind: string;
+  target_container: string;
+};
+
+export type ConversionEventPayload = {
+  job: ConversionJob;
+  removed: boolean;
+};
+
 export type DiagnosticsInfo = {
   app_version: string;
   tauri_version: string;
@@ -196,6 +309,30 @@ export async function getDiagnostics() {
 
 export async function getQueueSnapshot() {
   return invoke<QueueSnapshot>("get_queue_snapshot");
+}
+
+export async function openPath(path: string) {
+  return invoke<CommandStatus>("shell_open_path", { path });
+}
+
+export async function convertPrepare(path: string) {
+  return invoke<ConversionPreparation>("convert_prepare", { payload: { path } });
+}
+
+export async function convertEnqueue(plan: ConversionPlanPayload) {
+  return invoke<{ jobId: string }>("convert_enqueue", { plan });
+}
+
+export async function convertControl(jobId: string, cmd: "pause" | "resume" | "cancel") {
+  return invoke<CommandStatus>("convert_control", { payload: { jobId, cmd } });
+}
+
+export async function convertRemove(jobId: string) {
+  return invoke<CommandStatus>("convert_remove", { payload: { jobId } });
+}
+
+export async function convertList() {
+  return invoke<ConversionJob[]>("convert_list");
 }
 
 export async function pauseJob(payload: { id: string }) {
@@ -240,6 +377,7 @@ export type FolderAssociationResponse = {
   folderKind?: "audio" | "video" | "mixed" | null;
   folderCreatedAt?: string | null;
   folderUpdatedAt?: string | null;
+  resolvedPath?: string | null;
 };
 
 export async function setDownloadFolder(payload: DownloadsSetFolderPayload) {

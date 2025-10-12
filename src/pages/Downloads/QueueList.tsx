@@ -104,7 +104,7 @@ const renderActionButtons = (
     srLabel?: string;
   }[] = [];
 
-  if (item.state === "completed" && item.kind === "audio" && handlers.onAssociatePlaylist) {
+  if (item.state === "completed" && handlers.onAssociatePlaylist) {
     buttons.push({
       key: "playlist",
       label: "",

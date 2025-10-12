@@ -1,5 +1,5 @@
 import { convertFileSrc } from "@tauri-apps/api/tauri";
-import { FolderPlus, ListMusic, Pause, Play, Trash2 } from "lucide-react";
+import { ArrowLeftRight, FolderPlus, ListMusic, Pause, Play, Trash2 } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent } from "react";
 import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import type { LibraryEntry } from "@/store/libraryStore";
@@ -24,6 +24,7 @@ type LibraryListProps = {
   onPause: () => void | Promise<void>;
   onRequestPlaylist: (entry: LibraryEntry) => void;
   onRequestFolder: (entry: LibraryEntry) => void;
+  onRequestConvert: (entry: LibraryEntry) => void;
   onDeleteEntry: (entry: LibraryEntry) => void | Promise<void>;
 };
 
@@ -79,6 +80,7 @@ export function LibraryList({
   onPause,
   onRequestPlaylist,
   onRequestFolder,
+  onRequestConvert,
   onDeleteEntry
 }: LibraryListProps) {
   const selectionSet = new Set(selectedIds);
@@ -239,23 +241,26 @@ export function LibraryList({
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
-                    if (entry.kind === "audio") {
-                      onRequestPlaylist(entry);
-                    }
+                    onRequestPlaylist(entry);
                   }}
-                  className={cn(
-                    "flex h-9 w-9 items-center justify-center rounded-full border text-emerald transition",
-                    entry.kind === "audio"
-                      ? "border-emerald/30 hover:border-emerald/50 hover:bg-mint/20"
-                      : "cursor-not-allowed border-emerald/15 text-emerald/30"
-                  )}
+                  className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
                   aria-label="Associer à une playlist"
-                  disabled={entry.kind !== "audio"}
                 >
                   <ListMusic className="h-4 w-4" strokeWidth={2.2} />
                 </button>
               </div>
-              <div className="flex justify-end">
+              <div className="flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    onRequestConvert(entry);
+                  }}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                  aria-label="Convertir le média"
+                >
+                  <ArrowLeftRight className="h-4 w-4" strokeWidth={2.2} />
+                </button>
                 <button
                   type="button"
                   onClick={(event) => {

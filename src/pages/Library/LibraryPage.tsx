@@ -9,6 +9,7 @@ import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
 import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAssociationDialog";
 import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
 import { FolderManagerDialog } from "@/components/associations/FolderManagerDialog";
+import { ConversionDialog } from "@/components/conversion/ConversionDialog";
 import {
   fetchLibraryItems,
   fetchLibraryPlaylists,
@@ -22,11 +23,13 @@ import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
 import { useFolderStore } from "@/store/folderStore";
+import { useConversionStore } from "@/store/conversionStore";
 import {
   createLibraryFolder,
   deleteLibraryFolder,
   fetchLibraryFolders,
   getDefaultDownloadPaths,
+  openPath,
   setDownloadFolder,
   setDownloadPlaylist,
   updateLibraryFolder,
@@ -34,7 +37,6 @@ import {
   type LibraryFolder
 } from "@/lib/ipc";
 import { readBinaryFile } from "@tauri-apps/api/fs";
-import { open as openExternal } from "@tauri-apps/api/shell";
 
 const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
   id: item.id,
@@ -109,6 +111,11 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     remove: state.remove
   }));
 
+  const conversionJobs = useConversionStore((state) => state.jobs);
+  const refreshConversions = useConversionStore((state) => state.refresh);
+  const cancelConversion = useConversionStore((state) => state.cancel);
+  const removeConversion = useConversionStore((state) => state.remove);
+
   const {
     currentId,
     status,
@@ -155,6 +162,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [vlcForced, setVlcForced] = useState(false);
   const [playlistDialogEntry, setPlaylistDialogEntry] = useState<LibraryEntry | null>(null);
   const [folderDialogEntry, setFolderDialogEntry] = useState<LibraryEntry | null>(null);
+  const [convertDialogEntry, setConvertDialogEntry] = useState<LibraryEntry | null>(null);
   const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
 
   useEffect(() => {
@@ -310,6 +318,12 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     }
   }, [activeFolderId, folders]);
 
+  useEffect(() => {
+    refreshConversions().catch((err) => {
+      console.error("library: unable to refresh conversions", err);
+    });
+  }, [refreshConversions]);
+
   const filteredByCriteria = useMemo(
     () =>
       filteredByFolder.filter((entry) => {
@@ -333,6 +347,16 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   }, [filteredByCriteria, search]);
 
   const queueIds = useMemo(() => visibleItems.map((entry) => entry.id), [visibleItems]);
+
+  const activeConversions = useMemo(
+    () => conversionJobs.filter((job) => job.status === "queued" || job.status === "running"),
+    [conversionJobs]
+  );
+
+  const completedConversions = useMemo(
+    () => conversionJobs.filter((job) => job.status === "done" || job.status === "error"),
+    [conversionJobs]
+  );
   const conversionTasks = useRef<Map<string, Promise<string>>>(new Map());
   const conversionCache = useRef<Map<string, string>>(new Map());
   const objectUrlCache = useRef<Map<string, string>>(new Map());
@@ -352,11 +376,14 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const syncPlaylists = useCallback(async () => {
     try {
       await persistPlaylists();
+      const [itemsRecords, playlistsRecords] = await Promise.all([fetchLibraryItems(), fetchLibraryPlaylists()]);
+      setItems(itemsRecords.map(mapDtoToEntry));
+      setPlaylists(playlistsRecords.map(mapPlaylistDtoToEntry));
     } catch (error) {
       console.error("library: persist playlists failed", error);
       toast.error("Impossible d'enregistrer les playlists.");
     }
-  }, [persistPlaylists]);
+  }, [persistPlaylists, setItems, setPlaylists]);
 
   const guessMime = useCallback((path: string, kind: LibraryEntry["kind"]): string => {
     const ext = path.split(".").pop()?.toLowerCase();
@@ -789,6 +816,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
           });
           upsertEntry({
             ...entry,
+            path: response.resolvedPath ?? entry.path,
             folderId: response.folderId ?? undefined,
             folderName: response.folderName ?? undefined,
             folderPath: response.folderPath ?? undefined,
@@ -798,6 +826,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         } else {
           upsertEntry({
             ...entry,
+            path: response.resolvedPath ?? entry.path,
             folderId: undefined,
             folderName: undefined,
             folderPath: undefined,
@@ -822,9 +851,16 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     setFolderDialogEntry(entry);
   }, []);
 
+  const handleOpenConvertDialog = useCallback((entry: LibraryEntry) => {
+    setConvertDialogEntry(entry);
+  }, []);
+
   const handleOpenFolderPath = useCallback(async (path: string) => {
     try {
-      await openExternal(path);
+      const result = await openPath(path);
+      if (!result.ok) {
+        throw new Error("OPEN_FAILED");
+      }
     } catch (err) {
       console.error("library: open folder path failed", err);
       toast.error("Impossible d'ouvrir le dossier");
@@ -938,6 +974,87 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         </div>
       </header>
 
+      {activeConversions.length > 0 ? (
+        <section className="mt-4 space-y-2">
+          <h3 className="text-sm font-semibold text-ink">Conversions en cours</h3>
+          <div className="space-y-2">
+            {activeConversions.map((job) => {
+              const label = job.output_path ?? job.desired_path;
+              const progress = Math.round(job.progress ?? 0);
+              return (
+                <div
+                  key={job.id}
+                  className="flex items-center justify-between rounded-2xl border border-emerald/20 bg-mint/20 px-4 py-3 text-sm text-ink"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium" title={label}>
+                      {label}
+                    </p>
+                    <p className="text-xs text-emerald/70">
+                      {progress}% · {job.stage ?? job.status}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await cancelConversion(job.id);
+                      } catch (err) {
+                        const message = err instanceof Error ? err.message : String(err);
+                        toast.error("Annulation impossible", { description: message });
+                      }
+                    }}
+                    className="rounded-full border border-emerald/40 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+      </section>
+      ) : null}
+
+      {completedConversions.length > 0 ? (
+        <section className="mt-4 space-y-2">
+          <h3 className="text-sm font-semibold text-ink">Conversions terminées</h3>
+          <div className="space-y-2">
+            {completedConversions.map((job) => {
+              const label = job.output_path ?? job.desired_path;
+              return (
+                <div
+                  key={job.id}
+                  className="flex items-center justify-between rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-medium" title={label}>
+                      {label}
+                    </p>
+                    <p className="text-xs text-emerald/60">
+                      {job.status === "done" ? "Terminée" : "Erreur"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await removeConversion(job.id);
+                      } catch (err) {
+                        const message = err instanceof Error ? err.message : String(err);
+                        toast.error("Suppression impossible", { description: message });
+                      }
+                    }}
+                    className="rounded-full border border-emerald/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+                  >
+                    Nettoyer
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
       <section className="mt-4 rounded-[24px] border border-emerald/10 bg-white/70 p-4 shadow-soft md:p-6">
         <div className="w-full space-y-4">
           {error ? (
@@ -965,6 +1082,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             onPause={handlePause}
             onRequestPlaylist={handleOpenPlaylistDialog}
             onRequestFolder={handleOpenFolderDialog}
+            onRequestConvert={handleOpenConvertDialog}
             onDeleteEntry={(entry) => handleDelete([entry.id])}
           />
         </div>
@@ -991,6 +1109,20 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         onUpdate={handleUpdateFolder}
         onDelete={handleDeleteFolder}
         onOpenFolder={handleOpenFolderPath}
+      />
+
+      <ConversionDialog
+        open={convertDialogEntry !== null}
+        entry={convertDialogEntry}
+        defaultPaths={defaultPaths ?? undefined}
+        onOpenChange={(value) => {
+          if (!value) {
+            setConvertDialogEntry(null);
+          }
+        }}
+        onSuccess={() => {
+          refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
+        }}
       />
 
       <PlaylistAssociationDialog

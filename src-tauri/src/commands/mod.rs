@@ -4,17 +4,23 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use anyhow::anyhow;
 use chrono::{DateTime, Utc};
+use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::api::shell;
 use tauri::{AppHandle, Manager, State};
 use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_conversion_worker};
+use crate::conversion_plan::ConversionPlan;
 use crate::db::{utc_now_string, FolderRecord, LibraryRecord, PlaylistRecord};
 use crate::state::{
-    AppState, AudioFormat, DownloadJob, JobError, JobState, Source, TargetKind, VideoFormat,
+    AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
+    Source, TargetKind, VideoFormat,
 };
 use crate::worker::{emit_job_event, emit_job_removed, spawn_download_worker};
 use crate::{
@@ -508,6 +514,15 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "flv", "mpg", "mpeg",
 ];
 
+#[derive(Clone)]
+struct FolderMeta {
+    id: String,
+    name: String,
+    canonical_path: PathBuf,
+    path_string: String,
+    kind: String,
+}
+
 fn classify_extension(extension: Option<&OsStr>, fallback: &'static str) -> &'static str {
     let Some(ext) = extension
         .and_then(|value| value.to_str())
@@ -533,33 +548,55 @@ fn system_time_to_iso(time: SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-fn directories_to_scan() -> Vec<(PathBuf, &'static str)> {
+fn directories_to_scan(custom: &[(PathBuf, &'static str)]) -> Vec<(PathBuf, &'static str)> {
     let mut targets = Vec::new();
+    let mut seen = HashSet::new();
+
+    let mut push_target = |path: PathBuf, kind: &'static str| {
+        if !path.exists() {
+            return;
+        }
+        let canonical = path.canonicalize().unwrap_or(path.clone());
+        let token = canonical.to_string_lossy().to_ascii_lowercase();
+        if seen.insert(token) {
+            targets.push((canonical, kind));
+        }
+    };
+
     let audio_default = crate::media::default_output_dir("audio");
     if audio_default.exists() {
-        targets.push((audio_default, "audio"));
+        push_target(audio_default, "audio");
     } else if let Some(audio_dir) = dirs::audio_dir() {
-        targets.push((audio_dir, "audio"));
+        push_target(audio_dir, "audio");
     }
 
     let video_default = crate::media::default_output_dir("video");
     if video_default.exists() {
-        targets.push((video_default, "video"));
+        push_target(video_default, "video");
     } else if let Some(video_dir) = dirs::video_dir() {
-        targets.push((video_dir, "video"));
+        push_target(video_dir, "video");
     }
+
+    for (path, kind) in custom {
+        push_target(path.clone(), *kind);
+    }
+
     targets
 }
 
-fn discover_files(known_paths: &mut HashSet<String>) -> Vec<LibraryItem> {
+fn discover_files(
+    known_paths: &mut HashSet<String>,
+    targets: &[(PathBuf, &'static str)],
+    folders: &[FolderMeta],
+) -> Vec<LibraryItem> {
     let mut results = Vec::new();
 
-    for (dir, fallback_kind) in directories_to_scan() {
+    for (dir, fallback_kind) in targets {
         if !dir.exists() {
             continue;
         }
 
-        for entry in WalkDir::new(&dir)
+        for entry in WalkDir::new(dir)
             .max_depth(4)
             .into_iter()
             .filter_map(Result::ok)
@@ -568,20 +605,20 @@ fn discover_files(known_paths: &mut HashSet<String>) -> Vec<LibraryItem> {
                 continue;
             }
             let path = entry.path();
-            let token = match canonical_token(path) {
-                Some(token) => token,
-                None => continue,
+            let canonical_path = match path.canonicalize() {
+                Ok(value) => value,
+                Err(_) => path.to_path_buf(),
             };
+            let token = canonical_path.to_string_lossy().to_ascii_lowercase();
             if known_paths.contains(&token) {
                 continue;
             }
 
             let kind = classify_extension(path.extension(), fallback_kind);
-            let absolute = path.to_path_buf();
-            let absolute_str = match absolute.to_string_lossy().to_string() {
-                value if !value.is_empty() => value,
-                _ => continue,
-            };
+            let absolute_str = canonical_path.to_string_lossy().to_string();
+            if absolute_str.is_empty() {
+                continue;
+            }
 
             let title = path
                 .file_stem()
@@ -599,6 +636,10 @@ fn discover_files(known_paths: &mut HashSet<String>) -> Vec<LibraryItem> {
                 .or_else(|_| metadata.modified())
                 .map(system_time_to_iso)
                 .unwrap_or_else(|_| Utc::now().to_rfc3339());
+
+            let folder_meta = folders
+                .iter()
+                .find(|folder| canonical_path.starts_with(&folder.canonical_path));
 
             let id_seed = format!("fs:{}", token);
             let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, id_seed.as_bytes()).to_string();
@@ -618,10 +659,10 @@ fn discover_files(known_paths: &mut HashSet<String>) -> Vec<LibraryItem> {
                 created_at,
                 playlist_id: None,
                 playlist_name: None,
-                folder_id: None,
-                folder_name: None,
-                folder_path: None,
-                folder_kind: None,
+                folder_id: folder_meta.map(|folder| folder.id.clone()),
+                folder_name: folder_meta.map(|folder| folder.name.clone()),
+                folder_path: folder_meta.map(|folder| folder.path_string.clone()),
+                folder_kind: folder_meta.map(|folder| folder.kind.clone()),
             });
 
             known_paths.insert(token);
@@ -687,6 +728,29 @@ pub async fn library_get_items(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<LibraryItem>, String> {
+    let folder_records = state.folders().map_err(|err| err.to_string())?;
+    let mut folder_meta: Vec<FolderMeta> = Vec::new();
+    let mut custom_targets: Vec<(PathBuf, &'static str)> = Vec::new();
+
+    for record in folder_records {
+        let raw_path = PathBuf::from(&record.path);
+        let canonical = raw_path.canonicalize().unwrap_or(raw_path.clone());
+        let normalized_kind = match record.kind.to_ascii_lowercase().as_str() {
+            "audio" => "audio",
+            "video" => "video",
+            _ => "mixed",
+        };
+
+        folder_meta.push(FolderMeta {
+            id: record.id,
+            name: record.name,
+            canonical_path: canonical.clone(),
+            path_string: canonical.to_string_lossy().to_string(),
+            kind: normalized_kind.to_string(),
+        });
+        custom_targets.push((canonical, normalized_kind));
+    }
+
     let records = state.library_items().map_err(|err| err.to_string())?;
 
     let mut items = Vec::new();
@@ -748,7 +812,12 @@ pub async fn library_get_items(
         }
     }
 
-    let filesystem_items = discover_files(&mut known_paths);
+    let scan_targets = directories_to_scan(&custom_targets);
+    for (dir, _) in &scan_targets {
+        let _ = app.fs_scope().allow_directory(dir, true);
+    }
+
+    let filesystem_items = discover_files(&mut known_paths, &scan_targets, &folder_meta);
     items.extend(filesystem_items);
 
     Ok(items)
@@ -1040,9 +1109,7 @@ pub async fn downloads_set_playlist(
     payload: DownloadSetPlaylistPayload,
 ) -> Result<PlaylistAssociationResponse, String> {
     let job_id = payload.id.clone();
-    if state.get_job(&job_id).is_none() {
-        return Err("job not found".into());
-    }
+    let queue_job_exists = state.get_job(&job_id).is_some();
 
     let mut playlists = state.playlists().map_err(|err| err.to_string())?;
     let mut playlists_changed = false;
@@ -1065,7 +1132,8 @@ pub async fn downloads_set_playlist(
     }
 
     let mut playlist_name: Option<String> = None;
-    if let Some(ref playlist_id) = payload.playlist_id {
+    let target_playlist_id = payload.playlist_id.clone();
+    if let Some(ref playlist_id) = target_playlist_id {
         let target = playlists
             .iter_mut()
             .find(|entry| entry.id == *playlist_id)
@@ -1084,23 +1152,36 @@ pub async fn downloads_set_playlist(
             .map_err(|err| err.to_string())?;
     }
 
-    let assignment_name = playlist_name.clone();
-    let new_playlist_id = payload.playlist_id.clone();
-    let job_result = state
-        .modify_job(&job_id, move |job| {
-            job.playlist_id = new_playlist_id.clone();
-            job.playlist_name = assignment_name.clone();
-        })
-        .map_err(|err| err.to_string())?;
+    if queue_job_exists {
+        let assignment_name = playlist_name.clone();
+        let new_playlist_id = target_playlist_id.clone();
+        let job_result = state
+            .modify_job(&job_id, move |job| {
+                job.playlist_id = new_playlist_id.clone();
+                job.playlist_name = assignment_name.clone();
+            })
+            .map_err(|err| err.to_string())?;
 
-    if let Some(job) = job_result {
-        emit_job_event(&app, &job);
+        if let Some(job) = job_result {
+            emit_job_event(&app, &job);
+        } else {
+            return Err("job not found".into());
+        }
     } else {
-        return Err("job not found".into());
+        let updated = state
+            .update_download_playlist_fields(
+                &job_id,
+                target_playlist_id.as_deref(),
+                playlist_name.as_deref(),
+            )
+            .map_err(|err| err.to_string())?;
+        if !updated {
+            return Err("job not found".into());
+        }
     }
 
     Ok(PlaylistAssociationResponse {
-        playlist_id: payload.playlist_id,
+        playlist_id: target_playlist_id,
         playlist_name,
     })
 }
@@ -1126,6 +1207,8 @@ pub struct FolderAssociationResponse {
     pub folder_created_at: Option<String>,
     #[serde(rename = "folderUpdatedAt")]
     pub folder_updated_at: Option<String>,
+    #[serde(rename = "resolvedPath")]
+    pub resolved_path: Option<String>,
 }
 
 #[tauri::command]
@@ -1135,9 +1218,28 @@ pub async fn downloads_set_folder(
     payload: DownloadSetFolderPayload,
 ) -> Result<FolderAssociationResponse, String> {
     let job_id = payload.id.clone();
-    if state.get_job(&job_id).is_none() {
-        return Err("job not found".into());
+    let current_job = state.get_job(&job_id);
+    let queue_job_exists = current_job.is_some();
+
+    let db_info = if queue_job_exists {
+        None
+    } else {
+        state
+            .download_path_and_kind(&job_id)
+            .map_err(|err| err.to_string())?
+    };
+
+    let mut effective_target = current_job.as_ref().map(|job| job.target.clone());
+    if effective_target.is_none() {
+        if let Some((_path, kind)) = db_info.as_ref() {
+            effective_target = Some(kind.clone());
+        }
     }
+
+    let existing_path = current_job
+        .as_ref()
+        .and_then(|job| job.path.clone())
+        .or_else(|| db_info.as_ref().and_then(|(path, _)| path.clone()));
 
     let folder_record = if let Some(ref folder_id) = payload.folder_id {
         Some(
@@ -1150,27 +1252,104 @@ pub async fn downloads_set_folder(
         None
     };
 
-    let folder_snapshot = folder_record.clone();
-    let job_result = state
-        .modify_job(&job_id, move |job| {
-            if let Some(folder) = folder_snapshot.as_ref() {
-                job.folder_id = Some(folder.id.clone());
-                job.folder_name = Some(folder.name.clone());
-                job.folder_path = Some(folder.path.clone());
-                job.folder_kind = Some(folder.kind.clone());
-            } else {
-                job.folder_id = None;
-                job.folder_name = None;
-                job.folder_path = None;
-                job.folder_kind = None;
-            }
-        })
-        .map_err(|err| err.to_string())?;
+    if queue_job_exists {
+        let folder_snapshot = folder_record.clone();
+        let job_result = state
+            .modify_job(&job_id, move |job| {
+                if let Some(folder) = folder_snapshot.as_ref() {
+                    job.folder_id = Some(folder.id.clone());
+                    job.folder_name = Some(folder.name.clone());
+                    job.folder_path = Some(folder.path.clone());
+                    job.folder_kind = Some(folder.kind.clone());
+                } else {
+                    job.folder_id = None;
+                    job.folder_name = None;
+                    job.folder_path = None;
+                    job.folder_kind = None;
+                }
+            })
+            .map_err(|err| err.to_string())?;
 
-    if let Some(job) = job_result {
-        emit_job_event(&app, &job);
+        if let Some(job) = job_result {
+            emit_job_event(&app, &job);
+        } else {
+            return Err("job not found".into());
+        }
     } else {
-        return Err("job not found".into());
+        let updated = state
+            .update_download_folder_fields(&job_id, folder_record.as_ref())
+            .map_err(|err| err.to_string())?;
+        if !updated {
+            return Err("job not found".into());
+        }
+    }
+
+    let mut resolved_path = existing_path.clone();
+    let update_path = |new_path: &str| -> Result<(), String> {
+        if queue_job_exists {
+            let new_path_string = new_path.to_string();
+            let job_result = state
+                .modify_job(&job_id, move |job| {
+                    job.path = Some(new_path_string.clone());
+                })
+                .map_err(|err| err.to_string())?;
+            if let Some(job) = job_result {
+                emit_job_event(&app, &job);
+            } else {
+                return Err("job not found".into());
+            }
+        } else {
+            state
+                .update_download_path(&job_id, Some(new_path))
+                .map_err(|err| err.to_string())?;
+        }
+        Ok(())
+    };
+
+    if let Some(folder) = folder_record.as_ref() {
+        if let Some(ref current_path) = existing_path {
+            let source_path = PathBuf::from(current_path);
+            if source_path.exists() {
+                let file_name = source_path
+                    .file_name()
+                    .ok_or_else(|| "Nom de fichier introuvable".to_string())?
+                    .to_owned();
+                let destination_dir = PathBuf::from(&folder.path);
+                let _ = app.fs_scope().allow_directory(&destination_dir, true);
+                fs::create_dir_all(&destination_dir)
+                    .map_err(|err| format!("MOVE_FAILED: {}", err))?;
+                let destination_path = destination_dir.join(&file_name);
+                if destination_path != source_path {
+                    fs::rename(&source_path, &destination_path)
+                        .map_err(|err| format!("MOVE_FAILED: {}", err))?;
+                }
+                let destination_string = destination_path.display().to_string();
+                let _ = app.fs_scope().allow_file(&destination_path);
+                update_path(&destination_string)?;
+                resolved_path = Some(destination_string);
+            }
+        }
+    } else if let (Some(ref current_path), Some(ref target_kind)) =
+        (&existing_path, &effective_target)
+    {
+        let source_path = PathBuf::from(current_path);
+        if source_path.exists() {
+            if let Some(file_name) = source_path.file_name().map(|value| value.to_owned()) {
+                let destination_dir = crate::media::default_output_dir(target_kind.as_str());
+                let _ = app.fs_scope().allow_directory(&destination_dir, true);
+                fs::create_dir_all(&destination_dir)
+                    .map_err(|err| format!("MOVE_FAILED: {}", err))?;
+                let destination_path = destination_dir.join(&file_name);
+                if destination_path != source_path {
+                    fs::rename(&source_path, &destination_path)
+                        .map_err(|err| format!("MOVE_FAILED: {}", err))?;
+                }
+                let destination_string = destination_path.display().to_string();
+                let _ = app.fs_scope().allow_file(&destination_path);
+                update_path(&destination_string)?;
+                resolved_path = Some(destination_string);
+            }
+        }
     }
 
     Ok(FolderAssociationResponse {
@@ -1184,7 +1363,249 @@ pub async fn downloads_set_folder(
         folder_updated_at: folder_record
             .as_ref()
             .map(|folder| folder.updated_at.clone()),
+        resolved_path,
     })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConvertPreparePayload {
+    pub path: String,
+}
+
+#[tauri::command]
+pub async fn convert_prepare(
+    app: AppHandle,
+    payload: ConvertPreparePayload,
+) -> Result<media::ConversionPreparation, String> {
+    let path = PathBuf::from(&payload.path);
+    if !path.is_file() {
+        return Err("Fichier introuvable".into());
+    }
+    media::prepare_conversion(&app, path.as_path())
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[derive(Debug, Serialize)]
+pub struct ConvertEnqueueResponse {
+    #[serde(rename = "jobId")]
+    pub job_id: String,
+}
+
+#[tauri::command]
+pub async fn convert_enqueue(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    plan: ConversionPlan,
+) -> Result<ConvertEnqueueResponse, String> {
+    let source_path = PathBuf::from(&plan.source_path);
+    if !source_path.is_file() {
+        return Err("Fichier source introuvable".into());
+    }
+
+    let preparation = media::prepare_conversion(&app, source_path.as_path())
+        .await
+        .map_err(|err| err.to_string())?;
+
+    let job_id = Uuid::new_v4().to_string();
+    let desired_path =
+        render_conversion_output(&plan, &preparation.meta, &job_id, source_path.as_path())
+            .map_err(|err| err.to_string())?;
+
+    let params_json = serde_json::to_string(&plan).map_err(|err| err.to_string())?;
+
+    let mut job = ConversionJob::new(
+        job_id.clone(),
+        source_path.display().to_string(),
+        desired_path.display().to_string(),
+        params_json,
+        preparation.meta.kind.clone(),
+        plan.target.container.clone(),
+        plan.out.overwrite,
+    );
+
+    job.duration_sec = preparation.meta.duration_sec;
+    job.stage = Some("queued".into());
+
+    state
+        .enqueue_conversion(job.clone())
+        .map_err(|err| err.to_string())?;
+
+    emit_conversion_event(&app, &job);
+    spawn_conversion_worker(app.clone(), job_id.clone());
+
+    Ok(ConvertEnqueueResponse { job_id })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConvertControlPayload {
+    #[serde(rename = "jobId")]
+    pub job_id: String,
+    pub cmd: String,
+}
+
+#[tauri::command]
+pub async fn convert_control(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: ConvertControlPayload,
+) -> Result<CommandStatus, String> {
+    match payload.cmd.as_str() {
+        "cancel" => {
+            let updated = state
+                .update_conversion_status(&payload.job_id, ConversionStatus::Canceled)
+                .map_err(|err| err.to_string())?;
+            if let Some(job) = updated {
+                emit_conversion_event(&app, &job);
+            } else {
+                return Err("Conversion introuvable".into());
+            }
+        }
+        "pause" | "resume" => {
+            return Err("Commande non prise en charge".into());
+        }
+        other => {
+            return Err(format!("Commande inconnue: {}", other));
+        }
+    }
+
+    Ok(CommandStatus { ok: true })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ConvertRemovePayload {
+    #[serde(rename = "jobId")]
+    pub job_id: String,
+}
+
+#[tauri::command]
+pub async fn convert_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    payload: ConvertRemovePayload,
+) -> Result<CommandStatus, String> {
+    let removed = state
+        .remove_conversion(&payload.job_id)
+        .map_err(|err| err.to_string())?;
+    if let Some(job) = removed {
+        emit_conversion_removed(&app, &job);
+        Ok(CommandStatus { ok: true })
+    } else {
+        Err("Conversion introuvable".into())
+    }
+}
+
+#[tauri::command]
+pub fn convert_list(state: State<'_, AppState>) -> Vec<ConversionJob> {
+    state.conversions_snapshot()
+}
+
+fn render_conversion_output(
+    plan: &ConversionPlan,
+    meta: &media::ProbeMeta,
+    job_id: &str,
+    source_path: &Path,
+) -> Result<PathBuf, anyhow::Error> {
+    let container = plan.target.container.trim();
+    if container.is_empty() {
+        return Err(anyhow!("Format cible manquant"));
+    }
+    let extension = container.to_lowercase();
+
+    let raw_title = meta
+        .title
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            source_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "Sans titre".into());
+
+    let raw_artist = meta
+        .artist
+        .as_ref()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "".into());
+
+    let mut template = plan.out.template.clone();
+    if template.trim().is_empty() {
+        template = "%(title)s [conv-%(fmt)s].%(ext)s".into();
+    }
+
+    let sanitized_title = sanitize(raw_title);
+    let sanitized_artist = sanitize(raw_artist);
+    let sanitized_id = sanitize(job_id);
+    let sanitized_container = sanitize(container);
+
+    let mut filename = template
+        .replace("%(title)s", sanitized_title.trim())
+        .replace("%(uploader)s", sanitized_artist.trim())
+        .replace("%(id)s", sanitized_id.trim())
+        .replace("%(container)s", sanitized_container.trim())
+        .replace("%(fmt)s", sanitized_container.trim())
+        .replace("%(ext)s", extension.as_str());
+
+    filename = filename.trim().trim_matches('.').to_string();
+
+    if Path::new(&filename).extension().is_none() {
+        if !filename.is_empty() {
+            filename.push('.');
+            filename.push_str(&extension);
+        } else {
+            filename = format!("{}.{}", sanitized_id, extension);
+        }
+    }
+
+    let sanitized_name = {
+        let cleaned = sanitize(filename);
+        if cleaned.is_empty() {
+            format!("{}.{}", sanitized_id, extension)
+        } else {
+            cleaned
+        }
+    };
+
+    let mut dir = PathBuf::from(plan.out.dir.trim());
+    if dir.as_os_str().is_empty() {
+        dir = media::default_output_dir(if meta.kind == "video" {
+            "video"
+        } else {
+            "audio"
+        });
+    }
+
+    Ok(dir.join(sanitized_name))
+}
+
+#[tauri::command]
+pub async fn shell_open_path(app: AppHandle, path: String) -> Result<CommandStatus, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Chemin invalide".into());
+    }
+
+    let target = PathBuf::from(trimmed);
+    if !target.exists() {
+        return Err("Chemin introuvable".into());
+    }
+
+    if target.is_dir() {
+        let _ = app.fs_scope().allow_directory(&target, true);
+    } else {
+        let _ = app.fs_scope().allow_file(&target);
+    }
+
+    let target_str = target.to_string_lossy().to_string();
+    shell::open(&app.shell_scope(), &target_str, None).map_err(|err| err.to_string())?;
+
+    Ok(CommandStatus { ok: true })
 }
 
 #[derive(Debug, Deserialize)]
@@ -1210,6 +1631,8 @@ pub async fn library_remove_items(
     for record in records {
         index.insert(record.id.clone(), record);
     }
+
+    let mut playlists = state.playlists().map_err(|err| err.to_string())?;
 
     for id in payload.ids.iter() {
         let Some(record) = index.get(id) else {
@@ -1254,6 +1677,25 @@ pub async fn library_remove_items(
             .map_err(|err| err.to_string())?;
     }
 
+    let id_blacklist: HashSet<&String> = payload.ids.iter().collect();
+    let mut playlists_changed = false;
+    for playlist in playlists.iter_mut() {
+        let before = playlist.item_ids.len();
+        playlist
+            .item_ids
+            .retain(|value| !id_blacklist.contains(value));
+        if playlist.item_ids.len() != before {
+            playlist.updated_at = utc_now_string();
+            playlists_changed = true;
+        }
+    }
+
+    if playlists_changed {
+        state
+            .save_playlists(&playlists)
+            .map_err(|err| err.to_string())?;
+    }
+
     Ok(CommandStatus { ok: true })
 }
 
@@ -1264,6 +1706,7 @@ pub struct LibrarySavePlaylistsPayload {
 
 #[tauri::command]
 pub async fn library_save_playlists(
+    app: AppHandle,
     state: State<'_, AppState>,
     payload: LibrarySavePlaylistsPayload,
 ) -> Result<CommandStatus, String> {
@@ -1282,6 +1725,58 @@ pub async fn library_save_playlists(
     state
         .save_playlists(&records)
         .map_err(|err| err.to_string())?;
+
+    let mut assignments: HashMap<String, (String, String)> = HashMap::new();
+    for record in &records {
+        for item_id in &record.item_ids {
+            assignments
+                .entry(item_id.clone())
+                .or_insert((record.id.clone(), record.name.clone()));
+        }
+    }
+
+    state
+        .clear_all_playlist_assignments()
+        .map_err(|err| err.to_string())?;
+
+    let queue_snapshot = state.queue_snapshot();
+    for job in queue_snapshot {
+        if job.playlist_id.is_some() || job.playlist_name.is_some() {
+            let id_clone = job.id.clone();
+            if let Some(updated) = state
+                .modify_job(&id_clone, |mutable| {
+                    mutable.playlist_id = None;
+                    mutable.playlist_name = None;
+                })
+                .map_err(|err| err.to_string())?
+            {
+                emit_job_event(&app, &updated);
+            }
+        }
+    }
+
+    for (item_id, (playlist_id, playlist_name)) in &assignments {
+        let pid = playlist_id.clone();
+        let pname = playlist_name.clone();
+        match state
+            .modify_job(item_id, move |job| {
+                job.playlist_id = Some(pid.clone());
+                job.playlist_name = Some(pname.clone());
+            })
+            .map_err(|err| err.to_string())?
+        {
+            Some(updated) => emit_job_event(&app, &updated),
+            None => {
+                state
+                    .update_download_playlist_fields(
+                        item_id,
+                        Some(playlist_id.as_str()),
+                        Some(playlist_name.as_str()),
+                    )
+                    .map_err(|err| err.to_string())?;
+            }
+        }
+    }
 
     Ok(CommandStatus { ok: true })
 }

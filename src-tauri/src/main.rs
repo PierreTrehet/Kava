@@ -1,4 +1,6 @@
 mod commands;
+mod conversion;
+mod conversion_plan;
 mod db;
 mod diagnostics;
 mod media;
@@ -29,6 +31,12 @@ fn main() {
             commands::library_update_folder,
             commands::library_delete_folder,
             commands::library_get_default_paths,
+            commands::convert_prepare,
+            commands::convert_enqueue,
+            commands::convert_control,
+            commands::convert_remove,
+            commands::convert_list,
+            commands::shell_open_path,
             commands::library_remove_items,
             commands::library_save_playlists,
             commands::downloads_set_playlist,
