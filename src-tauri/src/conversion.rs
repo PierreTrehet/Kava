@@ -115,8 +115,9 @@ async fn run_conversion_job(app: &AppHandle, state: &AppState, job_id: &str) -> 
     let ffmpeg_path =
         media::binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| anyhow!("ffmpeg introuvable"))?;
     let mut command = TokioCommand::new(ffmpeg_path);
-    command.arg("-y");
-    if !plan.out.overwrite {
+    if plan.out.overwrite {
+        command.arg("-y");
+    } else {
         command.arg("-n");
     }
     command.arg("-hide_banner");
