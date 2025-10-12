@@ -339,20 +339,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     });
   }, [refreshConversions]);
 
-  useEffect(() => {
-    if (showConversionProgress) {
-      refreshConversions().catch((err) => {
-        console.error("library: unable to refresh conversions", err);
-      });
-    }
-  }, [showConversionProgress, refreshConversions]);
-
-  useEffect(() => {
-    if (showConversionProgress && activeConversions.length === 0) {
-      setShowConversionProgress(false);
-    }
-  }, [showConversionProgress, activeConversions.length]);
-
   const filteredByCriteria = useMemo(
     () =>
       filteredByFolder.filter((entry) => {
@@ -381,6 +367,20 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     () => conversionJobs.filter((job) => job.status === "queued" || job.status === "running"),
     [conversionJobs]
   );
+
+  useEffect(() => {
+    if (showConversionProgress) {
+      refreshConversions().catch((err) => {
+        console.error("library: unable to refresh conversions", err);
+      });
+    }
+  }, [showConversionProgress, refreshConversions]);
+
+  useEffect(() => {
+    if (showConversionProgress && activeConversions.length === 0) {
+      setShowConversionProgress(false);
+    }
+  }, [showConversionProgress, activeConversions.length]);
   const conversionTasks = useRef<Map<string, Promise<string>>>(new Map());
   const conversionCache = useRef<Map<string, string>>(new Map());
   const objectUrlCache = useRef<Map<string, string>>(new Map());
