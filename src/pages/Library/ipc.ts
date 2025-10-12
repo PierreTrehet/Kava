@@ -33,11 +33,21 @@ export async function fetchLibraryItems(): Promise<LibraryItemDTO[]> {
   return invoke<LibraryItemDTO[]>("library_get_items");
 }
 
-export async function removeLibraryItems(ids: string[], deleteFiles = true): Promise<void> {
-  if (ids.length === 0) {
+export async function removeLibraryItems(
+  entries: { id: string; path?: string | null }[],
+  deleteFiles = true
+): Promise<void> {
+  if (entries.length === 0) {
     return;
   }
-  await invoke("library_remove_items", { payload: { ids, deleteFiles } });
+  const ids = entries.map((entry) => entry.id);
+  const paths: Record<string, string> = {};
+  for (const entry of entries) {
+    if (entry.path) {
+      paths[entry.id] = entry.path;
+    }
+  }
+  await invoke("library_remove_items", { payload: { ids, paths, deleteFiles } });
 }
 
 export async function fetchLibraryPlaylists(): Promise<LibraryPlaylistDTO[]> {

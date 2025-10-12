@@ -58,8 +58,8 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
   const [videoFps, setVideoFps] = useState<typeof VIDEO_FPS[number]>("source");
   const [loudnorm, setLoudnorm] = useState(false);
   const [remux, setRemux] = useState(false);
-  const [copySubs, setCopySubs] = useState(true);
-  const [copyChapters, setCopyChapters] = useState(true);
+  const [copySubs, setCopySubs] = useState(false);
+  const [copyChapters, setCopyChapters] = useState(false);
   const [overwrite, setOverwrite] = useState(false);
   const [outputDir, setOutputDir] = useState<string>("");
   const [template, setTemplate] = useState<string>(DEFAULT_TEMPLATE);
@@ -77,8 +77,8 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
       setVideoFps("source");
       setLoudnorm(false);
       setRemux(false);
-      setCopySubs(true);
-      setCopyChapters(true);
+      setCopySubs(false);
+      setCopyChapters(false);
       setOverwrite(false);
       setTemplate(DEFAULT_TEMPLATE);
       setBusy(false);

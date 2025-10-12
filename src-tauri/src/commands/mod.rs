@@ -1611,6 +1611,8 @@ pub async fn shell_open_path(app: AppHandle, path: String) -> Result<CommandStat
 #[derive(Debug, Deserialize)]
 pub struct LibraryRemovePayload {
     pub ids: Vec<String>,
+    #[serde(default)]
+    pub paths: Option<HashMap<String, String>>,
     #[serde(rename = "deleteFiles")]
     #[serde(default)]
     pub delete_files: Option<bool>,
@@ -1634,47 +1636,70 @@ pub async fn library_remove_items(
 
     let mut playlists = state.playlists().map_err(|err| err.to_string())?;
 
+    let fallback_paths = payload.paths.unwrap_or_default();
+
     for id in payload.ids.iter() {
-        let Some(record) = index.get(id) else {
+        if let Some(record) = index.get(id) {
+            if delete_files {
+                if let Some(path) = &record.path {
+                    let media_path = PathBuf::from(path);
+                    if media_path.exists() {
+                        if let Err(error) = fs::remove_file(&media_path) {
+                            return Err(format!("DELETE_FAILED: {}", error));
+                        }
+                    }
+                    if let Some(parent) = media_path.parent() {
+                        if parent.starts_with(crate::media::default_output_dir("audio"))
+                            || parent.starts_with(crate::media::default_output_dir("video"))
+                        {
+                            if let Ok(mut entries) = fs::read_dir(parent) {
+                                if entries.next().is_none() {
+                                    let _ = fs::remove_dir(parent);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(artwork_path) = &record.thumb_url {
+                    let artwork_candidate = PathBuf::from(artwork_path);
+                    if artwork_candidate.exists() && artwork_candidate.is_file() {
+                        let _ = fs::remove_file(artwork_candidate);
+                    }
+                }
+            }
+
+            state
+                .delete_download_record(id)
+                .map_err(|err| err.to_string())?;
+        } else {
             warn!(
                 target = "ultimate_downloader",
                 library_id = %id,
-                "library_remove_items: record not found"
+                "library_remove_items: record not found, attempting filesystem fallback"
             );
-            continue;
-        };
-
-        if delete_files {
-            if let Some(path) = &record.path {
-                let media_path = PathBuf::from(path);
-                if media_path.exists() {
-                    if let Err(error) = fs::remove_file(&media_path) {
-                        return Err(format!("DELETE_FAILED: {}", error));
+            if delete_files {
+                if let Some(path) = fallback_paths.get(id) {
+                    let media_path = PathBuf::from(path);
+                    if media_path.exists() && media_path.is_file() {
+                        if let Err(error) = fs::remove_file(&media_path) {
+                            return Err(format!("DELETE_FAILED: {}", error));
+                        }
                     }
-                }
-                if let Some(parent) = media_path.parent() {
-                    if parent.starts_with(crate::media::default_output_dir("audio"))
-                        || parent.starts_with(crate::media::default_output_dir("video"))
-                    {
-                        if let Ok(mut entries) = fs::read_dir(parent) {
-                            if entries.next().is_none() {
-                                let _ = fs::remove_dir(parent);
+                    if let Some(parent) = media_path.parent() {
+                        if parent.starts_with(crate::media::default_output_dir("audio"))
+                            || parent.starts_with(crate::media::default_output_dir("video"))
+                        {
+                            if let Ok(mut entries) = fs::read_dir(parent) {
+                                if entries.next().is_none() {
+                                    let _ = fs::remove_dir(parent);
+                                }
                             }
                         }
                     }
                 }
             }
-            if let Some(artwork_path) = &record.thumb_url {
-                let artwork_candidate = PathBuf::from(artwork_path);
-                if artwork_candidate.exists() && artwork_candidate.is_file() {
-                    let _ = fs::remove_file(artwork_candidate);
-                }
-            }
+            continue;
         }
-
-        state
-            .delete_download_record(id)
-            .map_err(|err| err.to_string())?;
     }
 
     let id_blacklist: HashSet<&String> = payload.ids.iter().collect();

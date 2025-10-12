@@ -698,7 +698,11 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         return;
       }
       try {
-        await removeLibraryItems(ids, true);
+        const payload = ids.map((id) => ({
+          id,
+          path: entriesById[id]?.path ?? null
+        }));
+        await removeLibraryItems(payload, true);
         removeMany(ids);
         removeItemsFromPlaylists(ids);
         await syncPlaylists();
@@ -711,7 +715,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         toast.error("Impossible de supprimer le média");
       }
     },
-    [primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists]
+    [entriesById, primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists]
   );
 
   const handleQuickCreatePlaylist = useCallback(
@@ -964,8 +968,21 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             </div>
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
-            <div className="flex items-start gap-3">
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:items-end sm:justify-end">
+            {activeConversions.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowConversionProgress(true)}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50 sm:w-auto"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
+                Conversions en cours
+                <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  {activeConversions.length}
+                </span>
+              </button>
+            ) : null}
+            <div className="flex flex-wrap items-start gap-3 sm:items-center sm:justify-end">
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -998,28 +1015,13 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
               >
                 Gérer les playlists
               </button>
-              <div className="flex flex-col gap-2">
-                {activeConversions.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setShowConversionProgress(true)}
-                    className="inline-flex items-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
-                  >
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.4} />
-                    Conversions en cours
-                    <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                      {activeConversions.length}
-                    </span>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => setShowFolderDialog(true)}
-                  className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                >
-                  Gérer les dossiers
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowFolderDialog(true)}
+                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
+              >
+                Gérer les dossiers
+              </button>
             </div>
           </div>
         </div>
