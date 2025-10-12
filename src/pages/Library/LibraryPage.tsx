@@ -38,6 +38,7 @@ import {
   type LibraryFolder
 } from "@/lib/ipc";
 import { readBinaryFile } from "@tauri-apps/api/fs";
+import { Loader2 } from "lucide-react";
 
 const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
   id: item.id,
@@ -955,7 +956,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3">
               <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
               <span className="text-sm text-emerald/60">
                 {loading ? "Chargement..." : `${visibleItems.length} éléments`}
@@ -964,7 +965,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
-            <div className="flex items-center gap-3">
+            <div className="flex items-start gap-3">
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
@@ -997,25 +998,28 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
               >
                 Gérer les playlists
               </button>
-              <button
-                type="button"
-                onClick={() => setShowFolderDialog(true)}
-                className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              >
-                Gérer les dossiers
-              </button>
-              {activeConversions.length > 0 ? (
+              <div className="flex flex-col gap-2">
+                {activeConversions.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowConversionProgress(true)}
+                    className="inline-flex items-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
+                  >
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" strokeWidth={2.4} />
+                    Conversions en cours
+                    <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      {activeConversions.length}
+                    </span>
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  onClick={() => setShowConversionProgress(true)}
-                  className="inline-flex items-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
+                  onClick={() => setShowFolderDialog(true)}
+                  className="rounded-full border border-emerald/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
                 >
-                  Conversions en cours
-                  <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {activeConversions.length}
-                  </span>
+                  Gérer les dossiers
                 </button>
-              ) : null}
+              </div>
             </div>
           </div>
         </div>
