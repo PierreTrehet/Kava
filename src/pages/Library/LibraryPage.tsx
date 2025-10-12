@@ -177,24 +177,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   useEffect(() => {
     let cancelled = false;
-    if (folders.length === 0) {
-      fetchLibraryFolders()
-        .then((records) => {
-          if (!cancelled) {
-            setFolders(records);
-          }
-        })
-        .catch((err) => {
-          console.error("library: unable to load folders", err);
-        });
-    }
-    return () => {
-      cancelled = true;
-    };
-  }, [folders.length, setFolders]);
-
-  useEffect(() => {
-    let cancelled = false;
     getDefaultDownloadPaths()
       .then((paths) => {
         if (!cancelled) {
@@ -248,20 +230,52 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     return entry.kind === "video" ? "mp4" : "mp3";
   }, []);
 
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([fetchLibraryItems(), fetchLibraryPlaylists()])
-      .then(([records, playlistRecords]) => {
+  const refreshLibraryData = useCallback(
+    async (withSpinner = false) => {
+      if (withSpinner) {
+        setLoading(true);
+      }
+      try {
+        const [records, playlistRecords, folderRecords] = await Promise.all([
+          fetchLibraryItems(),
+          fetchLibraryPlaylists(),
+          fetchLibraryFolders()
+        ]);
         setItems(records.map(mapDtoToEntry));
         setPlaylists(playlistRecords.map(mapPlaylistDtoToEntry));
+        setFolders(folderRecords);
         setError(null);
-      })
-      .catch((err) => {
-        console.error("library: failed to load", err);
+      } catch (err) {
+        console.error("library: failed to refresh", err);
         setError("Impossible de charger la bibliothèque.");
-      })
-      .finally(() => setLoading(false));
-  }, [setItems, setPlaylists]);
+      } finally {
+        if (withSpinner) {
+          setLoading(false);
+        }
+      }
+    },
+    [setError, setFolders, setItems, setPlaylists]
+  );
+
+  useEffect(() => {
+    void refreshLibraryData(true);
+  }, [refreshLibraryData]);
+
+  const modalRefreshReady = useRef(false);
+  useEffect(() => {
+    if (!modalRefreshReady.current) {
+      modalRefreshReady.current = true;
+      return;
+    }
+    void refreshLibraryData(false);
+  }, [
+    showPlaylistDialog,
+    showFolderDialog,
+    playlistDialogEntry,
+    folderDialogEntry,
+    convertDialogEntry,
+    refreshLibraryData
+  ]);
 
   const filteredByPlaylist = useMemo(() => {
     if (!activePlaylistId) {
@@ -376,14 +390,12 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const syncPlaylists = useCallback(async () => {
     try {
       await persistPlaylists();
-      const [itemsRecords, playlistsRecords] = await Promise.all([fetchLibraryItems(), fetchLibraryPlaylists()]);
-      setItems(itemsRecords.map(mapDtoToEntry));
-      setPlaylists(playlistsRecords.map(mapPlaylistDtoToEntry));
+      await refreshLibraryData(false);
     } catch (error) {
       console.error("library: persist playlists failed", error);
       toast.error("Impossible d'enregistrer les playlists.");
     }
-  }, [persistPlaylists, setItems, setPlaylists]);
+  }, [persistPlaylists, refreshLibraryData]);
 
   const guessMime = useCallback((path: string, kind: LibraryEntry["kind"]): string => {
     const ext = path.split(".").pop()?.toLowerCase();
@@ -1122,6 +1134,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         }}
         onSuccess={() => {
           refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
+          void refreshLibraryData(false);
         }}
       />
 
