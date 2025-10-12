@@ -10,6 +10,7 @@ import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAss
 import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
 import { FolderManagerDialog } from "@/components/associations/FolderManagerDialog";
 import { ConversionDialog } from "@/components/conversion/ConversionDialog";
+import { ConversionProgressDialog } from "@/components/conversion/ConversionProgressDialog";
 import {
   fetchLibraryItems,
   fetchLibraryPlaylists,
@@ -114,7 +115,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const conversionJobs = useConversionStore((state) => state.jobs);
   const refreshConversions = useConversionStore((state) => state.refresh);
   const cancelConversion = useConversionStore((state) => state.cancel);
-  const removeConversion = useConversionStore((state) => state.remove);
 
   const {
     currentId,
@@ -164,6 +164,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [folderDialogEntry, setFolderDialogEntry] = useState<LibraryEntry | null>(null);
   const [convertDialogEntry, setConvertDialogEntry] = useState<LibraryEntry | null>(null);
   const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
+  const [showConversionProgress, setShowConversionProgress] = useState(false);
 
   useEffect(() => {
     detectPlatform()
@@ -338,6 +339,20 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     });
   }, [refreshConversions]);
 
+  useEffect(() => {
+    if (showConversionProgress) {
+      refreshConversions().catch((err) => {
+        console.error("library: unable to refresh conversions", err);
+      });
+    }
+  }, [showConversionProgress, refreshConversions]);
+
+  useEffect(() => {
+    if (showConversionProgress && activeConversions.length === 0) {
+      setShowConversionProgress(false);
+    }
+  }, [showConversionProgress, activeConversions.length]);
+
   const filteredByCriteria = useMemo(
     () =>
       filteredByFolder.filter((entry) => {
@@ -364,11 +379,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   const activeConversions = useMemo(
     () => conversionJobs.filter((job) => job.status === "queued" || job.status === "running"),
-    [conversionJobs]
-  );
-
-  const completedConversions = useMemo(
-    () => conversionJobs.filter((job) => job.status === "done" || job.status === "error"),
     [conversionJobs]
   );
   const conversionTasks = useRef<Map<string, Promise<string>>>(new Map());
@@ -867,6 +877,19 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     setConvertDialogEntry(entry);
   }, []);
 
+  const handleCancelConversion = useCallback(
+    async (id: string) => {
+      try {
+        await cancelConversion(id);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : "Annulation impossible.";
+        toast.error("Annulation impossible", { description: message });
+        throw err instanceof Error ? err : new Error(message);
+      }
+    },
+    [cancelConversion]
+  );
+
   const handleOpenFolderPath = useCallback(async (path: string) => {
     try {
       const result = await openPath(path);
@@ -981,91 +1004,22 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
               >
                 Gérer les dossiers
               </button>
+              {activeConversions.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setShowConversionProgress(true)}
+                  className="inline-flex items-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 py-1.5 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
+                >
+                  Conversions en cours
+                  <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {activeConversions.length}
+                  </span>
+                </button>
+              ) : null}
             </div>
           </div>
         </div>
       </header>
-
-      {activeConversions.length > 0 ? (
-        <section className="mt-4 space-y-2">
-          <h3 className="text-sm font-semibold text-ink">Conversions en cours</h3>
-          <div className="space-y-2">
-            {activeConversions.map((job) => {
-              const label = job.output_path ?? job.desired_path;
-              const progress = Math.round(job.progress ?? 0);
-              return (
-                <div
-                  key={job.id}
-                  className="flex items-center justify-between rounded-2xl border border-emerald/20 bg-mint/20 px-4 py-3 text-sm text-ink"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium" title={label}>
-                      {label}
-                    </p>
-                    <p className="text-xs text-emerald/70">
-                      {progress}% · {job.stage ?? job.status}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await cancelConversion(job.id);
-                      } catch (err) {
-                        const message = err instanceof Error ? err.message : String(err);
-                        toast.error("Annulation impossible", { description: message });
-                      }
-                    }}
-                    className="rounded-full border border-emerald/40 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-      </section>
-      ) : null}
-
-      {completedConversions.length > 0 ? (
-        <section className="mt-4 space-y-2">
-          <h3 className="text-sm font-semibold text-ink">Conversions terminées</h3>
-          <div className="space-y-2">
-            {completedConversions.map((job) => {
-              const label = job.output_path ?? job.desired_path;
-              return (
-                <div
-                  key={job.id}
-                  className="flex items-center justify-between rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium" title={label}>
-                      {label}
-                    </p>
-                    <p className="text-xs text-emerald/60">
-                      {job.status === "done" ? "Terminée" : "Erreur"}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await removeConversion(job.id);
-                      } catch (err) {
-                        const message = err instanceof Error ? err.message : String(err);
-                        toast.error("Suppression impossible", { description: message });
-                      }
-                    }}
-                    className="rounded-full border border-emerald/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                  >
-                    Nettoyer
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      ) : null}
 
       <section className="mt-4 rounded-[24px] border border-emerald/10 bg-white/70 p-4 shadow-soft md:p-6">
         <div className="w-full space-y-4">
@@ -1136,6 +1090,13 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
           refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
           void refreshLibraryData(false);
         }}
+      />
+
+      <ConversionProgressDialog
+        open={showConversionProgress}
+        onOpenChange={setShowConversionProgress}
+        jobs={conversionJobs}
+        onCancel={handleCancelConversion}
       />
 
       <PlaylistAssociationDialog
