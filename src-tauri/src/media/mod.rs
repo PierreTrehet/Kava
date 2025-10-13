@@ -8,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 use dirs;
 use serde::Serialize;
 use serde_json::{Deserializer, Value};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tokio::fs;
 use tracing::debug;
 
@@ -335,90 +335,6 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
 
 pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
     resolve_binary(app, kind)
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct Html5ConversionResult {
-    pub path: String,
-    pub fresh: bool,
-}
-
-pub async fn prepare_html5(
-    app: &AppHandle,
-    id: &str,
-    source: &str,
-) -> Result<Html5ConversionResult> {
-    let ffmpeg_path = binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| {
-        anyhow!("ffmpeg introuvable. Ajoutez le bundle ffmpeg dans resources/bin.")
-    })?;
-
-    if !ffmpeg_path.exists() {
-        return Err(anyhow!(
-            "ffmpeg introuvable. Ajoutez le bundle ffmpeg dans resources/bin."
-        ));
-    }
-
-    let cache_dir = app
-        .path_resolver()
-        .app_cache_dir()
-        .ok_or_else(|| anyhow!("Impossible de déterminer le cache applicatif"))?
-        .join("html5-cache");
-
-    fs::create_dir_all(&cache_dir).await?;
-
-    let output_path = cache_dir.join(format!("{id}.webm"));
-    if output_path.exists() {
-        return Ok(Html5ConversionResult {
-            path: output_path.to_string_lossy().into_owned(),
-            fresh: false,
-        });
-    }
-
-    let ffmpeg = ffmpeg_path.clone();
-    let output_clone = output_path.clone();
-    let input_path = PathBuf::from(source);
-    if !input_path.exists() {
-        return Err(anyhow!("Fichier introuvable: {}", source));
-    }
-    let source_owned = input_path.to_string_lossy().to_string();
-
-    let ffmpeg_output = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(ffmpeg)
-            .arg("-y")
-            .arg("-i")
-            .arg(&source_owned)
-            .arg("-c:v")
-            .arg("libvpx")
-            .arg("-crf")
-            .arg("32")
-            .arg("-b:v")
-            .arg("1M")
-            .arg("-c:a")
-            .arg("libvorbis")
-            .arg("-b:a")
-            .arg("128k")
-            .arg(&output_clone)
-            .output()
-    })
-    .await
-    .map_err(|err| anyhow!("execution ffmpeg bloquée: {}", err))??;
-
-    if !ffmpeg_output.status.success() {
-        let stderr = String::from_utf8_lossy(&ffmpeg_output.stderr);
-        let stderr = stderr.trim();
-        if stderr.is_empty() {
-            let code = ffmpeg_output.status.code().unwrap_or(-1);
-            return Err(anyhow!("ffmpeg a échoué avec le code {}", code));
-        }
-        return Err(anyhow!("ffmpeg a échoué : {}", stderr));
-    }
-
-    let _ = app.fs_scope().allow_file(&output_path);
-
-    Ok(Html5ConversionResult {
-        path: output_path.to_string_lossy().into_owned(),
-        fresh: true,
-    })
 }
 
 fn libvlc_candidate_dirs() -> Vec<PathBuf> {

@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { convertFileSrc } from "@tauri-apps/api/tauri";
-import { platform as detectPlatform } from "@tauri-apps/api/os";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
@@ -22,7 +20,7 @@ import {
   type LibraryItemDTO,
   type LibraryPlaylistDTO
 } from "./ipc";
-import { playerLoad, playerPause, playerPlay, playerPrepareHtml5 } from "./player-ipc";
+import { playerLoad, playerPause, playerPlay } from "./player-ipc";
 import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
@@ -40,7 +38,6 @@ import {
   type DefaultDownloadPaths,
   type LibraryFolder
 } from "@/lib/ipc";
-import { readBinaryFile } from "@tauri-apps/api/fs";
 import { FolderPlus, ListMusic, Loader2, Trash2 } from "lucide-react";
 
 const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
@@ -121,34 +118,15 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const refreshConversions = useConversionStore((state) => state.refresh);
   const cancelConversion = useConversionStore((state) => state.cancel);
 
-  const {
-    currentId,
-    status,
-    engine,
-    load,
-    setQueue,
-    play,
-    pause,
-    applySnapshot,
-    setProgress,
-    setDuration,
-    setStatus,
-    htmlElement,
-    volume
-  } = usePlayerStore((state) => ({
+  const { currentId, status, load, setQueue, play, pause, applySnapshot, setStatus } = usePlayerStore((state) => ({
     currentId: state.currentId,
     status: state.status,
-    engine: state.engine,
     load: state.load,
     setQueue: state.setQueue,
     play: state.play,
     pause: state.pause,
     applySnapshot: state.applySnapshot,
-    setProgress: state.setProgress,
-    setDuration: state.setDuration,
-    setStatus: state.setStatus,
-    htmlElement: state.htmlElement,
-    volume: state.volume
+    setStatus: state.setStatus
   }));
 
   const [error, setError] = useState<string | null>(null);
@@ -163,23 +141,11 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [formatFilter, setFormatFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
 
-  const [preferVlc, setPreferVlc] = useState(false);
-  const [vlcForced, setVlcForced] = useState(false);
   const [playlistDialogSelection, setPlaylistDialogSelection] = useState<string[] | null>(null);
   const [folderDialogSelection, setFolderDialogSelection] = useState<string[] | null>(null);
   const [convertDialogEntry, setConvertDialogEntry] = useState<LibraryEntry | null>(null);
   const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
   const [showConversionProgress, setShowConversionProgress] = useState(false);
-
-  useEffect(() => {
-    detectPlatform()
-      .then((value) => {
-        setPreferVlc(value.toLowerCase().includes("win"));
-      })
-      .catch(() => {
-        setPreferVlc(false);
-      });
-  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -194,14 +160,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       });
     return () => {
       cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    const cache = objectUrlCache.current;
-    return () => {
-      cache.forEach((url) => URL.revokeObjectURL(url));
-      cache.clear();
     };
   }, []);
 
@@ -405,9 +363,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       document.removeEventListener("keydown", handleEscape);
     };
   }, [contextMenu]);
-  const conversionTasks = useRef<Map<string, Promise<string>>>(new Map());
-  const conversionCache = useRef<Map<string, string>>(new Map());
-  const objectUrlCache = useRef<Map<string, string>>(new Map());
 
   const persistPlaylists = useCallback(async () => {
     const snapshot = usePlaylistStore.getState().playlists;
@@ -431,184 +386,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     }
   }, [persistPlaylists, refreshLibraryData, t]);
 
-  const guessMime = useCallback((path: string, kind: LibraryEntry["kind"]): string => {
-    const ext = path.split(".").pop()?.toLowerCase();
-    if (ext) {
-      switch (ext) {
-        case "mp3":
-          return "audio/mpeg";
-        case "wav":
-          return "audio/wav";
-        case "flac":
-          return "audio/flac";
-        case "ogg":
-        case "oga":
-          return "audio/ogg";
-        case "webm":
-          return "video/webm";
-        case "mp4":
-        case "m4a":
-          return kind === "audio" ? "audio/mp4" : "video/mp4";
-        case "mkv":
-          return "video/x-matroska";
-        default:
-          break;
-      }
-    }
-    return kind === "video" ? "video/mp4" : "audio/mpeg";
-  }, []);
-
-  const resolveMediaUrl = useCallback(
-    async (path: string, kind: LibraryEntry["kind"]) => {
-      const cached = objectUrlCache.current.get(path);
-      if (cached) {
-        return cached;
-      }
-
-      try {
-        const data = await readBinaryFile(path);
-        const buffer = data instanceof Uint8Array ? data : new Uint8Array(data);
-        const mime = guessMime(path, kind);
-        const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
-        const blob = new Blob([arrayBuffer], { type: mime });
-        const url = URL.createObjectURL(blob);
-        objectUrlCache.current.set(path, url);
-        return url;
-      } catch (error) {
-        console.warn("library: unable to read media file", error);
-        try {
-          const fallback = convertFileSrc(path);
-          return fallback;
-        } catch (convertError) {
-          console.warn("library: unable to convert media path", convertError);
-        }
-        return path;
-      }
-    },
-    [guessMime]
-  );
-
-  const convertForHtml5 = useCallback(
-    async (entry: LibraryEntry) => {
-      if (!entry.path) {
-        throw new Error(t("library.page.errors.missingFilePath"));
-      }
-
-      const cached = conversionCache.current.get(entry.id);
-      if (cached) {
-        return cached;
-      }
-
-      if (conversionTasks.current.has(entry.id)) {
-        return conversionTasks.current.get(entry.id)!;
-      }
-
-      const task = (async () => {
-        const toastId = `convert-${entry.id}`;
-        toast.loading(t("library.page.toasts.videoPreparing"), { id: toastId, description: entry.title });
-        try {
-          const response = await playerPrepareHtml5(entry.path, entry.id);
-          if (response.fresh) {
-            toast.success(t("library.page.toasts.videoReady"), { id: toastId, description: entry.title });
-          } else {
-            toast.dismiss(toastId);
-          }
-          conversionCache.current.set(entry.id, response.path);
-          return response.path;
-        } catch (error) {
-          toast.error(t("library.page.toasts.conversionFailedTitle"), {
-            id: toastId,
-            description:
-              error instanceof Error ? error.message : t("library.page.toasts.conversionFailedMessage")
-          });
-          conversionCache.current.delete(entry.id);
-          throw error;
-        }
-      })();
-
-      conversionTasks.current.set(entry.id, task);
-      try {
-        return await task;
-      } finally {
-        conversionTasks.current.delete(entry.id);
-      }
-    },
-    [t]
-  );
-
-  const fallbackToHtml5 = useCallback(
-    async (entry: LibraryEntry) => {
-      if (!entry.path) {
-        return false;
-      }
-      if (!htmlElement) {
-        toast.error(t("library.page.toasts.embeddedUnavailableTitle"), {
-          description: t("library.page.toasts.embeddedUnavailableMessage")
-        });
-        return false;
-      }
-
-      const source = await resolveMediaUrl(entry.path, entry.kind);
-      try {
-        htmlElement.pause();
-      } catch (error) {
-        console.warn("library: pause before fallback failed", error);
-      }
-
-      htmlElement.src = source;
-      // reset state before loading new media
-      try {
-        htmlElement.load();
-      } catch (error) {
-        console.warn("library: html5 load reset failed", error);
-      }
-
-      htmlElement.currentTime = 0;
-      htmlElement.volume = Math.min(Math.max(volume, 0), 1);
-
-      setQueue(queueIds);
-      load(entry.id, queueIds, "html5");
-      setProgress(0);
-      setDuration(entry.durationSec ?? 0);
-
-      try {
-        await htmlElement.play();
-        play();
-        toast.info(t("library.page.toasts.playingEmbedded"));
-        return true;
-      } catch (error) {
-        console.warn("library: native html5 playback failed", error);
-
-        try {
-          const convertedPath = await convertForHtml5(entry);
-          const convertedSource = await resolveMediaUrl(convertedPath, "video");
-          htmlElement.src = convertedSource;
-          htmlElement.currentTime = 0;
-          htmlElement.volume = Math.min(Math.max(volume, 0), 1);
-          try {
-            htmlElement.load();
-          } catch (loadError) {
-            console.warn("library: html5 load reset failed after conversion", loadError);
-          }
-          await htmlElement.play();
-          play();
-          toast.success(t("library.page.toasts.playingConverted"));
-          return true;
-        } catch (conversionError) {
-          console.error("library: html5 fallback conversion failed", conversionError);
-          if (preferVlc) {
-            setVlcForced(true);
-          }
-        }
-
-        toast.error(t("library.page.toasts.html5FailedTitle"), {
-          description: t("library.page.toasts.html5FailedMessage")
-        });
-        return false;
-      }
-    },
-    [convertForHtml5, htmlElement, load, play, preferVlc, queueIds, resolveMediaUrl, setDuration, setProgress, setQueue, t, volume]
-  );
 
   const handleSelect = useCallback(
     (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => {
@@ -714,69 +491,49 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   const handlePlay = useCallback(
     async (entry: LibraryEntry) => {
-      let attemptedVlc = false;
-      try {
-        if (!entry.path) {
-          toast.error(t("library.page.toasts.fileMissing"), {
-            description: t("library.page.toasts.fileMissingDescription")
-          });
-          return;
-        }
-        const shouldUseVlc = vlcForced || preferVlc || entry.kind !== "video";
-        if (!shouldUseVlc && entry.kind === "video") {
-          const htmlOk = await fallbackToHtml5(entry);
-          if (htmlOk) {
-            markSelection(entry);
-            return;
-          }
-        }
-
-        let vlcOk = false;
-        if (vlcForced || preferVlc) {
-          attemptedVlc = true;
-          vlcOk = await playViaVlc(entry);
-          if (vlcOk) {
-            markSelection(entry);
-            return;
-          }
-        }
-
-        toast.error(t("library.page.toasts.playbackFailed"), {
-          description: attemptedVlc
-            ? t("library.page.toasts.playbackFailedVlc")
-            : t("library.page.toasts.playbackFailedHtml5")
+      if (!entry.path) {
+        toast.error(t("library.page.toasts.fileMissing"), {
+          description: t("library.page.toasts.fileMissingDescription")
         });
-      } catch (err) {
-        console.error("library: play failed", err);
-        pause();
-        toast.error(t("library.page.toasts.playbackFailed"), {
-          description:
-            attemptedVlc || vlcForced || preferVlc || entry.kind !== "video"
-              ? t("library.page.toasts.playbackFailedVlc")
-              : t("library.page.toasts.playbackFailedHtml5")
-        });
+        return;
       }
+
+      if (entry.kind === "video") {
+        try {
+          const result = await openPath(entry.path);
+          if (!result.ok) {
+            throw new Error("OPEN_FAILED");
+          }
+          markSelection(entry);
+        } catch (error) {
+          console.error("library: external video playback failed", error);
+          toast.error(t("library.player.errors.openExternal"));
+        }
+        return;
+      }
+
+      const vlcOk = await playViaVlc(entry);
+      if (vlcOk) {
+        markSelection(entry);
+        return;
+      }
+
+      toast.error(t("library.page.toasts.playbackFailed"), {
+        description: t("library.page.toasts.playbackFailedVlc")
+      });
     },
-    [fallbackToHtml5, markSelection, pause, playViaVlc, preferVlc, t, vlcForced]
+    [markSelection, playViaVlc, t]
   );
 
   const handlePause = useCallback(async () => {
     try {
-      if (engine === "html5") {
-        const element = htmlElement;
-        if (element) {
-          element.pause();
-        }
-        pause();
-        return;
-      }
       const snapshot = await playerPause();
       applySnapshot(snapshot);
       pause();
     } catch (err) {
       console.error("library: pause failed", err);
     }
-  }, [applySnapshot, engine, htmlElement, pause]);
+  }, [applySnapshot, pause]);
 
   const entriesById = useMemo(() => {
     return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {

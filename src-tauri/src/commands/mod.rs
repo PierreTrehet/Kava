@@ -437,18 +437,6 @@ pub struct PlayerVolumePayload {
     pub volume: i32,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PlayerPrepareHtml5Payload {
-    pub id: String,
-    pub path: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct PlayerPrepareHtml5Response {
-    pub path: String,
-    pub fresh: bool,
-}
-
 #[derive(Debug, Serialize)]
 pub struct LibraryItem {
     pub id: String,
@@ -1863,21 +1851,6 @@ pub async fn player_set_volume(
 pub async fn player_state(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
     let mut controller = state.player();
     Ok(controller.snapshot())
-}
-
-#[tauri::command]
-pub async fn player_prepare_html5(
-    app: AppHandle,
-    payload: PlayerPrepareHtml5Payload,
-) -> Result<PlayerPrepareHtml5Response, String> {
-    let result = media::prepare_html5(&app, &payload.id, &payload.path)
-        .await
-        .map_err(|err| err.to_string())?;
-
-    Ok(PlayerPrepareHtml5Response {
-        path: result.path,
-        fresh: result.fresh,
-    })
 }
 
 #[tauri::command]

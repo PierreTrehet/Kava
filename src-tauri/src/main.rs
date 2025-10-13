@@ -47,8 +47,7 @@ fn main() {
             commands::player_stop,
             commands::player_seek,
             commands::player_set_volume,
-            commands::player_state,
-            commands::player_prepare_html5
+            commands::player_state
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");

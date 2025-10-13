@@ -12,11 +12,6 @@ export type PlayerSnapshot = {
   usingVlc: boolean;
 };
 
-type PrepareHtml5Response = {
-  path: string;
-  fresh: boolean;
-};
-
 export async function playerLoad(path: string, kind: PlayerKind) {
   return invoke<PlayerSnapshot>("player_load", { payload: { path, kind } });
 }
@@ -43,8 +38,4 @@ export async function playerSetVolume(volume: number) {
 
 export async function playerState() {
   return invoke<PlayerSnapshot>("player_state");
-}
-
-export async function playerPrepareHtml5(path: string, id: string) {
-  return invoke<PrepareHtml5Response>("player_prepare_html5", { payload: { path, id } });
 }
