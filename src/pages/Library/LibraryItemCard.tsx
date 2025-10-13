@@ -6,6 +6,7 @@ import type { LibraryEntry } from "@/store/libraryStore";
 import type { Playlist } from "@/store/playlistStore";
 import { ListPlus, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
 import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
+import { deriveMediaLabels } from "./mediaDisplay";
 
 type LibraryItemCardProps = {
   entry: LibraryEntry;
@@ -101,6 +102,7 @@ export function LibraryItemCard({
   const durationLabel = useMemo(() => formatDuration(entry.durationSec), [entry.durationSec]);
   const sourceLabel =
     entry.source === "unknown" ? t("library.sources.unknown") : SOURCE_LABELS[entry.source] ?? entry.source.toUpperCase();
+  const { title: displayTitle, subtitle: displaySubtitle } = useMemo(() => deriveMediaLabels(entry), [entry]);
 
   const handleCardClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     onClick(event);
@@ -179,7 +181,7 @@ export function LibraryItemCard({
           {artworkUrl ? (
             <img
               src={artworkUrl}
-              alt={entry.title}
+              alt={displayTitle}
               className="h-full w-full object-cover"
               onError={(event) => {
                 const target = event.currentTarget;
@@ -188,7 +190,7 @@ export function LibraryItemCard({
             />
           ) : (
             <span className="text-base font-semibold uppercase text-emerald/70">
-              {entry.title.slice(0, 2).trim().padEnd(2, ".")}
+              {displayTitle.slice(0, 2).trim().padEnd(2, ".")}
             </span>
           )}
         </div>
@@ -196,12 +198,14 @@ export function LibraryItemCard({
         <div className="min-w-0 space-y-2">
           <div className="flex min-w-0 items-center gap-3">
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-ink" title={entry.title}>
-                {entry.title}
+              <p className="truncate text-sm font-semibold text-ink" title={displayTitle}>
+                {displayTitle}
               </p>
-              <p className="truncate text-xs text-emerald/70" title={entry.uploader}>
-                {entry.uploader}
-              </p>
+              {displaySubtitle ? (
+                <p className="truncate text-sm text-emerald/80" title={displaySubtitle}>
+                  {displaySubtitle}
+                </p>
+              ) : null}
             </div>
             <span className="shrink-0 rounded-full bg-mint/30 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald/70">
               {sourceLabel}

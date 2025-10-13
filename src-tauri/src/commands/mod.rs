@@ -572,7 +572,8 @@ fn directories_to_scan(custom: &[(PathBuf, &'static str)]) -> Vec<(PathBuf, &'st
     targets
 }
 
-fn discover_files(
+async fn discover_files(
+    app: &AppHandle,
     known_paths: &mut HashSet<String>,
     targets: &[(PathBuf, &'static str)],
     folders: &[FolderMeta],
@@ -608,11 +609,36 @@ fn discover_files(
                 continue;
             }
 
-            let title = path
+            let summary = match crate::media::extract_media_tag_summary(app, path).await {
+                Ok(summary) => Some(summary),
+                Err(error) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        path = %path.display(),
+                        %error,
+                        "unable to extract metadata while scanning library"
+                    );
+                    None
+                }
+            };
+
+            let file_stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| "Sans titre".to_string());
+
+            let title = summary
+                .as_ref()
+                .and_then(|meta| meta.title.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or(file_stem.clone());
+
+            let uploader = summary
+                .as_ref()
+                .and_then(|meta| meta.artist.clone())
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| "Inconnu".to_string());
 
             let metadata = match std::fs::metadata(path) {
                 Ok(meta) => meta,
@@ -638,11 +664,13 @@ fn discover_files(
                 source: "unknown".into(),
                 kind: kind.into(),
                 title,
-                uploader: "Inconnu".into(),
+                uploader,
                 license_label: None,
                 path: absolute_str,
-                artwork_path: None,
-                duration_sec: None,
+                artwork_path: summary
+                    .as_ref()
+                    .and_then(|meta| meta.cover_data_url.clone()),
+                duration_sec: summary.and_then(|meta| meta.duration_sec),
                 size_bytes,
                 created_at,
                 playlist_id: None,
@@ -805,7 +833,8 @@ pub async fn library_get_items(
         let _ = app.fs_scope().allow_directory(dir, true);
     }
 
-    let filesystem_items = discover_files(&mut known_paths, &scan_targets, &folder_meta);
+    let filesystem_items =
+        discover_files(&app, &mut known_paths, &scan_targets, &folder_meta).await;
     items.extend(filesystem_items);
 
     Ok(items)

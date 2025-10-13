@@ -25,3 +25,6 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 vlc-rs = "0.3"
 sanitize-filename = "0.5"
 once_cell = "1.18"
+id3 = "1.6"
+base64 = "0.21"
+unicode-normalization = "0.1"

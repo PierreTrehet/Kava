@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -14,6 +13,7 @@ use tokio::time::sleep;
 
 use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest};
 use crate::state::{AppState, DownloadJob, JobError, JobState, TargetKind};
+use unicode_normalization::UnicodeNormalization;
 
 pub const QUEUE_EVENT: &str = "queue://job";
 
@@ -168,10 +168,21 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         job.eta_sec = Some(0);
                         job.path = outcome.output_path.clone();
                         job.size_bytes = outcome.size_bytes;
+                        if let Some(ref title) = outcome.inferred_title {
+                            job.title = Some(title.clone());
+                        }
+                        if let Some(ref artist) = outcome.inferred_artist {
+                            job.uploader = Some(artist.clone());
+                        }
+                        if let Some(ref artwork) = outcome.artwork_data_url {
+                            job.thumb_url = Some(artwork.clone());
+                        }
                         if let Some(ref fmt_value) = expected_format {
                             job.fmt = Some(fmt_value.clone());
                         }
-                        job.duration_sec = job.duration_sec.or(outcome.duration_sec);
+                        if let Some(duration) = outcome.duration_sec {
+                            job.duration_sec = Some(duration);
+                        }
                         if let Some(total) = job.playlist_total {
                             job.playlist_completed = Some(total);
                         }
@@ -299,7 +310,54 @@ enum DownloadFlowError {
     Failed(anyhow::Error),
 }
 
-fn compute_name_parts(job: &DownloadJob, file_name: &str) -> Option<(String, Option<String>)> {
+fn normalize_nfc(text: &str) -> String {
+    text.nfc().collect::<String>()
+}
+
+fn strip_playlist_index_prefix(value: &str) -> String {
+    let mut segments = value.splitn(2, "__");
+    if let (Some(first), Some(rest)) = (segments.next(), segments.next()) {
+        if first.chars().all(|ch| ch.is_ascii_digit()) {
+            return rest.trim().to_string();
+        }
+    }
+    value.to_string()
+}
+
+fn sanitize_filename_component(raw: &str) -> Option<String> {
+    let normalized = normalize_nfc(raw);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut output = String::with_capacity(trimmed.len());
+    for ch in trimmed.chars() {
+        let forbidden = matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+        if forbidden || ch.is_control() {
+            output.push('_');
+        } else {
+            output.push(ch);
+        }
+    }
+    let collapsed_spaces = output
+        .split_whitespace()
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cleaned = collapsed_spaces.trim_matches('.');
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+fn compute_name_parts(
+    job: &DownloadJob,
+    file_name: &str,
+    preferred_title: Option<&str>,
+) -> Option<(String, Option<String>)> {
     let prefix = format!("{}__", job.id);
     let (base_part, extension) = match file_name.rsplit_once('.') {
         Some((base, ext)) => (base.trim().to_string(), Some(ext.trim().to_string())),
@@ -307,47 +365,37 @@ fn compute_name_parts(job: &DownloadJob, file_name: &str) -> Option<(String, Opt
     };
 
     let stripped_base = if let Some(stripped) = base_part.strip_prefix(&prefix) {
-        stripped.trim().trim_matches('-').trim().to_string()
+        strip_playlist_index_prefix(stripped.trim().trim_matches('-').trim_matches('_').trim())
     } else {
-        base_part.trim().to_string()
+        strip_playlist_index_prefix(base_part.trim())
     };
 
-    let sanitized_base = if !stripped_base.is_empty() {
-        let sanitized = sanitize(&stripped_base);
-        if sanitized.is_empty() {
-            Some(sanitize(&job.id))
-        } else {
-            Some(sanitized)
+    let fallback_title = job
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    let mut candidates = Vec::new();
+    if let Some(preferred) = preferred_title {
+        let trimmed = preferred.trim();
+        if !trimmed.is_empty() {
+            candidates.push(trimmed.to_string());
         }
-    } else {
-        let title = job
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("Sans titre");
-        let uploader = job
-            .uploader
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or("Inconnu");
-        let fallback = format!("{} - {}", title, uploader)
-            .trim()
-            .trim_matches('-')
-            .trim()
-            .to_string();
-        let sanitized = sanitize(if fallback.is_empty() {
-            job.id.clone()
-        } else {
-            fallback
-        });
-        if sanitized.is_empty() {
-            Some(sanitize(&job.id))
-        } else {
-            Some(sanitized)
-        }
-    }?;
+    }
+    if !stripped_base.is_empty() {
+        candidates.push(stripped_base.clone());
+    }
+    if let Some(fallback) = fallback_title.clone() {
+        candidates.push(fallback);
+    }
+    candidates.push("Sans titre".to_string());
+    candidates.push(job.id.clone());
+
+    let sanitized_base = candidates
+        .into_iter()
+        .find_map(|candidate| sanitize_filename_component(&candidate))?;
 
     let normalized_extension = extension
         .map(|ext| ext.trim().trim_matches('.').to_string())
@@ -360,8 +408,8 @@ fn compose_candidate_name(base: &str, extension: Option<&str>, attempt: usize) -
     match (attempt, extension) {
         (0, Some(ext)) => format!("{}.{}", base, ext),
         (0, None) => base.to_string(),
-        (n, Some(ext)) => format!("{} ({}).{}", base, n, ext),
-        (n, None) => format!("{} ({})", base, n),
+        (n, Some(ext)) => format!("{} ({}).{}", base, n + 1, ext),
+        (n, None) => format!("{} ({})", base, n + 1),
     }
 }
 
@@ -411,7 +459,11 @@ async fn rename_with_conflict_resolution(
     current_path.to_path_buf()
 }
 
-async fn tidy_playlist_outputs(output_dir: &Path, job: &DownloadJob) -> anyhow::Result<()> {
+async fn tidy_playlist_outputs(
+    app: &AppHandle,
+    output_dir: &Path,
+    job: &DownloadJob,
+) -> anyhow::Result<()> {
     let mut entries = tokio::fs::read_dir(output_dir).await?;
     while let Some(entry) = entries.next_entry().await? {
         let metadata = entry.metadata().await.ok();
@@ -432,8 +484,24 @@ async fn tidy_playlist_outputs(output_dir: &Path, job: &DownloadJob) -> anyhow::
             continue;
         }
 
-        if let Some((base, extension)) = compute_name_parts(job, &file_name) {
-            let path = entry.path();
+        let path = entry.path();
+
+        let preferred_title = match media::extract_media_tag_summary(app, &path).await {
+            Ok(summary) => summary.title,
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    %error,
+                    "unable to extract tags while tidying playlist output"
+                );
+                None
+            }
+        };
+
+        if let Some((base, extension)) =
+            compute_name_parts(job, &file_name, preferred_title.as_deref())
+        {
             let _ = rename_with_conflict_resolution(&path, &base, extension.as_deref()).await;
         }
     }
@@ -475,12 +543,9 @@ async fn run_download(
     let is_playlist = playlist_total > 0;
 
     let name_template = if is_playlist {
-        "%(title)s - %(uploader)s".to_string()
+        format!("{}__%(playlist_index)s__%(title)s", job_id)
     } else {
-        match job.target {
-            TargetKind::Audio => format!("{}__%(title)s - %(uploader)s", job_id),
-            TargetKind::Video => format!("{}__%(title)s - %(uploader)s", job_id),
-        }
+        format!("{}__%(title)s", job_id)
     };
 
     let output_template_path = output_dir.join(format!("{}.%(ext)s", name_template));
@@ -713,7 +778,7 @@ async fn run_download(
     }
 
     if is_playlist {
-        if let Err(err) = tidy_playlist_outputs(&output_dir, job).await {
+        if let Err(err) = tidy_playlist_outputs(app, &output_dir, job).await {
             tracing::warn!(
                 target = "ultimate_downloader",
                 job_id = %job_id,
@@ -725,6 +790,9 @@ async fn run_download(
             output_path: None,
             duration_sec: job.duration_sec,
             size_bytes: None,
+            inferred_title: None,
+            inferred_artist: None,
+            artwork_data_url: None,
         })
     } else {
         let output_path = media::discover_downloaded_file(&output_dir, job_id)
@@ -741,17 +809,44 @@ async fn run_download(
             }
         };
 
-        let final_path = {
-            let original_name = output_path
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("")
-                .to_string();
-            if let Some((base, extension)) = compute_name_parts(job, &original_name) {
-                rename_with_conflict_resolution(&output_path, &base, extension.as_deref()).await
-            } else {
-                output_path
+        let original_name = output_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let tag_summary = match media::extract_media_tag_summary(app, &output_path).await {
+            Ok(summary) => Some(summary),
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    job_id = %job_id,
+                    path = %output_path.display(),
+                    %error,
+                    "unable to extract media tags"
+                );
+                None
             }
+        };
+
+        let (meta_title, meta_artist, meta_cover, meta_duration) =
+            if let Some(summary) = tag_summary.as_ref() {
+                (
+                    summary.title.clone(),
+                    summary.artist.clone(),
+                    summary.cover_data_url.clone(),
+                    summary.duration_sec,
+                )
+            } else {
+                (None, None, None, None)
+            };
+
+        let final_path = if let Some((base, extension)) =
+            compute_name_parts(job, &original_name, meta_title.as_deref())
+        {
+            rename_with_conflict_resolution(&output_path, &base, extension.as_deref()).await
+        } else {
+            output_path.clone()
         };
 
         let size_bytes = tokio::fs::metadata(&final_path)
@@ -761,8 +856,11 @@ async fn run_download(
 
         Ok(DownloadOutcome {
             output_path: Some(final_path.display().to_string()),
-            duration_sec: job.duration_sec,
+            duration_sec: meta_duration.or(job.duration_sec),
             size_bytes,
+            inferred_title: meta_title,
+            inferred_artist: meta_artist,
+            artwork_data_url: meta_cover,
         })
     }
 }

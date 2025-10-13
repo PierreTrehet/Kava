@@ -5,12 +5,16 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use dirs;
+use id3::{Tag, TagLike};
 use serde::Serialize;
 use serde_json::{Deserializer, Value};
 use tauri::AppHandle;
 use tokio::fs;
 use tracing::debug;
+use unicode_normalization::UnicodeNormalization;
 
 pub fn normalize_source(raw: &str) -> &'static str {
     let lower = raw.to_ascii_lowercase();
@@ -519,6 +523,18 @@ pub struct DownloadOutcome {
     pub output_path: Option<String>,
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
+    pub inferred_title: Option<String>,
+    pub inferred_artist: Option<String>,
+    pub artwork_data_url: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MediaTagSummary {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub container: Option<String>,
+    pub cover_data_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -548,6 +564,68 @@ pub async fn download_media(
     _request: DownloadRequest,
 ) -> Result<DownloadOutcome> {
     Err(anyhow!("download pipeline not implemented"))
+}
+
+fn normalize_tag_value(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(trimmed.nfc().collect::<String>())
+}
+
+fn picture_to_data_url(picture: &id3::frame::Picture) -> Option<String> {
+    if picture.data.is_empty() {
+        return None;
+    }
+    let mime = if picture.mime_type.trim().is_empty() {
+        "image/jpeg"
+    } else {
+        picture.mime_type.trim()
+    };
+    let encoded = BASE64_STANDARD.encode(&picture.data);
+    Some(format!("data:{};base64,{}", mime, encoded))
+}
+
+pub async fn extract_media_tag_summary(app: &AppHandle, path: &Path) -> Result<MediaTagSummary> {
+    let conversion = prepare_conversion(app, path).await?;
+    let meta = conversion.meta;
+
+    let mut title = meta.title.and_then(|value| normalize_tag_value(&value));
+    let mut artist = meta.artist.and_then(|value| normalize_tag_value(&value));
+
+    let mut cover_data_url = None;
+
+    if let Some(extension) = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.to_ascii_lowercase())
+    {
+        if extension == "mp3" {
+            if let Ok(tag) = Tag::read_from_path(path) {
+                if title.is_none() {
+                    title = tag.title().and_then(normalize_tag_value);
+                }
+                if artist.is_none() {
+                    artist = tag
+                        .artist()
+                        .and_then(normalize_tag_value)
+                        .or_else(|| tag.album_artist().and_then(normalize_tag_value));
+                }
+                if let Some(picture) = tag.pictures().next() {
+                    cover_data_url = picture_to_data_url(picture);
+                }
+            }
+        }
+    }
+
+    Ok(MediaTagSummary {
+        title,
+        artist,
+        duration_sec: meta.duration_sec,
+        container: meta.container,
+        cover_data_url,
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]

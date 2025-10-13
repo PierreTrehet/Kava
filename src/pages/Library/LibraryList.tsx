@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { cn } from "@/lib/cn";
+import { deriveMediaLabels } from "./mediaDisplay";
 
 type LibraryListProps = {
   items: LibraryEntry[];
@@ -169,6 +170,7 @@ export function LibraryList({
           const isEntryPlaying = isActive && isPlaying;
           const formatLabel = extractFormat(entry);
           const durationLabel = formatDuration(entry.durationSec);
+          const { title: displayTitle, subtitle: displaySubtitle } = deriveMediaLabels(entry);
           return (
             <div
               key={entry.id}
@@ -189,7 +191,7 @@ export function LibraryList({
                   {artworkUrl ? (
                     <img
                       src={artworkUrl}
-                      alt={entry.title}
+                      alt={displayTitle}
                       className="h-full w-full object-cover"
                       onError={(event) => {
                         const target = event.currentTarget;
@@ -198,7 +200,7 @@ export function LibraryList({
                     />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-sm font-semibold uppercase text-emerald/70">
-                      {entry.title.slice(0, 2).trim().padEnd(2, ".")}
+                      {displayTitle.slice(0, 2).trim().padEnd(2, ".")}
                     </div>
                   )}
                   <button
@@ -221,12 +223,14 @@ export function LibraryList({
                 </button>
               </div>
               <div className="min-w-0 space-y-1">
-                  <p className="truncate font-semibold" title={entry.title}>
-                    {entry.title}
+                  <p className="truncate font-semibold" title={displayTitle}>
+                    {displayTitle}
                   </p>
-                  <p className="truncate text-xs text-emerald/70" title={entry.uploader}>
-                    {entry.uploader}
-                  </p>
+                  {displaySubtitle ? (
+                    <p className="truncate text-sm text-emerald/80" title={displaySubtitle}>
+                      {displaySubtitle}
+                    </p>
+                  ) : null}
                   {entry.licenseLabel ? (
                     <p className="truncate text-[11px] uppercase tracking-wide text-emerald/50">
                       {entry.licenseLabel}
