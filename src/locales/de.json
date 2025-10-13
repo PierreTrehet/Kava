@@ -630,10 +630,11 @@
         "vlcVideo": "Wiedergabe über libVLC"
       },
       "meta": {
-        "noSelectionTitle": "Keine Auswahl",
-        "noSelectionSubtitle": "Wählen Sie ein Medium aus.",
-        "readyHint": "Bereit zur Wiedergabe",
-        "defaultArtworkAlt": "Medien-Cover"
+      "noSelectionTitle": "Keine Auswahl",
+      "noSelectionSubtitle": "Wählen Sie ein Medium aus.",
+      "loadingTitle": "Analyse läuft",
+      "readyHint": "Bereit zur Wiedergabe",
+      "defaultArtworkAlt": "Medien-Cover"
       },
       "actions": {
         "openExternal": "Mit dem Systemplayer öffnen"

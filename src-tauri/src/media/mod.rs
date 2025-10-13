@@ -889,17 +889,48 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         return Err(anyhow!("yt-dlp introuvable"));
     }
 
-    let binary_path = path.clone();
+    let flat_value = dump_playlist_json(path.clone(), url, true).await?;
+    let Some(flat_value) = flat_value else {
+        return Ok(None);
+    };
+    let parsed = parse_playlist_value(&flat_value)?;
+    let Some((details, needs_full)) = parsed else {
+        return Ok(None);
+    };
+
+    if !needs_full {
+        return Ok(Some(details));
+    }
+
+    let full_value = dump_playlist_json(path, url, false).await?;
+    let Some(full_value) = full_value else {
+        return Ok(Some(details));
+    };
+    let full_parsed = parse_playlist_value(&full_value)?;
+    let Some((full_details, _)) = full_parsed else {
+        return Ok(Some(details));
+    };
+
+    Ok(Some(full_details))
+}
+
+async fn dump_playlist_json(
+    binary_path: PathBuf,
+    url: &str,
+    use_flat: bool,
+) -> Result<Option<Value>> {
     let url_owned = url.to_string();
 
     let output = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(binary_path)
+        let mut command = Command::new(binary_path);
+        command
             .arg("--dump-single-json")
-            .arg("--flat-playlist")
             .arg("--no-warnings")
-            .arg("--ignore-config")
-            .arg(&url_owned)
-            .output()
+            .arg("--ignore-config");
+        if use_flat {
+            command.arg("--flat-playlist");
+        }
+        command.arg(&url_owned).output()
     })
     .await
     .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))??;
@@ -919,6 +950,10 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         return Ok(None);
     }
     let value: Value = serde_json::from_str(stdout_trimmed)?;
+    Ok(Some(value))
+}
+
+fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>> {
     let kind = value
         .get("_type")
         .and_then(Value::as_str)
@@ -955,16 +990,21 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         .map(|value| value.to_string());
 
     let mut entries = Vec::new();
+    let mut missing_titles = 0usize;
+
     for (position, entry) in entries_value.iter().enumerate() {
         let id = match entry.get("id").and_then(Value::as_str) {
             Some(id) => id.to_string(),
             None => continue,
         };
-        let title = entry
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("Sans titre")
-            .to_string();
+        let title_value = entry.get("title").and_then(Value::as_str);
+        if title_value.is_none() {
+            missing_titles += 1;
+        }
+        let title = title_value
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| format!("Piste {}", position + 1));
+
         let url_value = entry
             .get("url")
             .or_else(|| entry.get("webpage_url"))
@@ -1025,12 +1065,18 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<Playl
         .unwrap_or("playlist")
         .to_string();
 
-    Ok(Some(PlaylistDetails {
+    let entries_len = entries.len();
+
+    let details = PlaylistDetails {
         id: playlist_id,
         title: playlist_title,
         uploader: playlist_uploader,
         thumb_url: playlist_thumb,
         entries,
         source,
-    }))
+    };
+
+    let needs_full = missing_titles * 2 >= entries_len;
+
+    Ok(Some((details, needs_full)))
 }

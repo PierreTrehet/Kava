@@ -70,7 +70,21 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     [selectedId, items]
   );
 
+  const audioItems = useMemo(
+    () => items.filter((item) => item.kind === "audio"),
+    [items]
+  );
+
+  const audioItemsById = useMemo(() => {
+    const map = new Map<string, LibraryEntry>();
+    audioItems.forEach((entry) => {
+      map.set(entry.id, entry);
+    });
+    return map;
+  }, [audioItems]);
+
   const displayEntry = selectedEntry ?? currentEntry;
+  const isLoading = status === "loading";
   const isPreviewCurrent =
     displayEntry != null && currentEntry != null ? displayEntry.id === currentEntry.id : currentEntry != null;
 
@@ -150,7 +164,8 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     setVolume(value);
   };
 
-  const disabledNavigation = items.length <= 1;
+  const disabledNavigation =
+    audioItems.length <= 1 || !currentEntry || currentEntry.kind !== "audio" || !audioItemsById.has(currentEntry.id);
 
   const baseDurationSec = Number.isFinite(durationSec) ? durationSec : 0;
   const effectiveDurationSec = isPreviewCurrent
@@ -162,6 +177,13 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
   const artwork = resolveArtwork(displayEntry);
   const isMuted = volume <= 0.01;
   const RepeatIcon = repeat === "one" ? Repeat1 : Repeat;
+
+  const titleText = isLoading
+    ? t("library.player.meta.loadingTitle")
+    : displayEntry?.title ?? t("library.player.meta.noSelectionTitle");
+  const subtitleText = isLoading
+    ? null
+    : displayEntry?.uploader ?? t("library.player.meta.noSelectionSubtitle");
 
   return (
     <div className="flex flex-col gap-5 rounded-[28px] bg-white/90 p-6 shadow-soft">
@@ -180,11 +202,9 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
       </div>
 
       <div className="space-y-2">
-        <h3 className="truncate text-xl font-semibold text-ink">
-          {displayEntry?.title ?? t("library.player.meta.noSelectionTitle")}
-        </h3>
-        <p className="text-sm text-ink/60">{displayEntry?.uploader ?? t("library.player.meta.noSelectionSubtitle")}</p>
-        {displayEntry && !isPreviewCurrent ? (
+        <h3 className="truncate text-xl font-semibold text-ink">{titleText}</h3>
+        {subtitleText ? <p className="text-sm text-ink/60">{subtitleText}</p> : null}
+        {displayEntry && !isPreviewCurrent && !isLoading ? (
           <p className="text-xs text-emerald/60">{t("library.player.meta.readyHint")}</p>
         ) : null}
       </div>
@@ -220,14 +240,19 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           </button>
           <button
             type="button"
-            onClick={() => {
-              const nextId = previous();
-              if (!nextId) {
+            onClick={async () => {
+              if (disabledNavigation) {
                 return;
               }
-              toast.info(t("library.player.toasts.previousTitle"), {
-                description: t("library.player.toasts.queueDescription")
-              });
+              const previousId = previous();
+              if (!previousId) {
+                return;
+              }
+              const entry = audioItemsById.get(previousId);
+              if (!entry) {
+                return;
+              }
+              await onRequestPlay(entry);
             }}
             className="rounded-full p-3 bg-mint/40 text-emerald transition hover:bg-mint/60 disabled:opacity-40"
             disabled={disabledNavigation}
@@ -248,14 +273,19 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
+              if (disabledNavigation) {
+                return;
+              }
               const nextId = next();
               if (!nextId) {
                 return;
               }
-              toast.info(t("library.player.toasts.nextTitle"), {
-                description: t("library.player.toasts.queueDescription")
-              });
+              const entry = audioItemsById.get(nextId);
+              if (!entry) {
+                return;
+              }
+              await onRequestPlay(entry);
             }}
             className="rounded-full p-3 bg-mint/40 text-emerald transition hover:bg-mint/60 disabled:opacity-40"
             disabled={disabledNavigation}

@@ -117,7 +117,7 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
           </main>
 
           {hasRight ? (
-            <aside className="relative hidden min-h-0 overflow-y-auto rounded-2xl bg-white/60 p-6 text-ink shadow-soft xl:block">
+            <aside className="relative hidden min-h-0 min-w-0 overflow-y-auto overflow-x-hidden break-words rounded-2xl bg-white/60 p-6 text-ink shadow-soft xl:block">
               {right}
             </aside>
           ) : null}

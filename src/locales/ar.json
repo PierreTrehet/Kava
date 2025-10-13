@@ -630,10 +630,11 @@
         "vlcVideo": "تشغيل عبر libVLC"
       },
       "meta": {
-        "noSelectionTitle": "لا يوجد عنصر محدد",
-        "noSelectionSubtitle": "اختر وسيطًا لبدء التشغيل.",
-        "readyHint": "جاهز للتشغيل",
-        "defaultArtworkAlt": "صورة الوسائط"
+      "noSelectionTitle": "لا يوجد عنصر محدد",
+      "noSelectionSubtitle": "اختر وسيطًا لبدء التشغيل.",
+      "loadingTitle": "جاري التحليل",
+      "readyHint": "جاهز للتشغيل",
+      "defaultArtworkAlt": "صورة الوسائط"
       },
       "actions": {
         "openExternal": "فتح عبر مشغّل النظام"

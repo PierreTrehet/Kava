@@ -630,10 +630,11 @@
         "vlcVideo": "Riproduzione tramite libVLC"
       },
       "meta": {
-        "noSelectionTitle": "Nessuna selezione",
-        "noSelectionSubtitle": "Seleziona un contenuto da riprodurre.",
-        "readyHint": "Pronto per la riproduzione",
-        "defaultArtworkAlt": "Miniatura del contenuto"
+      "noSelectionTitle": "Nessuna selezione",
+      "noSelectionSubtitle": "Seleziona un contenuto da riprodurre.",
+      "loadingTitle": "Analisi in corso",
+      "readyHint": "Pronto per la riproduzione",
+      "defaultArtworkAlt": "Miniatura del contenuto"
       },
       "actions": {
         "openExternal": "Apri con il lettore di sistema"

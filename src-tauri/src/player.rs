@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::ffi::{CStr, CString};
 use std::{
     env,
     path::{Path, PathBuf},
@@ -6,7 +8,7 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use serde::Serialize;
 use tauri::AppHandle;
-use tracing::debug;
+use tracing::{debug, warn};
 use vlc::{self, Instance, Media, MediaPlayer, State as VlcState};
 
 use crate::media;
@@ -158,6 +160,8 @@ impl VlcContext {
         let player = MediaPlayer::new(&instance)
             .ok_or_else(|| anyhow!("Impossible de créer le player libVLC"))?;
 
+        configure_audio_output(&instance, &player);
+
         unsafe {
             vlc::sys::libvlc_audio_set_volume(player.raw(), initial_volume);
         }
@@ -286,6 +290,99 @@ fn configure_environment(lib_path: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+fn configure_audio_output(instance: &Instance, player: &MediaPlayer) {
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    let _ = (instance, player);
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    {
+        fn select_output(player: &MediaPlayer, name: &str) -> bool {
+            if let Ok(cstr) = CString::new(name) {
+                let result =
+                    unsafe { vlc::sys::libvlc_audio_output_set(player.raw(), cstr.as_ptr()) };
+                return result == 0;
+            }
+            false
+        }
+
+        let preferred: &[&str] = if cfg!(target_os = "windows") {
+            &["mmdevice", "wasapi", "directsound", "waveout"]
+        } else if cfg!(target_os = "macos") {
+            &["coreaudio"]
+        } else {
+            &["pulse", "pipewire", "alsa"]
+        };
+
+        let outputs = unsafe {
+            let mut names = Vec::new();
+            let head = vlc::sys::libvlc_audio_output_list_get(instance.raw());
+            if !head.is_null() {
+                let mut node = head;
+                while !node.is_null() {
+                    let current = &*node;
+                    if !current.psz_name.is_null() {
+                        if let Ok(name) = CStr::from_ptr(current.psz_name).to_str() {
+                            names.push(name.to_string());
+                        }
+                    }
+                    node = current.p_next;
+                }
+                vlc::sys::libvlc_audio_output_list_release(head);
+            }
+            names
+        };
+
+        let mut fallback: Option<String> = None;
+        for label in &outputs {
+            if fallback.is_none() {
+                fallback = Some(label.clone());
+            }
+            if preferred
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(label))
+            {
+                if select_output(player, label) {
+                    debug!(
+                        target = "ultimate_downloader",
+                        audio_output = %label,
+                        "libVLC audio output sélectionné"
+                    );
+                    return;
+                }
+            }
+        }
+
+        if let Some(label) = fallback {
+            if select_output(player, &label) {
+                debug!(
+                    target = "ultimate_downloader",
+                    audio_output = %label,
+                    "libVLC sortie audio par défaut appliquée"
+                );
+                return;
+            } else {
+                warn!(
+                    target = "ultimate_downloader",
+                    audio_output = %label,
+                    "libVLC: impossible de sélectionner la sortie audio"
+                );
+            }
+        }
+
+        if select_output(player, "dummy") {
+            warn!(
+                target = "ultimate_downloader",
+                "libVLC: aucune sortie audio système détectée, usage du module 'dummy'"
+            );
+        } else {
+            warn!(
+                target = "ultimate_downloader",
+                "libVLC: aucune sortie audio disponible et impossible de basculer sur 'dummy'"
+            );
+        }
+    }
 }
 
 fn prepend_env_paths(dir: &Path) -> Result<()> {

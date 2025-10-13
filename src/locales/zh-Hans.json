@@ -630,10 +630,11 @@
         "vlcVideo": "通过 libVLC 播放"
       },
       "meta": {
-        "noSelectionTitle": "未选择内容",
-        "noSelectionSubtitle": "请选择要播放的媒体。",
-        "readyHint": "准备播放",
-        "defaultArtworkAlt": "媒体封面"
+      "noSelectionTitle": "未选择内容",
+      "noSelectionSubtitle": "请选择要播放的媒体。",
+      "loadingTitle": "正在分析",
+      "readyHint": "准备播放",
+      "defaultArtworkAlt": "媒体封面"
       },
       "actions": {
         "openExternal": "使用系统播放器打开"

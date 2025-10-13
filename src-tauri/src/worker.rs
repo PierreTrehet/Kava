@@ -474,9 +474,13 @@ async fn run_download(
     let mut playlist_completed = job.playlist_completed.unwrap_or(0);
     let is_playlist = playlist_total > 0;
 
-    let name_template = match job.target {
-        TargetKind::Audio => format!("{}__%(title)s - %(uploader)s", job_id),
-        TargetKind::Video => format!("{}__%(title)s - %(uploader)s", job_id),
+    let name_template = if is_playlist {
+        "%(title)s - %(uploader)s".to_string()
+    } else {
+        match job.target {
+            TargetKind::Audio => format!("{}__%(title)s - %(uploader)s", job_id),
+            TargetKind::Video => format!("{}__%(title)s - %(uploader)s", job_id),
+        }
     };
 
     let output_template_path = output_dir.join(format!("{}.%(ext)s", name_template));

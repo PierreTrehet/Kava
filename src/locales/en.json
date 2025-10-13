@@ -636,12 +636,13 @@
         "html5Video": "Playing via embedded player",
         "vlcVideo": "Playing via libVLC"
       },
-      "meta": {
-        "noSelectionTitle": "Nothing selected",
-        "noSelectionSubtitle": "Choose a media item to start playing.",
-        "readyHint": "Ready to play",
-        "defaultArtworkAlt": "Artwork thumbnail"
-      },
+    "meta": {
+      "noSelectionTitle": "Nothing selected",
+      "noSelectionSubtitle": "Choose a media item to start playing.",
+      "loadingTitle": "Analysis in progress",
+      "readyHint": "Ready to play",
+      "defaultArtworkAlt": "Artwork thumbnail"
+    },
       "actions": {
         "openExternal": "Open with system player"
       }

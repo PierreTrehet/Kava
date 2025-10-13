@@ -630,10 +630,11 @@
         "vlcVideo": "libVLC üzerinden oynatılıyor"
       },
       "meta": {
-        "noSelectionTitle": "Seçim yok",
-        "noSelectionSubtitle": "Oynatmak için bir medya seçin.",
-        "readyHint": "Oynatmaya hazır",
-        "defaultArtworkAlt": "Medya görseli"
+      "noSelectionTitle": "Seçim yok",
+      "noSelectionSubtitle": "Oynatmak için bir medya seçin.",
+      "loadingTitle": "Analiz sürüyor",
+      "readyHint": "Oynatmaya hazır",
+      "defaultArtworkAlt": "Medya görseli"
       },
       "actions": {
         "openExternal": "Sistem oynatıcısıyla aç"

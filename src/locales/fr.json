@@ -68,10 +68,10 @@
       "tagline": "Téléchargeur ultime"
     },
     "nav": {
-      "downloads": {
-        "label": "Téléchargements",
-        "description": "Analyse & file d'attente"
-      },
+  "downloads": {
+    "label": "Downloads",
+    "description": "Analyse & file d'attente"
+  },
       "library": {
         "label": "Bibliothèque",
         "description": "Bibliothèque locale"
@@ -636,12 +636,13 @@
         "html5Video": "Vidéo en lecture via lecteur intégré",
         "vlcVideo": "Vidéo en lecture via libVLC"
       },
-      "meta": {
-        "noSelectionTitle": "Aucune sélection",
-        "noSelectionSubtitle": "Sélectionnez un média",
-        "readyHint": "Sélection prête à être lue",
-        "defaultArtworkAlt": "Pochette du média"
-      },
+    "meta": {
+      "noSelectionTitle": "Aucune sélection",
+      "noSelectionSubtitle": "Sélectionnez un média",
+      "loadingTitle": "Analyse en cours",
+      "readyHint": "Sélection prête à être lue",
+      "defaultArtworkAlt": "Pochette du média"
+    },
       "actions": {
         "openExternal": "Ouvrir via lecteur système"
       }

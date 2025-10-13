@@ -23,28 +23,6 @@ const formatDuration = (seconds?: number) => {
   return `${minutes}:${remaining.toString().padStart(2, "0")}`;
 };
 
-const formatEta = (seconds?: number) => {
-  if (!seconds) {
-    return "--";
-  }
-  if (seconds < 60) {
-    return `${seconds}s`;
-  }
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  return `${minutes}m ${rest.toString().padStart(2, "0")}s`;
-};
-
-const formatRate = (value?: number) => {
-  if (!value) {
-    return "--";
-  }
-  if (value >= 1000) {
-    return `${(value / 1000).toFixed(1)} MB/s`;
-  }
-  return `${Math.round(value)} kB/s`;
-};
-
 type DetailPaneProps = {
   item: QueueItem | null;
   analysis?: {
@@ -79,10 +57,7 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
     return <AnalysisPreview analysis={analysis} />;
   }
 
-  const { meta, progress = 0 } = item;
-  const progressValue = Math.min(progress, 100);
-  const rateLabel = t("downloads.detail.progress.rate", { value: formatRate(item.rateKBps) });
-  const etaLabel = t("downloads.detail.progress.eta", { value: formatEta(item.etaSec) });
+  const { meta } = item;
   const uploaderLabel = meta?.uploader ?? t("downloads.detail.meta.unknownUploader");
 
   return (
@@ -108,23 +83,6 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
             </div>
           ))}
         </dl>
-
-        <div className="mt-5 space-y-2">
-          <div className="flex items-center justify-between text-sm text-emerald/80">
-            <span>{t("downloads.detail.progress.title")}</span>
-            <span>{Math.round(progressValue)}%</span>
-          </div>
-          <div className="h-3 overflow-hidden rounded-full bg-mint/30">
-            <div
-              className="h-full rounded-full bg-emerald/70 transition-[width] duration-300"
-              style={{ width: `${progressValue}%` }}
-            />
-          </div>
-          <div className="flex items-center justify-between text-xs text-emerald/60">
-            <span>{rateLabel}</span>
-            <span>{etaLabel}</span>
-          </div>
-        </div>
       </div>
 
     </div>
@@ -148,7 +106,7 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-emerald/70 shadow-innerSoft">
         <p className="text-sm font-medium text-emerald">{t("downloads.detail.preview.loading.title")}</p>
-        <p className="text-xs text-emerald/60">
+        <p className="text-xs text-emerald/60 break-all">
           {t("downloads.detail.preview.loading.subtitle", {
             url: analysis?.url ?? t("downloads.detail.preview.loading.defaultUrl")
           })}
@@ -161,7 +119,7 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-coral shadow-innerSoft">
         <p className="text-sm font-semibold">{t("downloads.detail.preview.error.title")}</p>
-        <p className="text-xs text-coral/70">
+        <p className="text-xs text-coral/70 break-all">
           {analysis?.error ?? t("downloads.detail.preview.error.subtitle")}
         </p>
       </div>

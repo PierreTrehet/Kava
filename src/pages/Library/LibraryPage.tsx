@@ -322,7 +322,10 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     });
   }, [filteredByCriteria, search]);
 
-  const queueIds = useMemo(() => visibleItems.map((entry) => entry.id), [visibleItems]);
+  const audioQueueIds = useMemo(
+    () => visibleItems.filter((entry) => entry.kind === "audio").map((entry) => entry.id),
+    [visibleItems]
+  );
 
   const activeConversions = useMemo(
     () => conversionJobs.filter((job) => job.status === "queued" || job.status === "running"),
@@ -472,8 +475,10 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const playViaVlc = useCallback(
     async (entry: LibraryEntry) => {
       try {
-        setQueue(queueIds);
-        load(entry.id, queueIds);
+        const baseQueue = audioQueueIds.includes(entry.id) ? [...audioQueueIds] : [...audioQueueIds, entry.id];
+        const queue = baseQueue.length > 0 ? baseQueue : [entry.id];
+        setQueue(queue);
+        load(entry.id, queue);
         const snapshot = await playerLoad(entry.path, entry.kind);
         applySnapshot(snapshot);
         const playingSnapshot = await playerPlay();
@@ -486,7 +491,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
         return false;
       }
     },
-    [applySnapshot, load, play, queueIds, setQueue, setStatus]
+    [applySnapshot, audioQueueIds, load, play, setQueue, setStatus]
   );
 
   const handlePlay = useCallback(

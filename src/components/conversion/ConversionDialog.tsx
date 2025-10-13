@@ -6,8 +6,7 @@ import {
   convertEnqueue,
   convertPrepare,
   type ConversionPlanPayload,
-  type ConversionPreparation,
-  type ConversionSuggestion
+  type ConversionPreparation
 } from "@/lib/ipc";
 import type { DefaultDownloadPaths } from "@/lib/ipc";
 import { toast } from "sonner";

@@ -630,10 +630,11 @@
         "vlcVideo": "Diputar melalui libVLC"
       },
       "meta": {
-        "noSelectionTitle": "Tidak ada pilihan",
-        "noSelectionSubtitle": "Pilih media untuk mulai memutar.",
-        "readyHint": "Siap diputar",
-        "defaultArtworkAlt": "Gambar media"
+      "noSelectionTitle": "Tidak ada pilihan",
+      "noSelectionSubtitle": "Pilih media untuk mulai memutar.",
+      "loadingTitle": "Analisis sedang berlangsung",
+      "readyHint": "Siap diputar",
+      "defaultArtworkAlt": "Gambar media"
       },
       "actions": {
         "openExternal": "Buka dengan pemutar sistem"
