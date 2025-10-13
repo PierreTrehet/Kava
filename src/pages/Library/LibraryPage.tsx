@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { platform as detectPlatform } from "@tauri-apps/api/os";
 import { toast } from "sonner";
+import { useTranslation } from "react-i18next";
 import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
 import { FolderFilterButton } from "@/components/library/FolderFilterButton";
 import { LibraryList } from "./LibraryList";
@@ -75,6 +76,7 @@ type LibraryPageProps = {
 };
 
 export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
+  const { t } = useTranslation();
   const {
     items,
     setItems,
@@ -250,7 +252,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
         setError(null);
       } catch (err) {
         console.error("library: failed to refresh", err);
-        setError("Impossible de charger la bibliothèque.");
+        setError(t("library.page.errors.loadFailed"));
       } finally {
         if (withSpinner) {
           setLoading(false);
@@ -405,7 +407,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       await refreshLibraryData(false);
     } catch (error) {
       console.error("library: persist playlists failed", error);
-      toast.error("Impossible d'enregistrer les playlists.");
+      toast.error(t("library.page.toasts.playlistSaveFailed"));
     }
   }, [persistPlaylists, refreshLibraryData]);
 
@@ -469,7 +471,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const convertForHtml5 = useCallback(
     async (entry: LibraryEntry) => {
       if (!entry.path) {
-        throw new Error("Chemin de fichier manquant");
+        throw new Error(t("library.page.errors.missingFilePath"));
       }
 
       const cached = conversionCache.current.get(entry.id);
@@ -483,21 +485,21 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
       const task = (async () => {
         const toastId = `convert-${entry.id}`;
-        toast.loading("Préparation de la vidéo…", { id: toastId, description: entry.title });
+        toast.loading(t("library.page.toasts.videoPreparing"), { id: toastId, description: entry.title });
         try {
           const response = await playerPrepareHtml5(entry.path, entry.id);
           if (response.fresh) {
-            toast.success("Vidéo prête pour la lecture", { id: toastId, description: entry.title });
+            toast.success(t("library.page.toasts.videoReady"), { id: toastId, description: entry.title });
           } else {
             toast.dismiss(toastId);
           }
           conversionCache.current.set(entry.id, response.path);
           return response.path;
         } catch (error) {
-          toast.error("Conversion impossible", {
+          toast.error(t("library.page.toasts.conversionFailedTitle"), {
             id: toastId,
             description:
-              error instanceof Error ? error.message : "ffmpeg n'a pas pu préparer la vidéo pour le lecteur intégré."
+              error instanceof Error ? error.message : t("library.page.toasts.conversionFailedMessage")
           });
           conversionCache.current.delete(entry.id);
           throw error;
@@ -520,8 +522,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
         return false;
       }
       if (!htmlElement) {
-        toast.error("Lecteur intégré indisponible", {
-          description: "Impossible de préparer la lecture HTML5."
+        toast.error(t("library.page.toasts.embeddedUnavailableTitle"), {
+          description: t("library.page.toasts.embeddedUnavailableMessage")
         });
         return false;
       }
@@ -552,7 +554,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       try {
         await htmlElement.play();
         play();
-        toast.info("Lecture via le lecteur intégré");
+        toast.info(t("library.page.toasts.playingEmbedded"));
         return true;
       } catch (error) {
         console.warn("library: native html5 playback failed", error);
@@ -570,7 +572,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
           }
           await htmlElement.play();
           play();
-          toast.success("Lecture via conversion automatique");
+          toast.success(t("library.page.toasts.playingConverted"));
           return true;
         } catch (conversionError) {
           console.error("library: html5 fallback conversion failed", conversionError);
@@ -579,9 +581,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
           }
         }
 
-        toast.error("Lecture HTML5 impossible", {
-          description:
-            "Installez les codecs système (GStreamer plugins good/bad/libav) ou utilisez l'ouverture externe pour lire cette vidéo."
+        toast.error(t("library.page.toasts.html5FailedTitle"), {
+          description: t("library.page.toasts.html5FailedMessage")
         });
         return false;
       }
@@ -633,8 +634,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       let attemptedVlc = false;
       try {
         if (!entry.path) {
-          toast.error("Fichier introuvable", {
-            description: "Le fichier n'est plus disponible sur votre disque."
+          toast.error(t("library.page.toasts.fileMissing"), {
+            description: t("library.page.toasts.fileMissingDescription")
           });
           return;
         }
@@ -657,18 +658,19 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
           }
         }
 
-        toast.error("Lecture impossible", {
+        toast.error(t("library.page.toasts.playbackFailed"), {
           description: attemptedVlc
-            ? "libVLC n'a pas pu lire ce fichier. Vérifiez votre installation VLC."
-            : "Le lecteur intégré n'a pas les codecs requis. Installez GStreamer (gst-libav, gst-plugins-bad)."
+            ? t("library.page.toasts.playbackFailedVlc")
+            : t("library.page.toasts.playbackFailedHtml5")
         });
       } catch (err) {
         console.error("library: play failed", err);
         pause();
-        toast.error("Lecture impossible", {
-          description: attemptedVlc || vlcForced || preferVlc || entry.kind !== "video"
-            ? "libVLC n'a pas pu lire ce fichier. Vérifiez votre installation VLC."
-            : "Le lecteur intégré n'a pas les codecs requis. Installez GStreamer (gst-libav, gst-plugins-bad)."
+        toast.error(t("library.page.toasts.playbackFailed"), {
+          description:
+            attemptedVlc || vlcForced || preferVlc || entry.kind !== "video"
+              ? t("library.page.toasts.playbackFailedVlc")
+              : t("library.page.toasts.playbackFailedHtml5")
         });
       }
     },
@@ -720,7 +722,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         }
       } catch (err) {
         console.error("library: delete failed", err);
-        toast.error("Impossible de supprimer le média");
+        toast.error(t("library.page.toasts.deleteFailed"));
       }
     },
     [entriesById, primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists]
@@ -730,17 +732,17 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) {
-        throw new Error("Nom de playlist requis.");
+        throw new Error(t("library.page.errors.playlistNameRequired"));
       }
       const id = createPlaylist(trimmed);
       try {
         await syncPlaylists();
-        toast.success(`Playlist ${trimmed} créée`);
+        toast.success(t("library.page.toasts.playlistCreated", { name: trimmed }));
         return { id, name: trimmed };
       } catch (err) {
         deletePlaylist(id);
-        const message = err instanceof Error ? err.message : "Création de la playlist impossible.";
-        toast.error("Impossible de créer la playlist", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.playlistCreateFailedMessage");
+        toast.error(t("library.page.toasts.playlistCreateFailedTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -751,16 +753,20 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     async (playlistId: string | null) => {
       const entry = playlistDialogEntry;
       if (!entry) {
-        throw new Error("Aucun média sélectionné.");
+        throw new Error(t("library.page.errors.noSelection"));
       }
       try {
         const response = await setDownloadPlaylist({ id: entry.id, playlistId: playlistId ?? null });
         const label = playlistId
           ? response.playlistName ??
             playlists.find((playlist) => playlist.id === (playlistId ?? ""))?.name ??
-            "Playlist"
+            t("library.page.labels.playlist")
           : null;
-        toast.success(playlistId ? `Associé à la playlist ${label}` : "Playlist dissociée");
+        toast.success(
+          playlistId
+            ? t("library.page.toasts.playlistAssociationSuccess", { name: label ?? t("library.page.labels.playlist") })
+            : t("library.page.toasts.playlistDissociated")
+        );
         upsertEntry({
           ...entry,
           playlistId: response.playlistId ?? undefined,
@@ -769,8 +775,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         const latest = await fetchLibraryPlaylists();
         setPlaylists(latest.map(mapPlaylistDtoToEntry));
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Association playlist impossible.";
-        toast.error("Association impossible", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.playlistAssociationFailedMessage");
+        toast.error(t("library.page.toasts.genericAssociationError"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -782,11 +788,11 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       try {
         const record = await createLibraryFolder({ name, kind, path });
         upsertFolder(record);
-        toast.success(`Dossier ${record.name} prêt`);
+        toast.success(t("library.page.toasts.folderCreated", { name: record.name }));
         return record;
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Création du dossier impossible.";
-        toast.error("Impossible de créer le dossier", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.folderCreateFailedMessage");
+        toast.error(t("library.page.toasts.folderCreateFailedTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -798,11 +804,11 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       try {
         const record = await updateLibraryFolder({ id, name, kind, path });
         upsertFolder(record);
-        toast.success(`Dossier ${record.name} mis à jour`);
+        toast.success(t("library.page.toasts.folderUpdated", { name: record.name }));
         return record;
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Mise à jour du dossier impossible.";
-        toast.error("Impossible de modifier le dossier", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.folderUpdateFailedMessage");
+        toast.error(t("library.page.toasts.folderUpdateFailedTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -818,10 +824,10 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
         if (activeFolderId === id) {
           setActiveFolderId("all");
         }
-        toast.success("Dossier supprimé");
+        toast.success(t("library.page.toasts.folderDeleted"));
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Suppression du dossier impossible.";
-        toast.error("Suppression impossible", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.folderDeleteFailedMessage");
+        toast.error(t("library.page.toasts.folderDeleteFailedTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -832,7 +838,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
     async (folderId: string | null) => {
       const entry = folderDialogEntry;
       if (!entry) {
-        throw new Error("Aucun média sélectionné.");
+        throw new Error(t("library.page.errors.noSelection"));
       }
       try {
         const response = await setDownloadFolder({ id: entry.id, folderId: folderId ?? null });
@@ -857,7 +863,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             folderPath: response.folderPath ?? undefined,
             folderKind: resolvedKind
           });
-          toast.success(`Associé au dossier ${response.folderName}`);
+          toast.success(t("library.page.toasts.folderAssociationSuccess", { name: response.folderName }));
         } else {
           upsertEntry({
             ...entry,
@@ -867,11 +873,11 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
             folderPath: undefined,
             folderKind: undefined
           });
-          toast.success("Dossier dissocié");
+          toast.success(t("library.page.toasts.folderDetached"));
         }
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Association dossier impossible.";
-        toast.error("Association impossible", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.folderAssociationFailedMessage");
+        toast.error(t("library.page.toasts.folderAssociationFailedTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -895,8 +901,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       try {
         await cancelConversion(id);
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Annulation impossible.";
-        toast.error("Annulation impossible", { description: message });
+        const message = err instanceof Error ? err.message : t("library.page.toasts.cancelFailedMessage");
+        toast.error(t("library.page.toasts.cancelFailed"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
@@ -911,7 +917,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       }
     } catch (err) {
       console.error("library: open folder path failed", err);
-      toast.error("Impossible d'ouvrir le dossier");
+      toast.error(t("library.page.toasts.openFolderFailed"));
     }
   }, []);
 
@@ -961,8 +967,8 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
       <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
         <div className="flex flex-col gap-4">
           <div className="space-y-1">
-            <h2 className="text-3xl font-semibold text-ink">Bibliothèque</h2>
-            <p className="text-sm text-ink/60">Retrouvez vos téléchargements précédents.</p>
+            <h2 className="text-3xl font-semibold text-ink">{t("library.page.title")}</h2>
+            <p className="text-sm text-ink/60">{t("library.page.subtitle")}</p>
           </div>
           <div className="flex w-full flex-wrap items-center gap-3">
             <PlaylistFilterButton
@@ -980,14 +986,14 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
               onClick={() => setShowPlaylistDialog(true)}
               className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
             >
-              Gérer les playlists
+              {t("library.page.actions.managePlaylists")}
             </button>
             <button
               type="button"
               onClick={() => setShowFolderDialog(true)}
               className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
             >
-              Gérer les dossiers
+              {t("library.page.actions.manageFolders")}
             </button>
             {activeConversions.length > 0 ? (
               <button
@@ -996,7 +1002,7 @@ const handleContextMenu = useCallback((entry: LibraryEntry, event: ReactMouseEve
                 className="inline-flex h-10 shrink-0 min-w-[168px] items-center justify-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
               >
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
-                Conversions en cours
+                {t("library.page.actions.activeConversions")}
                 <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
                   {activeConversions.length}
                 </span>

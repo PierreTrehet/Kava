@@ -4,6 +4,7 @@ import {
   type EnqueueDownloadPayload
 } from "@/lib/ipc";
 import type { AnalyzeMeta, LicenseLabel } from "./types";
+import { i18n } from "@/lib/i18n";
 
 const LICENSE_MAP: Record<string, LicenseLabel> = {
   "creative commons": "Creative Commons",
@@ -21,20 +22,28 @@ const normalizeLicense = (label?: string | null): LicenseLabel => {
 };
 
 const formatAnalyzeErrorMessage = (reason?: string) => {
+  const translate = (key: string, variables?: Record<string, unknown>) => i18n.t(key, variables);
   if (!reason) {
-    return "Analyse impossible. Vérifiez le lien et réessayez.";
+    return translate("downloads.analysis.errors.default");
   }
   const lower = reason.toLowerCase();
   if (lower.includes("not a valid url") || lower.includes("invalid url")) {
-    return "URL invalide. Vérifiez le lien puis réessayez.";
+    return translate("downloads.analysis.errors.invalidUrl");
   }
   const withoutPrefix = reason.replace(/^ytdlp_error:\s*/i, "").trim();
   if (withoutPrefix.length === 0) {
-    return "Analyse impossible : yt-dlp a retourné une erreur.";
+    return translate("downloads.analysis.errors.ytdlpGeneric");
   }
-  if (/^yt-?dlp a (retourne|retourné)/i.test(withoutPrefix)) {
-    const afterCode = withoutPrefix.replace(/^yt-?dlp a (retourne|retourné) un code d'erreur\s*:\s*/i, "").trim();
-    return afterCode.length > 0 ? `Analyse impossible : ${afterCode}` : "Analyse impossible : yt-dlp a retourné une erreur.";
+  const errorCodePrefix = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)\s*(?:un )?(?:code d'?erreur|error code)\s*:\s*/i;
+  const generalIntro = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)/i;
+  const cleaned = withoutPrefix.replace(errorCodePrefix, "").trim();
+  if (cleaned !== withoutPrefix) {
+    return cleaned.length > 0
+      ? translate("downloads.analysis.errors.ytdlpMessage", { message: cleaned })
+      : translate("downloads.analysis.errors.ytdlpGeneric");
+  }
+  if (generalIntro.test(withoutPrefix)) {
+    return translate("downloads.analysis.errors.ytdlpGeneric");
   }
   return withoutPrefix;
 };

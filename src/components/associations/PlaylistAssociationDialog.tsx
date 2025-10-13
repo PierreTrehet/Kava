@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Check, ListPlus, Search, X } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { Playlist } from "@/store/playlistStore";
 
 type PlaylistAssociationDialogProps = {
@@ -22,6 +23,7 @@ export function PlaylistAssociationDialog({
   onConfirm,
   onCreate
 }: PlaylistAssociationDialogProps) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<"select" | "create">("select");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(currentPlaylistId);
@@ -59,7 +61,7 @@ export function PlaylistAssociationDialog({
       await onConfirm(selectedId ?? null);
       onOpenChange(false);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Association impossible. Réessayez.";
+      const message = err instanceof Error ? err.message : t("library.playlistAssociation.errors.generic");
       setError(message);
     } finally {
       setBusy(false);
@@ -72,7 +74,7 @@ export function PlaylistAssociationDialog({
     }
     const value = creatingName.trim();
     if (!value) {
-      setError("Entrez un nom de playlist.");
+      setError(t("library.playlistAssociation.errors.nameRequired"));
       return;
     }
     setBusy(true);
@@ -84,7 +86,7 @@ export function PlaylistAssociationDialog({
       setSearch("");
       setCreatingName("");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Création de la playlist impossible.";
+      const message = err instanceof Error ? err.message : t("library.playlistAssociation.errors.createFailed");
       setError(message);
     } finally {
       setBusy(false);
@@ -100,13 +102,19 @@ export function PlaylistAssociationDialog({
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
           <header className="flex items-start justify-between gap-4">
             <div>
-              <Dialog.Title className="text-2xl font-semibold text-ink">Associer à une playlist</Dialog.Title>
+              <Dialog.Title className="text-2xl font-semibold text-ink">
+                {t("library.playlistAssociation.title")}
+              </Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                {itemTitle ? `Sélectionnez une playlist pour « ${itemTitle} ». ` : ""}Les playlists sont disponibles dans
-                la bibliothèque pour filtrer vos médias.
+                {itemTitle
+                  ? t("library.playlistAssociation.descriptionWithItem", { title: itemTitle })
+                  : t("library.playlistAssociation.description")}
               </Dialog.Description>
             </div>
-            <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+            <Dialog.Close
+              className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
+              aria-label={t("common.actions.close")}
+            >
               <X className="h-4 w-4" strokeWidth={2.5} />
             </Dialog.Close>
           </header>
@@ -119,7 +127,7 @@ export function PlaylistAssociationDialog({
                   <input
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Rechercher une playlist"
+                    placeholder={t("library.playlistAssociation.searchPlaceholder")}
                     className="h-9 flex-1 border-none bg-transparent text-sm text-ink outline-none"
                   />
                 </div>
@@ -128,18 +136,18 @@ export function PlaylistAssociationDialog({
                   <button
                     type="button"
                     onClick={() => setSelectedId(null)}
-                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-2 text-left text-sm transition ${
-                      selectedId === null
-                        ? "border-emerald/60 bg-emerald/10 text-emerald"
-                        : "border-emerald/10 bg-white text-ink hover:border-emerald/30 hover:bg-mint/20"
-                    }`}
-                  >
-                    <span>Aucune playlist</span>
+                  className={`flex w-full items-center justify-between rounded-2xl border px-4 py-2 text-left text-sm transition ${
+                    selectedId === null
+                      ? "border-emerald/60 bg-emerald/10 text-emerald"
+                      : "border-emerald/10 bg-white text-ink hover:border-emerald/30 hover:bg-mint/20"
+                  }`}
+                >
+                    <span>{t("library.playlistAssociation.noneOption")}</span>
                     {selectedId === null ? <Check className="h-4 w-4" strokeWidth={2.5} /> : null}
                   </button>
                   {filteredPlaylists.length === 0 ? (
                     <p className="rounded-2xl border border-dashed border-emerald/25 bg-mint/20 px-4 py-6 text-center text-sm text-emerald/70">
-                      Aucune playlist ne correspond à votre recherche.
+                      {t("library.playlistAssociation.noResults")}
                     </p>
                   ) : (
                     filteredPlaylists.map((playlist) => {
@@ -157,7 +165,9 @@ export function PlaylistAssociationDialog({
                         >
                           <div>
                             <p className="text-sm font-semibold">{playlist.name}</p>
-                            <p className="text-xs text-emerald/60">{playlist.itemIds.length} élément(s)</p>
+                            <p className="text-xs text-emerald/60">
+                              {t("library.playlistAssociation.itemCount", { count: playlist.itemIds.length })}
+                            </p>
                           </div>
                           {isSelected ? <Check className="h-4 w-4" strokeWidth={2.5} /> : null}
                         </button>
@@ -175,17 +185,17 @@ export function PlaylistAssociationDialog({
                   className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald/40 bg-mint/20 px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/30"
                 >
                   <ListPlus className="h-4 w-4" strokeWidth={2.4} />
-                  Créer une playlist...
+                  {t("library.playlistAssociation.createButton")}
                 </button>
               </>
             ) : (
               <div className="space-y-4 rounded-2xl border border-emerald/20 bg-mint/20 px-4 py-4">
                 <label className="flex flex-col gap-1 text-sm text-ink">
-                  Nom de la playlist
+                  {t("library.playlistAssociation.createNameLabel")}
                   <input
                     value={creatingName}
                     onChange={(event) => setCreatingName(event.target.value)}
-                    placeholder="Ma soirée chill"
+                    placeholder={t("library.playlistAssociation.createPlaceholder")}
                     className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                   />
                 </label>
@@ -199,7 +209,7 @@ export function PlaylistAssociationDialog({
                     }}
                     className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
                   >
-                    Retour
+                    {t("library.playlistAssociation.back")}
                   </button>
                   <button
                     type="button"
@@ -207,7 +217,7 @@ export function PlaylistAssociationDialog({
                     className="inline-flex items-center justify-center rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
                     disabled={busy || creatingName.trim().length === 0}
                   >
-                    Créer
+                    {t("library.playlistAssociation.createAction")}
                   </button>
                 </div>
               </div>
@@ -223,7 +233,7 @@ export function PlaylistAssociationDialog({
               className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
               disabled={busy}
             >
-              Annuler
+              {t("common.actions.cancel")}
             </button>
             <button
               type="button"
@@ -231,7 +241,7 @@ export function PlaylistAssociationDialog({
               className="rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
               disabled={busy || !hasChanges}
             >
-              Confirmer
+              {t("common.actions.confirm")}
             </button>
           </footer>
         </Dialog.Content>

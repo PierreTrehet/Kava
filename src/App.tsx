@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { useShortcut } from "@/hooks/useShortcut";
 import type { AppView } from "@/types/app";
@@ -8,6 +8,8 @@ import { LibraryPage } from "@/pages/Library/LibraryPage";
 import { SettingsPage } from "@/pages/Settings/SettingsPage";
 import { HelpPage } from "@/pages/Help/HelpPage";
 import type { QueueItem, AnalyzeMeta, AnalysisStatus } from "@/pages/Downloads/types";
+import { usePreferencesStore } from "@/store/preferencesStore";
+import { i18n } from "@/lib/i18n";
 
 function App() {
   const [activeView, setActiveView] = useState<AppView>("downloads");
@@ -19,6 +21,7 @@ function App() {
     url: string;
   }>({ status: "idle", meta: null, error: null, url: "" });
   const [libraryRightPane, setLibraryRightPane] = useState<ReactNode | null>(null);
+  const language = usePreferencesStore((state) => state.language);
 
   const handleAnalysisMetaChange = useCallback(
     (payload: { status: AnalysisStatus; meta: AnalyzeMeta | null; error?: string | null; url: string }) => {
@@ -74,6 +77,12 @@ function App() {
       mainContent = <DownloadsPage selectedItem={selectedQueueItem} onSelectItem={setSelectedQueueItem} />;
       rightPane = <DetailPane item={selectedQueueItem} />;
   }
+
+  useEffect(() => {
+    if (i18n.language !== language) {
+      void i18n.changeLanguage(language);
+    }
+  }, [language]);
 
   return (
     <AppShell activeView={activeView} onNavigate={handleNavigate} main={mainContent} right={rightPane} />

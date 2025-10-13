@@ -1,16 +1,11 @@
-import { ReactNode } from "react";
+import { ReactNode, useMemo } from "react";
 import { cn } from "@/lib/cn";
 import type { AppView } from "@/types/app";
 import type { LucideIcon } from "lucide-react";
 import { Download, Library, Settings, LifeBuoy } from "lucide-react";
+import { useTranslation } from "react-i18next";
 
-const NAV_ITEMS: Array<{ id: AppView; label: string; description: string; icon: LucideIcon }>
- = [
-  { id: "downloads", label: "Downloads", description: "Analyse & file d'attente", icon: Download },
-  { id: "library", label: "Library", description: "Bibliothèque locale", icon: Library },
-  { id: "settings", label: "Settings", description: "Préférences & diagnostics", icon: Settings },
-  { id: "help", label: "Help", description: "Assistance & FAQ", icon: LifeBuoy }
-];
+type NavItem = { id: AppView; label: string; description: string; icon: LucideIcon };
 
 type AppShellProps = {
   activeView: AppView;
@@ -20,7 +15,37 @@ type AppShellProps = {
 };
 
 export function AppShell({ activeView, onNavigate, main, right }: AppShellProps) {
+  const { t } = useTranslation();
   const hasRight = Boolean(right);
+  const navItems: NavItem[] = useMemo(
+    () => [
+      {
+        id: "downloads",
+        label: t("appShell.nav.downloads.label"),
+        description: t("appShell.nav.downloads.description"),
+        icon: Download
+      },
+      {
+        id: "library",
+        label: t("appShell.nav.library.label"),
+        description: t("appShell.nav.library.description"),
+        icon: Library
+      },
+      {
+        id: "settings",
+        label: t("appShell.nav.settings.label"),
+        description: t("appShell.nav.settings.description"),
+        icon: Settings
+      },
+      {
+        id: "help",
+        label: t("appShell.nav.help.label"),
+        description: t("appShell.nav.help.description"),
+        icon: LifeBuoy
+      }
+    ],
+    [t]
+  );
 
   return (
     <div className="grid min-h-dvh w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
@@ -42,12 +67,12 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
                   <span className="text-2xl font-semibold">K</span>
                 </div>
                 <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">Kava</p>
-                  <p className="text-lg font-semibold text-emerald">Ultimate Downloader</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">{t("appShell.brand.name")}</p>
+                  <p className="text-lg font-semibold text-emerald">{t("appShell.brand.tagline")}</p>
                 </div>
               </div>
               <nav className="space-y-2">
-                {NAV_ITEMS.map((item) => {
+                {navItems.map((item) => {
                   const Icon = item.icon;
                   const isActive = activeView === item.id;
 
@@ -80,10 +105,8 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
             </div>
 
             <div className="relative z-10 mt-10 rounded-2xl bg-white/20 p-4 text-xs text-emerald/80 shadow-innerSoft">
-              <p className="font-semibold text-emerald">Freemium : 10 téléchargements restants</p>
-              <p className="mt-2 leading-relaxed text-emerald/70">
-                Licence : CC / Standard / Inconnue (information)
-              </p>
+              <p className="font-semibold text-emerald">{t("appShell.freemiumNotice", { count: 10 })}</p>
+              <p className="mt-2 leading-relaxed text-emerald/70">{t("appShell.licenseBadge")}</p>
             </div>
 
             <div className="pointer-events-none absolute inset-0 z-0 after:absolute after:inset-0 after:bg-[url('/textures/hibiscus.svg')] after:bg-[length:140%] after:bg-bottom after:bg-no-repeat after:opacity-[0.04]" />
@@ -102,8 +125,7 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
       </div>
 
       <footer className="row-start-3 row-end-4 border-t border-black/5 px-4 py-4 text-center text-xs text-ink/70 sm:px-6 xl:px-8">
-        Kava ne bloque pas les téléchargements selon la licence du contenu. L’utilisateur est responsable de vérifier ses
-        droits d’utilisation.
+        {t("appShell.footerDisclaimer")}
       </footer>
     </div>
   );

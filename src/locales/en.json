@@ -1,0 +1,782 @@
+{
+  "languages": {
+    "fr": "French",
+    "en": "English",
+    "es": "Spanish",
+    "ptBR": "Portuguese (Brazil)",
+    "de": "German",
+    "it": "Italian",
+    "id": "Indonesian",
+    "zhHans": "Chinese (Simplified)",
+    "ar": "Arabic",
+    "tr": "Turkish"
+  },
+  "common": {
+    "actions": {
+      "cancel": "Cancel",
+      "close": "Close",
+      "download": "Download",
+      "save": "Save",
+      "selectAll": "Select all",
+      "deselectAll": "Deselect all",
+      "manage": "Manage",
+      "open": "Open",
+      "apply": "Apply",
+      "retry": "Retry",
+      "pause": "Pause",
+      "resume": "Resume",
+      "delete": "Delete",
+      "confirm": "Confirm"
+    },
+    "states": {
+      "loading": "Loading…",
+      "processing": "Processing…",
+      "idle": "Idle",
+      "error": "Error",
+      "success": "Success"
+    },
+    "labels": {
+      "audio": "Audio",
+      "video": "Video",
+      "playlist": "Playlist",
+      "unknown": "Unknown",
+      "untitled": "Untitled",
+      "path": "Path",
+      "duration": "Duration",
+      "format": "Format",
+      "name": "Name",
+      "source": "Source",
+      "license": "License",
+      "uploader": "Artist / Channel"
+    },
+    "quality": {
+      "low": "Low",
+      "medium": "Medium",
+      "high": "High"
+    },
+    "formats": {
+      "progressive": "Progressive",
+      "video": "Video",
+      "audio": "Audio",
+      "subtitle": "Subtitle",
+      "other": "Other"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "Ultimate Downloader"
+    },
+    "nav": {
+      "downloads": {
+        "label": "Downloads",
+        "description": "Analysis & queue"
+      },
+      "library": {
+        "label": "Library",
+        "description": "Local catalog"
+      },
+      "settings": {
+        "label": "Settings",
+        "description": "Preferences & diagnostics"
+      },
+      "help": {
+        "label": "Help",
+        "description": "Support & FAQ"
+      }
+    },
+    "freemiumNotice": "Freemium: {{count}} downloads remaining",
+    "licenseBadge": "License: CC / Standard / Unknown (information)",
+    "footerDisclaimer": "Kava does not block downloads based on content licenses. You are responsible for verifying your usage rights."
+  },
+  "help": {
+    "title": "Help & FAQ",
+    "subtitle": "Tips to solve the most common issues.",
+    "placeholder": "Help content is being prepared."
+  },
+  "settings": {
+    "title": "Settings",
+    "subtitle": "Adjust your preferences and diagnostics.",
+    "downloads": {
+      "title": "Downloads",
+      "description": "Choose the default quality used in standard mode when downloading.",
+      "defaultQualityLabel": "Default quality",
+      "qualityCurrent": "Current quality: {{quality}}",
+      "qualityOptions": {
+        "low": "Low — prioritises smaller files (360p / ~96 kbps audio)",
+        "medium": "Medium — balance between size and quality (720p / ~160 kbps audio)",
+        "high": "High — best available quality (1080p+ / ~320 kbps audio)"
+      },
+      "qualityLabels": {
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High"
+      }
+    },
+    "language": {
+      "title": "Language",
+      "description": "Choose the language of the application.",
+      "label": "Application language"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "Analysis failed. Check the link and try again.",
+        "invalidUrl": "Invalid URL. Check the link before retrying.",
+        "ytdlpGeneric": "Analysis failed: yt-dlp returned an error.",
+        "ytdlpMessage": "Analysis failed: {{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "No compatible format detected for this URL.",
+      "download": "Download",
+      "downloading": "In progress…",
+      "openFormats": "Open available formats",
+      "managePlaylist": "Manage playlist",
+      "label": "Paste a media URL",
+      "analyzing": "Analyzing…",
+      "processingDownload": "Downloading…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "Downloads",
+      "empty": "No downloads yet.",
+      "loading": "Refreshing…",
+      "columns": {
+        "title": "Title",
+        "format": "Format",
+        "progress": "Progress",
+        "rate": "Rate",
+        "added": "Added",
+        "actions": "Actions"
+      },
+      "status": {
+        "completed": "Completed",
+        "paused": "Paused",
+        "canceled": "Stopped",
+        "error": "Error",
+        "active": "In progress"
+      },
+      "actions": {
+        "associatePlaylist": "Associate with a playlist",
+        "associateFolder": "Associate with a folder",
+        "pause": "Pause",
+        "resume": "Resume",
+        "retry": "Retry",
+        "cancel": "Cancel",
+        "remove": "Remove",
+        "cleanCompleted": "Clear completed"
+      },
+      "badges": {
+        "source": "Source: {{source}}",
+        "playlist": "Playlist: {{name}}",
+        "folder": "Folder: {{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} items",
+        "errorFallback": "Error",
+        "canceledFallback": "Stopped",
+        "pausedFallback": "Paused"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} tracks",
+      "playlistCount": "{{count}} track",
+      "playlistCount_plural": "{{count}} tracks",
+      "duration": "Duration {{duration}}",
+      "license": "License {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "Creative Commons",
+        "standard": "Standard",
+        "unknown": "Unknown"
+      }
+    },
+    "sort": {
+      "label": "Sort",
+      "options": {
+        "title": "Sort by title",
+        "uploader": "Sort by artist",
+        "createdAt": "Sort by date"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "the best available audio track",
+      "mp3ConversionNote": "Conversion from {{reference}}",
+      "audioFormatFallback": "Audio {{ext}}",
+      "audioNativeLabel": "Audio ({{label}}, quality {{quality}})",
+      "audioMp3FallbackLabel": "MP3 audio (conversion, quality {{quality}})",
+      "audioMp3ConversionLabel": "MP3 audio (conversion, quality {{quality}})",
+      "videoFormatFallback": "Video {{ext}}",
+      "videoLabel": "Video ({{label}}, quality {{quality}})",
+      "qualityToken": {
+        "low": "low",
+        "medium": "medium",
+        "high": "high"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "Playlist name required.",
+      "playlistCreateFailed": "Unable to create the playlist.",
+      "noDownloadSelected": "No download selected.",
+      "playlistAssociationFailed": "Unable to link the playlist.",
+      "folderCreateFailed": "Unable to create the folder.",
+      "folderAssociationFailed": "Unable to link the folder.",
+      "urlRequired": "Paste a URL before starting the download.",
+      "analysisInProgress": "Analysis in progress. Please wait.",
+      "audioTrackRequired": "Select an audio track for this video.",
+      "enqueueFailed": "Unable to start the download.",
+      "noFormatSelected": "No format selected.",
+      "playlistAnalysisMissing": "Playlist analysis not found.",
+      "playlistSelectionRequired": "Select at least one item from the playlist.",
+      "noPlanForSelection": "No compatible format for this selection.",
+      "analysisFailed": "Analysis failed."
+    },
+    "toasts": {
+      "playlistCreated": "Playlist {{name}} created",
+      "playlistCreateErrorTitle": "Cannot create playlist",
+      "playlistAssociationSuccess": "Linked to playlist {{name}}",
+      "playlistDissociated": "Playlist unlinked",
+      "genericAssociationError": "Association failed",
+      "folderCreated": "Folder {{name}} ready",
+      "folderCreateErrorTitle": "Cannot create folder",
+      "folderAssociationSuccess": "Linked to folder {{name}}",
+      "folderDissociated": "Folder unlinked",
+      "alreadyQueued": "Download already queued or running.",
+      "recentlyAdded": "Download already added recently.",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "Playlist enqueued ({{count}} items)",
+      "downloadEnqueued": "Download added"
+    },
+    "labels": {
+      "playlist": "Playlist",
+      "untitled": "Untitled",
+      "unknown": "Unknown"
+    },
+    "formats": {
+      "emptyMessage": "No usable format was detected for this URL.",
+      "columns": {
+        "type": "Type",
+        "details": "Details",
+        "rate": "Bitrate",
+        "size": "Size",
+        "action": "Action"
+      },
+      "progressive": {
+        "title": "Progressive video",
+        "description": "Video stream with embedded audio."
+      },
+      "adaptive": {
+        "title": "Adaptive video",
+        "description": "Select a compatible audio track."
+      },
+      "audio": {
+        "title": "Audio tracks",
+        "description": "Download available audio or convert to MP3.",
+        "associatedLabel": "Linked audio:",
+        "noAudioAvailable": "No audio tracks available.",
+        "downloadMp3": "Download as MP3",
+        "mp3Hint": "Automatically converts to MP3 after download."
+      },
+      "subtitles": {
+        "title": "Detected subtitles",
+        "unknownLanguage": "Unknown language",
+        "notice": "Subtitle downloads will be added in a future release."
+      }
+    },
+    "page": {
+      "badge": "Manage",
+      "title": "Downloads",
+      "supportButton": "Supported platforms",
+      "mode": {
+        "badge": "Download mode",
+        "playlistHint": "Standard workflow applied to playlists.",
+        "description": "Switch between quick picks or expert format selection.",
+        "standard": "Standard mode",
+        "expert": "Expert mode"
+      }
+    },
+    "expertModal": {
+      "title": "Available formats",
+      "description": "Choose a format and use the associated \"Download\" button."
+    },
+    "playlist": {
+      "banner": "Playlist detected; only standard mode is available.",
+      "modal": {
+        "title": "Playlist: select items",
+        "targetLabel": "Format:",
+        "qualityLabel": "Quality:",
+        "selectionCount": "Selection: {{selected}}/{{total}}",
+        "selectAll": "Select all",
+        "deselectAll": "Deselect all",
+        "downloadSelection": "Download selection",
+        "columns": {
+          "select": "Select",
+          "title": "Title",
+          "uploader": "Artist / Channel",
+          "duration": "Duration"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "Playlists",
+      "subtitle": "Organise your media and prepare listening or viewing sessions.",
+      "placeholder": "Playlist name",
+      "createButton": "Add",
+      "empty": {
+        "title": "No playlists yet.",
+        "subtitle": "Create your first playlist to group your favourites however you like."
+      },
+      "countLabel": "{{count}} track",
+      "countLabel_plural": "{{count}} tracks",
+      "moreItems": "+ {{count}} more",
+      "moreItems_plural": "+ {{count}} more",
+      "addHint": "Add media via the “…” menu of library items."
+    },
+    "folderManager": {
+      "title": "Manage folders",
+      "description": "Create and adjust custom folders to organise your downloads.",
+      "createSection": {
+        "title": "Create a folder",
+        "nameLabel": "Name",
+        "namePlaceholder": "My downloads",
+        "baseLabel": "Parent folder",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Browse…",
+        "preview": "Final path: {{path}}",
+        "action": "Add"
+      },
+      "list": {
+        "title": "Saved folders",
+        "count": "{{count}} folder",
+        "count_plural": "{{count}} folders",
+        "empty": "No folders saved yet."
+      },
+      "edit": {
+        "title": "Edit {{name}}",
+        "nameLabel": "Name",
+        "baseLabel": "Parent folder",
+        "preview": "Final path: {{path}}"
+      },
+      "actions": {
+        "open": "Open folder",
+        "edit": "Edit folder",
+        "delete": "Delete folder"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mixed"
+      },
+      "errors": {
+        "nameRequired": "Enter a folder name.",
+        "baseRequired": "Select a parent folder.",
+        "createFailed": "Unable to create the folder.",
+        "updateFailed": "Unable to update the folder.",
+        "deleteFailed": "Unable to delete the folder.",
+        "browseFailed": "Unable to select the folder."
+      },
+      "delete": {
+        "title": "Delete this folder?",
+        "description": "All media linked to this folder will be removed from the library. The files on disk will remain untouched."
+      }
+    },
+    "detail": {
+      "state": {
+        "queued": "Queued",
+        "analyzing": "Analyzing",
+        "ready": "Ready",
+        "downloading": "Downloading",
+        "postprocessing": "Post-processing",
+        "completed": "Completed",
+        "paused": "Paused",
+        "canceled": "Canceled",
+        "error": "Error"
+      },
+      "info": {
+        "state": "State",
+        "format": "Format",
+        "duration": "Duration"
+      },
+      "progress": {
+        "title": "Progress",
+        "rate": "Rate {{value}}",
+        "eta": "ETA {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "Unknown"
+      },
+      "preview": {
+        "loading": {
+          "title": "Analyzing…",
+          "subtitle": "Fetching metadata from {{url}}.",
+          "defaultUrl": "your link"
+        },
+        "error": {
+          "title": "Analysis failed",
+          "subtitle": "Check the link and try again."
+        },
+        "license": "License",
+        "playlist": {
+          "title": "Playlist",
+          "badge": "{{count}} tracks",
+          "empty": "Track details will be available after the download.",
+          "more": "… and {{count}} more tracks."
+        }
+      },
+      "ready": {
+        "title": "Ready to download",
+        "description": "Click \"{{action}}\" to add this media to the queue. Progress will appear here once the download starts."
+      },
+      "empty": {
+        "title": "No item selected",
+        "description": "Paste a link to analyze a source automatically, or pick an existing download in the queue."
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "Library",
+      "subtitle": "Browse your previous downloads.",
+      "errors": {
+        "loadFailed": "Unable to load the library.",
+        "missingFilePath": "File path missing.",
+        "noSelection": "No media selected."
+      },
+      "labels": {
+        "playlist": "Playlist"
+      },
+      "actions": {
+        "managePlaylists": "Manage playlists",
+        "manageFolders": "Manage folders",
+        "activeConversions": "Conversions in progress"
+      },
+      "toasts": {
+        "playlistSaveFailed": "Unable to save playlists.",
+        "videoPreparing": "Preparing video…",
+        "videoReady": "Video ready to play",
+        "conversionFailedTitle": "Conversion failed",
+        "conversionFailedMessage": "ffmpeg could not prepare this video for the embedded player.",
+        "embeddedUnavailableTitle": "Embedded player unavailable",
+        "embeddedUnavailableMessage": "Unable to prepare HTML5 playback.",
+        "playingEmbedded": "Playing via embedded player",
+        "playingConverted": "Playing via automatic conversion",
+        "html5FailedTitle": "HTML5 playback unavailable",
+        "html5FailedMessage": "Install system codecs (GStreamer gst-libav / gst-plugins-bad) or use external playback for this video.",
+        "fileMissing": "File not found",
+        "fileMissingDescription": "The file is no longer available on your disk.",
+        "playbackFailed": "Playback failed",
+        "playbackFailedVlc": "libVLC could not play this file. Check your VLC installation.",
+        "playbackFailedHtml5": "The embedded player lacks required codecs. Install GStreamer (gst-libav, gst-plugins-bad).",
+        "deleteFailed": "Unable to remove media.",
+        "playlistCreated": "Playlist {{name}} created",
+        "playlistCreateFailedTitle": "Cannot create playlist",
+        "playlistCreateFailedMessage": "Unable to create the playlist.",
+        "playlistAssociationSuccess": "Linked to playlist {{name}}",
+        "playlistDissociated": "Playlist unlinked",
+        "playlistAssociationFailedMessage": "Unable to link the playlist.",
+        "genericAssociationError": "Association failed",
+        "folderCreated": "Folder {{name}} ready",
+        "folderCreateFailedTitle": "Cannot create folder",
+        "folderCreateFailedMessage": "Unable to create the folder.",
+        "folderUpdated": "Folder {{name}} updated",
+        "folderUpdateFailedTitle": "Cannot update folder",
+        "folderUpdateFailedMessage": "Unable to update the folder.",
+        "folderDeleted": "Folder removed",
+        "folderDeleteFailedTitle": "Cannot delete folder",
+        "folderDeleteFailedMessage": "Unable to delete the folder.",
+        "folderAssociationSuccess": "Linked to folder {{name}}",
+        "folderDetached": "Folder unlinked",
+        "folderAssociationFailedTitle": "Cannot associate folder",
+        "folderAssociationFailedMessage": "Unable to link the folder.",
+        "cancelFailed": "Cancel failed",
+        "cancelFailedMessage": "Unable to cancel conversion.",
+        "openFolderFailed": "Unable to open folder",
+        "autoPlaySoon": "Auto-play support coming soon.",
+        "nextInQueue": "Next item in queue",
+        "previousInQueue": "Previous item in queue"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "No media matches your search.",
+        "subtitle": "Download something to grow your library."
+      },
+      "table": {
+        "ariaLabel": "Downloaded media library",
+        "columns": {
+          "media": "Media",
+          "duration": "Duration",
+          "format": "Format",
+          "source": "Source",
+          "collection": "Folder / Playlist",
+          "actions": "Actions"
+        }
+      },
+      "search": {
+        "placeholder": "Search a title or artist",
+        "ariaLabel": "Search a title or artist"
+      },
+      "filters": {
+        "formatAll": "All",
+        "sourceAll": "All"
+      }
+    },
+    "actions": {
+      "play": "Play",
+      "pause": "Pause",
+      "associateFolder": "Link to a folder",
+      "associatePlaylist": "Link to a playlist",
+      "convert": "Convert media",
+      "delete": "Remove from library"
+    },
+    "sources": {
+      "unknown": "Unknown source"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "Library options",
+        "playlistsTitle": "Playlists",
+        "create": "Create a playlist",
+        "manage": "Manage playlists…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "Link to a playlist",
+      "description": "Playlists let you organise your media from the library view.",
+      "descriptionWithItem": "Choose a playlist for “{{title}}”. Playlists are available in the library to filter your media.",
+      "searchPlaceholder": "Search a playlist",
+      "noneOption": "No playlist",
+      "noResults": "No playlist matches your search.",
+      "itemCount": "{{count}} item",
+      "itemCount_plural": "{{count}} items",
+      "createButton": "Create a playlist…",
+      "createNameLabel": "Playlist name",
+      "createPlaceholder": "My chill evening",
+      "back": "Back",
+      "createAction": "Create",
+      "errors": {
+        "generic": "Unable to link the playlist. Try again.",
+        "nameRequired": "Enter a playlist name.",
+        "createFailed": "Unable to create the playlist."
+      }
+    },
+    "folderAssociation": {
+      "title": "Link to a folder",
+      "description": "Use a custom folder to organise your downloads.",
+      "descriptionWithItem": "Choose a folder for “{{title}}”. Custom folders help you file your downloads.",
+      "searchPlaceholder": "Search a folder",
+      "defaultOption": "Default folder",
+      "emptyMessage": "No compatible folder. Create one to get started.",
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mixed"
+      },
+      "createButton": "Create a folder…",
+      "create": {
+        "nameLabel": "Folder name",
+        "namePlaceholder": "My downloads",
+        "baseLabel": "Parent folder",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "Browse…",
+        "preview": "Final path: {{path}}",
+        "back": "Back",
+        "action": "Create"
+      },
+      "errors": {
+        "generic": "Unable to link the folder. Try again.",
+        "nameRequired": "Enter a folder name.",
+        "pathRequired": "Enter a folder path.",
+        "createFailed": "Unable to create the folder.",
+        "browseFailed": "Unable to select the folder."
+      }
+    },
+    "playlistManager": {
+      "title": "Playlists",
+      "subtitle": "Organise your media and prepare listening or viewing sessions.",
+      "placeholder": "Playlist name",
+      "createButton": "Add",
+      "empty": {
+        "title": "No playlists yet.",
+        "subtitle": "Create your first playlist to group your favourites however you like."
+      },
+      "countLabel": "{{count}} track",
+      "countLabel_plural": "{{count}} tracks",
+      "moreItems": "+ {{count}} more",
+      "moreItems_plural": "+ {{count}} more",
+      "addHint": "Add media via the “…” menu of library items."
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "Playback failed",
+        "html5Description": "The embedded player cannot play this file.",
+        "vlcDescription": "libVLC could not play this file. Check that libVLC is installed and the media is accessible.",
+        "openExternal": "Unable to open the file with the default player."
+      },
+      "toasts": {
+        "previousTitle": "Queued previous selection",
+        "nextTitle": "Queued next selection",
+        "queueDescription": "Auto-play support is coming soon."
+      },
+      "overlay": {
+        "html5Video": "Playing via embedded player",
+        "vlcVideo": "Playing via libVLC"
+      },
+      "meta": {
+        "noSelectionTitle": "Nothing selected",
+        "noSelectionSubtitle": "Choose a media item to start playing.",
+        "readyHint": "Ready to play",
+        "defaultArtworkAlt": "Artwork thumbnail"
+      },
+      "actions": {
+        "openExternal": "Open with system player"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "Major available platforms",
+      "subtitle": "Quickly check whether your favourite service is supported by the download engine.",
+      "searchTitle": "Want to see what is available?",
+      "searchSubtitle": "Type a few letters to browse the hundreds of supported platforms.",
+      "searchPlaceholder": "Search a platform (YouTube, Twitch, RSS, etc.)",
+      "noResults": "No result for “{{query}}”.",
+      "noResultsHint": "Try another keyword or part of a domain name.",
+      "emptySearch": "Start typing to display matching platforms.",
+      "badge": {
+        "broken": "Currently broken"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "Videos, playlists and channels"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "Lives, VODs and clips"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "Short vertical videos"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels, public posts and stories"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "Public MP4/WebM videos"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "Public videos and Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "Corporate videos and training"
+      },
+      "rss": {
+        "label": "Podcasts RSS",
+        "title": "Podcasts RSS",
+        "description": "Audio feeds and episodes"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "Creative and professional videos"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "Convert media",
+      "subtitle": "Choose the output format for {{title}}.",
+      "unknownTitle": "this media",
+      "loading": "Preparing…",
+      "errors": {
+        "pathMissing": "File path not available for this media.",
+        "fileMissing": "File not found",
+        "noFormat": "Select a format",
+        "noDirectory": "Specify an output folder"
+      },
+      "toasts": {
+        "enqueued": "Conversion queued",
+        "failed": "Unable to convert"
+      },
+      "source": {
+        "title": "Source",
+        "name": "Name",
+        "path": "Path",
+        "duration": "Duration",
+        "container": "Container",
+        "unknown": "Unknown"
+      },
+      "suggestions": {
+        "title": "Suggested formats"
+      },
+      "parameters": {
+        "title": "Parameters",
+        "audio": {
+          "bitrate": "Bitrate (kb/s)",
+          "loudnorm": "Audio normalisation"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "Preset",
+          "maxResolution": "Max resolution",
+          "fps": "FPS",
+          "source": "Source",
+          "remux": "Remux (no re-encoding)"
+        },
+        "common": {
+          "copySubs": "Copy subtitles",
+          "copyChapters": "Copy chapters",
+          "overwrite": "Overwrite if file exists"
+        }
+      },
+      "output": {
+        "title": "Output",
+        "directory": "Output folder",
+        "directoryPlaceholder": "C:\\Users\\Me\\Videos",
+        "template": "Naming template",
+        "templateHint": "Variables: %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "preview": "Preview: {{path}}"
+      },
+      "actions": {
+        "convert": "Convert"
+      }
+    },
+    "progress": {
+      "title": "Conversions in progress",
+      "description": "Track conversion progress and cancel jobs when needed.",
+      "empty": {
+        "title": "No active conversions.",
+        "subtitle": "Start a conversion from the library to monitor it here."
+      },
+      "time": {
+        "seconds_one": "{{count}}s remaining",
+        "seconds_other": "{{count}}s remaining",
+        "minutesSeconds": "{{minutes}}m {{seconds}}s remaining"
+      },
+      "rate": {
+        "kbps": "{{value}} KB/s",
+        "mbps": "{{value}} MB/s"
+      }
+    }
+  }
+}

@@ -4,6 +4,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AlertTriangle, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/cn";
+import { useTranslation } from "react-i18next";
 import { PasteBar } from "./PasteBar";
 import { QueueList } from "./QueueList";
 import { enqueueDownloadRequest, useDownloadsState } from "./state";
@@ -28,6 +29,7 @@ import {
 import { fetchLibraryPlaylists, saveLibraryPlaylists, type LibraryPlaylistDTO } from "../Library/ipc";
 import { usePlaylistStore } from "@/store/playlistStore";
 import { useFolderStore } from "@/store/folderStore";
+import type { TFunction } from "i18next";
 
 type DownloadsPageProps = {
   selectedItem: QueueItem | null;
@@ -118,32 +120,31 @@ const pickByQuality = <T,>(items: T[], quality: "low" | "medium" | "high"): T | 
   }
 };
 
-const QUALITY_BADGE_LABEL: Record<"low" | "medium" | "high", string> = {
-  low: "Faible",
-  medium: "Moyenne",
-  high: "Élevée"
+const QUALITY_BADGE_LABEL_KEYS: Record<"low" | "medium" | "high", string> = {
+  low: "common.quality.low",
+  medium: "common.quality.medium",
+  high: "common.quality.high"
 };
 
-const formatTypeLabel = (format: MediaFormat) => {
-  switch (format.kind) {
-    case "progressive":
-      return "Progressif";
-    case "video":
-      return "Vidéo";
-    case "audio":
-      return "Audio";
-    case "subtitle":
-      return "Sous-titre";
-    default:
-      return "Autre";
-  }
+const QUALITY_BADGE_TOKEN_KEYS: Record<"low" | "medium" | "high", string> = {
+  low: "downloads.standard.qualityToken.low",
+  medium: "downloads.standard.qualityToken.medium",
+  high: "downloads.standard.qualityToken.high"
+};
+
+const FORMAT_KIND_KEYS: Record<string, string> = {
+  progressive: "common.formats.progressive",
+  video: "common.formats.video",
+  audio: "common.formats.audio",
+  subtitle: "common.formats.subtitle",
+  other: "common.formats.other"
 };
 
 const getFormatExtension = (format: MediaFormat) =>
   (format.displayExt ?? format.containerExt ?? "").toLowerCase();
 
-const createMp3ConversionPlan = (source: MediaFormat | null): DownloadPlan => {
-  const reference = source ? describeFormat(source) || source.formatId : "la meilleure piste audio disponible";
+const createMp3ConversionPlan = (source: MediaFormat | null, t: TFunction): DownloadPlan => {
+  const reference = source ? describeFormat(source) || source.formatId : t("downloads.standard.bestAudioFallback");
   return {
     format: {
       formatId: `mp3-convert-${source?.formatId ?? "fallback"}`,
@@ -156,7 +157,7 @@ const createMp3ConversionPlan = (source: MediaFormat | null): DownloadPlan => {
       tbr: source?.tbr,
       filesize: source?.filesize,
       filesizeApprox: source?.filesizeApprox,
-      formatNote: `Conversion depuis ${reference}`
+      formatNote: t("downloads.standard.mp3ConversionNote", { reference })
     },
     formatSelector: source?.formatId ?? "bestaudio/best",
     audioOutputFormat: "mp3",
@@ -165,8 +166,28 @@ const createMp3ConversionPlan = (source: MediaFormat | null): DownloadPlan => {
 };
 
 export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange }: DownloadsPageProps) {
+  const { t } = useTranslation();
   const downloadQuality = usePreferencesStore((state) => state.downloadQuality);
-  const qualityKey = (downloadQuality in QUALITY_BADGE_LABEL ? downloadQuality : "high") as keyof typeof QUALITY_BADGE_LABEL;
+  const qualityLabels = useMemo(
+    () => ({
+      low: t(QUALITY_BADGE_LABEL_KEYS.low),
+      medium: t(QUALITY_BADGE_LABEL_KEYS.medium),
+      high: t(QUALITY_BADGE_LABEL_KEYS.high)
+    }),
+    [t]
+  );
+  const qualityTokens = useMemo(
+    () => ({
+      low: t(QUALITY_BADGE_TOKEN_KEYS.low),
+      medium: t(QUALITY_BADGE_TOKEN_KEYS.medium),
+      high: t(QUALITY_BADGE_TOKEN_KEYS.high)
+    }),
+    [t]
+  );
+  const qualityKey: DownloadQuality =
+    downloadQuality === "low" || downloadQuality === "medium" || downloadQuality === "high"
+      ? downloadQuality
+      : "high";
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [draftUrl, setDraftUrl] = useState("");
   const [downloadMode, setDownloadMode] = useState<"standard" | "expert">("standard");
@@ -368,7 +389,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         if (latestAnalysisRef.current !== requestId) {
           return;
         }
-        const message = err instanceof Error ? err.message : "Analyse impossible";
+        const message = err instanceof Error ? err.message : t("downloads.errors.analysisFailed");
         setAnalysisStatus("error");
         setAnalysisMeta(null);
         setAnalysisError(message);
@@ -424,8 +445,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   );
 
   const mp3ConversionPlan = useMemo(
-    () => (!hasNativeMp3 ? createMp3ConversionPlan(audioFormats[0] ?? null) : null),
-    [audioFormats, hasNativeMp3]
+    () => (!hasNativeMp3 ? createMp3ConversionPlan(audioFormats[0] ?? null, t) : null),
+    [audioFormats, hasNativeMp3, t]
   );
 
   const subtitleFormats = useMemo(() => {
@@ -436,6 +457,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       .filter((format) => format.kind === "subtitle" && !format.isDrm)
       .sort((a, b) => a.language?.localeCompare(b.language ?? "") ?? 0);
   }, [analysisMeta]);
+
+  const formatKindLabel = useCallback(
+    (format: MediaFormat) => {
+      const key = FORMAT_KIND_KEYS[format.kind] ?? FORMAT_KIND_KEYS.other;
+      return t(key);
+    },
+    [t]
+  );
 
   useEffect(() => {
     if (!analysisMeta) {
@@ -468,36 +497,38 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
     const choices: StandardChoice[] = [];
     const quality = qualityKey;
-    const qualityText = QUALITY_BADGE_LABEL[quality].toLowerCase();
+    const qualityToken = qualityTokens[quality];
     const audioChoice = pickByQuality(audioFormats, quality);
 
     if (audioChoice) {
       const label =
         describeFormat(audioChoice) ??
-        `Audio ${audioChoice.displayExt?.toUpperCase() ?? audioChoice.containerExt?.toUpperCase() ?? ""}`;
+        t("downloads.standard.audioFormatFallback", {
+          ext: (audioChoice.displayExt ?? audioChoice.containerExt ?? "").toUpperCase()
+        });
       choices.push({
         id: `audio-${audioChoice.formatId}`,
-        label: `Audio (${label}, qualité ${qualityText})`,
+        label: t("downloads.standard.audioNativeLabel", { label, quality: qualityToken }),
         plan: { format: audioChoice, formatSelector: audioChoice.formatId },
         kind: "audio"
       });
     }
 
     const conversionSource = audioChoice ?? audioFormats[0] ?? null;
-    const mp3Plan = !hasNativeMp3 ? createMp3ConversionPlan(conversionSource) : null;
+    const mp3Plan = !hasNativeMp3 ? createMp3ConversionPlan(conversionSource, t) : null;
 
     if (analysisMeta.kind === "playlist" && !audioChoice) {
-      const fallbackPlan = mp3Plan ?? createMp3ConversionPlan(null);
+      const fallbackPlan = mp3Plan ?? createMp3ConversionPlan(null, t);
       choices.push({
         id: "audio-bestaudio",
-        label: `Audio MP3 (conversion, qualité ${qualityText})`,
+        label: t("downloads.standard.audioMp3FallbackLabel", { quality: qualityToken }),
         plan: fallbackPlan,
         kind: "audio"
       });
     } else if (mp3Plan) {
       choices.push({
         id: "audio-mp3-convert",
-        label: `Audio MP3 (conversion, qualité ${qualityText})`,
+        label: t("downloads.standard.audioMp3ConversionLabel", { quality: qualityToken }),
         plan: mp3Plan,
         kind: "audio"
       });
@@ -521,17 +552,28 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (videoChoice && videoPlan) {
       const label =
         describeFormat(videoChoice) ??
-        `Vidéo ${videoChoice.displayExt?.toUpperCase() ?? videoChoice.containerExt?.toUpperCase() ?? ""}`;
+        t("downloads.standard.videoFormatFallback", {
+          ext: (videoChoice.displayExt ?? videoChoice.containerExt ?? "").toUpperCase()
+        });
       choices.push({
         id: `video-${videoChoice.formatId}-${videoPlan.audioId ?? "solo"}`,
-        label: `Vidéo (${label}, qualité ${qualityText})`,
+        label: t("downloads.standard.videoLabel", { label, quality: qualityToken }),
         plan: videoPlan,
         kind: "video"
       });
     }
 
     return choices;
-  }, [analysisMeta, audioFormats, progressiveFormats, adaptiveVideoFormats, hasNativeMp3, qualityKey]);
+  }, [
+    analysisMeta,
+    audioFormats,
+    progressiveFormats,
+    adaptiveVideoFormats,
+    hasNativeMp3,
+    qualityKey,
+    qualityTokens,
+    t
+  ]);
 
   useEffect(() => {
     if (standardChoices.length === 0) {
@@ -600,9 +642,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         return { format: audioChoice, formatSelector: audioChoice.formatId };
       }
       const fallbackSource = audioFormats[0] ?? null;
-      return createMp3ConversionPlan(fallbackSource);
+      return createMp3ConversionPlan(fallbackSource, t);
     },
-    [audioFormats]
+    [audioFormats, t]
   );
 
   const buildVideoPlan = useCallback(
@@ -636,7 +678,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) {
-        throw new Error("Nom de playlist requis.");
+        throw new Error(t("downloads.errors.playlistNameRequired"));
       }
       const newId = createPlaylist(trimmed);
       const snapshot = usePlaylistStore.getState().playlists;
@@ -649,40 +691,46 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       }));
       try {
         await saveLibraryPlaylists(payload);
-        toast.success(`Playlist ${trimmed} créée`);
+        toast.success(t("downloads.toasts.playlistCreated", { name: trimmed }));
         return { id: newId, name: trimmed };
       } catch (err) {
         removePlaylist(newId);
-        const message = err instanceof Error ? err.message : "Création de la playlist impossible.";
-        toast.error("Impossible de créer la playlist", { description: message });
+        const fallback = t("downloads.errors.playlistCreateFailed");
+        const message = err instanceof Error ? err.message : fallback;
+        toast.error(t("downloads.toasts.playlistCreateErrorTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [createPlaylist, removePlaylist]
+    [createPlaylist, removePlaylist, t]
   );
 
   const handlePlaylistAssociation = useCallback(
     async (playlistId: string | null) => {
       const item = playlistDialogItem;
       if (!item) {
-        throw new Error("Aucun téléchargement sélectionné.");
+        throw new Error(t("downloads.errors.noDownloadSelected"));
       }
       try {
         const response = await setDownloadPlaylist({ id: item.id, playlistId: playlistId ?? null });
         const label = playlistId
-          ? response.playlistName ?? playlists.find((playlist) => playlist.id === playlistId)?.name ?? "Playlist"
+          ? response.playlistName ?? playlists.find((playlist) => playlist.id === playlistId)?.name ?? t("downloads.labels.playlist")
           : null;
-        toast.success(playlistId ? `Associé à la playlist ${label}` : "Playlist dissociée");
+        toast.success(
+          playlistId
+            ? t("downloads.toasts.playlistAssociationSuccess", { name: label ?? t("downloads.labels.playlist") })
+            : t("downloads.toasts.playlistDissociated")
+        );
         const latest = await fetchLibraryPlaylists();
         setPlaylists(latest.map(mapPlaylistDtoToEntry));
       } catch (err) {
         console.error("downloads: association playlist failed", err);
-        const message = err instanceof Error ? err.message : "Association playlist impossible.";
-        toast.error("Association impossible", { description: message });
+        const fallback = t("downloads.errors.playlistAssociationFailed");
+        const message = err instanceof Error ? err.message : fallback;
+        toast.error(t("downloads.toasts.genericAssociationError"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [playlistDialogItem, playlists, setPlaylists]
+    [playlistDialogItem, playlists, setPlaylists, t]
   );
 
   const handleCreateFolder = useCallback(
@@ -690,23 +738,24 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       try {
         const record = await createLibraryFolder({ name, kind, path });
         upsertFolder(record);
-        toast.success(`Dossier ${record.name} prêt`);
+        toast.success(t("downloads.toasts.folderCreated", { name: record.name }));
         return record;
       } catch (err) {
         console.error("downloads: folder creation failed", err);
-        const message = err instanceof Error ? err.message : "Création du dossier impossible.";
-        toast.error("Impossible de créer le dossier", { description: message });
+        const fallback = t("downloads.errors.folderCreateFailed");
+        const message = err instanceof Error ? err.message : fallback;
+        toast.error(t("downloads.toasts.folderCreateErrorTitle"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [upsertFolder]
+    [t, upsertFolder]
   );
 
   const handleFolderAssociation = useCallback(
     async (folderId: string | null) => {
       const item = folderDialogItem;
       if (!item) {
-        throw new Error("Aucun téléchargement sélectionné.");
+        throw new Error(t("downloads.errors.noDownloadSelected"));
       }
       try {
         const response = await setDownloadFolder({ id: item.id, folderId: folderId ?? null });
@@ -715,7 +764,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           const resolvedKind: LibraryFolder["kind"] =
             rawKind === "audio" || rawKind === "video" || rawKind === "mixed" ? rawKind : "mixed";
           const timestamp = new Date().toISOString();
-          toast.success(`Associé au dossier ${response.folderName}`);
+          toast.success(t("downloads.toasts.folderAssociationSuccess", { name: response.folderName }));
           upsertFolder({
             id: response.folderId,
             name: response.folderName,
@@ -725,28 +774,29 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             updatedAt: response.folderUpdatedAt ?? timestamp
           });
         } else {
-          toast.success("Dossier dissocié");
+          toast.success(t("downloads.toasts.folderDissociated"));
         }
       } catch (err) {
         console.error("downloads: association folder failed", err);
-        const message = err instanceof Error ? err.message : "Association dossier impossible.";
-        toast.error("Association impossible", { description: message });
+        const fallback = t("downloads.errors.folderAssociationFailed");
+        const message = err instanceof Error ? err.message : fallback;
+        toast.error(t("downloads.toasts.genericAssociationError"), { description: message });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [folderDialogItem, upsertFolder]
+    [folderDialogItem, t, upsertFolder]
   );
 
   const handleDownloadFormat = useCallback(
     async (choice: DownloadPlan, metaOverride?: AnalyzeMeta) => {
       const normalizedUrl = draftUrl.trim();
       if (!normalizedUrl) {
-        toast.error("Collez une URL avant de lancer le téléchargement.");
+        toast.error(t("downloads.errors.urlRequired"));
         return;
       }
       const metaToUse = metaOverride ?? analysisMeta;
       if (!metaToUse) {
-        toast.error("Analyse en cours. Veuillez patienter.");
+        toast.error(t("downloads.errors.analysisInProgress"));
         return;
       }
 
@@ -755,13 +805,13 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         return itemUrl === normalizedUrl;
       });
       if (existing) {
-        toast.info("Téléchargement déjà en file ou en cours.");
+        toast.info(t("downloads.toasts.alreadyQueued"));
         return;
       }
 
       const lastEnqueued = lastEnqueuedRef.current;
       if (lastEnqueued && lastEnqueued.url === normalizedUrl) {
-        toast.info("Téléchargement déjà ajouté récemment.");
+        toast.info(t("downloads.toasts.recentlyAdded"));
         return;
       }
 
@@ -770,7 +820,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       const isAudio = format.kind === "audio";
 
       if (format.kind === "video" && !audioId) {
-        toast.error("Sélectionnez une piste audio pour cette vidéo.");
+        toast.error(t("downloads.errors.audioTrackRequired"));
         return;
       }
 
@@ -798,11 +848,15 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
         lastEnqueuedRef.current = { id, url: normalizedUrl };
         const playlistCount = metaToUse.kind === "playlist" ? metaToUse.playlist?.entries.length ?? 0 : 0;
+        const description = t("downloads.toasts.enqueueDescription", {
+          title: metaToUse.title ?? t("downloads.labels.untitled"),
+          uploader: metaToUse.uploader ?? t("downloads.labels.unknown")
+        });
         toast.success(
-          metaToUse.kind === "playlist" ? `Playlist ajoutée (${playlistCount} éléments)` : "Téléchargement ajouté",
-          {
-            description: `${metaToUse.title} • ${metaToUse.uploader}`
-          }
+          metaToUse.kind === "playlist"
+            ? t("downloads.toasts.playlistEnqueued", { count: playlistCount })
+            : t("downloads.toasts.downloadEnqueued"),
+          { description }
         );
 
         setPendingSelection(ids[0] ?? id);
@@ -811,22 +865,23 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         });
         resetAnalysisState();
       } catch (err) {
-        const message = err instanceof Error ? err.message : "Impossible de démarrer le téléchargement";
+        const fallback = t("downloads.errors.enqueueFailed");
+        const message = err instanceof Error ? err.message : fallback;
         toast.error(message);
       } finally {
         setDownloadBusy(false);
       }
     },
-    [actions, activeItems, analysisMeta, draftUrl, queueItems, resetAnalysisState]
+    [actions, activeItems, analysisMeta, draftUrl, queueItems, resetAnalysisState, t]
   );
 
   const handleStandardDownload = useCallback(() => {
     if (!selectedStandardPlan) {
-      toast.error("Aucun format sélectionné.");
+      toast.error(t("downloads.errors.noFormatSelected"));
       return;
     }
     handleDownloadFormat(selectedStandardPlan.plan);
-  }, [handleDownloadFormat, selectedStandardPlan]);
+  }, [handleDownloadFormat, selectedStandardPlan, t]);
 
   const currentPlaylistPlan = useMemo(
     () => (playlistTarget === "audio" ? buildAudioPlan(playlistQuality) : buildVideoPlan(playlistQuality)),
@@ -835,11 +890,11 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
   const handlePlaylistDownload = useCallback(() => {
     if (!analysisMeta || analysisMeta.kind !== "playlist") {
-      toast.error("Analyse playlist introuvable.");
+      toast.error(t("downloads.errors.playlistAnalysisMissing"));
       return;
     }
     if (selectedPlaylistCount === 0) {
-      toast.error("Sélectionnez au moins un élément de la playlist.");
+      toast.error(t("downloads.errors.playlistSelectionRequired"));
       return;
     }
 
@@ -849,12 +904,12 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     });
 
     if (!filteredEntries || filteredEntries.length === 0) {
-      toast.error("Sélectionnez au moins un élément de la playlist.");
+      toast.error(t("downloads.errors.playlistSelectionRequired"));
       return;
     }
 
     if (!currentPlaylistPlan) {
-      toast.error("Aucun format disponible pour cette combinaison.");
+      toast.error(t("downloads.errors.noPlanForSelection"));
       return;
     }
 
@@ -871,7 +926,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
     handleDownloadFormat(currentPlaylistPlan, filteredMeta);
     setShowPlaylistModal(false);
-  }, [analysisMeta, currentPlaylistPlan, handleDownloadFormat, playlistSelection, selectedPlaylistCount]);
+  }, [
+    analysisMeta,
+    currentPlaylistPlan,
+    handleDownloadFormat,
+    playlistSelection,
+    selectedPlaylistCount,
+    t
+  ]);
 
   useEffect(() => {
     const lastEnqueued = lastEnqueuedRef.current;
@@ -897,13 +959,31 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (nothingAvailable) {
       return {
         sections: [],
-        emptyMessage: "Aucun format exploitable n'a été détecté pour cette URL."
+        emptyMessage: t("downloads.formats.emptyMessage")
       };
     }
 
+    const columns = {
+      type: t("downloads.formats.columns.type"),
+      details: t("downloads.formats.columns.details"),
+      rate: t("downloads.formats.columns.rate"),
+      size: t("downloads.formats.columns.size"),
+      action: t("downloads.formats.columns.action")
+    };
+    const processingLabel = t("common.states.processing");
+    const downloadLabel = t("common.actions.download");
+    const progressiveTitle = t("downloads.formats.progressive.title");
+    const progressiveDescription = t("downloads.formats.progressive.description");
+    const adaptiveTitle = t("downloads.formats.adaptive.title");
+    const adaptiveDescription = t("downloads.formats.adaptive.description");
+    const audioTitle = t("downloads.formats.audio.title");
+    const audioDescription = t("downloads.formats.audio.description");
+    const associatedLabel = t("downloads.formats.audio.associatedLabel");
+    const noAudioAvailable = t("downloads.formats.audio.noAudioAvailable");
+
     const renderRow = (format: MediaFormat, action: React.ReactNode, extra?: React.ReactNode) => (
       <tr key={format.formatId} className="border-t border-white/10 bg-white/5">
-        <td className="px-3 py-2 text-sm text-ink/80">{formatTypeLabel(format)}</td>
+        <td className="px-3 py-2 text-sm text-ink/80">{formatKindLabel(format)}</td>
         <td className="px-3 py-2">
           <p className="text-sm font-semibold text-ink">{describeFormat(format) || format.formatId}</p>
           <div className="text-xs text-ink/60 space-x-2">
@@ -933,20 +1013,20 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       sections.push(
         <section key="progressive" className="space-y-2">
           <header className="flex items-center justify-between">
-            <h4 className="text-sm font-semibold text-ink">Vidéo progressive</h4>
-            <span className="text-xs text-ink/60">Flux vidéo avec audio intégré.</span>
+            <h4 className="text-sm font-semibold text-ink">{progressiveTitle}</h4>
+            <span className="text-xs text-ink/60">{progressiveDescription}</span>
           </header>
           <div className="overflow-hidden rounded-2xl border border-white/10">
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
-                  <th className="px-3 py-2 text-left">Type</th>
-                  <th className="px-3 py-2 text-left">Détails</th>
-                  <th className="px-3 py-2 text-left">Débit</th>
-                  <th className="px-3 py-2 text-left">Taille</th>
-                  <th className="px-3 py-2 text-right">Action</th>
-                </tr>
-              </thead>
+                  <th className="px-3 py-2 text-left">{columns.type}</th>
+                  <th className="px-3 py-2 text-left">{columns.details}</th>
+                  <th className="px-3 py-2 text-left">{columns.rate}</th>
+                  <th className="px-3 py-2 text-left">{columns.size}</th>
+                  <th className="px-3 py-2 text-right">{columns.action}</th>
+              </tr>
+            </thead>
               <tbody>
                 {progressiveFormats.map((format) =>
                   renderRow(
@@ -960,7 +1040,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                         downloadBusy && "opacity-50"
                       )}
                     >
-                      {downloadBusy ? "En cours…" : "Télécharger"}
+                      {downloadBusy ? processingLabel : downloadLabel}
                     </button>
                   )
                 )}
@@ -975,18 +1055,18 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       sections.push(
         <section key="adaptive" className="space-y-2">
           <header className="flex items-center justify-between">
-            <h4 className="text-sm font-semibold text-ink">Vidéo adaptative</h4>
-            <span className="text-xs text-ink/60">Sélectionnez une piste audio compatible.</span>
+            <h4 className="text-sm font-semibold text-ink">{adaptiveTitle}</h4>
+            <span className="text-xs text-ink/60">{adaptiveDescription}</span>
           </header>
           <div className="overflow-hidden rounded-2xl border border-white/10">
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
-                  <th className="px-3 py-2 text-left">Type</th>
-                  <th className="px-3 py-2 text-left">Détails</th>
-                  <th className="px-3 py-2 text-left">Débit</th>
-                  <th className="px-3 py-2 text-left">Taille</th>
-                  <th className="px-3 py-2 text-right">Action</th>
+                  <th className="px-3 py-2 text-left">{columns.type}</th>
+                  <th className="px-3 py-2 text-left">{columns.details}</th>
+                  <th className="px-3 py-2 text-left">{columns.rate}</th>
+                  <th className="px-3 py-2 text-left">{columns.size}</th>
+                  <th className="px-3 py-2 text-right">{columns.action}</th>
                 </tr>
               </thead>
               <tbody>
@@ -995,7 +1075,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                   const hasAudioOptions = audioFormats.length > 0;
                   const audioSelect = hasAudioOptions ? (
                     <div className="mt-2 text-xs text-ink/70">
-                      <label className="mr-2 font-semibold text-ink">Audio associé :</label>
+                      <label className="mr-2 font-semibold text-ink">{associatedLabel}</label>
                       <select
                         value={audioId ?? ""}
                         onChange={(event) =>
@@ -1011,7 +1091,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                       </select>
                     </div>
                   ) : (
-                    <p className="mt-2 text-[11px] text-red-500">Aucune piste audio disponible.</p>
+                    <p className="mt-2 text-[11px] text-red-500">{noAudioAvailable}</p>
                   );
 
                   return renderRow(
@@ -1025,7 +1105,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                         (downloadBusy || !audioId) && "opacity-50"
                       )}
                     >
-                      {downloadBusy ? "En cours…" : "Télécharger"}
+                      {downloadBusy ? processingLabel : downloadLabel}
                     </button>,
                     audioSelect
                   );
@@ -1041,18 +1121,18 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       sections.push(
         <section key="audio" className="space-y-2">
           <header className="flex items-center justify-between">
-            <h4 className="text-sm font-semibold text-ink">Pistes audio</h4>
-            <span className="text-xs text-ink/60">Téléchargez l'audio disponible ou convertissez en MP3.</span>
+            <h4 className="text-sm font-semibold text-ink">{audioTitle}</h4>
+            <span className="text-xs text-ink/60">{audioDescription}</span>
           </header>
           <div className="overflow-hidden rounded-2xl border border-white/10">
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
-                  <th className="px-3 py-2 text-left">Type</th>
-                  <th className="px-3 py-2 text-left">Détails</th>
-                  <th className="px-3 py-2 text-left">Débit</th>
-                  <th className="px-3 py-2 text-left">Taille</th>
-                  <th className="px-3 py-2 text-right">Action</th>
+                  <th className="px-3 py-2 text-left">{columns.type}</th>
+                  <th className="px-3 py-2 text-left">{columns.details}</th>
+                  <th className="px-3 py-2 text-left">{columns.rate}</th>
+                  <th className="px-3 py-2 text-left">{columns.size}</th>
+                  <th className="px-3 py-2 text-right">{columns.action}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1068,7 +1148,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                         downloadBusy && "opacity-50"
                       )}
                     >
-                      {downloadBusy ? "En cours…" : "Télécharger"}
+                      {downloadBusy ? processingLabel : downloadLabel}
                     </button>
                   )
                 )}
@@ -1084,11 +1164,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                           downloadBusy && "opacity-50"
                         )}
                       >
-                        {downloadBusy ? "En cours…" : "Télécharger en MP3"}
+                        {downloadBusy ? processingLabel : t("downloads.formats.audio.downloadMp3")}
                       </button>,
-                      <p className="mt-2 text-[11px] text-ink/60">
-                        Conversion automatique en MP3 après le téléchargement.
-                      </p>
+                      <p className="mt-2 text-[11px] text-ink/60">{t("downloads.formats.audio.mp3Hint")}</p>
                     )
                   : null}
               </tbody>
@@ -1101,15 +1179,17 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (subtitleFormats.length > 0) {
       sections.push(
         <section key="subtitles" className="space-y-1 rounded-2xl border border-dashed border-emerald/30 bg-mint/10 p-3 text-xs text-ink/70">
-          <p className="font-semibold text-ink">Sous-titres détectés</p>
+          <p className="font-semibold text-ink">{t("downloads.formats.subtitles.title")}</p>
           <ul className="list-inside list-disc space-y-1">
             {subtitleFormats.map((format) => (
               <li key={format.formatId}>
-                {format.language?.toUpperCase() ?? "Langue inconnue"} · {(format.displayExt ?? format.containerExt ?? "SUB").toUpperCase()}
+                {format.language?.toUpperCase() ?? t("downloads.formats.subtitles.unknownLanguage")}
+                {" "}·{" "}
+                {(format.displayExt ?? format.containerExt ?? "SUB").toUpperCase()}
               </li>
             ))}
           </ul>
-          <p className="text-[11px] text-ink/50">Le téléchargement des sous-titres sera proposé dans une prochaine version.</p>
+          <p className="text-[11px] text-ink/50">{t("downloads.formats.subtitles.notice")}</p>
         </section>
       );
     }
@@ -1126,7 +1206,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     audioChoices,
     handleDownloadFormat,
     hasNativeMp3,
-    mp3ConversionPlan
+    mp3ConversionPlan,
+    t,
+    formatKindLabel
   ]);
 
   const hasExpertFormats = formatSections.sections.length > 0;
@@ -1173,24 +1255,26 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   return (
     <div className="flex h-full flex-col gap-6">
       <header className="space-y-2">
-        <p className="text-xs uppercase tracking-[0.3em] text-emerald/60">Manage</p>
+        <p className="text-xs uppercase tracking-[0.3em] text-emerald/60">{t("downloads.page.badge")}</p>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-3xl font-semibold text-ink">Downloads</h2>
+          <h2 className="text-3xl font-semibold text-ink">{t("downloads.page.title")}</h2>
           <button
             type="button"
             onClick={() => setShowSupportModal(true)}
             className="rounded-full border border-emerald/20 px-3 py-2 text-xs font-semibold text-emerald transition hover:border-emerald/40 hover:bg-mint/20"
           >
-            Plateformes prises en charge
+            {t("downloads.page.supportButton")}
           </button>
         </div>
       </header>
 
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald/20 bg-white/70 px-4 py-3 shadow-soft">
         <div>
-          <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">Mode de téléchargement</p>
+          <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">{t("downloads.page.mode.badge")}</p>
           <p className="text-sm text-ink/70">
-            {isPlaylist ? "Gestion standard appliquée aux playlists." : "Basculer entre un choix rapide ou la sélection experte des formats."}
+            {isPlaylist
+              ? t("downloads.page.mode.playlistHint")
+              : t("downloads.page.mode.description")}
           </p>
         </div>
         <div className="flex items-center overflow-hidden rounded-full border border-emerald/20 bg-white">
@@ -1202,7 +1286,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
               isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
             )}
           >
-            Mode standard
+            {t("downloads.page.mode.standard")}
           </button>
           {!isPlaylist ? (
             <button
@@ -1213,7 +1297,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                 !isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
               )}
             >
-              Mode expert
+              {t("downloads.page.mode.expert")}
             </button>
           ) : null}
         </div>
@@ -1239,7 +1323,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       {isPlaylist ? (
         <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 shadow-innerSoft">
           <AlertTriangle className="h-4 w-4 text-amber-500" />
-          <span>Playlist chargée, uniquement le mode standard est disponible.</span>
+          <span>{t("downloads.playlist.banner")}</span>
         </div>
       ) : null}
 
@@ -1290,12 +1374,17 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-5xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
             <header className="flex items-start justify-between gap-4">
               <div>
-                <Dialog.Title className="text-2xl font-semibold text-ink">Formats disponibles</Dialog.Title>
+                <Dialog.Title className="text-2xl font-semibold text-ink">
+                  {t("downloads.expertModal.title")}
+                </Dialog.Title>
                 <Dialog.Description className="text-sm text-ink/60">
-                  Choisissez un format et utilisez le bouton "Télécharger" associé.
+                  {t("downloads.expertModal.description")}
                 </Dialog.Description>
               </div>
-              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+              <Dialog.Close
+                className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
+                aria-label={t("common.actions.close")}
+              >
                 <X className="h-4 w-4" strokeWidth={2.5} />
               </Dialog.Close>
             </header>
@@ -1318,37 +1407,45 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
           <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-5xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
             <header className="flex items-start justify-between gap-4">
               <div>
-                <Dialog.Title className="text-2xl font-semibold text-ink">Playlist : sélection des éléments</Dialog.Title>
+                <Dialog.Title className="text-2xl font-semibold text-ink">
+                  {t("downloads.playlist.modal.title")}
+                </Dialog.Title>
                 <Dialog.Description className="flex flex-wrap items-center gap-4 text-sm text-ink/60">
                   <span>
-                    Format :
+                    {t("downloads.playlist.modal.targetLabel")}
                     <select
                       value={playlistTarget}
                       onChange={(event) => setPlaylistTarget(event.target.value as "audio" | "video")}
                       className="ml-2 rounded-full border border-emerald/30 bg-white px-3 py-1 text-xs font-semibold text-emerald focus:outline-none focus:ring-2 focus:ring-emerald/30"
                     >
-                      <option value="audio">Audio</option>
-                      <option value="video">Vidéo</option>
+                      <option value="audio">{t("common.labels.audio")}</option>
+                      <option value="video">{t("common.labels.video")}</option>
                     </select>
                   </span>
                   <span>
-                    Qualité :
+                    {t("downloads.playlist.modal.qualityLabel")}
                     <select
                       value={playlistQuality}
                       onChange={(event) => setPlaylistQuality(event.target.value as DownloadQuality)}
                       className="ml-2 rounded-full border border-emerald/30 bg-white px-3 py-1 text-xs font-semibold text-emerald focus:outline-none focus:ring-2 focus:ring-emerald/30"
                     >
-                      <option value="high">Élevée</option>
-                      <option value="medium">Moyenne</option>
-                      <option value="low">Faible</option>
+                      <option value="high">{qualityLabels.high}</option>
+                      <option value="medium">{qualityLabels.medium}</option>
+                      <option value="low">{qualityLabels.low}</option>
                     </select>
                   </span>
                   <span>
-                    Sélection : {selectedPlaylistCount}/{allPlaylistKeys.length}
+                    {t("downloads.playlist.modal.selectionCount", {
+                      selected: selectedPlaylistCount,
+                      total: allPlaylistKeys.length
+                    })}
                   </span>
                 </Dialog.Description>
               </div>
-              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+              <Dialog.Close
+                className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
+                aria-label={t("common.actions.close")}
+              >
                 <X className="h-4 w-4" strokeWidth={2.5} />
               </Dialog.Close>
             </header>
@@ -1360,14 +1457,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                   onClick={selectAllPlaylist}
                   className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/50"
                 >
-                  <Check className="h-3 w-3" /> Tout sélectionner
+                  <Check className="h-3 w-3" /> {t("downloads.playlist.modal.selectAll")}
                 </button>
                 <button
                   type="button"
                   onClick={deselectAllPlaylist}
                   className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-white px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/30"
                 >
-                  Tout désélectionner
+                  {t("downloads.playlist.modal.deselectAll")}
                 </button>
               </div>
               <button
@@ -1379,7 +1476,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                   (downloadBusy || selectedPlaylistCount === 0 || !currentPlaylistPlan) && "cursor-not-allowed opacity-50"
                 )}
               >
-                {downloadBusy ? "En cours…" : "Télécharger la sélection"}
+                {downloadBusy ? t("common.states.processing") : t("downloads.playlist.modal.downloadSelection")}
               </button>
             </div>
 
@@ -1387,10 +1484,10 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
               <table className="min-w-full table-fixed bg-white/5 text-sm text-ink">
                 <thead className="bg-black/5 text-xs font-semibold uppercase text-ink/60">
                   <tr>
-                    <th className="w-12 px-3 py-2 text-left">Choix</th>
-                    <th className="w-[55%] px-3 py-2 text-left">Titre</th>
-                    <th className="w-[23%] px-3 py-2 text-left">Artiste / Chaîne</th>
-                    <th className="w-[15%] px-3 py-2 text-left">Durée</th>
+                    <th className="w-12 px-3 py-2 text-left">{t("downloads.playlist.modal.columns.select")}</th>
+                    <th className="w-[55%] px-3 py-2 text-left">{t("downloads.playlist.modal.columns.title")}</th>
+                    <th className="w-[23%] px-3 py-2 text-left">{t("downloads.playlist.modal.columns.uploader")}</th>
+                    <th className="w-[15%] px-3 py-2 text-left">{t("downloads.playlist.modal.columns.duration")}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1408,9 +1505,11 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                           />
                         </td>
                         <td className="px-3 py-2 align-middle text-sm font-semibold text-ink">
-                          <p>{entry.title ?? "Sans titre"}</p>
+                          <p>{entry.title ?? t("downloads.labels.untitled")}</p>
                         </td>
-                        <td className="px-3 py-2 align-middle text-sm text-ink/70">{entry.uploader ?? "Inconnu"}</td>
+                        <td className="px-3 py-2 align-middle text-sm text-ink/70">
+                          {entry.uploader ?? t("downloads.labels.unknown")}
+                        </td>
                         <td className="px-3 py-2 align-middle text-xs text-ink/60">
                           {formatPlaylistDuration(entry.duration)}
                         </td>

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
+import { DEFAULT_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from "@/data/languages";
 
 export type DownloadQuality = "low" | "medium" | "high";
 
@@ -9,6 +10,8 @@ const isValidQuality = (value: string): value is DownloadQuality =>
 type PreferencesState = {
   downloadQuality: DownloadQuality;
   setDownloadQuality: (quality: DownloadQuality) => void;
+  language: SupportedLanguage;
+  setLanguage: (language: SupportedLanguage) => void;
 };
 
 const fallbackStorage = {
@@ -24,7 +27,9 @@ export const usePreferencesStore = create<PreferencesState>()(
   persist(
     (set) => ({
       downloadQuality: "high",
-      setDownloadQuality: (quality) => set({ downloadQuality: quality })
+      setDownloadQuality: (quality) => set({ downloadQuality: quality }),
+      language: DEFAULT_LANGUAGE,
+      setLanguage: (language) => set({ language })
     }),
     {
       name: "preferences-store",
@@ -32,6 +37,9 @@ export const usePreferencesStore = create<PreferencesState>()(
       onRehydrateStorage: () => (state) => {
         if (state && !isValidQuality(state.downloadQuality)) {
           state.downloadQuality = "high";
+        }
+        if (state && !isSupportedLanguage(state.language)) {
+          state.language = DEFAULT_LANGUAGE;
         }
       }
     }

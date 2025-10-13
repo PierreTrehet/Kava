@@ -12,6 +12,7 @@ import {
 import type { DefaultDownloadPaths } from "@/lib/ipc";
 import { toast } from "sonner";
 import { cn } from "@/lib/cn";
+import { useTranslation } from "react-i18next";
 
 const AUDIO_BITRATES = [128, 160, 192, 224, 256, 320];
 const VIDEO_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"] as const;
@@ -47,6 +48,7 @@ type ConversionDialogProps = {
 };
 
 export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSuccess }: ConversionDialogProps) {
+  const { t } = useTranslation();
   const [preparation, setPreparation] = useState<ConversionPreparation | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +88,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
     }
 
     if (!entry?.path) {
-      setError("Chemin du fichier introuvable pour ce média.");
+      setError(t("conversion.dialog.errors.pathMissing"));
       return;
     }
 
@@ -103,7 +105,8 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
         setRemux(first?.mode === "remux");
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
       })
       .finally(() => setLoading(false));
   }, [open, entry]);
@@ -163,15 +166,15 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
 
   const handleSubmit = async () => {
     if (!entry || !entry.path) {
-      toast.error("Fichier introuvable");
+      toast.error(t("conversion.dialog.errors.fileMissing"));
       return;
     }
     if (!selectedSuggestion) {
-      toast.error("Sélectionnez un format");
+      toast.error(t("conversion.dialog.errors.noFormat"));
       return;
     }
     if (!outputDir.trim()) {
-      toast.error("Indiquez un dossier de sortie");
+      toast.error(t("conversion.dialog.errors.noDirectory"));
       return;
     }
 
@@ -217,12 +220,12 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
     setBusy(true);
     try {
       const response = await convertEnqueue(plan);
-      toast.success("Conversion en file", { description: entry.title });
+      toast.success(t("conversion.dialog.toasts.enqueued"), { description: entry.title });
       onOpenChange(false);
       onSuccess?.(response.jobId);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      toast.error("Impossible de convertir", { description: message });
+      toast.error(t("conversion.dialog.toasts.failed"), { description: message });
     } finally {
       setBusy(false);
     }
@@ -235,14 +238,14 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
           <header className="flex items-start justify-between gap-4 border-b border-emerald/10 pb-4">
             <div>
-              <Dialog.Title className="text-2xl font-semibold text-ink">Convertir le média</Dialog.Title>
+              <Dialog.Title className="text-2xl font-semibold text-ink">{t("conversion.dialog.title")}</Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                Choisissez le format de sortie pour {entry?.title ?? "ce média"}.
+                {t("conversion.dialog.subtitle", { title: entry?.title ?? t("conversion.dialog.unknownTitle") })}
               </Dialog.Description>
             </div>
             <Dialog.Close
               className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
-              aria-label="Fermer"
+              aria-label={t("common.actions.close")}
               disabled={busy}
             >
               <X className="h-4 w-4" strokeWidth={2.5} />
@@ -252,7 +255,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
           <div className="mt-4 space-y-4">
             {loading ? (
               <div className="flex items-center justify-center py-12 text-emerald/70">
-                <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Préparation en cours…
+                <Loader2 className="mr-2 h-5 w-5 animate-spin" /> {t("conversion.dialog.loading")}
               </div>
             ) : null}
 
@@ -263,28 +266,28 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
             {!loading && !error && preparation ? (
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-2xl border border-emerald/20 bg-mint/20 p-4">
-                  <h3 className="text-sm font-semibold text-ink">Source</h3>
+                  <h3 className="text-sm font-semibold text-ink">{t("conversion.dialog.source.title")}</h3>
                   <dl className="mt-3 space-y-1 text-xs text-ink/70">
                     <div className="flex justify-between gap-4">
-                      <dt className="font-medium">Nom</dt>
+                      <dt className="font-medium">{t("conversion.dialog.source.name")}</dt>
                       <dd className="truncate text-right" title={entry?.title}>{entry?.title}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <dt className="font-medium">Chemin</dt>
+                      <dt className="font-medium">{t("conversion.dialog.source.path")}</dt>
                       <dd className="truncate text-right" title={entry?.path}>{entry?.path}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <dt className="font-medium">Durée</dt>
+                      <dt className="font-medium">{t("conversion.dialog.source.duration")}</dt>
                       <dd>{formatDuration(preparation.meta.duration_sec)}</dd>
                     </div>
                     <div className="flex justify-between gap-4">
-                      <dt className="font-medium">Format</dt>
-                      <dd>{preparation.meta.container ?? "Inconnu"}</dd>
+                      <dt className="font-medium">{t("conversion.dialog.source.container")}</dt>
+                      <dd>{preparation.meta.container ?? t("conversion.dialog.source.unknown")}</dd>
                     </div>
                   </dl>
                 </div>
                 <div className="rounded-2xl border border-emerald/20 bg-mint/20 p-4">
-                  <h3 className="text-sm font-semibold text-ink">Formats proposés</h3>
+                  <h3 className="text-sm font-semibold text-ink">{t("conversion.dialog.suggestions.title")}</h3>
                   <div className="mt-3 space-y-2 text-xs text-ink/70">
                     {preparation.suggestions.map((suggestion) => {
                       const isSelected = suggestion.id === selectedSuggestion?.id;
@@ -311,12 +314,12 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
             {selectedSuggestion ? (
               <div className="rounded-2xl border border-emerald/20 bg-white p-4 shadow-soft">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-                  <Settings2 className="h-4 w-4 text-emerald" /> Paramètres
+                  <Settings2 className="h-4 w-4 text-emerald" /> {t("conversion.dialog.parameters.title")}
                 </h3>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
                   {selectedSuggestion.kind === "audio" ? (
                     <label className="space-y-1 text-sm text-ink">
-                      Débit (kb/s)
+                      {t("conversion.dialog.parameters.audio.bitrate")}
                       <select
                         value={audioBitrate}
                         onChange={(event) => setAudioBitrate(Number(event.target.value) || 320)}
@@ -332,7 +335,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                   ) : (
                     <>
                       <label className="space-y-1 text-sm text-ink">
-                        CRF
+                        {t("conversion.dialog.parameters.video.crf")}
                         <input
                           type="number"
                           min={0}
@@ -343,7 +346,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                         />
                       </label>
                       <label className="space-y-1 text-sm text-ink">
-                        Preset
+                        {t("conversion.dialog.parameters.video.preset")}
                         <select
                           value={videoPreset}
                           onChange={(event) => setVideoPreset(event.target.value)}
@@ -357,7 +360,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                         </select>
                       </label>
                       <label className="space-y-1 text-sm text-ink">
-                        Résolution max
+                        {t("conversion.dialog.parameters.video.maxResolution")}
                         <select
                           value={videoHeight}
                           onChange={(event) => {
@@ -368,13 +371,13 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                         >
                           {VIDEO_RESOLUTIONS.map((value) => (
                             <option key={value} value={value}>
-                              {value === "source" ? "Source" : `${value}p`}
+                              {value === "source" ? t("conversion.dialog.parameters.video.source") : `${value}p`}
                             </option>
                           ))}
                         </select>
                       </label>
                       <label className="space-y-1 text-sm text-ink">
-                        FPS
+                        {t("conversion.dialog.parameters.video.fps")}
                         <select
                           value={videoFps}
                           onChange={(event) => {
@@ -385,7 +388,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                         >
                           {VIDEO_FPS.map((value) => (
                             <option key={value} value={value}>
-                              {value === "source" ? "Source" : `${value} fps`}
+                              {value === "source" ? t("conversion.dialog.parameters.video.source") : `${value} fps`}
                             </option>
                           ))}
                         </select>
@@ -394,55 +397,55 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
                   )}
                   <label className="inline-flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={remux} onChange={(event) => setRemux(event.target.checked)} />
-                    Remux (copie sans ré-encodage)
+                    {t("conversion.dialog.parameters.video.remux")}
                   </label>
                   <label className="inline-flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={loudnorm} onChange={(event) => setLoudnorm(event.target.checked)} />
-                    Normalisation audio
+                    {t("conversion.dialog.parameters.audio.loudnorm")}
                   </label>
                   <label className="inline-flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={copySubs} onChange={(event) => setCopySubs(event.target.checked)} />
-                    Copier les sous-titres
+                    {t("conversion.dialog.parameters.common.copySubs")}
                   </label>
                   <label className="inline-flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={copyChapters} onChange={(event) => setCopyChapters(event.target.checked)} />
-                    Copier les chapitres
+                    {t("conversion.dialog.parameters.common.copyChapters")}
                   </label>
                   <label className="inline-flex items-center gap-2 text-sm text-ink">
                     <input type="checkbox" checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)} />
-                    Écraser si le fichier existe
+                    {t("conversion.dialog.parameters.common.overwrite")}
                   </label>
                 </div>
               </div>
             ) : null}
 
             <div className="rounded-2xl border border-emerald/20 bg-white p-4 shadow-soft">
-              <h3 className="text-sm font-semibold text-ink">Sortie</h3>
+              <h3 className="text-sm font-semibold text-ink">{t("conversion.dialog.output.title")}</h3>
               <div className="mt-3 grid gap-3 md:grid-cols-2">
                 <label className="space-y-1 text-sm text-ink">
-                  Dossier de sortie
+                  {t("conversion.dialog.output.directory")}
                   <input
                     type="text"
                     value={outputDir}
                     onChange={(event) => setOutputDir(event.target.value)}
-                    placeholder="C:\\Utilisateurs\\Moi\\Videos"
+                    placeholder={t("conversion.dialog.output.directoryPlaceholder")}
                     className="w-full rounded-lg border border-emerald/30 px-3 py-2 text-sm outline-none focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                   />
                 </label>
                 <label className="space-y-1 text-sm text-ink">
-                  Modèle de nommage
+                  {t("conversion.dialog.output.template")}
                   <input
                     type="text"
                     value={template}
                     onChange={(event) => setTemplate(event.target.value)}
                     className="w-full rounded-lg border border-emerald/30 px-3 py-2 text-sm outline-none focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                   />
-                  <p className="text-xs text-emerald/60">Variables: %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s</p>
+                  <p className="text-xs text-emerald/60">{t("conversion.dialog.output.templateHint")}</p>
                 </label>
               </div>
               {previewPath ? (
                 <p className="mt-3 text-xs text-emerald/70">
-                  Aperçu: <span className="font-semibold text-emerald">{previewPath}</span>
+                  {t("conversion.dialog.output.preview", { path: previewPath })}
                 </p>
               ) : null}
             </div>
@@ -455,7 +458,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
               className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
               disabled={busy}
             >
-              Annuler
+              {t("common.actions.cancel")}
             </button>
             <button
               type="button"
@@ -464,7 +467,7 @@ export function ConversionDialog({ open, entry, defaultPaths, onOpenChange, onSu
               disabled={busy || !selectedSuggestion}
             >
               {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Convertir
+              {t("conversion.dialog.actions.convert")}
             </button>
           </footer>
         </Dialog.Content>

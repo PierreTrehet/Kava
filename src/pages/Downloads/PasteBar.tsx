@@ -1,5 +1,6 @@
 import { FormEvent, useMemo, useState } from "react";
 import { cn } from "@/lib/cn";
+import { useTranslation } from "react-i18next";
 
 type PasteBarProps = {
   value: string;
@@ -36,6 +37,7 @@ export function PasteBar({
   showPlaylistButton = false,
   onOpenPlaylist
 }: PasteBarProps) {
+  const { t } = useTranslation();
   const [hasFocus, setHasFocus] = useState(false);
   const noStandardOptions = showStandardControls && standardChoices.length === 0;
   const hasRightControls = showStandardControls || showExpertButton || showPlaylistButton;
@@ -49,7 +51,7 @@ export function PasteBar({
       if (noStandardOptions) {
         return (
           <p className="rounded-xl border border-dashed border-emerald/30 bg-white/60 px-3 py-2 text-xs text-emerald/70 sm:ml-auto sm:text-right">
-            Aucun format compatible n'a été détecté pour cette URL.
+            {t("downloads.pasteBar.noCompatible")}
           </p>
         );
       }
@@ -75,7 +77,7 @@ export function PasteBar({
               standardDisabled && "cursor-not-allowed opacity-50"
             )}
           >
-            {downloadBusy ? "En cours…" : "Télécharger"}
+            {downloadBusy ? t("downloads.pasteBar.downloading") : t("downloads.pasteBar.download")}
           </button>
         </div>
       );
@@ -92,7 +94,7 @@ export function PasteBar({
               expertDisabled ? "cursor-not-allowed opacity-50" : "hover:border-emerald/50 hover:bg-mint/40"
             )}
           >
-            Ouvrir les formats disponibles
+            {t("downloads.pasteBar.openFormats")}
           </button>
         </div>
       );
@@ -105,7 +107,7 @@ export function PasteBar({
             onClick={() => onOpenPlaylist?.()}
             className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-2 text-sm font-semibold text-white transition sm:w-auto hover:bg-emerald/90"
           >
-            Gérer la playlist
+            {t("downloads.pasteBar.managePlaylist")}
           </button>
         </div>
       );
@@ -136,10 +138,10 @@ export function PasteBar({
       }
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <label className="text-sm font-semibold text-ink">Collez une URL de média</label>
+        <label className="text-sm font-semibold text-ink">{t("downloads.pasteBar.label")}</label>
         <div className="flex items-center gap-2 text-xs text-emerald/70">
-          {analyzing ? <span className="animate-pulse">Analyse en cours…</span> : null}
-          {downloadBusy ? <span>Téléchargement…</span> : null}
+          {analyzing ? <span className="animate-pulse">{t("downloads.pasteBar.analyzing")}</span> : null}
+          {downloadBusy ? <span>{t("downloads.pasteBar.processingDownload")}</span> : null}
         </div>
       </div>
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -149,7 +151,7 @@ export function PasteBar({
           onFocus={() => setHasFocus(true)}
           onBlur={() => setHasFocus(false)}
           type="url"
-          placeholder="https://"
+          placeholder={t("downloads.pasteBar.placeholder")}
           className={cn(
             "flex-1 rounded-2xl border border-emerald/20 bg-white px-4 py-3 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20",
             hasRightControls ? "sm:max-w-[420px]" : "sm:max-w-full"

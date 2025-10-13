@@ -1,15 +1,17 @@
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import type { AnalyzeMeta, AnalysisStatus, DownloadState, QueueItem } from "./types";
 
-const STATE_LABELS: Record<DownloadState, string> = {
-  queued: "En file",
-  analyzing: "Analyse",
-  ready: "Prêt",
-  downloading: "Téléchargement",
-  postprocessing: "Post-traitement",
-  completed: "Terminé",
-  paused: "En pause",
-  canceled: "Annulé",
-  error: "Erreur"
+const STATE_KEYS: Record<DownloadState, string> = {
+  queued: "downloads.detail.state.queued",
+  analyzing: "downloads.detail.state.analyzing",
+  ready: "downloads.detail.state.ready",
+  downloading: "downloads.detail.state.downloading",
+  postprocessing: "downloads.detail.state.postprocessing",
+  completed: "downloads.detail.state.completed",
+  paused: "downloads.detail.state.paused",
+  canceled: "downloads.detail.state.canceled",
+  error: "downloads.detail.state.error"
 };
 
 const formatDuration = (seconds?: number) => {
@@ -54,17 +56,26 @@ type DetailPaneProps = {
 };
 
 export function DetailPane({ item, analysis }: DetailPaneProps) {
+  const { t } = useTranslation();
+
   if (!item) {
     return <AnalysisPreview analysis={analysis} />;
   }
 
   const { meta, progress = 0 } = item;
   const progressValue = Math.min(progress, 100);
-  const infoRows = [
-    { label: "État", value: STATE_LABELS[item.state] ?? item.state },
-    { label: "Format", value: item.format.toUpperCase() },
-    { label: "Durée", value: formatDuration(meta?.duration) }
-  ];
+  const stateLabel = t(STATE_KEYS[item.state] ?? STATE_KEYS.queued);
+  const infoRows = useMemo(
+    () => [
+      { label: t("downloads.detail.info.state"), value: stateLabel },
+      { label: t("downloads.detail.info.format"), value: item.format.toUpperCase() },
+      { label: t("downloads.detail.info.duration"), value: formatDuration(meta?.duration) }
+    ],
+    [item.format, meta?.duration, stateLabel, t]
+  );
+  const rateLabel = t("downloads.detail.progress.rate", { value: formatRate(item.rateKBps) });
+  const etaLabel = t("downloads.detail.progress.eta", { value: formatEta(item.etaSec) });
+  const uploaderLabel = meta?.uploader ?? t("downloads.detail.meta.unknownUploader");
 
   return (
     <div className="flex h-full flex-col gap-6 overflow-y-auto pr-1">
@@ -79,7 +90,7 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
           )}
         </div>
         <h3 className="mt-4 text-2xl font-semibold text-ink">{meta?.title ?? item.url}</h3>
-        <p className="text-sm text-ink/70">{meta?.uploader ?? "Inconnu"}</p>
+        <p className="text-sm text-ink/70">{uploaderLabel}</p>
 
         <dl className="mt-5 space-y-3 text-sm text-ink/70">
           {infoRows.map((row) => (
@@ -92,7 +103,7 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
 
         <div className="mt-5 space-y-2">
           <div className="flex items-center justify-between text-sm text-emerald/80">
-            <span>Progression</span>
+            <span>{t("downloads.detail.progress.title")}</span>
             <span>{Math.round(progressValue)}%</span>
           </div>
           <div className="h-3 overflow-hidden rounded-full bg-mint/30">
@@ -102,8 +113,8 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
             />
           </div>
           <div className="flex items-center justify-between text-xs text-emerald/60">
-            <span>Débit {formatRate(item.rateKBps)}</span>
-            <span>ETA {formatEta(item.etaSec)}</span>
+            <span>{rateLabel}</span>
+            <span>{etaLabel}</span>
           </div>
         </div>
       </div>
@@ -122,13 +133,18 @@ type AnalysisPreviewProps = {
 };
 
 function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
+  const { t } = useTranslation();
   const status = analysis?.status ?? "idle";
 
   if (status === "loading") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-emerald/70 shadow-innerSoft">
-        <p className="text-sm font-medium text-emerald">Analyse en cours…</p>
-        <p className="text-xs text-emerald/60">Extraction des métadonnées depuis {analysis?.url ?? "votre lien"}.</p>
+        <p className="text-sm font-medium text-emerald">{t("downloads.detail.preview.loading.title")}</p>
+        <p className="text-xs text-emerald/60">
+          {t("downloads.detail.preview.loading.subtitle", {
+            url: analysis?.url ?? t("downloads.detail.preview.loading.defaultUrl")
+          })}
+        </p>
       </div>
     );
   }
@@ -136,8 +152,10 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
   if (status === "error") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-coral shadow-innerSoft">
-        <p className="text-sm font-semibold">Analyse impossible</p>
-        <p className="text-xs text-coral/70">{analysis?.error ?? "Vérifiez le lien et réessayez."}</p>
+        <p className="text-sm font-semibold">{t("downloads.detail.preview.error.title")}</p>
+        <p className="text-xs text-coral/70">
+          {analysis?.error ?? t("downloads.detail.preview.error.subtitle")}
+        </p>
       </div>
     );
   }
@@ -162,11 +180,11 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
 
           <dl className="mt-5 space-y-3 text-sm text-ink/70">
             <div className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-              <dt className="font-medium text-emerald/70">Durée</dt>
+              <dt className="font-medium text-emerald/70">{t("downloads.detail.info.duration")}</dt>
               <dd className="text-emerald">{formatDuration(meta.duration)}</dd>
             </div>
             <div className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-              <dt className="font-medium text-emerald/70">Licence</dt>
+              <dt className="font-medium text-emerald/70">{t("downloads.detail.preview.license")}</dt>
               <dd className="text-emerald">{meta.license}</dd>
             </div>
           </dl>
@@ -175,13 +193,13 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
         {meta.kind === "playlist" && meta.playlist ? (
           <div className="rounded-2xl bg-white/70 p-4 text-sm text-ink shadow-innerSoft">
             <header className="mb-3 flex items-center justify-between">
-              <h4 className="text-base font-semibold text-ink">Playlist</h4>
+              <h4 className="text-base font-semibold text-ink">{t("downloads.detail.preview.playlist.title")}</h4>
               <span className="rounded-full bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald">
-                {meta.playlist.count} titres
+                {t("downloads.detail.preview.playlist.badge", { count: meta.playlist.count })}
               </span>
             </header>
             {meta.playlist.entries.length === 0 ? (
-              <p className="text-xs text-ink/60">Les détails des pistes seront disponibles après le téléchargement.</p>
+              <p className="text-xs text-ink/60">{t("downloads.detail.preview.playlist.empty")}</p>
             ) : (
               <>
                 <ol className="space-y-2">
@@ -200,7 +218,11 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
                   ))}
                 </ol>
                 {meta.playlist.entries.length > 6 ? (
-                  <p className="mt-3 text-xs text-ink/60">… et {meta.playlist.entries.length - 6} autres titres.</p>
+                  <p className="mt-3 text-xs text-ink/60">
+                    {t("downloads.detail.preview.playlist.more", {
+                      count: meta.playlist.entries.length - 6
+                    })}
+                  </p>
                 ) : null}
               </>
             )}
@@ -208,10 +230,9 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
         ) : null}
 
         <div className="rounded-2xl bg-mint/20 p-4 text-sm text-emerald/80 shadow-innerSoft">
-          <p className="font-semibold text-emerald">Prêt à télécharger</p>
+          <p className="font-semibold text-emerald">{t("downloads.detail.ready.title")}</p>
           <p className="mt-2 leading-relaxed">
-            Cliquez sur « Download » pour ajouter ce média à la file. Les progrès s’afficheront ici dès le démarrage du
-            téléchargement.
+            {t("downloads.detail.ready.description", { action: t("common.actions.download") })}
           </p>
         </div>
       </div>
@@ -220,10 +241,8 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 rounded-2xl bg-white/60 p-6 text-center text-ink/70 shadow-innerSoft">
-      <p className="text-lg font-semibold">Aucun élément sélectionné</p>
-      <p className="text-sm leading-relaxed">
-        Collez un lien pour analyser automatiquement la source, ou choisissez un téléchargement existant dans la file.
-      </p>
+      <p className="text-lg font-semibold">{t("downloads.detail.empty.title")}</p>
+      <p className="text-sm leading-relaxed">{t("downloads.detail.empty.description")}</p>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
 import { composeFolderPath, deriveBasePath, sanitizeFolderName, splitFolderPath } from "@/utils/folderPath";
 import { cn } from "@/lib/cn";
 import { createPortal } from "react-dom";
+import { useTranslation } from "react-i18next";
 
 type FolderManagerDialogProps = {
   open: boolean;
@@ -16,12 +17,6 @@ type FolderManagerDialogProps = {
   onUpdate: (payload: { id: string; name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
   onDelete: (id: string) => Promise<void>;
   onOpenFolder?: (path: string) => Promise<void>;
-};
-
-const KIND_LABELS: Record<"audio" | "video" | "mixed", string> = {
-  audio: "Audio",
-  video: "Vidéo",
-  mixed: "Mixte"
 };
 
 
@@ -35,6 +30,8 @@ export function FolderManagerDialog({
   onDelete,
   onOpenFolder
 }: FolderManagerDialogProps) {
+  const { t } = useTranslation();
+  const translateKind = (kind: "audio" | "video" | "mixed") => t(`library.folderManager.kind.${kind}`);
   const [createName, setCreateName] = useState("");
   const [createBasePath, setCreateBasePath] = useState("");
   const [createBusy, setCreateBusy] = useState(false);
@@ -78,12 +75,12 @@ export function FolderManagerDialog({
     }
     const sanitizedName = sanitizeFolderName(createName);
     if (!sanitizedName) {
-      setCreateError("Indiquez un nom de dossier.");
+      setCreateError(t("library.folderManager.errors.nameRequired"));
       return;
     }
     const basePath = createBasePath.trim();
     if (!basePath) {
-      setCreateError("Sélectionnez un dossier parent.");
+      setCreateError(t("library.folderManager.errors.baseRequired"));
       return;
     }
     const { finalPath, sanitizedName: finalName } = composeFolderPath(basePath, sanitizedName);
@@ -93,7 +90,7 @@ export function FolderManagerDialog({
       await onCreate({ name: finalName, kind: "mixed", path: finalPath });
       setCreateName("");
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Création du dossier impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderManager.errors.createFailed");
       setCreateError(message);
     } finally {
       setCreateBusy(false);
@@ -117,12 +114,12 @@ export function FolderManagerDialog({
     }
     const sanitizedName = sanitizeFolderName(editName);
     if (!sanitizedName) {
-      setEditError("Indiquez un nom de dossier.");
+      setEditError(t("library.folderManager.errors.nameRequired"));
       return;
     }
     const basePath = editBasePath.trim();
     if (!basePath) {
-      setEditError("Sélectionnez un dossier parent.");
+      setEditError(t("library.folderManager.errors.baseRequired"));
       return;
     }
     const { finalPath, sanitizedName: finalName } = composeFolderPath(basePath, sanitizedName);
@@ -132,7 +129,7 @@ export function FolderManagerDialog({
       await onUpdate({ id: editingId, name: finalName, kind: editKind, path: finalPath });
       setEditingId(null);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Mise à jour impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderManager.errors.updateFailed");
       setEditError(message);
     } finally {
       setEditBusy(false);
@@ -169,7 +166,7 @@ export function FolderManagerDialog({
       }
       setFolderToDelete(null);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Suppression impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderManager.errors.deleteFailed");
       setDeleteError(message);
     } finally {
       setDeletingId(null);
@@ -191,12 +188,9 @@ export function FolderManagerDialog({
               onClick={(event) => event.stopPropagation()}
             >
               <h3 id="folder-delete-title" className="text-xl font-semibold text-ink">
-                Supprimer le dossier&nbsp;?
+                {t("library.folderManager.delete.title")}
               </h3>
-              <p className="mt-3 text-sm text-ink/70">
-                Tous les médias associés à ce dossier seront supprimés de votre bibliothèque. Les fichiers présents sur votre
-                disque resteront intacts.
-              </p>
+              <p className="mt-3 text-sm text-ink/70">{t("library.folderManager.delete.description")}</p>
               {deleteError ? <p className="mt-3 text-sm text-coral">{deleteError}</p> : null}
               <div className="mt-6 flex justify-end gap-3">
                 <button
@@ -205,7 +199,7 @@ export function FolderManagerDialog({
                   className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20 disabled:opacity-60"
                   disabled={Boolean(deletingId)}
                 >
-                  Annuler
+                  {t("common.actions.cancel")}
                 </button>
                 <button
                   type="button"
@@ -213,7 +207,7 @@ export function FolderManagerDialog({
                   className="rounded-full bg-coral px-4 py-2 text-sm font-semibold text-white transition hover:bg-coral/90 disabled:opacity-60"
                   disabled={Boolean(deletingId)}
                 >
-                  Supprimer
+                  {t("common.actions.delete")}
                 </button>
               </div>
             </div>
@@ -236,35 +230,38 @@ export function FolderManagerDialog({
             <div className="flex flex-col max-h-[80vh]">
               <header className="flex items-start justify-between gap-4 border-b border-emerald/10 px-6 py-4">
                 <div>
-                  <Dialog.Title className="text-2xl font-semibold text-ink">Gérer les dossiers</Dialog.Title>
+                  <Dialog.Title className="text-2xl font-semibold text-ink">{t("library.folderManager.title")}</Dialog.Title>
                   <Dialog.Description className="text-sm text-ink/60">
-                  Créez et ajustez vos dossiers personnalisés pour organiser les téléchargements.
-                </Dialog.Description>
-              </div>
-              <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
-                <X className="h-4 w-4" strokeWidth={2.5} />
-              </Dialog.Close>
-            </header>
+                    {t("library.folderManager.description")}
+                  </Dialog.Description>
+                </div>
+                <Dialog.Close
+                  className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
+                  aria-label={t("common.actions.close")}
+                >
+                  <X className="h-4 w-4" strokeWidth={2.5} />
+                </Dialog.Close>
+              </header>
 
             <div className="flex-1 space-y-6 overflow-y-auto px-6 py-5">
               <section className="rounded-2xl border border-emerald/20 bg-mint/20 p-4">
-                <h3 className="text-sm font-semibold text-ink">Créer un dossier</h3>
+                <h3 className="text-sm font-semibold text-ink">{t("library.folderManager.createSection.title")}</h3>
                 <label className="mt-3 flex flex-col gap-1 text-sm text-ink">
-                  Nom
+                  {t("library.folderManager.createSection.nameLabel")}
                   <input
                     value={createName}
                     onChange={(event) => setCreateName(event.target.value)}
-                    placeholder="Nom du dossier"
+                    placeholder={t("library.folderManager.createSection.namePlaceholder")}
                     className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                   />
                 </label>
                 <label className="mt-3 flex flex-col gap-1 text-sm text-ink">
-                  Dossier parent
+                  {t("library.folderManager.createSection.baseLabel")}
                   <div className="flex items-center gap-2">
                     <input
                       value={createBasePath}
                       onChange={(event) => setCreateBasePath(event.target.value)}
-                      placeholder={defaultPaths?.audio ?? "%UserProfile%/Music"}
+                      placeholder={defaultPaths?.audio ?? t("library.folderManager.createSection.basePlaceholder")}
                       className="flex-1 rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                     />
                     <button
@@ -282,18 +279,18 @@ export function FolderManagerDialog({
                             setCreateBasePath(selected);
                           }
                         } catch (err) {
-                          const message = err instanceof Error ? err.message : "Sélection impossible.";
+                          const message = err instanceof Error ? err.message : t("library.folderManager.errors.browseFailed");
                           setCreateError(message);
                         }
                       }}
                       className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
                     >
-                      Parcourir
+                      {t("library.folderManager.createSection.browse")}
                     </button>
                   </div>
                 </label>
                 <p className="mt-2 rounded-xl border border-dashed border-emerald/30 bg-white px-3 py-2 text-xs text-emerald/70">
-                  Chemin final : <span className="font-semibold text-emerald">{createPreview}</span>
+                  {t("library.folderManager.createSection.preview", { path: createPreview })}
                 </p>
                 {createError ? <p className="mt-2 text-sm text-coral">{createError}</p> : null}
                 <div className="mt-3 flex justify-end">
@@ -304,19 +301,21 @@ export function FolderManagerDialog({
                     disabled={createBusy}
                   >
                     <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
-                    Créer
+                    {t("library.folderManager.createSection.action")}
                   </button>
                 </div>
               </section>
 
               <section className="space-y-3">
                 <header className="flex items-center justify-between">
-                  <h3 className="text-sm font-semibold text-ink">Dossiers enregistrés</h3>
-                  <span className="text-xs text-emerald/60">{folders.length} dossier(s)</span>
+                  <h3 className="text-sm font-semibold text-ink">{t("library.folderManager.list.title")}</h3>
+                  <span className="text-xs text-emerald/60">
+                    {t("library.folderManager.list.count", { count: folders.length })}
+                  </span>
                 </header>
                 {folders.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-emerald/25 bg-mint/20 px-4 py-8 text-center text-sm text-emerald/70">
-                    Aucun dossier enregistré pour le moment.
+                    {t("library.folderManager.list.empty")}
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -333,7 +332,9 @@ export function FolderManagerDialog({
                           {isEditing ? (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between gap-2">
-                                <h4 className="text-sm font-semibold text-ink">Modifier {folder.name}</h4>
+                                <h4 className="text-sm font-semibold text-ink">
+                                  {t("library.folderManager.edit.title", { name: folder.name })}
+                                </h4>
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -342,11 +343,11 @@ export function FolderManagerDialog({
                                   }}
                                   className="rounded-full border border-emerald/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
                                 >
-                                  Annuler
+                                  {t("common.actions.cancel")}
                                 </button>
                               </div>
                               <label className="flex flex-col gap-1 text-sm text-ink">
-                                Nom
+                                {t("library.folderManager.edit.nameLabel")}
                                 <input
                                   value={editName}
                                   onChange={(event) => setEditName(event.target.value)}
@@ -354,7 +355,7 @@ export function FolderManagerDialog({
                                 />
                               </label>
                               <label className="flex flex-col gap-1 text-sm text-ink">
-                                Dossier parent
+                                {t("library.folderManager.edit.baseLabel")}
                                 <input
                                   value={editBasePath}
                                   onChange={(event) => setEditBasePath(event.target.value)}
@@ -362,7 +363,7 @@ export function FolderManagerDialog({
                                 />
                               </label>
                               <p className="rounded-xl border border-dashed border-emerald/20 bg-mint/20 px-3 py-2 text-xs text-emerald/70">
-                                Chemin final : <span className="font-semibold text-emerald">{editPreview}</span>
+                                {t("library.folderManager.edit.preview", { path: editPreview })}
                               </p>
                               {editError ? <p className="text-sm text-coral">{editError}</p> : null}
                               <div className="flex items-center justify-end gap-2">
@@ -373,7 +374,7 @@ export function FolderManagerDialog({
                                   disabled={editBusy}
                                 >
                                   <Save className="h-4 w-4" strokeWidth={2.2} />
-                                  Enregistrer
+                                  {t("common.actions.save")}
                                 </button>
                               </div>
                             </div>
@@ -383,7 +384,7 @@ export function FolderManagerDialog({
                                 <div>
                                   <p className="text-sm font-semibold text-ink">{folder.name}</p>
                                   <p className="text-xs uppercase tracking-wide text-emerald/50">
-                                    {KIND_LABELS[folder.kind as "audio" | "video" | "mixed"]} · {folder.path}
+                                    {`${translateKind(folder.kind as "audio" | "video" | "mixed")} · ${folder.path}`}
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -392,7 +393,7 @@ export function FolderManagerDialog({
                                       type="button"
                                       onClick={() => onOpenFolder(folder.path)}
                                       className="rounded-full border border-emerald/30 p-2 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                                      aria-label="Ouvrir le dossier"
+                                      aria-label={t("library.folderManager.actions.open")}
                                     >
                                       <ExternalLink className="h-4 w-4" strokeWidth={2.2} />
                                     </button>
@@ -401,7 +402,7 @@ export function FolderManagerDialog({
                                     type="button"
                                     onClick={() => startEditing(folder)}
                                     className="rounded-full border border-emerald/30 p-2 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                                    aria-label="Modifier le dossier"
+                                    aria-label={t("library.folderManager.actions.edit")}
                                   >
                                     <Pencil className="h-4 w-4" strokeWidth={2.2} />
                                   </button>
@@ -409,7 +410,7 @@ export function FolderManagerDialog({
                                     type="button"
                                     onClick={() => requestDelete(folder)}
                                     className="rounded-full border border-coral/40 p-2 text-coral transition hover:border-coral/60 hover:bg-coral/10"
-                                    aria-label="Supprimer le dossier"
+                                    aria-label={t("library.folderManager.actions.delete")}
                                     disabled={deletingId === folder.id}
                                   >
                                     <Trash2 className="h-4 w-4" strokeWidth={2.2} />

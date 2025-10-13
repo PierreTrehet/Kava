@@ -1,17 +1,12 @@
 import { cn } from "@/lib/cn";
 import { Pause, Play, Square } from "lucide-react";
-import type { QueueItem } from "./types";
+import { useTranslation } from "react-i18next";
+import type { LicenseLabel, QueueItem } from "./types";
 
-const STATUS_LABELS: Record<QueueItem["state"], string> = {
-  queued: "En file",
-  analyzing: "Analyse",
-  ready: "Prêt",
-  downloading: "Téléchargement",
-  postprocessing: "Post-traitement",
-  completed: "Terminé",
-  paused: "En pause",
-  canceled: "Annulé",
-  error: "Erreur"
+const LICENSE_LABEL_TRANSLATIONS: Record<LicenseLabel, string> = {
+  "Creative Commons": "downloads.card.licenseLabels.creativeCommons",
+  Standard: "downloads.card.licenseLabels.standard",
+  Unknown: "downloads.card.licenseLabels.unknown"
 };
 
 const formatDuration = (seconds?: number) => {
@@ -52,6 +47,7 @@ export function DownloadCard({
   onCancel,
   onClean
 }: DownloadCardProps) {
+  const { t } = useTranslation();
   const { meta, state, progress = 0, playlistProgress } = item;
   const displayThumb = meta?.thumbUrl ?? meta?.playlist?.thumbUrl;
   const isDownloading = state === "downloading" || state === "postprocessing";
@@ -66,13 +62,21 @@ export function DownloadCard({
 
   const handleCardClick = () => onSelect();
 
-  const progressLabel = isCanceled
-    ? STATUS_LABELS.canceled
-    : isError
-    ? STATUS_LABELS.error
-    : playlistProgress
-    ? `${playlistProgress.done}/${playlistProgress.total}`
-    : `${Math.round(progress)}%`;
+  const licenseLabelKey = (meta?.license ?? "Unknown") as LicenseLabel;
+  const licenseLabel = t(LICENSE_LABEL_TRANSLATIONS[licenseLabelKey]);
+  let progressLabel: string;
+  if (isCanceled) {
+    progressLabel = t("downloads.queue.status.canceled");
+  } else if (isError) {
+    progressLabel = t("downloads.queue.status.error");
+  } else if (playlistProgress) {
+    progressLabel = t("downloads.card.progress.playlist", {
+      done: playlistProgress.done,
+      total: playlistProgress.total
+    });
+  } else {
+    progressLabel = t("downloads.card.progress.percent", { value: Math.round(progress) });
+  }
   const progressClasses = isCanceled || isError ? "bg-coral/20 text-coral" : isDownloading ? "bg-emerald/15 text-emerald" : "bg-mint/40 text-emerald/80";
 
   return (
@@ -94,7 +98,7 @@ export function DownloadCard({
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <div className="min-w-0">
             <p className="truncate text-base font-semibold text-ink">{meta?.title ?? item.url}</p>
-            <p className="truncate text-sm text-ink/70">{meta?.uploader ?? "Inconnu"}</p>
+            <p className="truncate text-sm text-ink/70">{meta?.uploader ?? t("downloads.detail.meta.unknownUploader")}</p>
           </div>
           <div className="flex items-center gap-3 text-sm text-emerald/70">
             <span
@@ -119,15 +123,19 @@ export function DownloadCard({
           <span className="rounded-full bg-mint/40 px-3 py-1 font-medium text-emerald/80">{item.format.toUpperCase()}</span>
           {meta?.kind === "playlist" ? (
             <span>
-              Titres {" "}
               {playlistProgress
-                ? `${playlistProgress.done}/${playlistProgress.total}`
-                : `${meta.playlist?.count ?? 0}`}
+                ? t("downloads.card.playlistProgress", {
+                    done: playlistProgress.done,
+                    total: playlistProgress.total
+                  })
+                : t("downloads.card.playlistCount", {
+                    count: meta.playlist?.count ?? 0
+                  })}
             </span>
           ) : (
-            <span>Durée {formatDuration(meta?.duration)}</span>
+            <span>{t("downloads.card.duration", { duration: formatDuration(meta?.duration) })}</span>
           )}
-          <span>Licence {meta?.license ?? "Unknown"}</span>
+          <span>{t("downloads.card.license", { license: licenseLabel })}</span>
         </div>
         <div className="h-2 overflow-hidden rounded-full bg-mint/30">
           <div className="h-full rounded-full bg-emerald/70 transition-[width] duration-300" style={{ width: `${Math.min(progress, 100)}%` }} />
@@ -143,7 +151,7 @@ export function DownloadCard({
             }}
             className="flex h-10 items-center justify-center rounded-xl bg-mint/40 px-4 text-sm font-semibold text-emerald transition hover:bg-mint/60"
           >
-            Clean
+            {t("downloads.queue.actions.cleanCompleted")}
           </button>
         ) : (
           <>

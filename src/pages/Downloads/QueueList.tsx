@@ -1,26 +1,44 @@
+import { useCallback } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { fr } from "date-fns/locale";
+import type { Locale } from "date-fns";
+import { arSA, de, enUS, es, fr, id as idLocale, it, ptBR, tr, zhCN } from "date-fns/locale";
 import { FolderPlus, ListMusic } from "lucide-react";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/cn";
 import type { QueueItem } from "./types";
 
-const getStatusBadge = (state: QueueItem["state"]) => {
+const DATE_LOCALES: Record<SupportedLanguage, Locale> = {
+  fr,
+  en: enUS,
+  es,
+  "pt-BR": ptBR,
+  de,
+  it,
+  id: idLocale,
+  "zh-Hans": zhCN,
+  ar: arSA,
+  tr
+};
+import { DEFAULT_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from "@/data/languages";
+
+const getStatusBadge = (state: QueueItem["state"], t: TFunction) => {
   switch (state) {
     case "completed":
-      return { label: "Terminé", classes: "border-emerald/30 bg-emerald/10 text-emerald" };
+      return { label: t("downloads.queue.status.completed"), classes: "border-emerald/30 bg-emerald/10 text-emerald" };
     case "paused":
-      return { label: "En pause", classes: "border-amber-300/60 bg-amber-200/40 text-amber-700" };
+      return { label: t("downloads.queue.status.paused"), classes: "border-amber-300/60 bg-amber-200/40 text-amber-700" };
     case "canceled":
-      return { label: "Arrêté", classes: "border-ink/20 bg-ink/10 text-ink" };
+      return { label: t("downloads.queue.status.canceled"), classes: "border-ink/20 bg-ink/10 text-ink" };
     case "error":
-      return { label: "Erreur", classes: "border-coral/40 bg-coral/10 text-coral" };
+      return { label: t("downloads.queue.status.error"), classes: "border-coral/40 bg-coral/10 text-coral" };
     default:
-      return { label: "En cours", classes: "border-emerald/25 bg-mint/40 text-emerald" };
+      return { label: t("downloads.queue.status.active"), classes: "border-emerald/25 bg-mint/40 text-emerald" };
   }
 };
 
-const renderStatusBadge = (item: QueueItem) => {
-  const variant = getStatusBadge(item.state);
+const renderStatusBadge = (item: QueueItem, t: TFunction) => {
+  const variant = getStatusBadge(item.state, t);
   return (
     <span
       className={cn(
@@ -33,33 +51,30 @@ const renderStatusBadge = (item: QueueItem) => {
   );
 };
 
-const renderSourceBadge = (label: string) => (
+const renderSourceBadge = (label: string, t: TFunction) => (
   <span className="inline-flex items-center rounded-full border border-emerald/25 bg-mint/40 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald">
-    Source : {label}
+    {t("downloads.queue.badges.source", { source: label })}
   </span>
 );
 
-const formatProgress = (item: QueueItem) => {
+const formatProgress = (item: QueueItem, t: TFunction) => {
   if (item.state === "completed") {
     return "100%";
   }
   if (item.state === "error") {
-    return item.errorReason ?? "Erreur";
+    return item.errorReason ?? t("downloads.queue.progress.errorFallback");
   }
   if (item.state === "canceled") {
-    return item.progress ? `${Math.round(item.progress)}%` : "Arrêté";
+    return item.progress ? `${Math.round(item.progress)}%` : t("downloads.queue.progress.canceledFallback");
   }
   if (item.state === "paused") {
-    return item.progress ? `${Math.round(item.progress)}%` : "En pause";
+    return item.progress ? `${Math.round(item.progress)}%` : t("downloads.queue.progress.pausedFallback");
   }
   if (typeof item.progress === "number") {
     return `${Math.round(item.progress)}%`;
   }
   return "--";
 };
-
-const formatQueueDate = (timestamp: number) =>
-  formatDistanceToNow(new Date(timestamp), { addSuffix: true, locale: fr });
 
 type QueueListProps = {
   downloadingItems: QueueItem[];
@@ -93,7 +108,8 @@ const renderActionButtons = (
     onClean?: (id: string) => Promise<void> | void;
     onAssociatePlaylist?: (item: QueueItem) => void;
     onAssociateFolder?: (item: QueueItem) => void;
-  }
+  },
+  t: TFunction
 ) => {
   const buttons: {
     key: string;
@@ -108,7 +124,7 @@ const renderActionButtons = (
     buttons.push({
       key: "playlist",
       label: "",
-      srLabel: "Associer à une playlist",
+      srLabel: t("downloads.queue.actions.associatePlaylist"),
       onClick: () => handlers.onAssociatePlaylist?.(item),
       icon: <ListMusic className="h-4 w-4" strokeWidth={2.2} />
     });
@@ -118,7 +134,7 @@ const renderActionButtons = (
     buttons.push({
       key: "folder",
       label: "",
-      srLabel: "Associer à un dossier",
+      srLabel: t("downloads.queue.actions.associateFolder"),
       onClick: () => handlers.onAssociateFolder?.(item),
       icon: <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
     });
@@ -127,7 +143,7 @@ const renderActionButtons = (
   if (item.state === "downloading" || item.state === "postprocessing" || item.state === "ready") {
     buttons.push({
       key: "pause",
-      label: "Pause",
+      label: t("downloads.queue.actions.pause"),
       onClick: () => handleAsync(() => handlers.onPause(item.id))
     });
   }
@@ -135,13 +151,13 @@ const renderActionButtons = (
   if (item.state === "paused" || item.state === "canceled") {
     buttons.push({
       key: "resume",
-      label: "Reprendre",
+      label: t("downloads.queue.actions.resume"),
       onClick: () => handleAsync(() => handlers.onResume(item.id))
     });
   } else if (item.state === "error") {
     buttons.push({
       key: "retry",
-      label: "Réessayer",
+      label: t("downloads.queue.actions.retry"),
       onClick: () => handleAsync(() => handlers.onResume(item.id))
     });
   }
@@ -149,7 +165,7 @@ const renderActionButtons = (
   if (item.state !== "completed" && item.state !== "canceled") {
     buttons.push({
       key: "cancel",
-      label: "Annuler",
+      label: t("downloads.queue.actions.cancel"),
       onClick: () => handleAsync(() => handlers.onCancel(item.id))
     });
   }
@@ -157,13 +173,13 @@ const renderActionButtons = (
   if ((item.state === "completed" || item.state === "canceled") && handlers.onClean) {
     buttons.push({
       key: "remove",
-      label: "Retirer",
+      label: t("downloads.queue.actions.remove"),
       onClick: () => handleAsync(() => handlers.onClean?.(item.id))
     });
   }
 
   if (buttons.length === 0) {
-    return "—";
+    return t("downloads.queue.noActions");
   }
 
   return (
@@ -197,6 +213,8 @@ const renderActionButtons = (
 };
 
 const renderTable = (
+  t: TFunction,
+  formatQueueDate: (timestamp: number) => string,
   title: string,
   items: QueueItem[],
   emptyMessage: string,
@@ -219,25 +237,25 @@ const renderTable = (
       <header className="flex items-center justify-between">
         <h3 className="text-lg font-semibold text-ink">{title}</h3>
         <div className="flex items-center gap-3">
-          {loading ? <span className="text-xs text-emerald/60">Actualisation...</span> : null}
+          {loading ? <span className="text-xs text-emerald/60">{t("downloads.queue.loading")}</span> : null}
           {extraActions ? extraActions() : null}
         </div>
       </header>
       {!hasItems ? (
         <p className="rounded-xl border border-dashed border-emerald/20 bg-mint/20 px-4 py-8 text-center text-sm text-emerald/70">
-          {loading ? "Chargement..." : emptyMessage}
+          {loading ? t("common.states.loading") : emptyMessage}
         </p>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-white/10">
           <table className="min-w-full table-fixed bg-white/5 text-sm text-ink">
             <thead className="bg-black/10 text-xs font-semibold text-ink/70">
               <tr>
-                <th className="w-[36%] px-3 py-2 text-left align-middle">Titre</th>
-                <th className="w-[12%] px-3 py-2 text-left align-middle">Format</th>
-                <th className="w-[16%] px-3 py-2 text-left align-middle">Progression</th>
-                <th className="w-[12%] px-3 py-2 text-left align-middle">Débit</th>
-                <th className="w-[14%] px-3 py-2 text-left align-middle">Ajouté</th>
-                <th className="w-[10%] px-3 py-2 text-right align-middle">Actions</th>
+                <th className="w-[36%] px-3 py-2 text-left align-middle">{t("downloads.queue.columns.title")}</th>
+                <th className="w-[12%] px-3 py-2 text-left align-middle">{t("downloads.queue.columns.format")}</th>
+                <th className="w-[16%] px-3 py-2 text-left align-middle">{t("downloads.queue.columns.progress")}</th>
+                <th className="w-[12%] px-3 py-2 text-left align-middle">{t("downloads.queue.columns.rate")}</th>
+                <th className="w-[14%] px-3 py-2 text-left align-middle">{t("downloads.queue.columns.added")}</th>
+                <th className="w-[10%] px-3 py-2 text-right align-middle">{t("downloads.queue.columns.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -258,26 +276,29 @@ const renderTable = (
                       <p className="font-semibold text-ink">{metaTitle}</p>
                       <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
                         {metaUploader ? <p className="text-ink/60">{metaUploader}</p> : null}
-                        {renderStatusBadge(item)}
-                        {renderSourceBadge(item.sourceLabel)}
+                        {renderStatusBadge(item, t)}
+                        {renderSourceBadge(item.sourceLabel, t)}
                         {item.playlistName ? (
                           <span className="inline-flex items-center rounded-full border border-emerald/20 bg-emerald/10 px-2.5 py-0.5 font-semibold uppercase tracking-wide text-emerald">
-                            Playlist: {item.playlistName}
+                            {t("downloads.queue.badges.playlist", { name: item.playlistName })}
                           </span>
                         ) : null}
                         {item.folderName ? (
                           <span className="inline-flex items-center rounded-full border border-ink/15 bg-ink/5 px-2.5 py-0.5 font-semibold uppercase tracking-wide text-ink/70">
-                            Dossier: {item.folderName}
+                            {t("downloads.queue.badges.folder", { name: item.folderName })}
                           </span>
                         ) : null}
                       </div>
                     </td>
                     <td className="w-[12%] px-3 py-2 text-ink/70">{item.format.toUpperCase?.() ?? item.format}</td>
                     <td className="w-[16%] px-3 py-2 text-ink/70">
-                      <p>{formatProgress(item)}</p>
+                      <p>{formatProgress(item, t)}</p>
                       {item.playlistProgress ? (
                         <p className="text-xs text-ink/50">
-                          {item.playlistProgress.done}/{item.playlistProgress.total} éléments
+                          {t("downloads.queue.progress.playlist", {
+                            done: item.playlistProgress.done,
+                            total: item.playlistProgress.total
+                          })}
                         </p>
                       ) : null}
                     </td>
@@ -286,7 +307,7 @@ const renderTable = (
                     </td>
                     <td className="w-[14%] px-3 py-2 text-ink/70">{formatQueueDate(item.createdAt)}</td>
                     <td className="w-[10%] px-3 py-2 text-right">
-                      {renderActionButtons(item, actionHandlers)}
+                      {renderActionButtons(item, actionHandlers, t)}
                     </td>
                   </tr>
                 );
@@ -313,35 +334,44 @@ export function QueueList({
   onRequestPlaylist,
   onRequestFolder
 }: QueueListProps) {
+  const { t, i18n } = useTranslation();
+  const language = isSupportedLanguage(i18n.language) ? (i18n.language as SupportedLanguage) : DEFAULT_LANGUAGE;
+  const dateLocale = DATE_LOCALES[language] ?? fr;
+  const formatQueueDate = useCallback(
+    (timestamp: number) => formatDistanceToNow(new Date(timestamp), { addSuffix: true, locale: dateLocale }),
+    [dateLocale]
+  );
   const combinedItems = [...downloadingItems, ...completedItems].sort((a, b) => b.createdAt - a.createdAt);
   const hasCompleted = completedItems.length > 0;
 
   return (
     <div className="min-h-0 flex-1 space-y-6 overflow-hidden pr-2">
       {renderTable(
-        "Téléchargements",
+        t,
+        formatQueueDate,
+        t("downloads.queue.title"),
         combinedItems,
-        "Aucun téléchargement pour le moment.",
+        t("downloads.queue.empty"),
         loading,
-      selectedId ?? null,
-      onSelect,
-      {
-        onPause,
-        onResume,
-        onCancel,
-        onClean,
-        onAssociatePlaylist: onRequestPlaylist,
-        onAssociateFolder: onRequestFolder
-      },
-      () =>
-        hasCompleted && onCleanAll
+        selectedId ?? null,
+        onSelect,
+        {
+          onPause,
+          onResume,
+          onCancel,
+          onClean,
+          onAssociatePlaylist: onRequestPlaylist,
+          onAssociateFolder: onRequestFolder
+        },
+        () =>
+          hasCompleted && onCleanAll
             ? (
                 <button
                   type="button"
                   onClick={() => handleAsync(onCleanAll)}
                   className="rounded-full border border-emerald/30 px-2.5 py-1 text-xs font-semibold text-emerald transition hover:bg-emerald/10"
                 >
-                  Nettoyer les terminés
+                  {t("downloads.queue.actions.cleanCompleted")}
                 </button>
               )
             : null

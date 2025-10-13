@@ -4,6 +4,7 @@ import { FolderPlus, HardDrive, Locate, Search, X } from "lucide-react";
 import { open as openDialog } from "@tauri-apps/api/dialog";
 import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
 import { composeFolderPath, sanitizeFolderName } from "@/utils/folderPath";
+import { useTranslation } from "react-i18next";
 
 type FolderAssociationDialogProps = {
   open: boolean;
@@ -17,12 +18,6 @@ type FolderAssociationDialogProps = {
   onCreate: (payload: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
 };
 
-const KIND_LABELS: Record<"audio" | "video" | "mixed", string> = {
-  audio: "Audio",
-  video: "Vidéo",
-  mixed: "Mixte"
-};
-
 export function FolderAssociationDialog({
   open,
   onOpenChange,
@@ -34,6 +29,7 @@ export function FolderAssociationDialog({
   onConfirm,
   onCreate
 }: FolderAssociationDialogProps) {
+  const { t } = useTranslation();
   const [mode, setMode] = useState<"select" | "create">("select");
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(currentFolderId);
@@ -84,7 +80,7 @@ export function FolderAssociationDialog({
       await onConfirm(selectedId ?? null);
       onOpenChange(false);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Association impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.generic");
       setError(message);
     } finally {
       setBusy(false);
@@ -102,12 +98,12 @@ export function FolderAssociationDialog({
     }
     const sanitizedName = sanitizeFolderName(createName);
     if (!sanitizedName) {
-      setError("Indiquez un nom pour le dossier.");
+      setError(t("library.folderAssociation.errors.nameRequired"));
       return;
     }
     const basePath = createBasePath.trim();
     if (!basePath) {
-      setError("Indiquez un chemin de dossier.");
+      setError(t("library.folderAssociation.errors.pathRequired"));
       return;
     }
     setBusy(true);
@@ -123,7 +119,7 @@ export function FolderAssociationDialog({
         // Ensure compatibility for a future re-render.
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Création du dossier impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.createFailed");
       setError(message);
     } finally {
       setBusy(false);
@@ -143,7 +139,7 @@ export function FolderAssociationDialog({
         setCreateBasePath(selected);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Sélection du dossier impossible.";
+      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.browseFailed");
       setError(message);
     }
   };
@@ -157,13 +153,17 @@ export function FolderAssociationDialog({
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
           <header className="flex items-start justify-between gap-4">
             <div>
-              <Dialog.Title className="text-2xl font-semibold text-ink">Associer à un dossier</Dialog.Title>
+              <Dialog.Title className="text-2xl font-semibold text-ink">{t("library.folderAssociation.title")}</Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                {itemTitle ? `Sélectionnez un dossier pour « ${itemTitle} ». ` : ""}
-                Utilisez un dossier personnalisé pour classer vos téléchargements.
+                {itemTitle
+                  ? t("library.folderAssociation.descriptionWithItem", { title: itemTitle })
+                  : t("library.folderAssociation.description")}
               </Dialog.Description>
             </div>
-            <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50" aria-label="Fermer">
+            <Dialog.Close
+              className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
+              aria-label={t("common.actions.close")}
+            >
               <X className="h-4 w-4" strokeWidth={2.5} />
             </Dialog.Close>
           </header>
@@ -176,7 +176,7 @@ export function FolderAssociationDialog({
                   <input
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Rechercher un dossier"
+                    placeholder={t("library.folderAssociation.searchPlaceholder")}
                     className="h-9 flex-1 border-none bg-transparent text-sm text-ink outline-none"
                   />
                 </div>
@@ -190,12 +190,12 @@ export function FolderAssociationDialog({
                         : "border-emerald/10 bg-white text-ink hover:border-emerald/30 hover:bg-mint/20"
                     }`}
                   >
-                    <span>Dossier par défaut</span>
+                    <span>{t("library.folderAssociation.defaultOption")}</span>
                     {selectedId === null ? <HardDrive className="h-4 w-4" strokeWidth={2.2} /> : null}
                   </button>
                   {filteredFolders.length === 0 ? (
                     <p className="rounded-2xl border border-dashed border-emerald/25 bg-mint/20 px-4 py-6 text-center text-sm text-emerald/70">
-                      Aucun dossier compatible. Créez un dossier pour commencer.
+                      {t("library.folderAssociation.emptyMessage")}
                     </p>
                   ) : (
                     filteredFolders.map((folder) => {
@@ -215,7 +215,7 @@ export function FolderAssociationDialog({
                             <span className="text-sm font-semibold">{folder.name}</span>
                             <span className="text-xs text-emerald/60">{folder.path}</span>
                             <span className="text-[11px] uppercase tracking-wide text-emerald/50">
-                              {KIND_LABELS[folder.kind]}
+                              {t(`library.folderAssociation.kind.${folder.kind}`)}
                             </span>
                           </div>
                           {isSelected ? <Locate className="h-4 w-4" strokeWidth={2.2} /> : null}
@@ -233,27 +233,31 @@ export function FolderAssociationDialog({
                   className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald/40 bg-mint/20 px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/30"
                 >
                   <FolderPlus className="h-4 w-4" strokeWidth={2.4} />
-                  Créer un dossier...
+                  {t("library.folderAssociation.createButton")}
                 </button>
               </>
             ) : (
               <div className="space-y-4 rounded-2xl border border-emerald/20 bg-mint/20 px-4 py-4">
                 <label className="flex flex-col gap-1 text-sm text-ink">
-                  Nom du dossier
+                  {t("library.folderAssociation.create.nameLabel")}
                   <input
                     value={createName}
                     onChange={(event) => setCreateName(event.target.value)}
-                    placeholder="Nom du dossier"
+                    placeholder={t("library.folderAssociation.create.namePlaceholder")}
                     className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                   />
                 </label>
                 <label className="flex flex-col gap-1 text-sm text-ink">
-                  Dossier parent
+                  {t("library.folderAssociation.create.baseLabel")}
                   <div className="flex items-center gap-2">
                     <input
                       value={createBasePath}
                       onChange={(event) => setCreateBasePath(event.target.value)}
-                      placeholder={itemKind === "audio" ? "%UserProfile%/Music" : "%UserProfile%/Videos"}
+                      placeholder={
+                        itemKind === "audio"
+                          ? t("library.folderAssociation.create.basePlaceholderAudio")
+                          : t("library.folderAssociation.create.basePlaceholderVideo")
+                      }
                       className="flex-1 rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
                     />
                     <button
@@ -261,12 +265,12 @@ export function FolderAssociationDialog({
                       onClick={handleBrowse}
                       className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
                     >
-                      Parcourir...
+                      {t("library.folderAssociation.create.browse")}
                     </button>
                   </div>
                 </label>
                 <p className="rounded-xl border border-dashed border-emerald/20 bg-white/80 px-3 py-2 text-xs text-emerald/70">
-                  Chemin final : <span className="font-semibold text-emerald">{previewPath}</span>
+                  {t("library.folderAssociation.create.preview", { path: previewPath })}
                 </p>
                 <div className="flex items-center gap-3">
                   <button
@@ -278,7 +282,7 @@ export function FolderAssociationDialog({
                     }}
                     className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
                   >
-                    Retour
+                    {t("library.folderAssociation.create.back")}
                   </button>
                   <button
                     type="button"
@@ -286,7 +290,7 @@ export function FolderAssociationDialog({
                     className="inline-flex items-center justify-center rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
                     disabled={busy}
                   >
-                    Créer
+                    {t("library.folderAssociation.create.action")}
                   </button>
                 </div>
               </div>
@@ -302,7 +306,7 @@ export function FolderAssociationDialog({
               className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
               disabled={busy}
             >
-              Annuler
+              {t("common.actions.cancel")}
             </button>
             <button
               type="button"
@@ -310,7 +314,7 @@ export function FolderAssociationDialog({
               className="rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
               disabled={busy || !hasChanges}
             >
-              Confirmer
+              {t("common.actions.confirm")}
             </button>
           </footer>
         </Dialog.Content>

@@ -1,0 +1,782 @@
+{
+  "languages": {
+    "fr": "Francese",
+    "en": "Inglese",
+    "es": "Spagnolo",
+    "ptBR": "Portoghese (Brasile)",
+    "de": "Tedesco",
+    "it": "Italiano",
+    "id": "Indonesiano",
+    "zhHans": "Cinese semplificato",
+    "ar": "Arabo",
+    "tr": "Turco"
+  },
+  "common": {
+    "actions": {
+      "cancel": "Annulla",
+      "close": "Chiudi",
+      "download": "Scarica",
+      "save": "Salva",
+      "selectAll": "Seleziona tutto",
+      "deselectAll": "Deseleziona tutto",
+      "manage": "Gestisci",
+      "open": "Apri",
+      "apply": "Applica",
+      "retry": "Riprova",
+      "pause": "Metti in pausa",
+      "resume": "Riprendi",
+      "delete": "Elimina",
+      "confirm": "Conferma"
+    },
+    "states": {
+      "loading": "Caricamento…",
+      "processing": "Elaborazione…",
+      "idle": "In attesa",
+      "error": "Errore",
+      "success": "Successo"
+    },
+    "labels": {
+      "audio": "Audio",
+      "video": "Video",
+      "playlist": "Playlist",
+      "unknown": "Sconosciuto",
+      "untitled": "Senza titolo",
+      "path": "Percorso",
+      "duration": "Durata",
+      "format": "Formato",
+      "name": "Nome",
+      "source": "Fonte",
+      "license": "Licenza",
+      "uploader": "Artista / Canale"
+    },
+    "quality": {
+      "low": "Bassa",
+      "medium": "Media",
+      "high": "Alta"
+    },
+    "formats": {
+      "progressive": "Progressivo",
+      "video": "Video",
+      "audio": "Audio",
+      "subtitle": "Sottotitolo",
+      "other": "Altro"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "Downloader definitivo"
+    },
+    "nav": {
+      "downloads": {
+        "label": "Download",
+        "description": "Analisi e coda"
+      },
+      "library": {
+        "label": "Libreria",
+        "description": "Libreria locale"
+      },
+      "settings": {
+        "label": "Impostazioni",
+        "description": "Preferenze e diagnostica"
+      },
+      "help": {
+        "label": "Aiuto",
+        "description": "Supporto e FAQ"
+      }
+    },
+    "freemiumNotice": "Freemium: {{count}} download rimanenti",
+    "licenseBadge": "Licenza: CC / Standard / Sconosciuta (informazioni)",
+    "footerDisclaimer": "Kava non blocca i download in base alla licenza del contenuto. L’utente è responsabile di verificare i propri diritti d’uso."
+  },
+  "help": {
+    "title": "Guida e FAQ",
+    "subtitle": "Suggerimenti per risolvere i problemi più comuni.",
+    "placeholder": "Il contenuto della guida è in preparazione."
+  },
+  "settings": {
+    "title": "Impostazioni",
+    "subtitle": "Regola le tue preferenze e la diagnostica.",
+    "downloads": {
+      "title": "Download",
+      "description": "Scegli la qualità predefinita utilizzata in modalità standard durante i download.",
+      "defaultQualityLabel": "Qualità predefinita",
+      "qualityCurrent": "Qualità attuale: {{quality}}",
+      "qualityOptions": {
+        "low": "Bassa — privilegia file più leggeri (360p / audio ~96 kbps)",
+        "medium": "Media — equilibrio tra dimensioni e qualità (720p / audio ~160 kbps)",
+        "high": "Alta — migliore qualità disponibile (1080p+ / audio ~320 kbps)"
+      },
+      "qualityLabels": {
+        "low": "Bassa",
+        "medium": "Media",
+        "high": "Alta"
+      }
+    },
+    "language": {
+      "title": "Lingua",
+      "description": "Scegli la lingua dell’applicazione.",
+      "label": "Lingua dell’app"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "Analisi non riuscita. Controlla il link e riprova.",
+        "invalidUrl": "URL non valida. Controlla il link prima di riprovare.",
+        "ytdlpGeneric": "Analisi non riuscita: yt-dlp ha restituito un errore.",
+        "ytdlpMessage": "Analisi non riuscita: {{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "Nessun formato compatibile rilevato per questo URL.",
+      "download": "Scarica",
+      "downloading": "In corso…",
+      "openFormats": "Apri formati disponibili",
+      "managePlaylist": "Gestisci playlist",
+      "label": "Incolla un URL multimediale",
+      "analyzing": "Analisi in corso…",
+      "processingDownload": "Download in corso…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "Download",
+      "empty": "Nessun download al momento.",
+      "loading": "Aggiornamento…",
+      "columns": {
+        "title": "Titolo",
+        "format": "Formato",
+        "progress": "Avanzamento",
+        "rate": "Velocità",
+        "added": "Aggiunto",
+        "actions": "Azioni"
+      },
+      "status": {
+        "completed": "Completato",
+        "paused": "In pausa",
+        "canceled": "Interrotto",
+        "error": "Errore",
+        "active": "In corso"
+      },
+      "actions": {
+        "associatePlaylist": "Associa a una playlist",
+        "associateFolder": "Associa a una cartella",
+        "pause": "Metti in pausa",
+        "resume": "Riprendi",
+        "retry": "Riprova",
+        "cancel": "Annulla",
+        "remove": "Rimuovi",
+        "cleanCompleted": "Pulisci completati"
+      },
+      "badges": {
+        "source": "Fonte: {{source}}",
+        "playlist": "Playlist: {{name}}",
+        "folder": "Cartella: {{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} elementi",
+        "errorFallback": "Errore",
+        "canceledFallback": "Interrotto",
+        "pausedFallback": "In pausa"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} brani",
+      "playlistCount": "{{count}} brano",
+      "playlistCount_plural": "{{count}} brani",
+      "duration": "Durata {{duration}}",
+      "license": "Licenza {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "Creative Commons",
+        "standard": "Standard",
+        "unknown": "Sconosciuta"
+      }
+    },
+    "sort": {
+      "label": "Ordina",
+      "options": {
+        "title": "Ordina per titolo",
+        "uploader": "Ordina per artista",
+        "createdAt": "Ordina per data"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "la migliore traccia audio disponibile",
+      "mp3ConversionNote": "Conversione da {{reference}}",
+      "audioFormatFallback": "Audio {{ext}}",
+      "audioNativeLabel": "Audio ({{label}}, qualità {{quality}})",
+      "audioMp3FallbackLabel": "Audio MP3 (conversione, qualità {{quality}})",
+      "audioMp3ConversionLabel": "Audio MP3 (conversione, qualità {{quality}})",
+      "videoFormatFallback": "Video {{ext}}",
+      "videoLabel": "Video ({{label}}, qualità {{quality}})",
+      "qualityToken": {
+        "low": "bassa",
+        "medium": "media",
+        "high": "alta"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "Nome della playlist obbligatorio.",
+      "playlistCreateFailed": "Impossibile creare la playlist.",
+      "noDownloadSelected": "Nessun download selezionato.",
+      "playlistAssociationFailed": "Impossibile associare la playlist.",
+      "folderCreateFailed": "Impossibile creare la cartella.",
+      "folderAssociationFailed": "Impossibile associare la cartella.",
+      "urlRequired": "Incolla un URL prima di avviare il download.",
+      "analysisInProgress": "Analisi in corso. Attendere.",
+      "audioTrackRequired": "Seleziona una traccia audio per questo video.",
+      "enqueueFailed": "Impossibile avviare il download.",
+      "noFormatSelected": "Nessun formato selezionato.",
+      "playlistAnalysisMissing": "Analisi della playlist non trovata.",
+      "playlistSelectionRequired": "Seleziona almeno un elemento della playlist.",
+      "noPlanForSelection": "Nessun formato compatibile per questa selezione.",
+      "analysisFailed": "Analisi non riuscita."
+    },
+    "toasts": {
+      "playlistCreated": "Playlist {{name}} creata",
+      "playlistCreateErrorTitle": "Impossibile creare la playlist",
+      "playlistAssociationSuccess": "Associato alla playlist {{name}}",
+      "playlistDissociated": "Playlist scollegata",
+      "genericAssociationError": "Associazione non riuscita",
+      "folderCreated": "Cartella {{name}} pronta",
+      "folderCreateErrorTitle": "Impossibile creare la cartella",
+      "folderAssociationSuccess": "Associato alla cartella {{name}}",
+      "folderDissociated": "Cartella scollegata",
+      "alreadyQueued": "Il download è già in coda o in corso.",
+      "recentlyAdded": "Il download è stato aggiunto di recente.",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "Playlist aggiunta ({{count}} elementi)",
+      "downloadEnqueued": "Download aggiunto"
+    },
+    "labels": {
+      "playlist": "Playlist",
+      "untitled": "Senza titolo",
+      "unknown": "Sconosciuto"
+    },
+    "formats": {
+      "emptyMessage": "Nessun formato utilizzabile è stato rilevato per questo URL.",
+      "columns": {
+        "type": "Tipo",
+        "details": "Dettagli",
+        "rate": "Bitrate",
+        "size": "Dimensione",
+        "action": "Azione"
+      },
+      "progressive": {
+        "title": "Video progressivo",
+        "description": "Flusso video con audio integrato."
+      },
+      "adaptive": {
+        "title": "Video adattivo",
+        "description": "Seleziona una traccia audio compatibile."
+      },
+      "audio": {
+        "title": "Tracce audio",
+        "description": "Scarica l'audio disponibile o converti in MP3.",
+        "associatedLabel": "Audio associato:",
+        "noAudioAvailable": "Nessuna traccia audio disponibile.",
+        "downloadMp3": "Scarica in MP3",
+        "mp3Hint": "Conversione automatica in MP3 dopo il download."
+      },
+      "subtitles": {
+        "title": "Sottotitoli rilevati",
+        "unknownLanguage": "Lingua sconosciuta",
+        "notice": "Il download dei sottotitoli sarà disponibile in una versione futura."
+      }
+    },
+    "page": {
+      "badge": "Gestisci",
+      "title": "Download",
+      "supportButton": "Piattaforme supportate",
+      "mode": {
+        "badge": "Modalità di download",
+        "playlistHint": "Flusso standard applicato alle playlist.",
+        "description": "Passa tra selezione rapida o formati avanzati.",
+        "standard": "Modalità standard",
+        "expert": "Modalità esperta"
+      }
+    },
+    "expertModal": {
+      "title": "Formati disponibili",
+      "description": "Scegli un formato e usa il pulsante \"Scarica\" corrispondente."
+    },
+    "playlist": {
+      "banner": "Playlist rilevata; è disponibile solo la modalità standard.",
+      "modal": {
+        "title": "Playlist: seleziona gli elementi",
+        "targetLabel": "Formato:",
+        "qualityLabel": "Qualità:",
+        "selectionCount": "Selezione: {{selected}}/{{total}}",
+        "selectAll": "Seleziona tutto",
+        "deselectAll": "Deseleziona tutto",
+        "downloadSelection": "Scarica selezione",
+        "columns": {
+          "select": "Scelta",
+          "title": "Titolo",
+          "uploader": "Artista / Canale",
+          "duration": "Durata"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "Playlist",
+      "subtitle": "Organizza i tuoi contenuti e prepara sessioni di ascolto o visione.",
+      "placeholder": "Nome della playlist",
+      "createButton": "Aggiungi",
+      "empty": {
+        "title": "Nessuna playlist al momento.",
+        "subtitle": "Crea la tua prima playlist per raggruppare i preferiti come desideri."
+      },
+      "countLabel": "{{count}} brano",
+      "countLabel_plural": "{{count}} brani",
+      "moreItems": "+ {{count}} altro",
+      "moreItems_plural": "+ {{count}} altri",
+      "addHint": "Aggiungi contenuti tramite il menu “…” degli elementi della libreria."
+    },
+    "folderManager": {
+      "title": "Gestisci cartelle",
+      "description": "Crea e modifica cartelle personalizzate per organizzare i download.",
+      "createSection": {
+        "title": "Crea una cartella",
+        "nameLabel": "Nome",
+        "namePlaceholder": "I miei download",
+        "baseLabel": "Cartella principale",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Sfoglia…",
+        "preview": "Percorso finale: {{path}}",
+        "action": "Aggiungi"
+      },
+      "list": {
+        "title": "Cartelle salvate",
+        "count": "{{count}} cartella",
+        "count_plural": "{{count}} cartelle",
+        "empty": "Nessuna cartella salvata al momento."
+      },
+      "edit": {
+        "title": "Modifica {{name}}",
+        "nameLabel": "Nome",
+        "baseLabel": "Cartella principale",
+        "preview": "Percorso finale: {{path}}"
+      },
+      "actions": {
+        "open": "Apri cartella",
+        "edit": "Modifica cartella",
+        "delete": "Elimina cartella"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mista"
+      },
+      "errors": {
+        "nameRequired": "Inserisci un nome per la cartella.",
+        "baseRequired": "Seleziona una cartella principale.",
+        "createFailed": "Impossibile creare la cartella.",
+        "updateFailed": "Impossibile aggiornare la cartella.",
+        "deleteFailed": "Impossibile eliminare la cartella.",
+        "browseFailed": "Impossibile selezionare la cartella."
+      },
+      "delete": {
+        "title": "Eliminare questa cartella?",
+        "description": "Tutti i media associati verranno rimossi dalla libreria. I file sul disco resteranno invariati."
+      }
+    },
+    "detail": {
+      "state": {
+        "queued": "In coda",
+        "analyzing": "Analisi",
+        "ready": "Pronto",
+        "downloading": "Download in corso",
+        "postprocessing": "Post-elaborazione",
+        "completed": "Completato",
+        "paused": "In pausa",
+        "canceled": "Annullato",
+        "error": "Errore"
+      },
+      "info": {
+        "state": "Stato",
+        "format": "Formato",
+        "duration": "Durata"
+      },
+      "progress": {
+        "title": "Avanzamento",
+        "rate": "Velocità {{value}}",
+        "eta": "ETA {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "Sconosciuto"
+      },
+      "preview": {
+        "loading": {
+          "title": "Analisi in corso…",
+          "subtitle": "Estrazione dei metadati da {{url}}.",
+          "defaultUrl": "il tuo link"
+        },
+        "error": {
+          "title": "Analisi non riuscita",
+          "subtitle": "Controlla il link e riprova."
+        },
+        "license": "Licenza",
+        "playlist": {
+          "title": "Playlist",
+          "badge": "{{count}} brani",
+          "empty": "I dettagli delle tracce saranno disponibili dopo il download.",
+          "more": "… e altri {{count}} brani."
+        }
+      },
+      "ready": {
+        "title": "Pronto per il download",
+        "description": "Fai clic su \"{{action}}\" per aggiungere questo contenuto alla coda. L'avanzamento verrà mostrato qui appena il download inizierà."
+      },
+      "empty": {
+        "title": "Nessun elemento selezionato",
+        "description": "Incolla un link per analizzare automaticamente la sorgente oppure scegli un download già presente in coda."
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "Libreria",
+      "subtitle": "Ritrova i contenuti scaricati in precedenza.",
+      "errors": {
+        "loadFailed": "Impossibile caricare la libreria.",
+        "missingFilePath": "Percorso del file mancante.",
+        "noSelection": "Nessun contenuto selezionato."
+      },
+      "labels": {
+        "playlist": "Playlist"
+      },
+      "actions": {
+        "managePlaylists": "Gestisci le playlist",
+        "manageFolders": "Gestisci le cartelle",
+        "activeConversions": "Conversioni in corso"
+      },
+      "toasts": {
+        "playlistSaveFailed": "Impossibile salvare le playlist.",
+        "videoPreparing": "Preparazione del video…",
+        "videoReady": "Video pronto alla riproduzione",
+        "conversionFailedTitle": "Conversione non riuscita",
+        "conversionFailedMessage": "ffmpeg non è riuscito a preparare questo video per il lettore integrato.",
+        "embeddedUnavailableTitle": "Lettore integrato non disponibile",
+        "embeddedUnavailableMessage": "Non è stato possibile preparare la riproduzione HTML5.",
+        "playingEmbedded": "Riproduzione tramite lettore integrato",
+        "playingConverted": "Riproduzione tramite conversione automatica",
+        "html5FailedTitle": "Riproduzione HTML5 non disponibile",
+        "html5FailedMessage": "Installa i codec di sistema (GStreamer gst-libav / gst-plugins-bad) oppure usa l'apertura esterna per questo video.",
+        "fileMissing": "File non trovato",
+        "fileMissingDescription": "Il file non è più presente sul disco.",
+        "playbackFailed": "Riproduzione non riuscita",
+        "playbackFailedVlc": "libVLC non ha potuto riprodurre questo file. Controlla l'installazione di VLC.",
+        "playbackFailedHtml5": "Al lettore integrato mancano i codec necessari. Installa GStreamer (gst-libav, gst-plugins-bad).",
+        "deleteFailed": "Impossibile rimuovere il contenuto.",
+        "playlistCreated": "Playlist {{name}} creata",
+        "playlistCreateFailedTitle": "Impossibile creare la playlist",
+        "playlistCreateFailedMessage": "Creazione della playlist non riuscita.",
+        "playlistAssociationSuccess": "Associato alla playlist {{name}}",
+        "playlistDissociated": "Playlist scollegata",
+        "playlistAssociationFailedMessage": "Associazione della playlist non riuscita.",
+        "genericAssociationError": "Associazione non riuscita",
+        "folderCreated": "Cartella {{name}} pronta",
+        "folderCreateFailedTitle": "Impossibile creare la cartella",
+        "folderCreateFailedMessage": "Creazione della cartella non riuscita.",
+        "folderUpdated": "Cartella {{name}} aggiornata",
+        "folderUpdateFailedTitle": "Impossibile aggiornare la cartella",
+        "folderUpdateFailedMessage": "Aggiornamento della cartella non riuscito.",
+        "folderDeleted": "Cartella eliminata",
+        "folderDeleteFailedTitle": "Impossibile eliminare la cartella",
+        "folderDeleteFailedMessage": "Eliminazione della cartella non riuscita.",
+        "folderAssociationSuccess": "Associato alla cartella {{name}}",
+        "folderDetached": "Cartella scollegata",
+        "folderAssociationFailedTitle": "Impossibile associare la cartella",
+        "folderAssociationFailedMessage": "Associazione della cartella non riuscita.",
+        "cancelFailed": "Impossibile annullare",
+        "cancelFailedMessage": "Impossibile annullare la conversione.",
+        "openFolderFailed": "Impossibile aprire la cartella",
+        "autoPlaySoon": "La riproduzione automatica sarà disponibile a breve.",
+        "nextInQueue": "Prossimo elemento in coda",
+        "previousInQueue": "Elemento precedente in coda"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "Nessun contenuto corrisponde alla tua ricerca.",
+        "subtitle": "Scarica nuovi contenuti per arricchire la tua libreria."
+      },
+      "table": {
+        "ariaLabel": "Libreria dei media scaricati",
+        "columns": {
+          "media": "Contenuto",
+          "duration": "Durata",
+          "format": "Formato",
+          "source": "Fonte",
+          "collection": "Cartella / Playlist",
+          "actions": "Azioni"
+        }
+      },
+      "search": {
+        "placeholder": "Cerca un titolo o un artista",
+        "ariaLabel": "Cerca un titolo o un artista"
+      },
+      "filters": {
+        "formatAll": "Tutti",
+        "sourceAll": "Tutte"
+      }
+    },
+    "actions": {
+      "play": "Riproduci",
+      "pause": "Metti in pausa",
+      "associateFolder": "Collega a una cartella",
+      "associatePlaylist": "Collega a una playlist",
+      "convert": "Converti media",
+      "delete": "Rimuovi dalla libreria"
+    },
+    "sources": {
+      "unknown": "Fonte sconosciuta"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "Opzioni della libreria",
+        "playlistsTitle": "Playlist",
+        "create": "Crea una playlist",
+        "manage": "Gestisci le playlist…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "Collega a una playlist",
+      "description": "Le playlist ti aiutano a organizzare i contenuti dalla libreria.",
+      "descriptionWithItem": "Scegli una playlist per «{{title}}». Le playlist sono disponibili nella libreria per filtrare i contenuti.",
+      "searchPlaceholder": "Cerca una playlist",
+      "noneOption": "Nessuna playlist",
+      "noResults": "Nessuna playlist corrisponde alla tua ricerca.",
+      "itemCount": "{{count}} brano",
+      "itemCount_plural": "{{count}} brani",
+      "createButton": "Crea una playlist…",
+      "createNameLabel": "Nome della playlist",
+      "createPlaceholder": "La mia serata chill",
+      "back": "Indietro",
+      "createAction": "Crea",
+      "errors": {
+        "generic": "Impossibile associare la playlist. Riprova.",
+        "nameRequired": "Inserisci un nome per la playlist.",
+        "createFailed": "Impossibile creare la playlist."
+      }
+    },
+    "folderAssociation": {
+      "title": "Collega a una cartella",
+      "description": "Usa una cartella personalizzata per organizzare i download.",
+      "descriptionWithItem": "Scegli una cartella per «{{title}}». Le cartelle personalizzate ti aiutano a archiviare i download.",
+      "searchPlaceholder": "Cerca una cartella",
+      "defaultOption": "Cartella predefinita",
+      "emptyMessage": "Nessuna cartella compatibile. Crea una cartella per iniziare.",
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mista"
+      },
+      "createButton": "Crea una cartella…",
+      "create": {
+        "nameLabel": "Nome della cartella",
+        "namePlaceholder": "I miei download",
+        "baseLabel": "Cartella principale",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "Sfoglia…",
+        "preview": "Percorso finale: {{path}}",
+        "back": "Indietro",
+        "action": "Crea"
+      },
+      "errors": {
+        "generic": "Impossibile associare la cartella. Riprova.",
+        "nameRequired": "Inserisci un nome per la cartella.",
+        "pathRequired": "Inserisci un percorso di cartella.",
+        "createFailed": "Impossibile creare la cartella.",
+        "browseFailed": "Impossibile selezionare la cartella."
+      }
+    },
+    "playlistManager": {
+      "title": "Playlist",
+      "subtitle": "Organizza i tuoi contenuti e prepara sessioni di ascolto o visione.",
+      "placeholder": "Nome della playlist",
+      "createButton": "Aggiungi",
+      "empty": {
+        "title": "Nessuna playlist al momento.",
+        "subtitle": "Crea la tua prima playlist per raggruppare i preferiti come desideri."
+      },
+      "countLabel": "{{count}} brano",
+      "countLabel_plural": "{{count}} brani",
+      "moreItems": "+ {{count}} altro",
+      "moreItems_plural": "+ {{count}} altri",
+      "addHint": "Aggiungi contenuti tramite il menu “…” degli elementi della libreria."
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "Riproduzione non riuscita",
+        "html5Description": "Il lettore integrato non può riprodurre questo file.",
+        "vlcDescription": "libVLC non è riuscito a riprodurre questo file. Verifica l'installazione di libVLC e la disponibilità del contenuto.",
+        "openExternal": "Impossibile aprire il file con il lettore predefinito."
+      },
+      "toasts": {
+        "previousTitle": "Selezione precedente dalla coda",
+        "nextTitle": "Selezione successiva dalla coda",
+        "queueDescription": "La riproduzione automatica arriverà a breve."
+      },
+      "overlay": {
+        "html5Video": "Riproduzione tramite lettore integrato",
+        "vlcVideo": "Riproduzione tramite libVLC"
+      },
+      "meta": {
+        "noSelectionTitle": "Nessuna selezione",
+        "noSelectionSubtitle": "Seleziona un contenuto da riprodurre.",
+        "readyHint": "Pronto per la riproduzione",
+        "defaultArtworkAlt": "Miniatura del contenuto"
+      },
+      "actions": {
+        "openExternal": "Apri con il lettore di sistema"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "Principali piattaforme disponibili",
+      "subtitle": "Controlla rapidamente se il tuo servizio preferito è supportato dal motore di download.",
+      "searchTitle": "Vuoi scoprire cosa è disponibile?",
+      "searchSubtitle": "Digita qualche lettera per esplorare le centinaia di piattaforme supportate.",
+      "searchPlaceholder": "Cerca una piattaforma (YouTube, Twitch, RSS, ecc.)",
+      "noResults": "Nessun risultato per “{{query}}”.",
+      "noResultsHint": "Prova un'altra parola chiave o una parte del nome di dominio.",
+      "emptySearch": "Inizia a digitare per visualizzare le piattaforme corrispondenti.",
+      "badge": {
+        "broken": "Temporaneamente non disponibile"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "Video, playlist e canali"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "Live, VOD e clip"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "Brevi video verticali"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels, post e storie pubbliche"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "Video pubblici MP4/WebM"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "Video pubblici e Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "Video aziendali e formazione"
+      },
+      "rss": {
+        "label": "Podcast RSS",
+        "title": "Podcast RSS",
+        "description": "Feed audio ed episodi"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "Video creativi e professionali"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "Converti il media",
+      "subtitle": "Scegli il formato di destinazione per {{title}}.",
+      "unknownTitle": "questo media",
+      "loading": "Preparazione…",
+      "errors": {
+        "pathMissing": "Percorso del file non disponibile per questo media.",
+        "fileMissing": "File non trovato",
+        "noFormat": "Seleziona un formato",
+        "noDirectory": "Indica una cartella di destinazione"
+      },
+      "toasts": {
+        "enqueued": "Conversione in coda",
+        "failed": "Impossibile convertire"
+      },
+      "source": {
+        "title": "Sorgente",
+        "name": "Nome",
+        "path": "Percorso",
+        "duration": "Durata",
+        "container": "Contenitore",
+        "unknown": "Sconosciuto"
+      },
+      "suggestions": {
+        "title": "Formati suggeriti"
+      },
+      "parameters": {
+        "title": "Parametri",
+        "audio": {
+          "bitrate": "Bitrate (kb/s)",
+          "loudnorm": "Normalizzazione audio"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "Preset",
+          "maxResolution": "Risoluzione max",
+          "fps": "FPS",
+          "source": "Sorgente",
+          "remux": "Remux (senza ricodifica)"
+        },
+        "common": {
+          "copySubs": "Copia sottotitoli",
+          "copyChapters": "Copia capitoli",
+          "overwrite": "Sovrascrivi se il file esiste"
+        }
+      },
+      "output": {
+        "title": "Output",
+        "directory": "Cartella di destinazione",
+        "directoryPlaceholder": "C:\\Utenti\\Io\\Video",
+        "template": "Modello di denominazione",
+        "templateHint": "Variabili: %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "preview": "Anteprima: {{path}}"
+      },
+      "actions": {
+        "convert": "Converti"
+      }
+    },
+    "progress": {
+      "title": "Conversioni in corso",
+      "description": "Monitora l'avanzamento delle conversioni e annulla le operazioni se necessario.",
+      "empty": {
+        "title": "Nessuna conversione attiva.",
+        "subtitle": "Avvia una conversione dalla libreria per visualizzarla qui."
+      },
+      "time": {
+        "seconds_one": "{{count}} s rimanente",
+        "seconds_other": "{{count}} s rimanenti",
+        "minutesSeconds": "{{minutes}} min {{seconds}} s rimanenti"
+      },
+      "rate": {
+        "kbps": "{{value}} KB/s",
+        "mbps": "{{value}} MB/s"
+      }
+    }
+  }
+}

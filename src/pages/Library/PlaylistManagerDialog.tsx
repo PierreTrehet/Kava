@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Check, Edit3, Plus, X } from "lucide-react";
 import type { LibraryEntry } from "@/store/libraryStore";
 import type { Playlist } from "@/store/playlistStore";
+import { useTranslation } from "react-i18next";
 
 type PlaylistManagerDialogProps = {
   open: boolean;
@@ -23,6 +24,7 @@ export function PlaylistManagerDialog({
   onRename,
   onDelete
 }: PlaylistManagerDialogProps) {
+  const { t } = useTranslation();
   const [newName, setNewName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingValue, setEditingValue] = useState("");
@@ -55,12 +57,12 @@ export function PlaylistManagerDialog({
         <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-3xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <Dialog.Title className="text-2xl font-semibold text-ink">Playlists</Dialog.Title>
+              <Dialog.Title className="text-2xl font-semibold text-ink">{t("library.playlistManager.title")}</Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                Organisez vos médias et préparez des sessions d’écoute ou de visionnage.
+                {t("library.playlistManager.subtitle")}
               </Dialog.Description>
             </div>
-            <Dialog.Close className="rounded-full bg-mint/40 p-2 text-emerald transition hover:bg-mint/60">
+            <Dialog.Close className="rounded-full bg-mint/40 p-2 text-emerald transition hover:bg-mint/60" aria-label={t("common.actions.close")}>
               <X className="h-5 w-5" strokeWidth={2.2} />
             </Dialog.Close>
           </div>
@@ -71,7 +73,7 @@ export function PlaylistManagerDialog({
                 type="text"
                 value={newName}
                 onChange={(event) => setNewName(event.target.value)}
-                placeholder="Nom de la playlist"
+                placeholder={t("library.playlistManager.placeholder")}
                 className="flex-1 rounded-full border border-emerald/20 bg-white px-4 py-2 text-sm text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
               />
               <button
@@ -80,7 +82,7 @@ export function PlaylistManagerDialog({
                 className="inline-flex items-center gap-2 rounded-full bg-emerald px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90"
               >
                 <Plus className="h-4 w-4" strokeWidth={2.2} />
-                Ajouter
+                {t("library.playlistManager.createButton")}
               </button>
             </label>
           </div>
@@ -88,9 +90,9 @@ export function PlaylistManagerDialog({
           <div className="mt-6 max-h-[50vh] space-y-3 overflow-y-auto pr-2">
             {playlists.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-emerald/25 bg-white/80 px-6 py-12 text-center text-sm text-emerald/70">
-                <p>Aucune playlist pour le moment.</p>
+                <p>{t("library.playlistManager.empty.title")}</p>
                 <p className="mt-2 text-xs text-emerald/50">
-                  Créez votre première playlist pour regrouper vos favoris selon vos envies.
+                  {t("library.playlistManager.empty.subtitle")}
                 </p>
               </div>
             ) : (
@@ -116,7 +118,7 @@ export function PlaylistManagerDialog({
                           <h3 className="text-lg font-semibold text-ink">{playlist.name}</h3>
                         )}
                         <p className="text-xs uppercase tracking-[0.3em] text-emerald/40">
-                          {playlist.itemIds.length} élément{playlist.itemIds.length > 1 ? "s" : ""}
+                          {t("library.playlistManager.countLabel", { count: playlist.itemIds.length })}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -159,13 +161,15 @@ export function PlaylistManagerDialog({
                         ))}
                         {playlist.itemIds.length > items.length ? (
                           <li className="rounded-xl bg-mint/10 px-3 py-2 text-xs text-emerald/60">
-                            + {playlist.itemIds.length - items.length} autre{playlist.itemIds.length - items.length > 1 ? "s" : ""}
+                            {t("library.playlistManager.moreItems", {
+                              count: playlist.itemIds.length - items.length
+                            })}
                           </li>
                         ) : null}
                       </ul>
                     ) : (
                       <p className="mt-3 rounded-xl bg-mint/10 px-3 py-2 text-xs text-emerald/60">
-                        Ajoutez des médias via le menu « … » des éléments de la bibliothèque.
+                        {t("library.playlistManager.addHint")}
                       </p>
                     )}
                   </div>

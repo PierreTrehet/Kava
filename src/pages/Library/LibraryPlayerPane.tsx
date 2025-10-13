@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { toast } from "sonner";
+import { useTranslation } from "react-i18next";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { playerPause, playerPlay, playerSeek, playerSetVolume, playerState } from "./player-ipc";
@@ -40,6 +41,7 @@ const resolveArtwork = (entry: LibraryEntry | null) => {
 };
 
 export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: LibraryPlayerPaneProps) {
+  const { t } = useTranslation();
   const {
     currentId,
     status,
@@ -213,8 +215,8 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           }
         } catch (error) {
           console.error("toggle play failed (html5)", error);
-          toast.error("Lecture impossible", {
-            description: "Le lecteur intégré ne peut pas lire ce fichier."
+          toast.error(t("library.player.errors.playFailedTitle"), {
+            description: t("library.player.errors.html5Description")
           });
         }
         return;
@@ -224,9 +226,8 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
         applySnapshot(snapshot);
       } catch (error) {
         console.error("toggle play failed", error);
-        toast.error("Lecture impossible", {
-          description:
-            "libVLC n'a pas pu lire ce fichier. Vérifiez que libVLC est correctement installé et que le média est accessible."
+        toast.error(t("library.player.errors.playFailedTitle"), {
+          description: t("library.player.errors.vlcDescription")
         });
       }
     } else {
@@ -286,7 +287,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
       }
     } catch (error) {
       console.error("external playback failed", error);
-      toast.error("Impossible d'ouvrir le fichier dans le lecteur par défaut.");
+      toast.error(t("library.player.errors.openExternal"));
     }
   };
 
@@ -316,7 +317,11 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           playsInline
         />
         {artwork ? (
-          <img src={artwork} alt={displayEntry?.title ?? "Artwork"} className="aspect-square w-full object-cover" />
+        <img
+          src={artwork}
+          alt={displayEntry?.title ?? t("library.player.meta.defaultArtworkAlt")}
+          className="aspect-square w-full object-cover"
+        />
         ) : (
           <div className="flex aspect-square w-full items-center justify-center text-5xl font-semibold text-emerald/60">
             {displayEntry?.title?.slice(0, 2).toUpperCase() ?? "♪"}
@@ -324,18 +329,20 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
         )}
         {displayEntry?.kind === "video" && isPreviewCurrent ? (
           <div className="absolute inset-x-0 bottom-0 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-widest text-white">
-            {engine === "html5" ? "Vidéo en lecture via lecteur intégré" : "Vidéo en lecture via libVLC"}
+            {engine === "html5"
+              ? t("library.player.overlay.html5Video")
+              : t("library.player.overlay.vlcVideo")}
           </div>
         ) : null}
       </div>
 
       <div className="space-y-2">
         <h3 className="truncate text-xl font-semibold text-ink">
-          {displayEntry?.title ?? "Aucune sélection"}
+          {displayEntry?.title ?? t("library.player.meta.noSelectionTitle")}
         </h3>
-        <p className="text-sm text-ink/60">{displayEntry?.uploader ?? "Sélectionnez un média"}</p>
+        <p className="text-sm text-ink/60">{displayEntry?.uploader ?? t("library.player.meta.noSelectionSubtitle")}</p>
         {displayEntry && !isPreviewCurrent ? (
-          <p className="text-xs text-emerald/60">Sélection prête à être lue</p>
+          <p className="text-xs text-emerald/60">{t("library.player.meta.readyHint")}</p>
         ) : null}
       </div>
 
@@ -375,8 +382,8 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
               if (!nextId) {
                 return;
               }
-              toast.info("Sélection précédente via la file", {
-                description: "Fonctionnalité prochaine: lecture automatique."
+              toast.info(t("library.player.toasts.previousTitle"), {
+                description: t("library.player.toasts.queueDescription")
               });
             }}
             className="rounded-full p-3 bg-mint/40 text-emerald transition hover:bg-mint/60 disabled:opacity-40"
@@ -403,8 +410,8 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
               if (!nextId) {
                 return;
               }
-              toast.info("Lecture suivante via la file", {
-                description: "Fonctionnalité prochaine: lecture automatique."
+              toast.info(t("library.player.toasts.nextTitle"), {
+                description: t("library.player.toasts.queueDescription")
               });
             }}
             className="rounded-full p-3 bg-mint/40 text-emerald transition hover:bg-mint/60 disabled:opacity-40"
@@ -450,7 +457,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           className="rounded-full bg-mint/40 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald transition hover:bg-mint/60 disabled:opacity-50"
           disabled={!displayEntry}
         >
-          Ouvrir via lecteur système
+          {t("library.player.actions.openExternal")}
         </button>
       </div>
 

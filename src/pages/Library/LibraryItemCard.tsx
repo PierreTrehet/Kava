@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
+import { useTranslation } from "react-i18next";
 import type { LibraryEntry } from "@/store/libraryStore";
 import type { Playlist } from "@/store/playlistStore";
 import { ListPlus, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
@@ -56,6 +57,7 @@ export function LibraryItemCard({
   onRequestCreatePlaylist,
   onDelete
 }: LibraryItemCardProps) {
+  const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -97,7 +99,8 @@ export function LibraryItemCard({
 
   const formatLabel = useMemo(() => extractFormat(entry), [entry]);
   const durationLabel = useMemo(() => formatDuration(entry.durationSec), [entry.durationSec]);
-  const sourceLabel = SOURCE_LABELS[entry.source] ?? entry.source.toUpperCase();
+  const sourceLabel =
+    entry.source === "unknown" ? t("library.sources.unknown") : SOURCE_LABELS[entry.source] ?? entry.source.toUpperCase();
 
   const handleCardClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     onClick(event);
@@ -225,6 +228,7 @@ export function LibraryItemCard({
               "flex h-10 w-10 items-center justify-center rounded-full transition",
               active ? "bg-emerald text-white" : "bg-mint/40 text-emerald hover:bg-mint/60"
             )}
+            aria-label={active && playing ? t("library.actions.pause") : t("library.actions.play")}
           >
             {active && playing ? <Pause className="h-5 w-5" strokeWidth={2.2} /> : <Play className="h-5 w-5" strokeWidth={2.2} />}
           </button>
@@ -235,7 +239,7 @@ export function LibraryItemCard({
             className="flex h-10 w-10 items-center justify-center rounded-full bg-mint/30 text-emerald transition hover:bg-mint/50"
             aria-haspopup="true"
             aria-expanded={menuOpen}
-            aria-label="Options de la bibliothèque"
+            aria-label={t("library.item.menu.openLabel")}
           >
             <MoreHorizontal className="h-5 w-5" strokeWidth={2.2} />
           </button>
@@ -250,7 +254,7 @@ export function LibraryItemCard({
               className="fixed z-[1400] w-56 overflow-hidden rounded-xl border border-emerald/15 bg-white shadow-2xl"
             >
               <div className="border-b border-emerald/10 px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-emerald/60">
-                Playlists
+                {t("library.item.menu.playlistsTitle")}
               </div>
               <div className="max-h-56 overflow-y-auto">
                 {playlists.length === 0 ? (
@@ -263,7 +267,7 @@ export function LibraryItemCard({
                     className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-emerald hover:bg-mint/40"
                   >
                     <ListPlus className="h-4 w-4" strokeWidth={2.2} />
-                    Créer une playlist
+                    {t("library.item.menu.create")}
                   </button>
                 ) : (
                   playlists.map((playlist) => (
@@ -292,7 +296,7 @@ export function LibraryItemCard({
                   className="flex w-full items-center gap-2 border-t border-emerald/10 px-3 py-2 text-left text-sm text-emerald hover:bg-mint/40"
                 >
                   <MoreHorizontal className="h-4 w-4" strokeWidth={2.2} />
-                  Gérer les playlists…
+                  {t("library.item.menu.manage")}
                 </button>
               ) : null}
               <button
@@ -301,7 +305,7 @@ export function LibraryItemCard({
                 className="flex w-full items-center gap-2 border-t border-emerald/10 px-3 py-2 text-left text-sm text-coral hover:bg-coral/10"
               >
                 <Trash2 className="h-4 w-4" strokeWidth={2.2} />
-                Supprimer de la bibliothèque
+                {t("library.actions.delete")}
               </button>
             </div>,
             document.body

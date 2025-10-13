@@ -1,6 +1,7 @@
 import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { ArrowLeftRight, FolderPlus, ListMusic, Pause, Play, Trash2 } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent } from "react";
+import { useTranslation } from "react-i18next";
 import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { cn } from "@/lib/cn";
@@ -87,14 +88,17 @@ export function LibraryList({
   onRequestConvert,
   onDeleteEntry
 }: LibraryListProps) {
+  const { t } = useTranslation();
   const selectionSet = new Set(selectedIds);
+  const resolveSourceLabel = (source: LibraryEntry["source"]) =>
+    source === "unknown" ? t("library.sources.unknown") : SOURCE_LABELS[source] ?? source.toUpperCase();
   if (items.length === 0) {
     return (
       <div className="w-full rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
-        <p>Aucun média ne correspond à votre recherche.</p>
+        <p>{t("library.list.empty.title")}</p>
         {!hasAnyItems ? (
           <p className="mt-2 text-xs text-emerald/50">
-            Téléchargez du contenu pour alimenter votre bibliothèque.
+            {t("library.list.empty.subtitle")}
           </p>
         ) : null}
       </div>
@@ -105,32 +109,32 @@ export function LibraryList({
     <div
       className="w-full rounded-2xl border border-emerald/10 bg-white/80 shadow-soft"
       role="table"
-      aria-label="Bibliothèque de médias téléchargés"
+      aria-label={t("library.list.table.ariaLabel")}
     >
       <div
         role="row"
         className="grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
       >
         <span className="flex flex-col gap-2">
-          <span>Média</span>
+          <span>{t("library.list.table.columns.media")}</span>
           <input
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
             type="search"
-            placeholder="Rechercher un titre ou un artiste"
+            placeholder={t("library.list.search.placeholder")}
             className="h-9 w-full rounded-full border border-emerald/20 bg-white px-3 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20 placeholder:text-ink/40"
-            aria-label="Rechercher un titre ou un artiste"
+            aria-label={t("library.list.search.ariaLabel")}
           />
         </span>
-        <span>Durée</span>
+        <span>{t("library.list.table.columns.duration")}</span>
         <span className="flex flex-col gap-1">
-          <span>Format</span>
+          <span>{t("library.list.table.columns.format")}</span>
           <select
             value={formatFilter}
             onChange={(event) => onFormatFilterChange(event.target.value)}
             className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
           >
-            <option value="all">Tous</option>
+            <option value="all">{t("library.list.filters.formatAll")}</option>
             {formatOptions.map((option) => (
               <option key={option} value={option}>
                 {option.toUpperCase()}
@@ -139,22 +143,22 @@ export function LibraryList({
           </select>
         </span>
         <span className="flex flex-col gap-1">
-          <span>Source</span>
+          <span>{t("library.list.table.columns.source")}</span>
           <select
             value={sourceFilter}
             onChange={(event) => onSourceFilterChange(event.target.value)}
             className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
           >
-            <option value="all">Toutes</option>
+            <option value="all">{t("library.list.filters.sourceAll")}</option>
             {sourceOptions.map((option) => (
               <option key={option} value={option}>
-                {SOURCE_LABELS[option as LibraryEntry["source"]] ?? option.toUpperCase()}
+                {resolveSourceLabel(option as LibraryEntry["source"])}
               </option>
             ))}
           </select>
         </span>
-        <span>Dossier / Playlist</span>
-        <span className="text-right">Actions</span>
+        <span>{t("library.list.table.columns.collection")}</span>
+        <span className="text-right">{t("library.list.table.columns.actions")}</span>
       </div>
       <div className="max-h-[60vh] overflow-y-auto" role="rowgroup">
         {items.map((entry) => {
@@ -165,7 +169,7 @@ export function LibraryList({
           const isEntryPlaying = isActive && isPlaying;
           const formatLabel = extractFormat(entry);
           const durationLabel = formatDuration(entry.durationSec);
-          const sourceLabel = SOURCE_LABELS[entry.source] ?? entry.source.toUpperCase();
+          const sourceLabel = resolveSourceLabel(entry.source);
 
           return (
             <div
@@ -213,12 +217,12 @@ export function LibraryList({
                       "absolute inset-0 flex items-center justify-center bg-emerald/80 text-white opacity-0 transition-opacity",
                       "group-hover:opacity-100 focus:opacity-100"
                     )}
-                    aria-label={isEntryPlaying ? "Mettre en pause" : "Lire le média"}
+                    aria-label={isEntryPlaying ? t("library.actions.pause") : t("library.actions.play")}
                   >
-                    {isEntryPlaying ? <Pause className="h-5 w-5" strokeWidth={2.2} /> : <Play className="h-5 w-5" strokeWidth={2.2} />}
-                  </button>
-                </div>
-                <div className="min-w-0 space-y-1">
+                  {isEntryPlaying ? <Pause className="h-5 w-5" strokeWidth={2.2} /> : <Play className="h-5 w-5" strokeWidth={2.2} />}
+                </button>
+              </div>
+              <div className="min-w-0 space-y-1">
                   <p className="truncate font-semibold" title={entry.title}>
                     {entry.title}
                   </p>
@@ -237,7 +241,7 @@ export function LibraryList({
                 {formatLabel}
               </span>
               <span className="rounded-full bg-mint/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/70">
-                {sourceLabel}
+                {resolveSourceLabel(entry.source)}
               </span>
               <div className="flex items-center justify-center gap-3">
                 <button
@@ -247,7 +251,7 @@ export function LibraryList({
                     onRequestFolder(entry);
                   }}
                   className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                  aria-label="Associer à un dossier"
+                  aria-label={t("library.actions.associateFolder")}
                 >
                   <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
                 </button>
@@ -258,7 +262,7 @@ export function LibraryList({
                     onRequestPlaylist(entry);
                   }}
                   className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                  aria-label="Associer à une playlist"
+                  aria-label={t("library.actions.associatePlaylist")}
                 >
                   <ListMusic className="h-4 w-4" strokeWidth={2.2} />
                 </button>
@@ -271,7 +275,7 @@ export function LibraryList({
                     onRequestConvert(entry);
                   }}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald/30 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                  aria-label="Convertir le média"
+                  aria-label={t("library.actions.convert")}
                 >
                   <ArrowLeftRight className="h-4 w-4" strokeWidth={2.2} />
                 </button>
@@ -282,7 +286,7 @@ export function LibraryList({
                     onDeleteEntry(entry);
                   }}
                   className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-coral/10 text-coral transition hover:bg-coral/20"
-                  aria-label="Supprimer de la bibliothèque"
+                  aria-label={t("library.actions.delete")}
                 >
                   <Trash2 className="h-4 w-4" strokeWidth={2.2} />
                 </button>

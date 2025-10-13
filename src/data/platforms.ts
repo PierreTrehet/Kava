@@ -1866,22 +1866,19 @@ const vimeoIcon = new URL("../assets/platforms/vimeo.svg", import.meta.url).href
 
 export type MajorPlatform = {
   id: string;
-  label: string;
-  title: string;
-  description: string;
   icon: string;
 };
 
 export const MAJOR_PLATFORMS: MajorPlatform[] = [
-  { id: "youtube", label: "YouTube", title: "YouTube", description: "Vidéos, playlists et chaînes", icon: youtubeIcon },
-  { id: "twitch", label: "Twitch", title: "Twitch", description: "Lives, VOD et clips", icon: twitchIcon },
-  { id: "tiktok", label: "TikTok", title: "TikTok", description: "Courtes vidéos verticales", icon: tiktokIcon },
-  { id: "instagram", label: "Instagram", title: "Instagram", description: "Reels, posts et stories publiques", icon: instagramIcon },
-  { id: "twitter", label: "Twitter / X", title: "Twitter / X", description: "Vidéos publiques MP4/WebM", icon: twitterIcon },
-  { id: "facebook", label: "Facebook", title: "Facebook", description: "Vidéos publiques et Watch", icon: facebookIcon },
-  { id: "linkedin", label: "LinkedIn", title: "LinkedIn", description: "Vidéos d'entreprise et formations", icon: linkedinIcon },
-  { id: "rss", label: "Podcasts RSS", title: "Podcasts RSS", description: "Flux RSS audio et épisodes", icon: rssIcon },
-  { id: "vimeo", label: "Vimeo", title: "Vimeo", description: "Vidéos créatives et professionnelles", icon: vimeoIcon }
+  { id: "youtube", icon: youtubeIcon },
+  { id: "twitch", icon: twitchIcon },
+  { id: "tiktok", icon: tiktokIcon },
+  { id: "instagram", icon: instagramIcon },
+  { id: "twitter", icon: twitterIcon },
+  { id: "facebook", icon: facebookIcon },
+  { id: "linkedin", icon: linkedinIcon },
+  { id: "rss", icon: rssIcon },
+  { id: "vimeo", icon: vimeoIcon }
 ];
 
 const normalize = (value: string) =>

@@ -1,0 +1,782 @@
+{
+  "languages": {
+    "fr": "Prancis",
+    "en": "Inggris",
+    "es": "Spanyol",
+    "ptBR": "Portugis (Brasil)",
+    "de": "Jerman",
+    "it": "Italia",
+    "id": "Indonesia",
+    "zhHans": "Tionghoa Sederhana",
+    "ar": "Arab",
+    "tr": "Turki"
+  },
+  "common": {
+    "actions": {
+      "cancel": "Batal",
+      "close": "Tutup",
+      "download": "Unduh",
+      "save": "Simpan",
+      "selectAll": "Pilih semua",
+      "deselectAll": "Batalkan semua",
+      "manage": "Kelola",
+      "open": "Buka",
+      "apply": "Terapkan",
+      "retry": "Coba lagi",
+      "pause": "Jeda",
+      "resume": "Lanjutkan",
+      "delete": "Hapus",
+      "confirm": "Konfirmasi"
+    },
+    "states": {
+      "loading": "Memuat…",
+      "processing": "Memproses…",
+      "idle": "Menunggu",
+      "error": "Kesalahan",
+      "success": "Berhasil"
+    },
+    "labels": {
+      "audio": "Audio",
+      "video": "Video",
+      "playlist": "Daftar putar",
+      "unknown": "Tidak diketahui",
+      "untitled": "Tanpa judul",
+      "path": "Jalur",
+      "duration": "Durasi",
+      "format": "Format",
+      "name": "Nama",
+      "source": "Sumber",
+      "license": "Lisensi",
+      "uploader": "Artis / Kanal"
+    },
+    "quality": {
+      "low": "Rendah",
+      "medium": "Sedang",
+      "high": "Tinggi"
+    },
+    "formats": {
+      "progressive": "Progresif",
+      "video": "Video",
+      "audio": "Audio",
+      "subtitle": "Subtitel",
+      "other": "Lainnya"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "Pengunduh terbaik"
+    },
+    "nav": {
+      "downloads": {
+        "label": "Unduhan",
+        "description": "Analisis & antrean"
+      },
+      "library": {
+        "label": "Perpustakaan",
+        "description": "Perpustakaan lokal"
+      },
+      "settings": {
+        "label": "Pengaturan",
+        "description": "Preferensi & diagnostik"
+      },
+      "help": {
+        "label": "Bantuan",
+        "description": "Dukungan & FAQ"
+      }
+    },
+    "freemiumNotice": "Freemium: {{count}} unduhan tersisa",
+    "licenseBadge": "Lisensi: CC / Standar / Tidak diketahui (informasi)",
+    "footerDisclaimer": "Kava tidak memblokir unduhan berdasarkan lisensi konten. Anda bertanggung jawab untuk memverifikasi hak penggunaan Anda."
+  },
+  "help": {
+    "title": "Bantuan & FAQ",
+    "subtitle": "Tips untuk menyelesaikan masalah yang paling umum.",
+    "placeholder": "Konten bantuan sedang disiapkan."
+  },
+  "settings": {
+    "title": "Pengaturan",
+    "subtitle": "Sesuaikan preferensi dan diagnostik Anda.",
+    "downloads": {
+      "title": "Unduhan",
+      "description": "Pilih kualitas bawaan yang digunakan dalam mode standar saat mengunduh.",
+      "defaultQualityLabel": "Kualitas bawaan",
+      "qualityCurrent": "Kualitas saat ini: {{quality}}",
+      "qualityOptions": {
+        "low": "Rendah — memprioritaskan berkas kecil (360p / audio ~96 kbps)",
+        "medium": "Sedang — seimbang antara ukuran dan kualitas (720p / audio ~160 kbps)",
+        "high": "Tinggi — kualitas terbaik yang tersedia (1080p+ / audio ~320 kbps)"
+      },
+      "qualityLabels": {
+        "low": "Rendah",
+        "medium": "Sedang",
+        "high": "Tinggi"
+      }
+    },
+    "language": {
+      "title": "Bahasa",
+      "description": "Pilih bahasa aplikasi.",
+      "label": "Bahasa aplikasi"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "Analisis gagal. Periksa tautan lalu coba lagi.",
+        "invalidUrl": "URL tidak valid. Periksa tautan sebelum mencoba lagi.",
+        "ytdlpGeneric": "Analisis gagal: yt-dlp mengembalikan kesalahan.",
+        "ytdlpMessage": "Analisis gagal: {{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "Tidak ada format yang kompatibel untuk URL ini.",
+      "download": "Unduh",
+      "downloading": "Sedang berjalan…",
+      "openFormats": "Buka format yang tersedia",
+      "managePlaylist": "Kelola playlist",
+      "label": "Tempel URL media",
+      "analyzing": "Menganalisis…",
+      "processingDownload": "Mengunduh…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "Unduhan",
+      "empty": "Belum ada unduhan.",
+      "loading": "Memperbarui…",
+      "columns": {
+        "title": "Judul",
+        "format": "Format",
+        "progress": "Kemajuan",
+        "rate": "Laju",
+        "added": "Ditambahkan",
+        "actions": "Tindakan"
+      },
+      "status": {
+        "completed": "Selesai",
+        "paused": "Dijeda",
+        "canceled": "Dihentikan",
+        "error": "Kesalahan",
+        "active": "Sedang berlangsung"
+      },
+      "actions": {
+        "associatePlaylist": "Hubungkan ke playlist",
+        "associateFolder": "Hubungkan ke folder",
+        "pause": "Jeda",
+        "resume": "Lanjutkan",
+        "retry": "Coba lagi",
+        "cancel": "Batalkan",
+        "remove": "Hapus",
+        "cleanCompleted": "Bersihkan yang selesai"
+      },
+      "badges": {
+        "source": "Sumber: {{source}}",
+        "playlist": "Playlist: {{name}}",
+        "folder": "Folder: {{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} item",
+        "errorFallback": "Kesalahan",
+        "canceledFallback": "Dihentikan",
+        "pausedFallback": "Dijeda"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} lagu",
+      "playlistCount": "{{count}} lagu",
+      "playlistCount_plural": "{{count}} lagu",
+      "duration": "Durasi {{duration}}",
+      "license": "Lisensi {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "Creative Commons",
+        "standard": "Standar",
+        "unknown": "Tidak diketahui"
+      }
+    },
+    "sort": {
+      "label": "Urutkan",
+      "options": {
+        "title": "Urutkan berdasarkan judul",
+        "uploader": "Urutkan berdasarkan artis",
+        "createdAt": "Urutkan berdasarkan tanggal"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "trek audio terbaik yang tersedia",
+      "mp3ConversionNote": "Konversi dari {{reference}}",
+      "audioFormatFallback": "Audio {{ext}}",
+      "audioNativeLabel": "Audio ({{label}}, kualitas {{quality}})",
+      "audioMp3FallbackLabel": "Audio MP3 (konversi, kualitas {{quality}})",
+      "audioMp3ConversionLabel": "Audio MP3 (konversi, kualitas {{quality}})",
+      "videoFormatFallback": "Video {{ext}}",
+      "videoLabel": "Video ({{label}}, kualitas {{quality}})",
+      "qualityToken": {
+        "low": "rendah",
+        "medium": "sedang",
+        "high": "tinggi"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "Nama playlist wajib diisi.",
+      "playlistCreateFailed": "Tidak dapat membuat playlist.",
+      "noDownloadSelected": "Tidak ada unduhan yang dipilih.",
+      "playlistAssociationFailed": "Tidak dapat menghubungkan playlist.",
+      "folderCreateFailed": "Tidak dapat membuat folder.",
+      "folderAssociationFailed": "Tidak dapat menghubungkan folder.",
+      "urlRequired": "Tempel URL sebelum memulai unduhan.",
+      "analysisInProgress": "Analisis sedang berjalan. Harap tunggu.",
+      "audioTrackRequired": "Pilih trek audio untuk video ini.",
+      "enqueueFailed": "Tidak dapat memulai unduhan.",
+      "noFormatSelected": "Tidak ada format yang dipilih.",
+      "playlistAnalysisMissing": "Analisis playlist tidak ditemukan.",
+      "playlistSelectionRequired": "Pilih minimal satu item dari playlist.",
+      "noPlanForSelection": "Tidak ada format kompatibel untuk pilihan ini.",
+      "analysisFailed": "Analisis gagal."
+    },
+    "toasts": {
+      "playlistCreated": "Playlist {{name}} dibuat",
+      "playlistCreateErrorTitle": "Tidak bisa membuat playlist",
+      "playlistAssociationSuccess": "Terkait dengan playlist {{name}}",
+      "playlistDissociated": "Playlist dilepas",
+      "genericAssociationError": "Gagal menghubungkan",
+      "folderCreated": "Folder {{name}} siap",
+      "folderCreateErrorTitle": "Tidak bisa membuat folder",
+      "folderAssociationSuccess": "Terkait dengan folder {{name}}",
+      "folderDissociated": "Folder dilepas",
+      "alreadyQueued": "Unduhan sudah ada di antrean atau sedang berjalan.",
+      "recentlyAdded": "Unduhan sudah ditambahkan baru-baru ini.",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "Playlist ditambahkan ({{count}} item)",
+      "downloadEnqueued": "Unduhan ditambahkan"
+    },
+    "labels": {
+      "playlist": "Playlist",
+      "untitled": "Tanpa judul",
+      "unknown": "Tidak diketahui"
+    },
+    "formats": {
+      "emptyMessage": "Tidak ada format yang dapat digunakan untuk URL ini.",
+      "columns": {
+        "type": "Jenis",
+        "details": "Detail",
+        "rate": "Bitrate",
+        "size": "Ukuran",
+        "action": "Aksi"
+      },
+      "progressive": {
+        "title": "Video progresif",
+        "description": "Aliran video dengan audio tersemat."
+      },
+      "adaptive": {
+        "title": "Video adaptif",
+        "description": "Pilih trek audio yang kompatibel."
+      },
+      "audio": {
+        "title": "Trek audio",
+        "description": "Unduh audio yang tersedia atau konversi ke MP3.",
+        "associatedLabel": "Audio terkait:",
+        "noAudioAvailable": "Tidak ada trek audio yang tersedia.",
+        "downloadMp3": "Unduh sebagai MP3",
+        "mp3Hint": "Otomatis dikonversi ke MP3 setelah unduhan."
+      },
+      "subtitles": {
+        "title": "Subtitle terdeteksi",
+        "unknownLanguage": "Bahasa tidak dikenal",
+        "notice": "Unduhan subtitle akan tersedia di versi mendatang."
+      }
+    },
+    "page": {
+      "badge": "Kelola",
+      "title": "Unduhan",
+      "supportButton": "Platform yang didukung",
+      "mode": {
+        "badge": "Mode unduhan",
+        "playlistHint": "Alur standar diterapkan pada playlist.",
+        "description": "Beralih antara pilihan cepat atau pemilihan format lanjutan.",
+        "standard": "Mode standar",
+        "expert": "Mode lanjutan"
+      }
+    },
+    "expertModal": {
+      "title": "Format yang tersedia",
+      "description": "Pilih format dan gunakan tombol \"Unduh\" yang sesuai."
+    },
+    "playlist": {
+      "banner": "Playlist terdeteksi; hanya mode standar yang tersedia.",
+      "modal": {
+        "title": "Playlist: pilih item",
+        "targetLabel": "Format:",
+        "qualityLabel": "Kualitas:",
+        "selectionCount": "Pilihan: {{selected}}/{{total}}",
+        "selectAll": "Pilih semua",
+        "deselectAll": "Batalkan semua",
+        "downloadSelection": "Unduh pilihan",
+        "columns": {
+          "select": "Pilih",
+          "title": "Judul",
+          "uploader": "Artis / Kanal",
+          "duration": "Durasi"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "Playlist",
+      "subtitle": "Kelola media Anda dan siapkan sesi dengar atau tonton.",
+      "placeholder": "Nama playlist",
+      "createButton": "Tambah",
+      "empty": {
+        "title": "Belum ada playlist.",
+        "subtitle": "Buat playlist pertama Anda untuk mengelompokkan favorit sesuka Anda."
+      },
+      "countLabel": "{{count}} lagu",
+      "countLabel_plural": "{{count}} lagu",
+      "moreItems": "+ {{count}} lagi",
+      "moreItems_plural": "+ {{count}} lagi",
+      "addHint": "Tambahkan media melalui menu “…” pada item perpustakaan."
+    },
+    "folderManager": {
+      "title": "Kelola folder",
+      "description": "Buat dan sesuaikan folder khusus untuk mengatur unduhan Anda.",
+      "createSection": {
+        "title": "Buat folder",
+        "nameLabel": "Nama",
+        "namePlaceholder": "Unduhan saya",
+        "baseLabel": "Folder induk",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Telusuri…",
+        "preview": "Path akhir: {{path}}",
+        "action": "Tambahkan"
+      },
+      "list": {
+        "title": "Folder tersimpan",
+        "count": "{{count}} folder",
+        "count_plural": "{{count}} folder",
+        "empty": "Belum ada folder tersimpan."
+      },
+      "edit": {
+        "title": "Edit {{name}}",
+        "nameLabel": "Nama",
+        "baseLabel": "Folder induk",
+        "preview": "Path akhir: {{path}}"
+      },
+      "actions": {
+        "open": "Buka folder",
+        "edit": "Edit folder",
+        "delete": "Hapus folder"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Campuran"
+      },
+      "errors": {
+        "nameRequired": "Masukkan nama folder.",
+        "baseRequired": "Pilih folder induk.",
+        "createFailed": "Tidak dapat membuat folder.",
+        "updateFailed": "Tidak dapat memperbarui folder.",
+        "deleteFailed": "Tidak dapat menghapus folder.",
+        "browseFailed": "Tidak dapat memilih folder."
+      },
+      "delete": {
+        "title": "Hapus folder ini?",
+        "description": "Semua media yang terhubung akan dihapus dari perpustakaan. File di disk tetap aman."
+      }
+    },
+    "detail": {
+      "state": {
+        "queued": "Dalam antrean",
+        "analyzing": "Menganalisis",
+        "ready": "Siap",
+        "downloading": "Mengunduh",
+        "postprocessing": "Pasca-proses",
+        "completed": "Selesai",
+        "paused": "Dijeda",
+        "canceled": "Dibatalkan",
+        "error": "Galat"
+      },
+      "info": {
+        "state": "Status",
+        "format": "Format",
+        "duration": "Durasi"
+      },
+      "progress": {
+        "title": "Progres",
+        "rate": "Laju {{value}}",
+        "eta": "ETA {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "Tidak diketahui"
+      },
+      "preview": {
+        "loading": {
+          "title": "Menganalisis…",
+          "subtitle": "Mengambil metadata dari {{url}}.",
+          "defaultUrl": "tautan Anda"
+        },
+        "error": {
+          "title": "Analisis gagal",
+          "subtitle": "Periksa tautannya lalu coba lagi."
+        },
+        "license": "Lisensi",
+        "playlist": {
+          "title": "Playlist",
+          "badge": "{{count}} lagu",
+          "empty": "Detail lagu akan tersedia setelah unduhan selesai.",
+          "more": "… dan {{count}} lagu lainnya."
+        }
+      },
+      "ready": {
+        "title": "Siap diunduh",
+        "description": "Klik \"{{action}}\" untuk menambahkan media ini ke antrean. Progres akan muncul di sini saat unduhan dimulai."
+      },
+      "empty": {
+        "title": "Belum ada item yang dipilih",
+        "description": "Tempel URL untuk menganalisis sumber secara otomatis atau pilih unduhan yang sudah ada di antrean."
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "Perpustakaan",
+      "subtitle": "Jelajahi unduhan Anda sebelumnya.",
+      "errors": {
+        "loadFailed": "Tidak dapat memuat perpustakaan.",
+        "missingFilePath": "Path file tidak tersedia.",
+        "noSelection": "Tidak ada media yang dipilih."
+      },
+      "labels": {
+        "playlist": "Playlist"
+      },
+      "actions": {
+        "managePlaylists": "Kelola playlist",
+        "manageFolders": "Kelola folder",
+        "activeConversions": "Konversi berjalan"
+      },
+      "toasts": {
+        "playlistSaveFailed": "Tidak dapat menyimpan playlist.",
+        "videoPreparing": "Menyiapkan video…",
+        "videoReady": "Video siap diputar",
+        "conversionFailedTitle": "Konversi gagal",
+        "conversionFailedMessage": "ffmpeg tidak dapat menyiapkan video ini untuk pemutar tersemat.",
+        "embeddedUnavailableTitle": "Pemutar tersemat tidak tersedia",
+        "embeddedUnavailableMessage": "Tidak dapat menyiapkan pemutaran HTML5.",
+        "playingEmbedded": "Memutar melalui pemutar tersemat",
+        "playingConverted": "Memutar melalui konversi otomatis",
+        "html5FailedTitle": "Pemutaran HTML5 tidak tersedia",
+        "html5FailedMessage": "Instal codec sistem (GStreamer gst-libav / gst-plugins-bad) atau gunakan pemutaran eksternal untuk video ini.",
+        "fileMissing": "File tidak ditemukan",
+        "fileMissingDescription": "File tidak lagi tersedia di disk Anda.",
+        "playbackFailed": "Pemutaran gagal",
+        "playbackFailedVlc": "libVLC tidak dapat memutar file ini. Periksa instalasi VLC Anda.",
+        "playbackFailedHtml5": "Pemutar tersemat kekurangan codec yang dibutuhkan. Instal GStreamer (gst-libav, gst-plugins-bad).",
+        "deleteFailed": "Tidak dapat menghapus media.",
+        "playlistCreated": "Playlist {{name}} dibuat",
+        "playlistCreateFailedTitle": "Tidak dapat membuat playlist",
+        "playlistCreateFailedMessage": "Tidak dapat membuat playlist.",
+        "playlistAssociationSuccess": "Terhubung ke playlist {{name}}",
+        "playlistDissociated": "Playlist diputus",
+        "playlistAssociationFailedMessage": "Tidak dapat menghubungkan playlist.",
+        "genericAssociationError": "Gagal menghubungkan",
+        "folderCreated": "Folder {{name}} siap",
+        "folderCreateFailedTitle": "Tidak dapat membuat folder",
+        "folderCreateFailedMessage": "Tidak dapat membuat folder.",
+        "folderUpdated": "Folder {{name}} diperbarui",
+        "folderUpdateFailedTitle": "Tidak dapat memperbarui folder",
+        "folderUpdateFailedMessage": "Tidak dapat memperbarui folder.",
+        "folderDeleted": "Folder dihapus",
+        "folderDeleteFailedTitle": "Tidak dapat menghapus folder",
+        "folderDeleteFailedMessage": "Tidak dapat menghapus folder.",
+        "folderAssociationSuccess": "Terhubung ke folder {{name}}",
+        "folderDetached": "Folder diputus",
+        "folderAssociationFailedTitle": "Tidak dapat menghubungkan folder",
+        "folderAssociationFailedMessage": "Tidak dapat menghubungkan folder.",
+        "cancelFailed": "Gagal membatalkan",
+        "cancelFailedMessage": "Tidak dapat membatalkan konversi.",
+        "openFolderFailed": "Tidak dapat membuka folder",
+        "autoPlaySoon": "Dukungan putar otomatis segera hadir.",
+        "nextInQueue": "Item berikutnya dalam antrean",
+        "previousInQueue": "Item sebelumnya dalam antrean"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "Tidak ada media yang cocok dengan pencarian Anda.",
+        "subtitle": "Unduh konten untuk menambah perpustakaan Anda."
+      },
+      "table": {
+        "ariaLabel": "Perpustakaan media yang diunduh",
+        "columns": {
+          "media": "Media",
+          "duration": "Durasi",
+          "format": "Format",
+          "source": "Sumber",
+          "collection": "Folder / Playlist",
+          "actions": "Aksi"
+        }
+      },
+      "search": {
+        "placeholder": "Cari judul atau artis",
+        "ariaLabel": "Cari judul atau artis"
+      },
+      "filters": {
+        "formatAll": "Semua",
+        "sourceAll": "Semua"
+      }
+    },
+    "actions": {
+      "play": "Putar",
+      "pause": "Jeda",
+      "associateFolder": "Hubungkan ke folder",
+      "associatePlaylist": "Hubungkan ke playlist",
+      "convert": "Konversi media",
+      "delete": "Hapus dari perpustakaan"
+    },
+    "sources": {
+      "unknown": "Sumber tidak diketahui"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "Opsi perpustakaan",
+        "playlistsTitle": "Playlist",
+        "create": "Buat playlist",
+        "manage": "Kelola playlist…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "Hubungkan ke playlist",
+      "description": "Playlist membantu Anda mengatur media dari tampilan perpustakaan.",
+      "descriptionWithItem": "Pilih playlist untuk “{{title}}”. Playlist tersedia di perpustakaan untuk memfilter media Anda.",
+      "searchPlaceholder": "Cari playlist",
+      "noneOption": "Tanpa playlist",
+      "noResults": "Tidak ada playlist yang cocok dengan pencarian Anda.",
+      "itemCount": "{{count}} lagu",
+      "itemCount_plural": "{{count}} lagu",
+      "createButton": "Buat playlist…",
+      "createNameLabel": "Nama playlist",
+      "createPlaceholder": "Suasana malam santai",
+      "back": "Kembali",
+      "createAction": "Buat",
+      "errors": {
+        "generic": "Tidak dapat menghubungkan playlist. Coba lagi.",
+        "nameRequired": "Masukkan nama playlist.",
+        "createFailed": "Tidak dapat membuat playlist."
+      }
+    },
+    "folderAssociation": {
+      "title": "Hubungkan ke folder",
+      "description": "Gunakan folder khusus untuk mengelola unduhan Anda.",
+      "descriptionWithItem": "Pilih folder untuk “{{title}}”. Folder khusus memudahkan pengelolaan unduhan Anda.",
+      "searchPlaceholder": "Cari folder",
+      "defaultOption": "Folder default",
+      "emptyMessage": "Tidak ada folder yang kompatibel. Buat folder baru untuk memulai.",
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Campuran"
+      },
+      "createButton": "Buat folder…",
+      "create": {
+        "nameLabel": "Nama folder",
+        "namePlaceholder": "Unduhan saya",
+        "baseLabel": "Folder induk",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "Telusuri…",
+        "preview": "Path akhir: {{path}}",
+        "back": "Kembali",
+        "action": "Buat"
+      },
+      "errors": {
+        "generic": "Tidak dapat menghubungkan folder. Coba lagi.",
+        "nameRequired": "Masukkan nama folder.",
+        "pathRequired": "Masukkan path folder.",
+        "createFailed": "Tidak dapat membuat folder.",
+        "browseFailed": "Tidak dapat memilih folder."
+      }
+    },
+    "playlistManager": {
+      "title": "Playlist",
+      "subtitle": "Atur media Anda dan siapkan sesi mendengarkan atau menonton.",
+      "placeholder": "Nama playlist",
+      "createButton": "Tambah",
+      "empty": {
+        "title": "Belum ada playlist.",
+        "subtitle": "Buat playlist pertama Anda untuk mengelompokkan favorit sesuka Anda."
+      },
+      "countLabel": "{{count}} lagu",
+      "countLabel_plural": "{{count}} lagu",
+      "moreItems": "+ {{count}} lagi",
+      "moreItems_plural": "+ {{count}} lagi",
+      "addHint": "Tambahkan media melalui menu “…” pada item perpustakaan."
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "Pemutaran gagal",
+        "html5Description": "Pemutar tersemat tidak dapat memutar file ini.",
+        "vlcDescription": "libVLC tidak dapat memutar file ini. Pastikan libVLC terpasang dan media dapat diakses.",
+        "openExternal": "Tidak dapat membuka file dengan pemutar bawaan."
+      },
+      "toasts": {
+        "previousTitle": "Pilihan sebelumnya dari antrean",
+        "nextTitle": "Pilihan berikutnya dari antrean",
+        "queueDescription": "Pemutaran otomatis akan tersedia segera."
+      },
+      "overlay": {
+        "html5Video": "Diputar melalui pemutar tersemat",
+        "vlcVideo": "Diputar melalui libVLC"
+      },
+      "meta": {
+        "noSelectionTitle": "Tidak ada pilihan",
+        "noSelectionSubtitle": "Pilih media untuk mulai memutar.",
+        "readyHint": "Siap diputar",
+        "defaultArtworkAlt": "Gambar media"
+      },
+      "actions": {
+        "openExternal": "Buka dengan pemutar sistem"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "Platform utama yang tersedia",
+      "subtitle": "Periksa dengan cepat apakah layanan favorit Anda didukung oleh mesin unduhan.",
+      "searchTitle": "Ingin melihat apa saja yang tersedia?",
+      "searchSubtitle": "Ketik beberapa huruf untuk menelusuri ratusan platform yang didukung.",
+      "searchPlaceholder": "Cari platform (YouTube, Twitch, RSS, dll.)",
+      "noResults": "Tidak ada hasil untuk “{{query}}”.",
+      "noResultsHint": "Coba kata kunci lain atau sebagian nama domain.",
+      "emptySearch": "Mulai mengetik untuk menampilkan platform yang cocok.",
+      "badge": {
+        "broken": "Sedang bermasalah"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "Video, playlist, dan kanal"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "Live, VOD, dan klip"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "Video vertikal pendek"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels, unggahan, dan story publik"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "Video publik MP4/WebM"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "Video publik dan Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "Video perusahaan dan pelatihan"
+      },
+      "rss": {
+        "label": "Podcast RSS",
+        "title": "Podcast RSS",
+        "description": "Feed audio dan episode"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "Video kreatif dan profesional"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "Konversi media",
+      "subtitle": "Pilih format keluaran untuk {{title}}.",
+      "unknownTitle": "media ini",
+      "loading": "Menyiapkan…",
+      "errors": {
+        "pathMissing": "Lokasi file untuk media ini tidak tersedia.",
+        "fileMissing": "File tidak ditemukan",
+        "noFormat": "Pilih format",
+        "noDirectory": "Tentukan folder keluaran"
+      },
+      "toasts": {
+        "enqueued": "Konversi ditambahkan ke antrean",
+        "failed": "Gagal melakukan konversi"
+      },
+      "source": {
+        "title": "Sumber",
+        "name": "Nama",
+        "path": "Lokasi",
+        "duration": "Durasi",
+        "container": "Container",
+        "unknown": "Tidak diketahui"
+      },
+      "suggestions": {
+        "title": "Format yang disarankan"
+      },
+      "parameters": {
+        "title": "Parameter",
+        "audio": {
+          "bitrate": "Bitrate (kb/s)",
+          "loudnorm": "Normalisasi audio"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "Preset",
+          "maxResolution": "Resolusi maks",
+          "fps": "FPS",
+          "source": "Sumber",
+          "remux": "Remux (tanpa re-encode)"
+        },
+        "common": {
+          "copySubs": "Salin subtitle",
+          "copyChapters": "Salin bab",
+          "overwrite": "Timpah jika file sudah ada"
+        }
+      },
+      "output": {
+        "title": "Output",
+        "directory": "Folder keluaran",
+        "directoryPlaceholder": "C:\\Pengguna\\Saya\\Video",
+        "template": "Templat penamaan",
+        "templateHint": "Variabel: %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "preview": "Pratinjau: {{path}}"
+      },
+      "actions": {
+        "convert": "Konversi"
+      }
+    },
+    "progress": {
+      "title": "Konversi yang berjalan",
+      "description": "Pantau progres konversi dan batalkan tugas jika perlu.",
+      "empty": {
+        "title": "Tidak ada konversi aktif.",
+        "subtitle": "Mulai konversi dari perpustakaan untuk memantaunya di sini."
+      },
+      "time": {
+        "seconds_one": "{{count}} d sisa",
+        "seconds_other": "{{count}} d sisa",
+        "minutesSeconds": "{{minutes}} m {{seconds}} d sisa"
+      },
+      "rate": {
+        "kbps": "{{value}} KB/d",
+        "mbps": "{{value}} MB/d"
+      }
+    }
+  }
+}
