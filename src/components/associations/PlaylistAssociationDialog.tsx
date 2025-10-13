@@ -10,6 +10,7 @@ type PlaylistAssociationDialogProps = {
   playlists: Playlist[];
   currentPlaylistId?: string | null;
   itemTitle?: string;
+  itemCount?: number;
   onConfirm: (playlistId: string | null) => Promise<void>;
   onCreate: (name: string) => Promise<{ id: string; name: string }>;
 };
@@ -20,6 +21,7 @@ export function PlaylistAssociationDialog({
   playlists,
   currentPlaylistId = null,
   itemTitle,
+  itemCount,
   onConfirm,
   onCreate
 }: PlaylistAssociationDialogProps) {
@@ -50,6 +52,19 @@ export function PlaylistAssociationDialog({
     }
     return playlists.filter((playlist) => playlist.name.toLowerCase().includes(term));
   }, [playlists, search]);
+
+  const dialogDescription = useMemo(() => {
+    if (itemCount && itemCount > 1) {
+      return t("library.playlistAssociation.descriptionWithItems", {
+        count: itemCount,
+        defaultValue: "Choose a playlist for {{count}} items."
+      });
+    }
+    if (itemTitle) {
+      return t("library.playlistAssociation.descriptionWithItem", { title: itemTitle });
+    }
+    return t("library.playlistAssociation.description");
+  }, [itemCount, itemTitle, t]);
 
   const handleConfirm = async () => {
     if (busy) {
@@ -106,9 +121,7 @@ export function PlaylistAssociationDialog({
                 {t("library.playlistAssociation.title")}
               </Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                {itemTitle
-                  ? t("library.playlistAssociation.descriptionWithItem", { title: itemTitle })
-                  : t("library.playlistAssociation.description")}
+                {dialogDescription}
               </Dialog.Description>
             </div>
             <Dialog.Close

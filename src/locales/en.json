@@ -449,7 +449,12 @@
         "noSelection": "No media selected."
       },
       "labels": {
-        "playlist": "Playlist"
+        "playlist": "Playlist",
+        "folder": "Folder"
+      },
+      "context": {
+        "singleSelection": "1 item selected",
+        "multiSelection": "{{count}} items selected"
       },
       "actions": {
         "managePlaylists": "Manage playlists",
@@ -550,6 +555,7 @@
       "title": "Link to a playlist",
       "description": "Playlists let you organise your media from the library view.",
       "descriptionWithItem": "Choose a playlist for “{{title}}”. Playlists are available in the library to filter your media.",
+      "descriptionWithItems": "Choose a playlist for {{count}} items.",
       "searchPlaceholder": "Search a playlist",
       "noneOption": "No playlist",
       "noResults": "No playlist matches your search.",
@@ -570,6 +576,7 @@
       "title": "Link to a folder",
       "description": "Use a custom folder to organise your downloads.",
       "descriptionWithItem": "Choose a folder for “{{title}}”. Custom folders help you file your downloads.",
+      "descriptionWithItems": "Choose a folder for {{count}} items.",
       "searchPlaceholder": "Search a folder",
       "defaultOption": "Default folder",
       "emptyMessage": "No compatible folder. Create one to get started.",

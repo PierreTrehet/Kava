@@ -449,7 +449,12 @@
         "noSelection": "Aucun média sélectionné."
       },
       "labels": {
-        "playlist": "Playlist"
+        "playlist": "Playlist",
+        "folder": "Dossier"
+      },
+      "context": {
+        "singleSelection": "1 élément sélectionné",
+        "multiSelection": "{{count}} éléments sélectionnés"
       },
       "actions": {
         "managePlaylists": "Gérer les playlists",
@@ -550,6 +555,7 @@
       "title": "Associer à une playlist",
       "description": "Les playlists vous permettent d’organiser vos médias depuis la bibliothèque.",
       "descriptionWithItem": "Sélectionnez une playlist pour « {{title}} ». Les playlists sont disponibles dans la bibliothèque pour filtrer vos médias.",
+      "descriptionWithItems": "Sélectionnez une playlist pour {{count}} éléments.",
       "searchPlaceholder": "Rechercher une playlist",
       "noneOption": "Aucune playlist",
       "noResults": "Aucune playlist ne correspond à votre recherche.",
@@ -570,6 +576,7 @@
       "title": "Associer à un dossier",
       "description": "Utilisez un dossier personnalisé pour classer vos téléchargements.",
       "descriptionWithItem": "Sélectionnez un dossier pour « {{title}} ». Les dossiers personnalisés facilitent l’organisation de vos téléchargements.",
+      "descriptionWithItems": "Sélectionnez un dossier pour {{count}} éléments.",
       "searchPlaceholder": "Rechercher un dossier",
       "defaultOption": "Dossier par défaut",
       "emptyMessage": "Aucun dossier compatible. Créez un dossier pour commencer.",

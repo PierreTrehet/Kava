@@ -12,7 +12,8 @@ type FolderAssociationDialogProps = {
   folders: LibraryFolder[];
   currentFolderId?: string | null;
   itemTitle?: string;
-  itemKind: "audio" | "video";
+  itemKind: "audio" | "video" | "mixed";
+  itemCount?: number;
   defaultPaths?: DefaultDownloadPaths | null;
   onConfirm: (folderId: string | null) => Promise<void>;
   onCreate: (payload: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
@@ -25,6 +26,7 @@ export function FolderAssociationDialog({
   currentFolderId = null,
   itemTitle,
   itemKind,
+  itemCount,
   defaultPaths,
   onConfirm,
   onCreate
@@ -47,13 +49,24 @@ export function FolderAssociationDialog({
     setError(null);
     setSearch("");
     setSelectedId(currentFolderId ?? null);
-    const fallback = itemKind === "audio" ? defaultPaths?.audio : defaultPaths?.video;
+    const fallback =
+      itemKind === "audio"
+        ? defaultPaths?.audio
+        : itemKind === "video"
+          ? defaultPaths?.video
+          : defaultPaths?.audio ?? defaultPaths?.video;
     setCreateBasePath(fallback ?? "");
     setCreateName("");
   }, [open, currentFolderId, itemKind, defaultPaths]);
 
   const compatibility = useMemo(() => {
-    return itemKind === "audio" ? new Set(["audio", "mixed"]) : new Set(["video", "mixed"]);
+    if (itemKind === "audio") {
+      return new Set<LibraryFolder["kind"]>(["audio", "mixed"]);
+    }
+    if (itemKind === "video") {
+      return new Set<LibraryFolder["kind"]>(["video", "mixed"]);
+    }
+    return new Set<LibraryFolder["kind"]>(["audio", "video", "mixed"]);
   }, [itemKind]);
 
   const filteredFolders = useMemo(() => {
@@ -126,6 +139,19 @@ export function FolderAssociationDialog({
     }
   };
 
+  const dialogDescription = useMemo(() => {
+    if (itemCount && itemCount > 1) {
+      return t("library.folderAssociation.descriptionWithItems", {
+        count: itemCount,
+        defaultValue: "Choose a folder for {{count}} items."
+      });
+    }
+    if (itemTitle) {
+      return t("library.folderAssociation.descriptionWithItem", { title: itemTitle });
+    }
+    return t("library.folderAssociation.description");
+  }, [itemCount, itemTitle, t]);
+
   const handleBrowse = async () => {
     try {
       const selected = await openDialog({
@@ -155,9 +181,7 @@ export function FolderAssociationDialog({
             <div>
               <Dialog.Title className="text-2xl font-semibold text-ink">{t("library.folderAssociation.title")}</Dialog.Title>
               <Dialog.Description className="text-sm text-ink/60">
-                {itemTitle
-                  ? t("library.folderAssociation.descriptionWithItem", { title: itemTitle })
-                  : t("library.folderAssociation.description")}
+                {dialogDescription}
               </Dialog.Description>
             </div>
             <Dialog.Close

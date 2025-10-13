@@ -169,8 +169,6 @@ export function LibraryList({
           const isEntryPlaying = isActive && isPlaying;
           const formatLabel = extractFormat(entry);
           const durationLabel = formatDuration(entry.durationSec);
-          const sourceLabel = resolveSourceLabel(entry.source);
-
           return (
             <div
               key={entry.id}

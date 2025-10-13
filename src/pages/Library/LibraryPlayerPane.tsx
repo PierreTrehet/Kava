@@ -306,29 +306,29 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
 
   return (
     <div className="flex flex-col gap-5 rounded-[28px] bg-white/90 p-6 shadow-soft">
-      <div className="relative overflow-hidden rounded-3xl bg-mint/30">
+      <div className="relative aspect-square w-full overflow-hidden rounded-3xl bg-mint/30">
         <video
           ref={videoRef}
           className={cn(
-            "absolute inset-0 h-full w-full object-cover",
+            "absolute inset-0 z-20 h-full w-full object-cover",
             engine === "html5" && displayEntry?.kind === "video" && isPreviewCurrent ? "opacity-100" : "opacity-0"
           )}
           controls={false}
           playsInline
         />
         {artwork ? (
-        <img
-          src={artwork}
-          alt={displayEntry?.title ?? t("library.player.meta.defaultArtworkAlt")}
-          className="aspect-square w-full object-cover"
-        />
+          <img
+            src={artwork}
+            alt={displayEntry?.title ?? t("library.player.meta.defaultArtworkAlt")}
+            className="absolute inset-0 z-10 h-full w-full object-cover"
+          />
         ) : (
-          <div className="flex aspect-square w-full items-center justify-center text-5xl font-semibold text-emerald/60">
+          <div className="absolute inset-0 z-10 flex h-full w-full items-center justify-center text-5xl font-semibold text-emerald/60">
             {displayEntry?.title?.slice(0, 2).toUpperCase() ?? "♪"}
           </div>
         )}
         {displayEntry?.kind === "video" && isPreviewCurrent ? (
-          <div className="absolute inset-x-0 bottom-0 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-widest text-white">
+          <div className="absolute inset-x-0 bottom-0 z-30 bg-black/60 px-4 py-2 text-xs font-semibold uppercase tracking-widest text-white">
             {engine === "html5"
               ? t("library.player.overlay.html5Video")
               : t("library.player.overlay.vlcVideo")}

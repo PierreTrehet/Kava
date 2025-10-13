@@ -58,21 +58,29 @@ type DetailPaneProps = {
 export function DetailPane({ item, analysis }: DetailPaneProps) {
   const { t } = useTranslation();
 
+  const stateLabel = useMemo(() => {
+    const stateKey = item?.state ? STATE_KEYS[item.state] ?? STATE_KEYS.queued : STATE_KEYS.queued;
+    return t(stateKey);
+  }, [item?.state, t]);
+
+  const formatLabel = item?.format ? item.format.toUpperCase() : "--";
+  const durationLabel = formatDuration(item?.meta?.duration);
+
+  const infoRows = useMemo(
+    () => [
+      { label: t("downloads.detail.info.state"), value: stateLabel },
+      { label: t("downloads.detail.info.format"), value: formatLabel },
+      { label: t("downloads.detail.info.duration"), value: durationLabel }
+    ],
+    [durationLabel, formatLabel, stateLabel, t]
+  );
+
   if (!item) {
     return <AnalysisPreview analysis={analysis} />;
   }
 
   const { meta, progress = 0 } = item;
   const progressValue = Math.min(progress, 100);
-  const stateLabel = t(STATE_KEYS[item.state] ?? STATE_KEYS.queued);
-  const infoRows = useMemo(
-    () => [
-      { label: t("downloads.detail.info.state"), value: stateLabel },
-      { label: t("downloads.detail.info.format"), value: item.format.toUpperCase() },
-      { label: t("downloads.detail.info.duration"), value: formatDuration(meta?.duration) }
-    ],
-    [item.format, meta?.duration, stateLabel, t]
-  );
   const rateLabel = t("downloads.detail.progress.rate", { value: formatRate(item.rateKBps) });
   const etaLabel = t("downloads.detail.progress.eta", { value: formatEta(item.etaSec) });
   const uploaderLabel = meta?.uploader ?? t("downloads.detail.meta.unknownUploader");
