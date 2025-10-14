@@ -5,6 +5,8 @@ import type { LucideIcon } from "lucide-react";
 import { Download, Library, Settings, LifeBuoy } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+const kavaLogo = new URL("../../assets/Kava logo.svg", import.meta.url).href;
+
 type NavItem = { id: AppView; label: string; description: string; icon: LucideIcon };
 
 type AppShellProps = {
@@ -62,14 +64,8 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
         >
           <aside className="sidebar relative flex min-h-0 flex-col overflow-y-auto rounded-2xl bg-gradient-to-b from-sage to-mint p-6 text-ink shadow-soft">
             <div className="relative z-10">
-              <div className="mb-8 flex items-center gap-3">
-                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/60 text-emerald shadow-inner">
-                  <span className="text-2xl font-semibold">K</span>
-                </div>
-                <div>
-                  <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">{t("appShell.brand.name")}</p>
-                  <p className="text-lg font-semibold text-emerald">{t("appShell.brand.tagline")}</p>
-                </div>
+              <div className="mb-8 flex h-20 items-center justify-center">
+                <img src={kavaLogo} alt={t("appShell.brand.name")} className="h-full w-auto" />
               </div>
               <nav className="space-y-2">
                 {navItems.map((item) => {
