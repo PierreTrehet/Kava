@@ -1103,7 +1103,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-1 min-h-0 overflow-y-auto pb-8">
+      <div className="flex flex-1 min-h-0 flex-col pb-0">
         <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
           <div className="flex flex-col gap-4">
             <div className="space-y-1">
@@ -1144,11 +1144,13 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
           </div>
         </header>
 
-        <section className="mt-4 rounded-[24px] border border-emerald/10 bg-white/70 p-4 shadow-soft md:p-6">
-          <div className="w-full space-y-4">
-            {error ? (
-              <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">{error}</div>
-            ) : null}
+        <div className="mt-4 flex flex-1 min-h-0 flex-col space-y-4">
+          {error ? (
+            <div className="shrink-0 rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
+              {error}
+            </div>
+          ) : null}
+          <div className="flex-1 min-h-0 overflow-hidden">
             <LibraryList
               items={visibleItems}
               hasAnyItems={hasAnyItems}
@@ -1177,7 +1179,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
               onDeleteEntry={(entry) => handleDelete([entry.id])}
             />
           </div>
-        </section>
+        </div>
       </div>
 
       <PlaylistManagerDialog
