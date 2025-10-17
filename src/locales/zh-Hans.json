@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} 首",
       "addHint": "可通过库中条目的“…”菜单添加媒体。"
     },
-    "folderManager": {
-      "title": "管理文件夹",
-      "description": "创建并调整自定义文件夹，以便整理下载内容。",
-      "createSection": {
-        "title": "创建文件夹",
-        "nameLabel": "名称",
-        "namePlaceholder": "我的下载",
-        "baseLabel": "父文件夹",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "浏览…",
-        "preview": "最终路径：{{path}}",
-        "action": "添加"
-      },
-      "list": {
-        "title": "已保存的文件夹",
-        "count": "{{count}} 个文件夹",
-        "count_plural": "{{count}} 个文件夹",
-        "empty": "目前没有保存的文件夹。"
-      },
-      "edit": {
-        "title": "编辑 {{name}}",
-        "nameLabel": "名称",
-        "baseLabel": "父文件夹",
-        "preview": "最终路径：{{path}}"
-      },
-      "actions": {
-        "open": "打开文件夹",
-        "edit": "编辑文件夹",
-        "delete": "删除文件夹"
-      },
-      "kind": {
-        "audio": "音频",
-        "video": "视频",
-        "mixed": "混合"
-      },
-      "errors": {
-        "nameRequired": "请输入文件夹名称。",
-        "baseRequired": "请选择父文件夹。",
-        "createFailed": "无法创建文件夹。",
-        "updateFailed": "无法更新文件夹。",
-        "deleteFailed": "无法删除文件夹。",
-        "browseFailed": "无法选择文件夹。"
-      },
-      "delete": {
-        "title": "确定删除此文件夹？",
-        "description": "所有关联的媒体将从媒体库移除。磁盘上的文件将保持不变。"
-      }
-    },
     "detail": {
       "state": {
         "queued": "排队中",
@@ -596,6 +548,54 @@
         "pathRequired": "请输入文件夹路径。",
         "createFailed": "无法创建文件夹。",
         "browseFailed": "无法选择文件夹。"
+      }
+    },
+    "folderManager": {
+      "title": "管理文件夹",
+      "description": "创建并调整自定义文件夹，以便整理下载内容。",
+      "createSection": {
+        "title": "创建文件夹",
+        "nameLabel": "名称",
+        "namePlaceholder": "我的下载",
+        "baseLabel": "父文件夹",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "浏览…",
+        "preview": "最终路径：{{path}}",
+        "action": "添加"
+      },
+      "list": {
+        "title": "已保存的文件夹",
+        "count": "{{count}} 个文件夹",
+        "count_plural": "{{count}} 个文件夹",
+        "empty": "目前没有保存的文件夹。"
+      },
+      "edit": {
+        "title": "编辑 {{name}}",
+        "nameLabel": "名称",
+        "baseLabel": "父文件夹",
+        "preview": "最终路径：{{path}}"
+      },
+      "actions": {
+        "open": "打开文件夹",
+        "edit": "编辑文件夹",
+        "delete": "删除文件夹"
+      },
+      "kind": {
+        "audio": "音频",
+        "video": "视频",
+        "mixed": "混合"
+      },
+      "errors": {
+        "nameRequired": "请输入文件夹名称。",
+        "baseRequired": "请选择父文件夹。",
+        "createFailed": "无法创建文件夹。",
+        "updateFailed": "无法更新文件夹。",
+        "deleteFailed": "无法删除文件夹。",
+        "browseFailed": "无法选择文件夹。"
+      },
+      "delete": {
+        "title": "确定删除此文件夹？",
+        "description": "所有关联的媒体将从媒体库移除。磁盘上的文件将保持不变。"
       }
     },
     "playlistManager": {

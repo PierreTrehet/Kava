@@ -22,6 +22,8 @@ function App() {
   }>({ status: "idle", meta: null, error: null, url: "" });
   const [libraryRightPane, setLibraryRightPane] = useState<ReactNode | null>(null);
   const language = usePreferencesStore((state) => state.language);
+  const hydratePreferences = usePreferencesStore((state) => state.hydrate);
+  const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
 
   const handleAnalysisMetaChange = useCallback(
     (payload: { status: AnalysisStatus; meta: AnalyzeMeta | null; error?: string | null; url: string }) => {
@@ -84,8 +86,22 @@ function App() {
     }
   }, [language]);
 
+  useEffect(() => {
+    if (!preferencesHydrated) {
+      hydratePreferences().catch((error) => {
+        console.error("app: failed to hydrate preferences", error);
+      });
+    }
+  }, [hydratePreferences, preferencesHydrated]);
+
   return (
-    <AppShell activeView={activeView} onNavigate={handleNavigate} main={mainContent} right={rightPane} />
+    <AppShell
+      activeView={activeView}
+      onNavigate={handleNavigate}
+      main={mainContent}
+      right={rightPane}
+      mainBare={activeView === "settings"}
+    />
   );
 }
 

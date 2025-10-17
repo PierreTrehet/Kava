@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} أخرى",
       "addHint": "أضف الوسائط عبر قائمة “…” لعناصر المكتبة."
     },
-    "folderManager": {
-      "title": "إدارة المجلدات",
-      "description": "أنشئ وعدّل المجلدات المخصصة لتنظيم التنزيلات.",
-      "createSection": {
-        "title": "إنشاء مجلد",
-        "nameLabel": "الاسم",
-        "namePlaceholder": "تنزيلاتي",
-        "baseLabel": "المجلد الرئيسي",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "تصفح…",
-        "preview": "المسار النهائي: {{path}}",
-        "action": "إضافة"
-      },
-      "list": {
-        "title": "المجلدات المحفوظة",
-        "count": "{{count}} مجلد",
-        "count_plural": "{{count}} مجلد",
-        "empty": "لا توجد مجلدات محفوظة بعد."
-      },
-      "edit": {
-        "title": "تعديل {{name}}",
-        "nameLabel": "الاسم",
-        "baseLabel": "المجلد الرئيسي",
-        "preview": "المسار النهائي: {{path}}"
-      },
-      "actions": {
-        "open": "فتح المجلد",
-        "edit": "تعديل المجلد",
-        "delete": "حذف المجلد"
-      },
-      "kind": {
-        "audio": "صوت",
-        "video": "فيديو",
-        "mixed": "مختلط"
-      },
-      "errors": {
-        "nameRequired": "أدخل اسمًا للمجلد.",
-        "baseRequired": "اختر مجلدًا رئيسيًا.",
-        "createFailed": "تعذر إنشاء المجلد.",
-        "updateFailed": "تعذر تحديث المجلد.",
-        "deleteFailed": "تعذر حذف المجلد.",
-        "browseFailed": "تعذر اختيار المجلد."
-      },
-      "delete": {
-        "title": "هل تريد حذف هذا المجلد؟",
-        "description": "ستتم إزالة جميع الوسائط المرتبطة من المكتبة. ستبقى الملفات الموجودة على القرص بدون تغيير."
-      }
-    },
     "detail": {
       "state": {
         "queued": "قيد الانتظار",
@@ -596,6 +548,54 @@
         "pathRequired": "أدخل مسارًا للمجلد.",
         "createFailed": "تعذر إنشاء المجلد.",
         "browseFailed": "تعذر اختيار المجلد."
+      }
+    },
+    "folderManager": {
+      "title": "إدارة المجلدات",
+      "description": "أنشئ وعدّل المجلدات المخصصة لتنظيم التنزيلات.",
+      "createSection": {
+        "title": "إنشاء مجلد",
+        "nameLabel": "الاسم",
+        "namePlaceholder": "تنزيلاتي",
+        "baseLabel": "المجلد الرئيسي",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "تصفح…",
+        "preview": "المسار النهائي: {{path}}",
+        "action": "إضافة"
+      },
+      "list": {
+        "title": "المجلدات المحفوظة",
+        "count": "{{count}} مجلد",
+        "count_plural": "{{count}} مجلد",
+        "empty": "لا توجد مجلدات محفوظة بعد."
+      },
+      "edit": {
+        "title": "تعديل {{name}}",
+        "nameLabel": "الاسم",
+        "baseLabel": "المجلد الرئيسي",
+        "preview": "المسار النهائي: {{path}}"
+      },
+      "actions": {
+        "open": "فتح المجلد",
+        "edit": "تعديل المجلد",
+        "delete": "حذف المجلد"
+      },
+      "kind": {
+        "audio": "صوت",
+        "video": "فيديو",
+        "mixed": "مختلط"
+      },
+      "errors": {
+        "nameRequired": "أدخل اسمًا للمجلد.",
+        "baseRequired": "اختر مجلدًا رئيسيًا.",
+        "createFailed": "تعذر إنشاء المجلد.",
+        "updateFailed": "تعذر تحديث المجلد.",
+        "deleteFailed": "تعذر حذف المجلد.",
+        "browseFailed": "تعذر اختيار المجلد."
+      },
+      "delete": {
+        "title": "هل تريد حذف هذا المجلد؟",
+        "description": "ستتم إزالة جميع الوسائط المرتبطة من المكتبة. ستبقى الملفات الموجودة على القرص بدون تغيير."
       }
     },
     "playlistManager": {

@@ -14,9 +14,10 @@ type AppShellProps = {
   onNavigate: (view: AppView) => void;
   main: ReactNode;
   right?: ReactNode;
+  mainBare?: boolean;
 };
 
-export function AppShell({ activeView, onNavigate, main, right }: AppShellProps) {
+export function AppShell({ activeView, onNavigate, main, right, mainBare = false }: AppShellProps) {
   const { t } = useTranslation();
   const hasRight = Boolean(right);
   const navItems: NavItem[] = useMemo(
@@ -50,7 +51,7 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
   );
 
   return (
-    <div className="grid min-h-dvh w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
+    <div className="grid min-h-dvh h-dvh w-full grid-rows-[auto_minmax(0,1fr)_auto] overflow-hidden">
       <header className="row-start-1 row-end-2 px-4 pt-6 sm:px-6 xl:px-8" />
 
       <div className="row-start-2 row-end-3 min-h-0 h-full overflow-hidden px-4 xl:px-6">
@@ -108,9 +109,13 @@ export function AppShell({ activeView, onNavigate, main, right }: AppShellProps)
             <div className="pointer-events-none absolute inset-0 z-0 after:absolute after:inset-0 after:bg-[url('/textures/hibiscus.svg')] after:bg-[length:140%] after:bg-bottom after:bg-no-repeat after:opacity-[0.04]" />
           </aside>
 
-          <main className="h-full min-h-0 min-w-0 overflow-y-auto rounded-2xl bg-white/70 px-6 text-ink shadow-soft">
-            <div className="flex min-h-full flex-col pt-6 pb-8">{main}</div>
-          </main>
+          {mainBare ? (
+            <main className="flex h-full min-h-0 min-w-0 flex-col">{main}</main>
+          ) : (
+            <main className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl bg-white/70 text-ink shadow-soft">
+              <div className="flex flex-1 min-h-0 flex-col overflow-hidden px-6 py-8">{main}</div>
+            </main>
+          )}
 
           {hasRight ? (
             <aside className="relative hidden min-h-0 min-w-0 overflow-y-auto overflow-x-hidden break-words rounded-2xl bg-white/60 p-6 text-ink shadow-soft xl:block">

@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} daha",
       "addHint": "Kitaplıktaki öğelerin “…” menüsünden medya ekleyin."
     },
-    "folderManager": {
-      "title": "Klasörleri yönet",
-      "description": "İndirmelerinizi düzenlemek için özel klasörler oluşturun ve düzenleyin.",
-      "createSection": {
-        "title": "Klasör oluştur",
-        "nameLabel": "Ad",
-        "namePlaceholder": "İndirmelerim",
-        "baseLabel": "Üst klasör",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Gözat…",
-        "preview": "Nihai yol: {{path}}",
-        "action": "Ekle"
-      },
-      "list": {
-        "title": "Kayıtlı klasörler",
-        "count": "{{count}} klasör",
-        "count_plural": "{{count}} klasör",
-        "empty": "Henüz kayıtlı klasör yok."
-      },
-      "edit": {
-        "title": "{{name}} klasörünü düzenle",
-        "nameLabel": "Ad",
-        "baseLabel": "Üst klasör",
-        "preview": "Nihai yol: {{path}}"
-      },
-      "actions": {
-        "open": "Klasörü aç",
-        "edit": "Klasörü düzenle",
-        "delete": "Klasörü sil"
-      },
-      "kind": {
-        "audio": "Ses",
-        "video": "Video",
-        "mixed": "Karışık"
-      },
-      "errors": {
-        "nameRequired": "Lütfen klasör adı girin.",
-        "baseRequired": "Lütfen bir üst klasör seçin.",
-        "createFailed": "Klasör oluşturulamadı.",
-        "updateFailed": "Klasör güncellenemedi.",
-        "deleteFailed": "Klasör silinemedi.",
-        "browseFailed": "Klasör seçilemedi."
-      },
-      "delete": {
-        "title": "Bu klasör silinsin mi?",
-        "description": "Bu klasöre bağlı tüm öğeler kütüphaneden kaldırılacak. Diskteki dosyalar etkilenmeyecek."
-      }
-    },
     "detail": {
       "state": {
         "queued": "Kuyrukta",
@@ -596,6 +548,54 @@
         "pathRequired": "Lütfen bir klasör yolu girin.",
         "createFailed": "Klasör oluşturulamadı.",
         "browseFailed": "Klasör seçilemedi."
+      }
+    },
+    "folderManager": {
+      "title": "Klasörleri yönet",
+      "description": "İndirmelerinizi düzenlemek için özel klasörler oluşturun ve düzenleyin.",
+      "createSection": {
+        "title": "Klasör oluştur",
+        "nameLabel": "Ad",
+        "namePlaceholder": "İndirmelerim",
+        "baseLabel": "Üst klasör",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Gözat…",
+        "preview": "Nihai yol: {{path}}",
+        "action": "Ekle"
+      },
+      "list": {
+        "title": "Kayıtlı klasörler",
+        "count": "{{count}} klasör",
+        "count_plural": "{{count}} klasör",
+        "empty": "Henüz kayıtlı klasör yok."
+      },
+      "edit": {
+        "title": "{{name}} klasörünü düzenle",
+        "nameLabel": "Ad",
+        "baseLabel": "Üst klasör",
+        "preview": "Nihai yol: {{path}}"
+      },
+      "actions": {
+        "open": "Klasörü aç",
+        "edit": "Klasörü düzenle",
+        "delete": "Klasörü sil"
+      },
+      "kind": {
+        "audio": "Ses",
+        "video": "Video",
+        "mixed": "Karışık"
+      },
+      "errors": {
+        "nameRequired": "Lütfen klasör adı girin.",
+        "baseRequired": "Lütfen bir üst klasör seçin.",
+        "createFailed": "Klasör oluşturulamadı.",
+        "updateFailed": "Klasör güncellenemedi.",
+        "deleteFailed": "Klasör silinemedi.",
+        "browseFailed": "Klasör seçilemedi."
+      },
+      "delete": {
+        "title": "Bu klasör silinsin mi?",
+        "description": "Bu klasöre bağlı tüm öğeler kütüphaneden kaldırılacak. Diskteki dosyalar etkilenmeyecek."
       }
     },
     "playlistManager": {

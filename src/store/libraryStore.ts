@@ -4,12 +4,14 @@ export type LibraryEntry = {
   id: string;
   videoId: string;
   source: "youtube" | "soundcloud" | "tiktok" | "twitch" | "instagram" | "twitter" | "rss" | "unknown";
+  sourceLabel: string;
   kind: "audio" | "video";
   title: string;
   uploader: string;
   licenseLabel?: string;
   path: string;
   artworkPath?: string;
+  webpageUrl?: string;
   durationSec?: number;
   sizeBytes?: number;
   createdAt: string;

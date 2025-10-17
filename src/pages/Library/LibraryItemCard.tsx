@@ -5,8 +5,8 @@ import { useTranslation } from "react-i18next";
 import type { LibraryEntry } from "@/store/libraryStore";
 import type { Playlist } from "@/store/playlistStore";
 import { ListPlus, MoreHorizontal, Pause, Play, Trash2 } from "lucide-react";
-import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import { deriveMediaLabels } from "./mediaDisplay";
+import { resolveSourceLabel, UNKNOWN_SOURCE_LABEL } from "@/lib/sourceLabels";
 
 type LibraryItemCardProps = {
   entry: LibraryEntry;
@@ -100,8 +100,9 @@ export function LibraryItemCard({
 
   const formatLabel = useMemo(() => extractFormat(entry), [entry]);
   const durationLabel = useMemo(() => formatDuration(entry.durationSec), [entry.durationSec]);
-  const sourceLabel =
-    entry.source === "unknown" ? t("library.sources.unknown") : SOURCE_LABELS[entry.source] ?? entry.source.toUpperCase();
+  const rawSourceLabel = entry.sourceLabel ?? resolveSourceLabel(entry.source, entry.webpageUrl ?? null);
+  const sourceLabel = rawSourceLabel === UNKNOWN_SOURCE_LABEL ? t("library.sources.unknown") : rawSourceLabel;
+  const badgeText = sourceLabel;
   const { title: displayTitle, subtitle: displaySubtitle } = useMemo(() => deriveMediaLabels(entry), [entry]);
 
   const handleCardClick = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -208,7 +209,7 @@ export function LibraryItemCard({
               ) : null}
             </div>
             <span className="shrink-0 rounded-full bg-mint/30 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-emerald/70">
-              {sourceLabel}
+              {badgeText}
             </span>
           </div>
           {entry.licenseLabel ? (

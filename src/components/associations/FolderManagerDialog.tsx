@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { open as openDialog } from "@tauri-apps/api/dialog";
-import { FolderOpen, FolderPlus, Pencil, Save, Trash2, X, ExternalLink } from "lucide-react";
+import { FolderOpen, FolderPlus, Pencil, Save, Trash2, X } from "lucide-react";
 import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
 import { composeFolderPath, deriveBasePath, sanitizeFolderName, splitFolderPath } from "@/utils/folderPath";
 import { cn } from "@/lib/cn";
@@ -16,7 +16,6 @@ type FolderManagerDialogProps = {
   onCreate: (payload: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
   onUpdate: (payload: { id: string; name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
   onDelete: (id: string) => Promise<void>;
-  onOpenFolder?: (path: string) => Promise<void>;
 };
 
 
@@ -27,8 +26,7 @@ export function FolderManagerDialog({
   defaultPaths,
   onCreate,
   onUpdate,
-  onDelete,
-  onOpenFolder
+  onDelete
 }: FolderManagerDialogProps) {
   const { t } = useTranslation();
   const translateKind = (kind: "audio" | "video" | "mixed") => t(`library.folderManager.kind.${kind}`);
@@ -388,16 +386,6 @@ export function FolderManagerDialog({
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2">
-                                  {onOpenFolder ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenFolder(folder.path)}
-                                      className="rounded-full border border-emerald/30 p-2 text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                                      aria-label={t("library.folderManager.actions.open")}
-                                    >
-                                      <ExternalLink className="h-4 w-4" strokeWidth={2.2} />
-                                    </button>
-                                  ) : null}
                                   <button
                                     type="button"
                                     onClick={() => startEditing(folder)}

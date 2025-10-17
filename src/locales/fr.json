@@ -97,26 +97,116 @@
   "settings": {
     "title": "Réglages",
     "subtitle": "Ajustez vos préférences et diagnostics.",
+    "loading": "Chargement des préférences…",
+    "sections": {
+      "navigation": "Sections des réglages",
+      "downloads": "Téléchargements",
+      "license": "Compte & licence",
+      "language": "Langue",
+      "system": "Système & diagnostics"
+    },
+    "feedback": {
+      "saved": "Paramètres enregistrés",
+      "saveFailed": "Impossible d’enregistrer les préférences",
+      "saving": "Enregistrement…",
+      "savedAt": "Paramètres enregistrés • {{time}}",
+      "refreshLicense": "Actualiser la licence",
+      "loadFailed": "Impossible de charger les préférences"
+    },
     "downloads": {
       "title": "Téléchargements",
-      "description": "Choisissez la qualité par défaut utilisée en mode standard lors des téléchargements.",
+      "description": "Choisissez la qualité par défaut et les dossiers utilisés pour vos téléchargements.",
       "defaultQualityLabel": "Qualité par défaut",
-      "qualityCurrent": "Qualité actuelle : {{quality}}",
-      "qualityOptions": {
-        "low": "Faible — priorise les fichiers légers (360p / audio ~96 kbps)",
-        "medium": "Moyenne — équilibre entre taille et qualité (720p / audio ~160 kbps)",
-        "high": "Élevée — meilleure qualité disponible (1080p+ / audio ~320 kbps)"
+      "quality": {
+        "low": "Basse — fichiers plus légers",
+        "medium": "Moyenne — équilibrée",
+        "high": "Haute — meilleure qualité disponible"
       },
-      "qualityLabels": {
-        "low": "Faible",
-        "medium": "Moyenne",
-        "high": "Élevée"
+      "audioDirLabel": "Dossier audio par défaut",
+      "videoDirLabel": "Dossier vidéo par défaut",
+      "browse": "Parcourir…",
+      "open": "Ouvrir le dossier",
+      "create": "Créer le dossier",
+      "createConfirmMessage": "Créer ce dossier ?",
+      "createSuccess": "Dossier créé",
+      "createFailed": "Impossible de créer le dossier",
+      "checking": "Vérification…",
+      "missing": "Dossier introuvable",
+      "resolvedPath": "Chemin résolu : {{path}}",
+      "errors": {
+        "openFolder": "Impossible d’ouvrir ce dossier"
+      }
+    },
+    "license": {
+      "title": "Compte & licence",
+      "description": "Gérez votre licence et le quota freemium.",
+      "statusLabel": "Statut de la licence",
+      "manage": "Gérer la licence",
+      "quota": "{{remaining}} sur {{total}} téléchargements restants",
+      "quotaUnlimited": "Téléchargements illimités",
+      "keyLabel": "Clé de licence",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "Activer",
+      "verify": "Vérifier",
+      "working": "Traitement…",
+      "emailLabel": "E-mail du compte",
+      "emailPlaceholder": "Non connecté",
+      "remove": "Supprimer la licence",
+      "removeConfirm": "Supprimer la licence actuelle ?",
+      "plan": {
+        "free": "Free",
+        "monthly": "Mensuelle",
+        "lifetime": "À vie",
+        "unknown": "Inconnue"
+      },
+      "status": {
+        "free": "Free",
+        "active": "Active",
+        "expired": "Expirée"
+      },
+      "messages": {
+        "activated": "Licence activée",
+        "verified": "Licence vérifiée",
+        "removed": "Licence supprimée"
+      },
+      "errors": {
+        "refresh": "Impossible d’actualiser la licence",
+        "emptyKey": "Saisissez une clé de licence",
+        "activate": "Échec de l’activation",
+        "verify": "Échec de la vérification",
+        "remove": "Échec de la suppression"
       }
     },
     "language": {
       "title": "Langue",
-      "description": "Choisissez la langue de l’application.",
-      "label": "Langue de l’application"
+      "description": "Choisissez la langue de l’interface.",
+      "selectLabel": "Langue de l’application",
+      "autoLabel": "Utiliser automatiquement la langue du système",
+      "systemLabel": "Langue système : {{language}}"
+    },
+    "system": {
+      "title": "Système & diagnostics",
+      "description": "Contrôlez les mises à jour automatiques et les diagnostics.",
+      "autoUpdateLabel": "Rechercher automatiquement les mises à jour",
+      "checkNow": "Rechercher une mise à jour",
+      "openLogs": "Ouvrir le dossier des logs",
+      "viewDiagnostics": "Voir les diagnostics",
+      "updateAvailable": "Mise à jour disponible ({{version}})",
+      "upToDate": "Déjà à jour",
+      "updateFailed": "Impossible de vérifier les mises à jour",
+      "openLogsFailed": "Impossible d’ouvrir le dossier des logs",
+      "diagnosticsTitle": "Diagnostics",
+      "diagnosticsSubtitle": "Versions et informations système.",
+      "diagnosticsLoading": "Collecte des diagnostics…",
+      "diagnosticsFailed": "Impossible de récupérer les diagnostics",
+      "diagnostics": {
+        "appVersion": "Application : {{value}}",
+        "tauriVersion": "Tauri : {{value}}",
+        "os": "Système d’exploitation : {{value}}",
+        "ytdlp": "yt-dlp : {{value}}",
+        "ffmpeg": "FFmpeg : {{value}}",
+        "vlc": "libVLC : {{value}}"
+      }
     }
   },
   "downloads": {
@@ -338,54 +428,6 @@
       "moreItems_plural": "+ {{count}} autres",
       "addHint": "Ajoutez des médias via le menu « … » des éléments de la bibliothèque."
     },
-    "folderManager": {
-      "title": "Gérer les dossiers",
-      "description": "Créez et ajustez vos dossiers personnalisés pour organiser les téléchargements.",
-      "createSection": {
-        "title": "Créer un dossier",
-        "nameLabel": "Nom",
-        "namePlaceholder": "Mes téléchargements",
-        "baseLabel": "Dossier parent",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Parcourir…",
-        "preview": "Chemin final : {{path}}",
-        "action": "Ajouter"
-      },
-      "list": {
-        "title": "Dossiers enregistrés",
-        "count": "{{count}} dossier",
-        "count_plural": "{{count}} dossiers",
-        "empty": "Aucun dossier enregistré pour le moment."
-      },
-      "edit": {
-        "title": "Modifier {{name}}",
-        "nameLabel": "Nom",
-        "baseLabel": "Dossier parent",
-        "preview": "Chemin final : {{path}}"
-      },
-      "actions": {
-        "open": "Ouvrir le dossier",
-        "edit": "Modifier le dossier",
-        "delete": "Supprimer le dossier"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Vidéo",
-        "mixed": "Mixte"
-      },
-      "errors": {
-        "nameRequired": "Indiquez un nom pour le dossier.",
-        "baseRequired": "Sélectionnez un dossier parent.",
-        "createFailed": "Création du dossier impossible.",
-        "updateFailed": "Mise à jour impossible.",
-        "deleteFailed": "Suppression impossible.",
-        "browseFailed": "Sélection du dossier impossible."
-      },
-      "delete": {
-        "title": "Supprimer ce dossier ?",
-        "description": "Tous les médias associés seront retirés de la bibliothèque. Les fichiers présents sur votre disque resteront intacts."
-      }
-    },
     "detail": {
       "state": {
         "queued": "En file",
@@ -603,6 +645,54 @@
         "pathRequired": "Indiquez un chemin de dossier.",
         "createFailed": "Création du dossier impossible.",
         "browseFailed": "Sélection du dossier impossible."
+      }
+    },
+    "folderManager": {
+      "title": "Gérer les dossiers",
+      "description": "Créez et ajustez vos dossiers personnalisés pour organiser les téléchargements.",
+      "createSection": {
+        "title": "Créer un dossier",
+        "nameLabel": "Nom",
+        "namePlaceholder": "Mes téléchargements",
+        "baseLabel": "Dossier parent",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Parcourir…",
+        "preview": "Chemin final : {{path}}",
+        "action": "Ajouter"
+      },
+      "list": {
+        "title": "Dossiers enregistrés",
+        "count": "{{count}} dossier",
+        "count_plural": "{{count}} dossiers",
+        "empty": "Aucun dossier enregistré pour le moment."
+      },
+      "edit": {
+        "title": "Modifier {{name}}",
+        "nameLabel": "Nom",
+        "baseLabel": "Dossier parent",
+        "preview": "Chemin final : {{path}}"
+      },
+      "actions": {
+        "open": "Ouvrir le dossier",
+        "edit": "Modifier le dossier",
+        "delete": "Supprimer le dossier"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Vidéo",
+        "mixed": "Mixte"
+      },
+      "errors": {
+        "nameRequired": "Indiquez un nom pour le dossier.",
+        "baseRequired": "Sélectionnez un dossier parent.",
+        "createFailed": "Création du dossier impossible.",
+        "updateFailed": "Mise à jour impossible.",
+        "deleteFailed": "Suppression impossible.",
+        "browseFailed": "Sélection du dossier impossible."
+      },
+      "delete": {
+        "title": "Supprimer ce dossier ?",
+        "description": "Tous les médias associés seront retirés de la bibliothèque. Les fichiers présents sur votre disque resteront intacts."
       }
     },
     "playlistManager": {

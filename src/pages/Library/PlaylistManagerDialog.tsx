@@ -98,10 +98,11 @@ export function PlaylistManagerDialog({
             ) : (
               playlists.map((playlist) => {
                 const isEditing = editingId === playlist.id;
-                const items = playlist.itemIds
+                const resolvedEntries = playlist.itemIds
                   .map((id) => entriesById[id])
-                  .filter(Boolean)
-                  .slice(0, 4);
+                  .filter((entry): entry is LibraryEntry => Boolean(entry));
+                const previewItems = resolvedEntries.slice(0, 4);
+                const totalCount = resolvedEntries.length;
 
                 return (
                   <div key={playlist.id} className="rounded-2xl border border-emerald/15 bg-white p-4 shadow-soft">
@@ -118,7 +119,7 @@ export function PlaylistManagerDialog({
                           <h3 className="text-lg font-semibold text-ink">{playlist.name}</h3>
                         )}
                         <p className="text-xs uppercase tracking-[0.3em] text-emerald/40">
-                          {t("library.playlistManager.countLabel", { count: playlist.itemIds.length })}
+                          {t("library.playlistManager.countLabel", { count: totalCount })}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -151,18 +152,18 @@ export function PlaylistManagerDialog({
                         </button>
                       </div>
                     </div>
-                    {items.length > 0 ? (
+                    {previewItems.length > 0 ? (
                       <ul className="mt-3 space-y-2 text-sm text-ink/70">
-                        {items.map((entry) => (
+                        {previewItems.map((entry) => (
                           <li key={entry.id} className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
                             <span className="truncate">{entry.title}</span>
                             <span className="text-xs uppercase tracking-wide text-emerald/50">{entry.kind}</span>
                           </li>
                         ))}
-                        {playlist.itemIds.length > items.length ? (
+                        {totalCount > previewItems.length ? (
                           <li className="rounded-xl bg-mint/10 px-3 py-2 text-xs text-emerald/60">
                             {t("library.playlistManager.moreItems", {
-                              count: playlist.itemIds.length - items.length
+                              count: totalCount - previewItems.length
                             })}
                           </li>
                         ) : null}

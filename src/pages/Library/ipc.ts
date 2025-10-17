@@ -4,12 +4,14 @@ export type LibraryItemDTO = {
   id: string;
   videoId?: string | null;
   source: string;
+  sourceLabel?: string | null;
   kind: "audio" | "video";
   title: string;
   uploader: string;
   licenseLabel?: string | null;
   path: string;
   artworkPath?: string | null;
+  webpageUrl?: string | null;
   durationSec?: number | null;
   sizeBytes?: number | null;
   createdAt: string;

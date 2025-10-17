@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} weitere",
       "addHint": "Fügen Sie Medien über das „…“-Menü der Bibliothekselemente hinzu."
     },
-    "folderManager": {
-      "title": "Ordner verwalten",
-      "description": "Erstellen und bearbeiten Sie eigene Ordner, um Ihre Downloads zu organisieren.",
-      "createSection": {
-        "title": "Ordner erstellen",
-        "nameLabel": "Name",
-        "namePlaceholder": "Meine Downloads",
-        "baseLabel": "Übergeordneter Ordner",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Durchsuchen…",
-        "preview": "Endgültiger Pfad: {{path}}",
-        "action": "Hinzufügen"
-      },
-      "list": {
-        "title": "Gespeicherte Ordner",
-        "count": "{{count}} Ordner",
-        "count_plural": "{{count}} Ordner",
-        "empty": "Noch keine Ordner gespeichert."
-      },
-      "edit": {
-        "title": "{{name}} bearbeiten",
-        "nameLabel": "Name",
-        "baseLabel": "Übergeordneter Ordner",
-        "preview": "Endgültiger Pfad: {{path}}"
-      },
-      "actions": {
-        "open": "Ordner öffnen",
-        "edit": "Ordner bearbeiten",
-        "delete": "Ordner löschen"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Video",
-        "mixed": "Gemischt"
-      },
-      "errors": {
-        "nameRequired": "Bitte einen Ordnernamen eingeben.",
-        "baseRequired": "Bitte einen übergeordneten Ordner auswählen.",
-        "createFailed": "Ordner konnte nicht erstellt werden.",
-        "updateFailed": "Ordner konnte nicht aktualisiert werden.",
-        "deleteFailed": "Ordner konnte nicht gelöscht werden.",
-        "browseFailed": "Ordner konnte nicht ausgewählt werden."
-      },
-      "delete": {
-        "title": "Diesen Ordner löschen?",
-        "description": "Alle diesem Ordner zugeordneten Medien werden aus der Bibliothek entfernt. Die Dateien auf dem Datenträger bleiben erhalten."
-      }
-    },
     "detail": {
       "state": {
         "queued": "In Warteschlange",
@@ -596,6 +548,54 @@
         "pathRequired": "Bitte einen Ordnerpfad angeben.",
         "createFailed": "Ordner konnte nicht erstellt werden.",
         "browseFailed": "Ordner konnte nicht ausgewählt werden."
+      }
+    },
+    "folderManager": {
+      "title": "Ordner verwalten",
+      "description": "Erstellen und bearbeiten Sie eigene Ordner, um Ihre Downloads zu organisieren.",
+      "createSection": {
+        "title": "Ordner erstellen",
+        "nameLabel": "Name",
+        "namePlaceholder": "Meine Downloads",
+        "baseLabel": "Übergeordneter Ordner",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Durchsuchen…",
+        "preview": "Endgültiger Pfad: {{path}}",
+        "action": "Hinzufügen"
+      },
+      "list": {
+        "title": "Gespeicherte Ordner",
+        "count": "{{count}} Ordner",
+        "count_plural": "{{count}} Ordner",
+        "empty": "Noch keine Ordner gespeichert."
+      },
+      "edit": {
+        "title": "{{name}} bearbeiten",
+        "nameLabel": "Name",
+        "baseLabel": "Übergeordneter Ordner",
+        "preview": "Endgültiger Pfad: {{path}}"
+      },
+      "actions": {
+        "open": "Ordner öffnen",
+        "edit": "Ordner bearbeiten",
+        "delete": "Ordner löschen"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Gemischt"
+      },
+      "errors": {
+        "nameRequired": "Bitte einen Ordnernamen eingeben.",
+        "baseRequired": "Bitte einen übergeordneten Ordner auswählen.",
+        "createFailed": "Ordner konnte nicht erstellt werden.",
+        "updateFailed": "Ordner konnte nicht aktualisiert werden.",
+        "deleteFailed": "Ordner konnte nicht gelöscht werden.",
+        "browseFailed": "Ordner konnte nicht ausgewählt werden."
+      },
+      "delete": {
+        "title": "Diesen Ordner löschen?",
+        "description": "Alle diesem Ordner zugeordneten Medien werden aus der Bibliothek entfernt. Die Dateien auf dem Datenträger bleiben erhalten."
       }
     },
     "playlistManager": {

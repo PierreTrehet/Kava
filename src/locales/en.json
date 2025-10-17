@@ -97,26 +97,116 @@
   "settings": {
     "title": "Settings",
     "subtitle": "Adjust your preferences and diagnostics.",
+    "loading": "Loading preferences…",
+    "sections": {
+      "navigation": "Settings sections",
+      "downloads": "Downloads",
+      "license": "Account & License",
+      "language": "Language",
+      "system": "System & Diagnostics"
+    },
+    "feedback": {
+      "saved": "Settings saved",
+      "saveFailed": "Unable to save preferences",
+      "saving": "Saving…",
+      "savedAt": "Settings saved • {{time}}",
+      "refreshLicense": "Refresh license",
+      "loadFailed": "Unable to load preferences"
+    },
     "downloads": {
       "title": "Downloads",
-      "description": "Choose the default quality used in standard mode when downloading.",
+      "description": "Choose default quality and folders for your downloads.",
       "defaultQualityLabel": "Default quality",
-      "qualityCurrent": "Current quality: {{quality}}",
-      "qualityOptions": {
-        "low": "Low — prioritises smaller files (360p / ~96 kbps audio)",
-        "medium": "Medium — balance between size and quality (720p / ~160 kbps audio)",
-        "high": "High — best available quality (1080p+ / ~320 kbps audio)"
+      "quality": {
+        "low": "Low — smaller files",
+        "medium": "Medium — balanced",
+        "high": "High — best available quality"
       },
-      "qualityLabels": {
-        "low": "Low",
-        "medium": "Medium",
-        "high": "High"
+      "audioDirLabel": "Default audio folder",
+      "videoDirLabel": "Default video folder",
+      "browse": "Browse…",
+      "open": "Open folder",
+      "create": "Create folder",
+      "createConfirmMessage": "Create this folder?",
+      "createSuccess": "Folder created",
+      "createFailed": "Unable to create folder",
+      "checking": "Checking…",
+      "missing": "Folder not found",
+      "resolvedPath": "Resolved path: {{path}}",
+      "errors": {
+        "openFolder": "Unable to open this folder"
+      }
+    },
+    "license": {
+      "title": "Account & License",
+      "description": "Manage your license and freemium quota.",
+      "statusLabel": "License status",
+      "manage": "Manage License",
+      "quota": "{{remaining}} of {{total}} downloads left",
+      "quotaUnlimited": "Unlimited downloads",
+      "keyLabel": "License key",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "Activate",
+      "verify": "Check validity",
+      "working": "Working…",
+      "emailLabel": "Account email",
+      "emailPlaceholder": "Not connected",
+      "remove": "Remove license",
+      "removeConfirm": "Remove the current license?",
+      "plan": {
+        "free": "Free",
+        "monthly": "Monthly",
+        "lifetime": "Lifetime",
+        "unknown": "Unknown"
+      },
+      "status": {
+        "free": "Free",
+        "active": "Active",
+        "expired": "Expired"
+      },
+      "messages": {
+        "activated": "License activated",
+        "verified": "License verified",
+        "removed": "License removed"
+      },
+      "errors": {
+        "refresh": "Unable to refresh license",
+        "emptyKey": "Enter a license key",
+        "activate": "Activation failed",
+        "verify": "Verification failed",
+        "remove": "Removal failed"
       }
     },
     "language": {
       "title": "Language",
-      "description": "Choose the language of the application.",
-      "label": "Application language"
+      "description": "Choose the interface language.",
+      "selectLabel": "Application language",
+      "autoLabel": "Use system language automatically",
+      "systemLabel": "System language: {{language}}"
+    },
+    "system": {
+      "title": "System & Diagnostics",
+      "description": "Control automatic updates and diagnostics.",
+      "autoUpdateLabel": "Check for updates automatically",
+      "checkNow": "Check for updates now",
+      "openLogs": "Open logs folder",
+      "viewDiagnostics": "View diagnostics",
+      "updateAvailable": "Update available ({{version}})",
+      "upToDate": "Already up to date",
+      "updateFailed": "Unable to check updates",
+      "openLogsFailed": "Unable to open logs folder",
+      "diagnosticsTitle": "Diagnostics",
+      "diagnosticsSubtitle": "Versions and environment information.",
+      "diagnosticsLoading": "Collecting diagnostics…",
+      "diagnosticsFailed": "Unable to retrieve diagnostics",
+      "diagnostics": {
+        "appVersion": "Application: {{value}}",
+        "tauriVersion": "Tauri: {{value}}",
+        "os": "Operating system: {{value}}",
+        "ytdlp": "yt-dlp: {{value}}",
+        "ffmpeg": "FFmpeg: {{value}}",
+        "vlc": "libVLC: {{value}}"
+      }
     }
   },
   "downloads": {
@@ -338,54 +428,6 @@
       "moreItems_plural": "+ {{count}} more",
       "addHint": "Add media via the “…” menu of library items."
     },
-    "folderManager": {
-      "title": "Manage folders",
-      "description": "Create and adjust custom folders to organise your downloads.",
-      "createSection": {
-        "title": "Create a folder",
-        "nameLabel": "Name",
-        "namePlaceholder": "My downloads",
-        "baseLabel": "Parent folder",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Browse…",
-        "preview": "Final path: {{path}}",
-        "action": "Add"
-      },
-      "list": {
-        "title": "Saved folders",
-        "count": "{{count}} folder",
-        "count_plural": "{{count}} folders",
-        "empty": "No folders saved yet."
-      },
-      "edit": {
-        "title": "Edit {{name}}",
-        "nameLabel": "Name",
-        "baseLabel": "Parent folder",
-        "preview": "Final path: {{path}}"
-      },
-      "actions": {
-        "open": "Open folder",
-        "edit": "Edit folder",
-        "delete": "Delete folder"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Video",
-        "mixed": "Mixed"
-      },
-      "errors": {
-        "nameRequired": "Enter a folder name.",
-        "baseRequired": "Select a parent folder.",
-        "createFailed": "Unable to create the folder.",
-        "updateFailed": "Unable to update the folder.",
-        "deleteFailed": "Unable to delete the folder.",
-        "browseFailed": "Unable to select the folder."
-      },
-      "delete": {
-        "title": "Delete this folder?",
-        "description": "All media linked to this folder will be removed from the library. The files on disk will remain untouched."
-      }
-    },
     "detail": {
       "state": {
         "queued": "Queued",
@@ -603,6 +645,54 @@
         "pathRequired": "Enter a folder path.",
         "createFailed": "Unable to create the folder.",
         "browseFailed": "Unable to select the folder."
+      }
+    },
+    "folderManager": {
+      "title": "Manage folders",
+      "description": "Create and adjust custom folders to organise your downloads.",
+      "createSection": {
+        "title": "Create a folder",
+        "nameLabel": "Name",
+        "namePlaceholder": "My downloads",
+        "baseLabel": "Parent folder",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Browse…",
+        "preview": "Final path: {{path}}",
+        "action": "Add"
+      },
+      "list": {
+        "title": "Saved folders",
+        "count": "{{count}} folder",
+        "count_plural": "{{count}} folders",
+        "empty": "No folders saved yet."
+      },
+      "edit": {
+        "title": "Edit {{name}}",
+        "nameLabel": "Name",
+        "baseLabel": "Parent folder",
+        "preview": "Final path: {{path}}"
+      },
+      "actions": {
+        "open": "Open folder",
+        "edit": "Edit folder",
+        "delete": "Delete folder"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mixed"
+      },
+      "errors": {
+        "nameRequired": "Enter a folder name.",
+        "baseRequired": "Select a parent folder.",
+        "createFailed": "Unable to create the folder.",
+        "updateFailed": "Unable to update the folder.",
+        "deleteFailed": "Unable to delete the folder.",
+        "browseFailed": "Unable to select the folder."
+      },
+      "delete": {
+        "title": "Delete this folder?",
+        "description": "All media linked to this folder will be removed from the library. The files on disk will remain untouched."
       }
     },
     "playlistManager": {

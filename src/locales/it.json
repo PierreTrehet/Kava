@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} altri",
       "addHint": "Aggiungi contenuti tramite il menu “…” degli elementi della libreria."
     },
-    "folderManager": {
-      "title": "Gestisci cartelle",
-      "description": "Crea e modifica cartelle personalizzate per organizzare i download.",
-      "createSection": {
-        "title": "Crea una cartella",
-        "nameLabel": "Nome",
-        "namePlaceholder": "I miei download",
-        "baseLabel": "Cartella principale",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Sfoglia…",
-        "preview": "Percorso finale: {{path}}",
-        "action": "Aggiungi"
-      },
-      "list": {
-        "title": "Cartelle salvate",
-        "count": "{{count}} cartella",
-        "count_plural": "{{count}} cartelle",
-        "empty": "Nessuna cartella salvata al momento."
-      },
-      "edit": {
-        "title": "Modifica {{name}}",
-        "nameLabel": "Nome",
-        "baseLabel": "Cartella principale",
-        "preview": "Percorso finale: {{path}}"
-      },
-      "actions": {
-        "open": "Apri cartella",
-        "edit": "Modifica cartella",
-        "delete": "Elimina cartella"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Video",
-        "mixed": "Mista"
-      },
-      "errors": {
-        "nameRequired": "Inserisci un nome per la cartella.",
-        "baseRequired": "Seleziona una cartella principale.",
-        "createFailed": "Impossibile creare la cartella.",
-        "updateFailed": "Impossibile aggiornare la cartella.",
-        "deleteFailed": "Impossibile eliminare la cartella.",
-        "browseFailed": "Impossibile selezionare la cartella."
-      },
-      "delete": {
-        "title": "Eliminare questa cartella?",
-        "description": "Tutti i media associati verranno rimossi dalla libreria. I file sul disco resteranno invariati."
-      }
-    },
     "detail": {
       "state": {
         "queued": "In coda",
@@ -596,6 +548,54 @@
         "pathRequired": "Inserisci un percorso di cartella.",
         "createFailed": "Impossibile creare la cartella.",
         "browseFailed": "Impossibile selezionare la cartella."
+      }
+    },
+    "folderManager": {
+      "title": "Gestisci cartelle",
+      "description": "Crea e modifica cartelle personalizzate per organizzare i download.",
+      "createSection": {
+        "title": "Crea una cartella",
+        "nameLabel": "Nome",
+        "namePlaceholder": "I miei download",
+        "baseLabel": "Cartella principale",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Sfoglia…",
+        "preview": "Percorso finale: {{path}}",
+        "action": "Aggiungi"
+      },
+      "list": {
+        "title": "Cartelle salvate",
+        "count": "{{count}} cartella",
+        "count_plural": "{{count}} cartelle",
+        "empty": "Nessuna cartella salvata al momento."
+      },
+      "edit": {
+        "title": "Modifica {{name}}",
+        "nameLabel": "Nome",
+        "baseLabel": "Cartella principale",
+        "preview": "Percorso finale: {{path}}"
+      },
+      "actions": {
+        "open": "Apri cartella",
+        "edit": "Modifica cartella",
+        "delete": "Elimina cartella"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mista"
+      },
+      "errors": {
+        "nameRequired": "Inserisci un nome per la cartella.",
+        "baseRequired": "Seleziona una cartella principale.",
+        "createFailed": "Impossibile creare la cartella.",
+        "updateFailed": "Impossibile aggiornare la cartella.",
+        "deleteFailed": "Impossibile eliminare la cartella.",
+        "browseFailed": "Impossibile selezionare la cartella."
+      },
+      "delete": {
+        "title": "Eliminare questa cartella?",
+        "description": "Tutti i media associati verranno rimossi dalla libreria. I file sul disco resteranno invariati."
       }
     },
     "playlistManager": {

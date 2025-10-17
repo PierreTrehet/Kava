@@ -7,7 +7,10 @@ use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    db::{utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, PlaylistRecord},
+    db::{
+        utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, PlaylistRecord,
+        PreferencesRecord, LicenseRecord,
+    },
     player::PlayerController,
 };
 
@@ -448,6 +451,30 @@ impl AppState {
 
     pub fn conversions(&self) -> Result<Vec<ConversionRecord>> {
         self.inner.db.list_conversions()
+    }
+
+    pub fn preferences(&self) -> Result<Option<PreferencesRecord>> {
+        self.inner.db.get_preferences()
+    }
+
+    pub fn save_preferences(&self, prefs: &PreferencesRecord) -> Result<String> {
+        self.inner.db.save_preferences(prefs)
+    }
+
+    pub fn license(&self) -> Result<Option<LicenseRecord>> {
+        self.inner.db.get_license()
+    }
+
+    pub fn save_license(&self, record: &LicenseRecord) -> Result<()> {
+        self.inner.db.save_license(record)
+    }
+
+    pub fn clear_license(&self) -> Result<()> {
+        self.inner.db.delete_license()
+    }
+
+    pub fn completed_download_count(&self) -> Result<u64> {
+        self.inner.db.count_completed_downloads()
     }
 }
 

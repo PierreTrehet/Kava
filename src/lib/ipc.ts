@@ -430,3 +430,92 @@ export type DefaultDownloadPaths = {
 export async function getDefaultDownloadPaths() {
   return invoke<DefaultDownloadPaths>("library_get_default_paths");
 }
+
+export type PreferencesSnapshot = {
+  audioDir: string;
+  audioDirCustom: boolean;
+  videoDir: string;
+  videoDirCustom: boolean;
+  audioDefault?: string | null;
+  videoDefault?: string | null;
+  downloadQuality: string;
+  theme?: string | null;
+  language: string;
+  languageAuto: boolean;
+  updatesAuto: boolean;
+  filenameTemplate?: string | null;
+  normLoudness?: number | null;
+  telemetry?: number | null;
+  savedAt?: string | null;
+  systemLanguage: string;
+};
+
+export type PreferencesUpdatePayload = {
+  audioDir?: string;
+  videoDir?: string;
+  audioDefault?: string;
+  videoDefault?: string;
+  downloadQuality?: string;
+  theme?: string;
+  lang?: string;
+  langAuto?: boolean;
+  updatesAuto?: boolean;
+  filenameTemplate?: string;
+  normLoudness?: number;
+  telemetry?: number;
+};
+
+export async function getPreferences() {
+  return invoke<PreferencesSnapshot>("prefs_get");
+}
+
+export async function updatePreferences(payload: PreferencesUpdatePayload) {
+  return invoke<PreferencesSnapshot>("prefs_set", { payload });
+}
+
+export type LicenseStatusSnapshot = {
+  status: string;
+  plan: string;
+  tokenPresent: boolean;
+  expiresAt?: string | null;
+  lastCheckedAt?: string | null;
+  deviceCount?: number | null;
+  deviceLimit?: number | null;
+  email?: string | null;
+  quotaRemaining?: number | null;
+  quotaLimit?: number | null;
+};
+
+export type LicenseActivatePayload = {
+  key: string;
+  email?: string;
+};
+
+export async function getLicenseStatus() {
+  return invoke<LicenseStatusSnapshot>("license_status");
+}
+
+export async function activateLicense(payload: LicenseActivatePayload) {
+  return invoke<LicenseStatusSnapshot>("license_activate", { payload });
+}
+
+export async function verifyLicense() {
+  return invoke<LicenseStatusSnapshot>("license_verify");
+}
+
+export async function removeLicense() {
+  return invoke<LicenseStatusSnapshot>("license_remove");
+}
+
+export type UpdateStatusSnapshot = {
+  status: "update_available" | "up_to_date" | string;
+  availableVersion?: string | null;
+};
+
+export async function checkForUpdatesNow() {
+  return invoke<UpdateStatusSnapshot>("system_check_update");
+}
+
+export async function openLogsFolder() {
+  return invoke<CommandStatus>("system_open_logs");
+}

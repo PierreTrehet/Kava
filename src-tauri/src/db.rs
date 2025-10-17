@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use directories::ProjectDirs;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json;
 
 use crate::state::{ConversionJob, DownloadJob, JobError, Source, TargetKind};
@@ -19,6 +19,7 @@ pub struct LibraryRecord {
     pub uploader: Option<String>,
     pub license_label: Option<String>,
     pub thumb_url: Option<String>,
+    pub webpage_url: Option<String>,
     pub path: Option<String>,
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
@@ -43,11 +44,62 @@ pub struct PlaylistRecord {
 #[derive(Debug, Clone)]
 pub struct FolderRecord {
     pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub path: String,
-    pub created_at: String,
-    pub updated_at: String,
+   pub name: String,
+   pub kind: String,
+   pub path: String,
+   pub created_at: String,
+   pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreferencesRecord {
+    pub out_dir: Option<String>,
+    pub audio_dir: Option<String>,
+    pub video_dir: Option<String>,
+    pub audio_default: Option<String>,
+    pub video_default: Option<String>,
+    pub download_quality: Option<String>,
+    pub theme: Option<String>,
+    pub lang: Option<String>,
+    pub lang_auto: bool,
+    pub updates_auto: bool,
+    pub filename_tpl: Option<String>,
+    pub norm_loudness: Option<i64>,
+    pub telemetry: Option<i64>,
+    pub saved_at: Option<String>,
+}
+
+impl Default for PreferencesRecord {
+    fn default() -> Self {
+        Self {
+            out_dir: None,
+            audio_dir: None,
+            video_dir: None,
+            audio_default: None,
+            video_default: None,
+            download_quality: None,
+            theme: None,
+            lang: None,
+            lang_auto: true,
+            updates_auto: true,
+            filename_tpl: None,
+            norm_loudness: None,
+            telemetry: None,
+            saved_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LicenseRecord {
+    pub token: Option<String>,
+    pub plan: Option<String>,
+    pub status: Option<String>,
+    pub expires_at: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub device_count: Option<i64>,
+    pub device_limit: Option<i64>,
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -126,13 +178,19 @@ impl Database {
             r#"CREATE TABLE IF NOT EXISTS prefs (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 out_dir TEXT,
+                audio_dir TEXT,
+                video_dir TEXT,
                 audio_default TEXT,
                 video_default TEXT,
+                download_quality TEXT,
                 theme TEXT,
                 lang TEXT,
+                lang_auto INTEGER,
+                updates_auto INTEGER,
                 filename_tpl TEXT,
                 norm_loudness INTEGER,
-                telemetry INTEGER
+                telemetry INTEGER,
+                saved_at TEXT
             );"#,
             r#"CREATE TABLE IF NOT EXISTS license (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -142,7 +200,8 @@ impl Database {
                 expires_at TEXT,
                 last_checked_at TEXT,
                 device_count INTEGER,
-                device_limit INTEGER
+                device_limit INTEGER,
+                email TEXT
             );"#,
             r#"CREATE TABLE IF NOT EXISTS feeds (
                 id TEXT PRIMARY KEY,
@@ -234,6 +293,13 @@ impl Database {
             "ALTER TABLE conversions ADD COLUMN overwrite INTEGER DEFAULT 0",
             [],
         );
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN audio_dir TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN video_dir TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN download_quality TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN lang_auto INTEGER", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN updates_auto INTEGER", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN saved_at TEXT", []);
+        let _ = conn.execute("ALTER TABLE license ADD COLUMN email TEXT", []);
         Ok(())
     }
 
@@ -489,6 +555,7 @@ impl Database {
                 uploader,
                 license_label,
                 thumb_url,
+                webpage_url,
                 path,
                 duration_sec,
                 size_bytes,
@@ -506,9 +573,9 @@ impl Database {
         )?;
 
         let rows = stmt.query_map([], |row| {
-            let duration_opt: Option<i64> = row.get(9)?;
-            let size_opt: Option<i64> = row.get(10)?;
-            let status: String = row.get(12)?;
+            let duration_opt: Option<i64> = row.get(10)?;
+            let size_opt: Option<i64> = row.get(11)?;
+            let status: String = row.get(13)?;
             if !status.eq_ignore_ascii_case("done") {
                 return Ok(None);
             }
@@ -521,16 +588,17 @@ impl Database {
                 uploader: row.get(5)?,
                 license_label: row.get(6)?,
                 thumb_url: row.get(7)?,
-                path: row.get(8)?,
+                webpage_url: row.get(8)?,
+                path: row.get(9)?,
                 duration_sec: duration_opt.map(|value| value.max(0) as u64),
                 size_bytes: size_opt.map(|value| value.max(0) as u64),
-                created_at: row.get(11)?,
-                playlist_id: row.get(13)?,
-                playlist_name: row.get(14)?,
-                folder_id: row.get(15)?,
-                folder_name: row.get(16)?,
-                folder_path: row.get(17)?,
-                folder_kind: row.get(18)?,
+                created_at: row.get(12)?,
+                playlist_id: row.get(14)?,
+                playlist_name: row.get(15)?,
+                folder_id: row.get(16)?,
+                folder_name: row.get(17)?,
+                folder_path: row.get(18)?,
+                folder_kind: row.get(19)?,
             }))
         })?;
 
@@ -757,6 +825,200 @@ impl Database {
             )
             .context("failed to update download folder association")?;
         Ok(rows > 0)
+    }
+
+    pub fn get_preferences(&self) -> Result<Option<PreferencesRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT out_dir, audio_dir, video_dir, audio_default, video_default, download_quality, theme, lang, lang_auto, updates_auto, filename_tpl, norm_loudness, telemetry, saved_at FROM prefs WHERE id = 1 LIMIT 1",
+        )?;
+        let record = stmt
+            .query_row([], |row| {
+                let lang_auto_raw: Option<i64> = row.get(8)?;
+                let updates_auto_raw: Option<i64> = row.get(9)?;
+                Ok(PreferencesRecord {
+                    out_dir: row.get(0)?,
+                    audio_dir: row.get(1)?,
+                    video_dir: row.get(2)?,
+                    audio_default: row.get(3)?,
+                    video_default: row.get(4)?,
+                    download_quality: row.get(5)?,
+                    theme: row.get(6)?,
+                    lang: row.get(7)?,
+                    lang_auto: lang_auto_raw.unwrap_or(1) != 0,
+                    updates_auto: updates_auto_raw.unwrap_or(1) != 0,
+                    filename_tpl: row.get(10)?,
+                    norm_loudness: row.get::<_, Option<i64>>(11)?,
+                    telemetry: row.get::<_, Option<i64>>(12)?,
+                    saved_at: row.get(13)?,
+                })
+            })
+            .optional()?;
+        Ok(record)
+    }
+
+    pub fn save_preferences(&self, prefs: &PreferencesRecord) -> Result<String> {
+        let conn = self.conn.lock();
+        let saved_at = utc_now_string();
+        conn.execute(
+            r#"INSERT INTO prefs (
+                id,
+                out_dir,
+                audio_dir,
+                video_dir,
+                audio_default,
+                video_default,
+                download_quality,
+                theme,
+                lang,
+                lang_auto,
+                updates_auto,
+                filename_tpl,
+                norm_loudness,
+                telemetry,
+                saved_at
+            ) VALUES (
+                1,
+                ?1,
+                ?2,
+                ?3,
+                ?4,
+                ?5,
+                ?6,
+                ?7,
+                ?8,
+                ?9,
+                ?10,
+                ?11,
+                ?12,
+                ?13,
+                ?14
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                out_dir = excluded.out_dir,
+                audio_dir = excluded.audio_dir,
+                video_dir = excluded.video_dir,
+                audio_default = excluded.audio_default,
+                video_default = excluded.video_default,
+                download_quality = excluded.download_quality,
+                theme = excluded.theme,
+                lang = excluded.lang,
+                lang_auto = excluded.lang_auto,
+                updates_auto = excluded.updates_auto,
+                filename_tpl = excluded.filename_tpl,
+                norm_loudness = excluded.norm_loudness,
+                telemetry = excluded.telemetry,
+                saved_at = excluded.saved_at
+            "#,
+            params![
+                prefs.out_dir.as_deref(),
+                prefs.audio_dir.as_deref(),
+                prefs.video_dir.as_deref(),
+                prefs.audio_default.as_deref(),
+                prefs.video_default.as_deref(),
+                prefs.download_quality.as_deref(),
+                prefs.theme.as_deref(),
+                prefs.lang.as_deref(),
+                if prefs.lang_auto { 1 } else { 0 },
+                if prefs.updates_auto { 1 } else { 0 },
+                prefs.filename_tpl.as_deref(),
+                prefs.norm_loudness,
+                prefs.telemetry,
+                saved_at
+            ],
+        )
+        .context("failed to upsert preferences")?;
+        Ok(saved_at)
+    }
+
+    pub fn get_license(&self) -> Result<Option<LicenseRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT token, plan, status, expires_at, last_checked_at, device_count, device_limit, email FROM license WHERE id = 1 LIMIT 1",
+        )?;
+        let record = stmt
+            .query_row([], |row| {
+                Ok(LicenseRecord {
+                    token: row.get(0)?,
+                    plan: row.get(1)?,
+                    status: row.get(2)?,
+                    expires_at: row.get(3)?,
+                    last_checked_at: row.get(4)?,
+                    device_count: row.get::<_, Option<i64>>(5)?,
+                    device_limit: row.get::<_, Option<i64>>(6)?,
+                    email: row.get(7)?,
+                })
+            })
+            .optional()?;
+        Ok(record)
+    }
+
+    pub fn save_license(&self, record: &LicenseRecord) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO license (
+                id,
+                token,
+                plan,
+                status,
+                expires_at,
+                last_checked_at,
+                device_count,
+                device_limit,
+                email
+            ) VALUES (
+                1,
+                ?1,
+                ?2,
+                ?3,
+                ?4,
+                ?5,
+                ?6,
+                ?7,
+                ?8
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                token = excluded.token,
+                plan = excluded.plan,
+                status = excluded.status,
+                expires_at = excluded.expires_at,
+                last_checked_at = excluded.last_checked_at,
+                device_count = excluded.device_count,
+                device_limit = excluded.device_limit,
+                email = excluded.email
+            "#,
+            params![
+                record.token.as_deref(),
+                record.plan.as_deref(),
+                record.status.as_deref(),
+                record.expires_at.as_deref(),
+                record.last_checked_at.as_deref(),
+                record.device_count,
+                record.device_limit,
+                record.email.as_deref()
+            ],
+        )
+        .context("failed to upsert license")?;
+        Ok(())
+    }
+
+    pub fn delete_license(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM license WHERE id = 1", [])
+            .context("failed to delete license record")?;
+        Ok(())
+    }
+
+    pub fn count_completed_downloads(&self) -> Result<u64> {
+        let conn = self.conn.lock();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM downloads WHERE status = 'done'",
+                [],
+                |row| row.get(0),
+            )
+            .context("failed to count completed downloads")?;
+        Ok(count.max(0) as u64)
     }
 }
 

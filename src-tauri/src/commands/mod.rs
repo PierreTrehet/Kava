@@ -1,23 +1,27 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::anyhow;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Utc, Duration};
 use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::api::shell;
+use tauri::api::{os, shell};
 use tauri::{AppHandle, Manager, State};
 use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
+use directories::ProjectDirs;
 
 use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_conversion_worker};
 use crate::conversion_plan::ConversionPlan;
-use crate::db::{utc_now_string, FolderRecord, LibraryRecord, PlaylistRecord};
+use crate::db::{
+    utc_now_string, FolderRecord, LibraryRecord, PlaylistRecord, PreferencesRecord, LicenseRecord,
+};
 use crate::state::{
     AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
     Source, TargetKind, VideoFormat,
@@ -27,6 +31,56 @@ use crate::{
     media::{self, normalize_source, BinaryStatus, PlaylistDetails},
     player::{MediaKind, PlayerSnapshot},
 };
+
+fn infer_source_from_url(url: &str) -> Option<&'static str> {
+    let lower = url.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+    if lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("ytimg.com") {
+        return Some("youtube");
+    }
+    if lower.contains("soundcloud.com") {
+        return Some("soundcloud");
+    }
+    if lower.contains("tiktok.com") {
+        return Some("tiktok");
+    }
+    if lower.contains("twitch.tv") {
+        return Some("twitch");
+    }
+    if lower.contains("instagram.com") || lower.contains("cdninstagram.com") {
+        return Some("instagram");
+    }
+    if lower.contains("twitter.com") || lower.contains("x.com") {
+        return Some("twitter");
+    }
+    if lower.contains(".rss")
+        || lower.contains("/feed")
+        || lower.contains("podcast")
+        || lower.contains("rssfeed")
+    {
+        return Some("rss");
+    }
+    None
+}
+
+fn source_display_label(source: &str) -> Option<&'static str> {
+    match source {
+        "youtube" => Some("YouTube"),
+        "soundcloud" => Some("SoundCloud"),
+        "tiktok" => Some("TikTok"),
+        "twitch" => Some("Twitch"),
+        "instagram" => Some("Instagram"),
+        "twitter" => Some("Twitter / X"),
+        "rss" => Some("Podcast RSS"),
+        _ => None,
+    }
+}
+
+const FREE_PLAN_QUOTA: u32 = 10;
+const MONTHLY_PLAN_DAYS: i64 = 30;
+const DEFAULT_LANGUAGE_CODE: &str = "fr";
 
 #[derive(Debug, Deserialize)]
 pub struct AnalyzeUrlPayload {
@@ -443,6 +497,8 @@ pub struct LibraryItem {
     #[serde(rename = "videoId")]
     pub video_id: Option<String>,
     pub source: String,
+    #[serde(rename = "sourceLabel", skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
     pub kind: String,
     pub title: String,
     pub uploader: String,
@@ -451,6 +507,8 @@ pub struct LibraryItem {
     pub path: String,
     #[serde(rename = "artworkPath")]
     pub artwork_path: Option<String>,
+    #[serde(rename = "webpageUrl")]
+    pub webpage_url: Option<String>,
     #[serde(rename = "durationSec")]
     pub duration_sec: Option<u64>,
     #[serde(rename = "sizeBytes")]
@@ -662,6 +720,7 @@ async fn discover_files(
                 id: format!("fs-{}", id),
                 video_id: None,
                 source: "unknown".into(),
+                source_label: None,
                 kind: kind.into(),
                 title,
                 uploader,
@@ -670,6 +729,7 @@ async fn discover_files(
                 artwork_path: summary
                     .as_ref()
                     .and_then(|meta| meta.cover_data_url.clone()),
+                webpage_url: None,
                 duration_sec: summary.and_then(|meta| meta.duration_sec),
                 size_bytes,
                 created_at,
@@ -803,16 +863,37 @@ pub async fn library_get_items(
 
         let _ = app.fs_scope().allow_file(Path::new(&path));
 
+        let mut source = record.source.as_str().to_string();
+        if source == "unknown" {
+            if let Some(ref url) = record.webpage_url {
+                if let Some(detected) = infer_source_from_url(url) {
+                    source = detected.to_string();
+                }
+            }
+        }
+        let source_label = source_display_label(&source)
+            .map(|label| label.to_string())
+            .or_else(|| {
+                record
+                    .webpage_url
+                    .as_ref()
+                    .and_then(|url| infer_source_from_url(url))
+                    .and_then(source_display_label)
+                    .map(|label| label.to_string())
+            });
+
         items.push(LibraryItem {
             id: record.id.clone(),
             video_id: record.video_id.clone(),
-            source: record.source.as_str().to_string(),
+            source,
+            source_label,
             kind: record.target.as_str().to_string(),
             title,
             uploader,
             license_label: record.license_label.clone(),
             path: path.clone(),
             artwork_path: record.thumb_url.clone(),
+            webpage_url: record.webpage_url.clone(),
             duration_sec: record.duration_sec,
             size_bytes: record.size_bytes,
             created_at: record.created_at.clone(),
@@ -890,6 +971,524 @@ pub async fn library_get_default_paths() -> DefaultDownloadPaths {
         .to_string_lossy()
         .to_string();
     DefaultDownloadPaths { audio, video }
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreferencesInfo {
+    #[serde(rename = "audioDir")]
+    pub audio_dir: String,
+    #[serde(rename = "audioDirCustom")]
+    pub audio_dir_custom: bool,
+    #[serde(rename = "videoDir")]
+    pub video_dir: String,
+    #[serde(rename = "videoDirCustom")]
+    pub video_dir_custom: bool,
+    #[serde(rename = "audioDefault")]
+    pub audio_default: Option<String>,
+    #[serde(rename = "videoDefault")]
+    pub video_default: Option<String>,
+    #[serde(rename = "downloadQuality")]
+    pub download_quality: String,
+    pub theme: Option<String>,
+    #[serde(rename = "language")]
+    pub language: String,
+    #[serde(rename = "languageAuto")]
+    pub language_auto: bool,
+    #[serde(rename = "updatesAuto")]
+    pub updates_auto: bool,
+    #[serde(rename = "filenameTemplate")]
+    pub filename_template: Option<String>,
+    #[serde(rename = "normLoudness")]
+    pub norm_loudness: Option<i64>,
+    pub telemetry: Option<i64>,
+    #[serde(rename = "savedAt")]
+    pub saved_at: Option<String>,
+    #[serde(rename = "systemLanguage")]
+    pub system_language: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreferencesUpdatePayload {
+    #[serde(rename = "audioDir")]
+    pub audio_dir: Option<String>,
+    #[serde(rename = "videoDir")]
+    pub video_dir: Option<String>,
+    #[serde(rename = "audioDefault")]
+    pub audio_default: Option<String>,
+    #[serde(rename = "videoDefault")]
+    pub video_default: Option<String>,
+    #[serde(rename = "downloadQuality")]
+    pub download_quality: Option<String>,
+    pub theme: Option<String>,
+    pub lang: Option<String>,
+    #[serde(rename = "langAuto")]
+    pub lang_auto: Option<bool>,
+    #[serde(rename = "updatesAuto")]
+    pub updates_auto: Option<bool>,
+    #[serde(rename = "filenameTemplate")]
+    pub filename_tpl: Option<String>,
+    #[serde(rename = "normLoudness")]
+    pub norm_loudness: Option<i64>,
+    pub telemetry: Option<i64>,
+}
+
+#[tauri::command]
+pub async fn prefs_get(state: State<'_, AppState>) -> Result<PreferencesInfo, String> {
+    let record = state.preferences().map_err(|err| err.to_string())?;
+    let system_language = os::locale();
+    Ok(map_preferences(record, system_language.as_deref()))
+}
+
+#[tauri::command]
+pub async fn prefs_set(
+    state: State<'_, AppState>,
+    payload: PreferencesUpdatePayload,
+) -> Result<PreferencesInfo, String> {
+    let system_language = os::locale();
+    let mut record = state
+        .preferences()
+        .map_err(|err| err.to_string())?
+        .unwrap_or_default();
+
+    let PreferencesUpdatePayload {
+        audio_dir,
+        video_dir,
+        audio_default,
+        video_default,
+        download_quality,
+        theme,
+        lang,
+        lang_auto,
+        updates_auto,
+        filename_tpl,
+        norm_loudness,
+        telemetry,
+    } = payload;
+
+    if let Some(dir) = audio_dir {
+        let trimmed = dir.trim();
+        record.audio_dir = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if let Some(dir) = video_dir {
+        let trimmed = dir.trim();
+        record.video_dir = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if let Some(value) = audio_default {
+        let trimmed = value.trim();
+        record.audio_default = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if let Some(value) = video_default {
+        let trimmed = value.trim();
+        record.video_default = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if let Some(value) = download_quality {
+        let normalized = normalize_quality(Some(value.as_str()));
+        record.download_quality = Some(normalized);
+    }
+
+    if let Some(value) = theme {
+        let trimmed = value.trim();
+        record.theme = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if let Some(value) = lang {
+        let trimmed = value.trim();
+        record.lang = if trimmed.is_empty() {
+            None
+        } else {
+            Some(normalize_language_code(Some(trimmed)))
+        };
+    }
+
+    if let Some(flag) = lang_auto {
+        record.lang_auto = flag;
+    }
+
+    if let Some(flag) = updates_auto {
+        record.updates_auto = flag;
+    }
+
+    if let Some(value) = filename_tpl {
+        let trimmed = value.trim();
+        record.filename_tpl = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+    }
+
+    if norm_loudness.is_some() {
+        record.norm_loudness = norm_loudness;
+    }
+
+    if telemetry.is_some() {
+        record.telemetry = telemetry;
+    }
+
+    let saved_at = state
+        .save_preferences(&record)
+        .map_err(|err| err.to_string())?;
+    record.saved_at = Some(saved_at);
+
+    Ok(map_preferences(Some(record), system_language.as_deref()))
+}
+
+fn map_preferences(
+    record_opt: Option<PreferencesRecord>,
+    system_language: Option<&str>,
+) -> PreferencesInfo {
+    let record = record_opt.unwrap_or_default();
+    let audio_fallback = media::default_output_dir("audio")
+        .to_string_lossy()
+        .to_string();
+    let video_fallback = media::default_output_dir("video")
+        .to_string_lossy()
+        .to_string();
+
+    let (audio_dir, audio_dir_custom) = resolve_path_pref(&record.audio_dir, &audio_fallback);
+    let (video_dir, video_dir_custom) = resolve_path_pref(&record.video_dir, &video_fallback);
+
+    let quality = normalize_quality(record.download_quality.as_deref());
+
+    let manual_language = record
+        .lang
+        .as_deref()
+        .map(|value| normalize_language_code(Some(value)));
+    let system_language_normalized = system_language
+        .map(|value| normalize_language_code(Some(value)));
+
+    let effective_language = if record.lang_auto {
+        system_language_normalized
+            .clone()
+            .or(manual_language.clone())
+            .unwrap_or_else(|| DEFAULT_LANGUAGE_CODE.to_string())
+    } else {
+        manual_language
+            .clone()
+            .unwrap_or_else(|| DEFAULT_LANGUAGE_CODE.to_string())
+    };
+    let system_language_display = system_language_normalized
+        .clone()
+        .unwrap_or_else(|| DEFAULT_LANGUAGE_CODE.to_string());
+
+    PreferencesInfo {
+        audio_dir,
+        audio_dir_custom,
+        video_dir,
+        video_dir_custom,
+        audio_default: record.audio_default.clone(),
+        video_default: record.video_default.clone(),
+        download_quality: quality,
+        theme: record.theme.clone(),
+        language: effective_language,
+        language_auto: record.lang_auto,
+        updates_auto: record.updates_auto,
+        filename_template: record.filename_tpl.clone(),
+        norm_loudness: record.norm_loudness,
+        telemetry: record.telemetry,
+        saved_at: record.saved_at.clone(),
+        system_language: system_language_display,
+    }
+}
+
+fn resolve_path_pref(value: &Option<String>, fallback: &str) -> (String, bool) {
+    if let Some(raw) = value {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            return (trimmed.to_string(), true);
+        }
+    }
+    (fallback.to_string(), false)
+}
+
+fn normalize_quality(value: Option<&str>) -> String {
+    value
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|q| matches!(q.as_str(), "low" | "medium" | "high"))
+        .unwrap_or_else(|| "high".to_string())
+}
+
+fn normalize_language_code(input: Option<&str>) -> String {
+    if let Some(value) = input {
+        let trimmed = value.trim().to_ascii_lowercase();
+        if trimmed.is_empty() {
+            return DEFAULT_LANGUAGE_CODE.to_string();
+        }
+        match trimmed.as_str() {
+            "pt-br" | "pt_br" => "pt-BR".to_string(),
+            "pt" => "pt-BR".to_string(),
+            "zh-hans" | "zh_cn" | "zh-cn" | "zh_sg" | "zh-sg" | "zh" => "zh-Hans".to_string(),
+            "fr" => "fr".to_string(),
+            "en" => "en".to_string(),
+            "es" => "es".to_string(),
+            "de" => "de".to_string(),
+            "it" => "it".to_string(),
+            "id" => "id".to_string(),
+            "ar" => "ar".to_string(),
+            "tr" => "tr".to_string(),
+            other => {
+                let primary = other
+                    .split(|c| c == '-' || c == '_' || c == '.')
+                    .next()
+                    .unwrap_or(other);
+                match primary {
+                    "fr" => "fr".to_string(),
+                    "en" => "en".to_string(),
+                    "es" => "es".to_string(),
+                    "pt" => "pt-BR".to_string(),
+                    "de" => "de".to_string(),
+                    "it" => "it".to_string(),
+                    "id" => "id".to_string(),
+                    "zh" => "zh-Hans".to_string(),
+                    "ar" => "ar".to_string(),
+                    "tr" => "tr".to_string(),
+                    _ => DEFAULT_LANGUAGE_CODE.to_string(),
+                }
+            }
+        }
+    } else {
+        DEFAULT_LANGUAGE_CODE.to_string()
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct UpdateStatus {
+    pub status: String,
+    #[serde(rename = "availableVersion")]
+    pub available_version: Option<String>,
+}
+
+#[tauri::command]
+pub async fn system_check_update(_app: AppHandle) -> Result<UpdateStatus, String> {
+    Ok(UpdateStatus {
+        status: "up_to_date".to_string(),
+        available_version: None,
+    })
+}
+
+#[tauri::command]
+pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
+    let mut base_dir = if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    {
+        project_dirs.data_dir().to_path_buf()
+    } else {
+        env::current_dir()
+            .map_err(|err| err.to_string())?
+            .join(".ultimate_downloader")
+    };
+    base_dir.push("logs");
+
+    std::fs::create_dir_all(&base_dir).map_err(|err| err.to_string())?;
+    let _ = app.fs_scope().allow_directory(&base_dir, true);
+    let target = base_dir.to_string_lossy().to_string();
+    shell::open(&app.shell_scope(), &target, None).map_err(|err| err.to_string())?;
+
+    Ok(CommandStatus { ok: true })
+}
+
+#[derive(Debug, Serialize)]
+pub struct LicenseStatusResponse {
+    pub status: String,
+    pub plan: String,
+    #[serde(rename = "tokenPresent")]
+    pub token_present: bool,
+    #[serde(rename = "expiresAt")]
+    pub expires_at: Option<String>,
+    #[serde(rename = "lastCheckedAt")]
+    pub last_checked_at: Option<String>,
+    #[serde(rename = "deviceCount")]
+    pub device_count: Option<u32>,
+    #[serde(rename = "deviceLimit")]
+    pub device_limit: Option<u32>,
+    pub email: Option<String>,
+    #[serde(rename = "quotaRemaining")]
+    pub quota_remaining: Option<u32>,
+    #[serde(rename = "quotaLimit")]
+    pub quota_limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LicenseActivatePayload {
+    pub key: String,
+    pub email: Option<String>,
+}
+
+#[tauri::command]
+pub async fn license_status(state: State<'_, AppState>) -> Result<LicenseStatusResponse, String> {
+    let record = state.license().map_err(|err| err.to_string())?;
+    license_status_internal(&state, record)
+}
+
+#[tauri::command]
+pub async fn license_activate(
+    state: State<'_, AppState>,
+    payload: LicenseActivatePayload,
+) -> Result<LicenseStatusResponse, String> {
+    let key = payload.key.trim();
+    if key.is_empty() {
+        return Err("LICENSE_INVALID".into());
+    }
+
+    let normalized = key.to_ascii_uppercase();
+    let (plan, status, expires_at, device_limit) = if normalized.starts_with("LIFE-") {
+        ("lifetime".to_string(), "active".to_string(), None, Some(5))
+    } else if normalized.starts_with("MONTH-") {
+        let expiry = (Utc::now() + Duration::days(MONTHLY_PLAN_DAYS)).to_rfc3339();
+        ("monthly".to_string(), "active".to_string(), Some(expiry), Some(3))
+    } else if normalized.starts_with("FREE-") {
+        ("free".to_string(), "free".to_string(), None, Some(1))
+    } else {
+        return Err("LICENSE_INVALID".into());
+    };
+
+    let email = payload
+        .email
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let record = LicenseRecord {
+        token: Some(key.to_string()),
+        plan: Some(plan.clone()),
+        status: Some(status.clone()),
+        expires_at,
+        last_checked_at: Some(utc_now_string()),
+        device_count: Some(1),
+        device_limit: device_limit.map(|value| value as i64),
+        email,
+    };
+
+    state
+        .save_license(&record)
+        .map_err(|err| err.to_string())?;
+
+    license_status_internal(&state, state.license().map_err(|err| err.to_string())?)
+}
+
+#[tauri::command]
+pub async fn license_verify(state: State<'_, AppState>) -> Result<LicenseStatusResponse, String> {
+    let mut record = state
+        .license()
+        .map_err(|err| err.to_string())?
+        .ok_or_else(|| "LICENSE_MISSING".to_string())?;
+
+    let now = Utc::now();
+    if let Some(ref expires_at) = record.expires_at {
+        if let Ok(expiry) = DateTime::parse_from_rfc3339(expires_at) {
+            let expiry_utc = expiry.with_timezone(&Utc);
+            if expiry_utc < now {
+                record.status = Some("expired".to_string());
+            } else if record
+                .plan
+                .as_deref()
+                .map(|value| !value.eq_ignore_ascii_case("free"))
+                .unwrap_or(false)
+            {
+                record.status = Some("active".to_string());
+            }
+        }
+    }
+
+    record.last_checked_at = Some(utc_now_string());
+
+    state
+        .save_license(&record)
+        .map_err(|err| err.to_string())?;
+
+    license_status_internal(&state, Some(record))
+}
+
+#[tauri::command]
+pub async fn license_remove(state: State<'_, AppState>) -> Result<LicenseStatusResponse, String> {
+    state.clear_license().map_err(|err| err.to_string())?;
+    license_status_internal(&state, None)
+}
+
+fn license_status_internal(
+    state: &AppState,
+    record: Option<LicenseRecord>,
+) -> Result<LicenseStatusResponse, String> {
+    let completed = state
+        .completed_download_count()
+        .map_err(|err| err.to_string())? as u32;
+
+    let mut plan = "free".to_string();
+    let mut status = "free".to_string();
+    let mut token_present = false;
+    let mut expires_at = None;
+    let mut last_checked_at = None;
+    let mut device_count = None;
+    let mut device_limit = None;
+    let mut email = None;
+
+    if let Some(record) = record {
+        if let Some(plan_value) = record.plan {
+            plan = plan_value;
+        }
+        if let Some(status_value) = record.status {
+            status = status_value;
+        } else if !plan.eq_ignore_ascii_case("free") {
+            status = "active".to_string();
+        }
+        token_present = record.token.is_some();
+        expires_at = record.expires_at;
+        last_checked_at = record.last_checked_at;
+        device_count = record
+            .device_count
+            .map(|value| value.max(0) as u32);
+        device_limit = record
+            .device_limit
+            .map(|value| value.max(0) as u32);
+        email = record.email;
+    }
+
+    let is_free_plan = plan.eq_ignore_ascii_case("free") || status.eq_ignore_ascii_case("free");
+    let quota_limit = if is_free_plan {
+        Some(FREE_PLAN_QUOTA)
+    } else {
+        None
+    };
+
+    let quota_remaining = quota_limit.map(|limit| {
+        let consumed = completed.min(limit);
+        limit.saturating_sub(consumed)
+    });
+
+    Ok(LicenseStatusResponse {
+        status,
+        plan,
+        token_present,
+        expires_at,
+        last_checked_at,
+        device_count,
+        device_limit,
+        email,
+        quota_remaining,
+        quota_limit,
+    })
 }
 
 #[derive(Debug, Deserialize)]

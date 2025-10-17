@@ -2,10 +2,10 @@ import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { ArrowLeftRight, FolderPlus, ListMusic, Pause, Play, Trash2 } from "lucide-react";
 import { type MouseEvent as ReactMouseEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { SOURCE_LABELS } from "@/components/icons/SourceIcon";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { cn } from "@/lib/cn";
 import { deriveMediaLabels } from "./mediaDisplay";
+import { resolveSourceLabel as resolveSourceDisplay, UNKNOWN_SOURCE_LABEL } from "@/lib/sourceLabels";
 
 type LibraryListProps = {
   items: LibraryEntry[];
@@ -91,8 +91,13 @@ export function LibraryList({
 }: LibraryListProps) {
   const { t } = useTranslation();
   const selectionSet = new Set(selectedIds);
-  const resolveSourceLabel = (source: LibraryEntry["source"]) =>
-    source === "unknown" ? t("library.sources.unknown") : SOURCE_LABELS[source] ?? source.toUpperCase();
+  const resolveSourceFilterLabel = (source: LibraryEntry["source"]) => {
+    if (source === "unknown") {
+      return t("library.sources.unknown");
+    }
+    const label = resolveSourceDisplay(source, null);
+    return label === UNKNOWN_SOURCE_LABEL ? t("library.sources.unknown") : label;
+  };
   if (items.length === 0) {
     return (
       <div className="w-full rounded-2xl border border-dashed border-emerald/20 bg-mint/20 px-6 py-12 text-center text-sm text-emerald/70">
@@ -153,7 +158,7 @@ export function LibraryList({
             <option value="all">{t("library.list.filters.sourceAll")}</option>
             {sourceOptions.map((option) => (
               <option key={option} value={option}>
-                {resolveSourceLabel(option as LibraryEntry["source"])}
+                {resolveSourceFilterLabel(option as LibraryEntry["source"])}
               </option>
             ))}
           </select>
@@ -171,6 +176,11 @@ export function LibraryList({
           const formatLabel = extractFormat(entry);
           const durationLabel = formatDuration(entry.durationSec);
           const { title: displayTitle, subtitle: displaySubtitle } = deriveMediaLabels(entry);
+          const rawBadgeLabel =
+            entry.sourceLabel ?? resolveSourceDisplay(entry.source, entry.webpageUrl ?? null);
+          const badgeLabel =
+            rawBadgeLabel === UNKNOWN_SOURCE_LABEL ? t("library.sources.unknown") : rawBadgeLabel;
+          const badgeText = badgeLabel;
           return (
             <div
               key={entry.id}
@@ -243,7 +253,7 @@ export function LibraryList({
                 {formatLabel}
               </span>
               <span className="rounded-full bg-mint/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/70">
-                {resolveSourceLabel(entry.source)}
+                {badgeText}
               </span>
               <div className="flex items-center justify-center gap-3">
                 <button

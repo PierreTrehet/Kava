@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} lagi",
       "addHint": "Tambahkan media melalui menu “…” pada item perpustakaan."
     },
-    "folderManager": {
-      "title": "Kelola folder",
-      "description": "Buat dan sesuaikan folder khusus untuk mengatur unduhan Anda.",
-      "createSection": {
-        "title": "Buat folder",
-        "nameLabel": "Nama",
-        "namePlaceholder": "Unduhan saya",
-        "baseLabel": "Folder induk",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Telusuri…",
-        "preview": "Path akhir: {{path}}",
-        "action": "Tambahkan"
-      },
-      "list": {
-        "title": "Folder tersimpan",
-        "count": "{{count}} folder",
-        "count_plural": "{{count}} folder",
-        "empty": "Belum ada folder tersimpan."
-      },
-      "edit": {
-        "title": "Edit {{name}}",
-        "nameLabel": "Nama",
-        "baseLabel": "Folder induk",
-        "preview": "Path akhir: {{path}}"
-      },
-      "actions": {
-        "open": "Buka folder",
-        "edit": "Edit folder",
-        "delete": "Hapus folder"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Video",
-        "mixed": "Campuran"
-      },
-      "errors": {
-        "nameRequired": "Masukkan nama folder.",
-        "baseRequired": "Pilih folder induk.",
-        "createFailed": "Tidak dapat membuat folder.",
-        "updateFailed": "Tidak dapat memperbarui folder.",
-        "deleteFailed": "Tidak dapat menghapus folder.",
-        "browseFailed": "Tidak dapat memilih folder."
-      },
-      "delete": {
-        "title": "Hapus folder ini?",
-        "description": "Semua media yang terhubung akan dihapus dari perpustakaan. File di disk tetap aman."
-      }
-    },
     "detail": {
       "state": {
         "queued": "Dalam antrean",
@@ -596,6 +548,54 @@
         "pathRequired": "Masukkan path folder.",
         "createFailed": "Tidak dapat membuat folder.",
         "browseFailed": "Tidak dapat memilih folder."
+      }
+    },
+    "folderManager": {
+      "title": "Kelola folder",
+      "description": "Buat dan sesuaikan folder khusus untuk mengatur unduhan Anda.",
+      "createSection": {
+        "title": "Buat folder",
+        "nameLabel": "Nama",
+        "namePlaceholder": "Unduhan saya",
+        "baseLabel": "Folder induk",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Telusuri…",
+        "preview": "Path akhir: {{path}}",
+        "action": "Tambahkan"
+      },
+      "list": {
+        "title": "Folder tersimpan",
+        "count": "{{count}} folder",
+        "count_plural": "{{count}} folder",
+        "empty": "Belum ada folder tersimpan."
+      },
+      "edit": {
+        "title": "Edit {{name}}",
+        "nameLabel": "Nama",
+        "baseLabel": "Folder induk",
+        "preview": "Path akhir: {{path}}"
+      },
+      "actions": {
+        "open": "Buka folder",
+        "edit": "Edit folder",
+        "delete": "Hapus folder"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Campuran"
+      },
+      "errors": {
+        "nameRequired": "Masukkan nama folder.",
+        "baseRequired": "Pilih folder induk.",
+        "createFailed": "Tidak dapat membuat folder.",
+        "updateFailed": "Tidak dapat memperbarui folder.",
+        "deleteFailed": "Tidak dapat menghapus folder.",
+        "browseFailed": "Tidak dapat memilih folder."
+      },
+      "delete": {
+        "title": "Hapus folder ini?",
+        "description": "Semua media yang terhubung akan dihapus dari perpustakaan. File di disk tetap aman."
       }
     },
     "playlistManager": {

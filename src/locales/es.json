@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} más",
       "addHint": "Añade medios desde el menú «…» de los elementos de la biblioteca."
     },
-    "folderManager": {
-      "title": "Gestionar carpetas",
-      "description": "Crea y ajusta carpetas personalizadas para organizar tus descargas.",
-      "createSection": {
-        "title": "Crear una carpeta",
-        "nameLabel": "Nombre",
-        "namePlaceholder": "Mis descargas",
-        "baseLabel": "Carpeta principal",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Explorar…",
-        "preview": "Ruta final: {{path}}",
-        "action": "Añadir"
-      },
-      "list": {
-        "title": "Carpetas guardadas",
-        "count": "{{count}} carpeta",
-        "count_plural": "{{count}} carpetas",
-        "empty": "Todavía no tienes carpetas guardadas."
-      },
-      "edit": {
-        "title": "Editar {{name}}",
-        "nameLabel": "Nombre",
-        "baseLabel": "Carpeta principal",
-        "preview": "Ruta final: {{path}}"
-      },
-      "actions": {
-        "open": "Abrir carpeta",
-        "edit": "Editar carpeta",
-        "delete": "Eliminar carpeta"
-      },
-      "kind": {
-        "audio": "Audio",
-        "video": "Video",
-        "mixed": "Mixta"
-      },
-      "errors": {
-        "nameRequired": "Introduce un nombre de carpeta.",
-        "baseRequired": "Selecciona una carpeta principal.",
-        "createFailed": "No se pudo crear la carpeta.",
-        "updateFailed": "No se pudo actualizar la carpeta.",
-        "deleteFailed": "No se pudo eliminar la carpeta.",
-        "browseFailed": "No se pudo seleccionar la carpeta."
-      },
-      "delete": {
-        "title": "¿Eliminar esta carpeta?",
-        "description": "Todo el contenido asociado se eliminará de la biblioteca. Los archivos en el disco permanecerán intactos."
-      }
-    },
     "detail": {
       "state": {
         "queued": "En cola",
@@ -596,6 +548,54 @@
         "pathRequired": "Introduce una ruta de carpeta.",
         "createFailed": "No se pudo crear la carpeta.",
         "browseFailed": "No se pudo seleccionar la carpeta."
+      }
+    },
+    "folderManager": {
+      "title": "Gestionar carpetas",
+      "description": "Crea y ajusta carpetas personalizadas para organizar tus descargas.",
+      "createSection": {
+        "title": "Crear una carpeta",
+        "nameLabel": "Nombre",
+        "namePlaceholder": "Mis descargas",
+        "baseLabel": "Carpeta principal",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Explorar…",
+        "preview": "Ruta final: {{path}}",
+        "action": "Añadir"
+      },
+      "list": {
+        "title": "Carpetas guardadas",
+        "count": "{{count}} carpeta",
+        "count_plural": "{{count}} carpetas",
+        "empty": "Todavía no tienes carpetas guardadas."
+      },
+      "edit": {
+        "title": "Editar {{name}}",
+        "nameLabel": "Nombre",
+        "baseLabel": "Carpeta principal",
+        "preview": "Ruta final: {{path}}"
+      },
+      "actions": {
+        "open": "Abrir carpeta",
+        "edit": "Editar carpeta",
+        "delete": "Eliminar carpeta"
+      },
+      "kind": {
+        "audio": "Audio",
+        "video": "Video",
+        "mixed": "Mixta"
+      },
+      "errors": {
+        "nameRequired": "Introduce un nombre de carpeta.",
+        "baseRequired": "Selecciona una carpeta principal.",
+        "createFailed": "No se pudo crear la carpeta.",
+        "updateFailed": "No se pudo actualizar la carpeta.",
+        "deleteFailed": "No se pudo eliminar la carpeta.",
+        "browseFailed": "No se pudo seleccionar la carpeta."
+      },
+      "delete": {
+        "title": "¿Eliminar esta carpeta?",
+        "description": "Todo el contenido asociado se eliminará de la biblioteca. Los archivos en el disco permanecerán intactos."
       }
     },
     "playlistManager": {

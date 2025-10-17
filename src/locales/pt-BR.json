@@ -338,54 +338,6 @@
       "moreItems_plural": "+ {{count}} a mais",
       "addHint": "Adicione mídias pelo menu “…” dos itens da biblioteca."
     },
-    "folderManager": {
-      "title": "Gerenciar pastas",
-      "description": "Crie e ajuste pastas personalizadas para organizar seus downloads.",
-      "createSection": {
-        "title": "Criar pasta",
-        "nameLabel": "Nome",
-        "namePlaceholder": "Minhas downloads",
-        "baseLabel": "Pasta principal",
-        "basePlaceholder": "%UserProfile%/Downloads",
-        "browse": "Procurar…",
-        "preview": "Caminho final: {{path}}",
-        "action": "Adicionar"
-      },
-      "list": {
-        "title": "Pastas salvas",
-        "count": "{{count}} pasta",
-        "count_plural": "{{count}} pastas",
-        "empty": "Nenhuma pasta cadastrada por enquanto."
-      },
-      "edit": {
-        "title": "Editar {{name}}",
-        "nameLabel": "Nome",
-        "baseLabel": "Pasta principal",
-        "preview": "Caminho final: {{path}}"
-      },
-      "actions": {
-        "open": "Abrir pasta",
-        "edit": "Editar pasta",
-        "delete": "Excluir pasta"
-      },
-      "kind": {
-        "audio": "Áudio",
-        "video": "Vídeo",
-        "mixed": "Mista"
-      },
-      "errors": {
-        "nameRequired": "Informe um nome para a pasta.",
-        "baseRequired": "Informe uma pasta principal.",
-        "createFailed": "Não foi possível criar a pasta.",
-        "updateFailed": "Não foi possível atualizar a pasta.",
-        "deleteFailed": "Não foi possível remover a pasta.",
-        "browseFailed": "Não foi possível selecionar a pasta."
-      },
-      "delete": {
-        "title": "Excluir esta pasta?",
-        "description": "Todos os itens associados serão removidos da biblioteca. Os arquivos no disco continuarão intactos."
-      }
-    },
     "detail": {
       "state": {
         "queued": "Na fila",
@@ -596,6 +548,54 @@
         "pathRequired": "Informe um caminho de pasta.",
         "createFailed": "Não foi possível criar a pasta.",
         "browseFailed": "Não foi possível selecionar a pasta."
+      }
+    },
+    "folderManager": {
+      "title": "Gerenciar pastas",
+      "description": "Crie e ajuste pastas personalizadas para organizar seus downloads.",
+      "createSection": {
+        "title": "Criar pasta",
+        "nameLabel": "Nome",
+        "namePlaceholder": "Minhas downloads",
+        "baseLabel": "Pasta principal",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Procurar…",
+        "preview": "Caminho final: {{path}}",
+        "action": "Adicionar"
+      },
+      "list": {
+        "title": "Pastas salvas",
+        "count": "{{count}} pasta",
+        "count_plural": "{{count}} pastas",
+        "empty": "Nenhuma pasta cadastrada por enquanto."
+      },
+      "edit": {
+        "title": "Editar {{name}}",
+        "nameLabel": "Nome",
+        "baseLabel": "Pasta principal",
+        "preview": "Caminho final: {{path}}"
+      },
+      "actions": {
+        "open": "Abrir pasta",
+        "edit": "Editar pasta",
+        "delete": "Excluir pasta"
+      },
+      "kind": {
+        "audio": "Áudio",
+        "video": "Vídeo",
+        "mixed": "Mista"
+      },
+      "errors": {
+        "nameRequired": "Informe um nome para a pasta.",
+        "baseRequired": "Informe uma pasta principal.",
+        "createFailed": "Não foi possível criar a pasta.",
+        "updateFailed": "Não foi possível atualizar a pasta.",
+        "deleteFailed": "Não foi possível remover a pasta.",
+        "browseFailed": "Não foi possível selecionar a pasta."
+      },
+      "delete": {
+        "title": "Excluir esta pasta?",
+        "description": "Todos os itens associados serão removidos da biblioteca. Os arquivos no disco continuarão intactos."
       }
     },
     "playlistManager": {
