@@ -345,7 +345,7 @@ export function QueueList({
   const hasCompleted = completedItems.length > 0;
 
   return (
-    <div className="min-h-0 flex-1 space-y-6 overflow-hidden pr-2">
+    <div className="min-h-0 flex-1 space-y-6 overflow-y-auto pr-2">
       {renderTable(
         t,
         formatQueueDate,

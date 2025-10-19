@@ -479,6 +479,20 @@
         "sourceAll": "Semua"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "Filter berdasarkan daftar putar",
+        "all": "Semua daftar putar",
+        "unknown": "Daftar putar tidak dikenal"
+      },
+      "folder": {
+        "label": "Filter berdasarkan folder",
+        "all": "Semua folder",
+        "none": "Tanpa folder",
+        "unknown": "Folder tidak dikenal",
+        "untitled": "Folder tanpa nama"
+      }
+    },
     "actions": {
       "play": "Putar",
       "pause": "Jeda",

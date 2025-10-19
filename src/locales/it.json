@@ -479,6 +479,20 @@
         "sourceAll": "Tutte"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "Filtra per playlist",
+        "all": "Tutte le playlist",
+        "unknown": "Playlist sconosciuta"
+      },
+      "folder": {
+        "label": "Filtra per cartella",
+        "all": "Tutte le cartelle",
+        "none": "Nessuna cartella",
+        "unknown": "Cartella sconosciuta",
+        "untitled": "Cartella senza nome"
+      }
+    },
     "actions": {
       "play": "Riproduci",
       "pause": "Metti in pausa",

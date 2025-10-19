@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Check, Filter } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { Playlist } from "@/store/playlistStore";
 import { cn } from "@/lib/cn";
 
@@ -11,6 +12,7 @@ type PlaylistFilterButtonProps = {
 };
 
 export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: PlaylistFilterButtonProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -74,10 +76,12 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
     }
   };
 
+  const allLabel = t("library.filters.playlist.all");
+  const unknownLabel = t("library.filters.playlist.unknown");
   const activeLabel =
     activePlaylistId != null
-      ? playlists.find((playlist) => playlist.id === activePlaylistId)?.name ?? "Playlist inconnue"
-      : "Toutes les playlists";
+      ? playlists.find((playlist) => playlist.id === activePlaylistId)?.name ?? unknownLabel
+      : allLabel;
 
   const displayLabel = activeLabel.length > 24 ? `${activeLabel.slice(0, 21).trimEnd()}…` : activeLabel;
 
@@ -108,7 +112,7 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
               className="fixed z-[1300] w-60 overflow-hidden rounded-xl border border-emerald/15 bg-white shadow-2xl"
             >
               <div className="border-b border-emerald/10 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60">
-                Filtrer par playlist
+                {t("library.filters.playlist.label")}
               </div>
               <div className="max-h-64 overflow-y-auto">
                 <button
@@ -129,7 +133,7 @@ export function PlaylistFilterButton({ playlists, activePlaylistId, onChange }: 
                     )}
                     strokeWidth={2.4}
                   />
-                  Toutes les playlists
+                  {allLabel}
                 </button>
                 {playlists.map((playlist) => {
                   const isActive = playlist.id === activePlaylistId;

@@ -113,13 +113,13 @@ export function LibraryList({
 
   return (
     <div
-      className="w-full rounded-2xl border border-emerald/10 bg-white/80 shadow-soft"
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-2xl border border-emerald/10 bg-white/80 shadow-soft"
       role="table"
       aria-label={t("library.list.table.ariaLabel")}
     >
       <div
         role="row"
-        className="grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
+        className="grid shrink-0 grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
       >
         <span className="flex flex-col gap-2">
           <span>{t("library.list.table.columns.media")}</span>
@@ -166,7 +166,7 @@ export function LibraryList({
         <span>{t("library.list.table.columns.collection")}</span>
         <span className="text-right">{t("library.list.table.columns.actions")}</span>
       </div>
-      <div className="max-h-[60vh] overflow-y-auto" role="rowgroup">
+      <div className="flex-1 min-h-0 overflow-y-auto pb-4" role="rowgroup">
         {items.map((entry) => {
           const artworkUrl = resolveFileUrl(entry.artworkPath) ?? undefined;
           const isSelected = selectionSet.has(entry.id);

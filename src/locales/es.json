@@ -479,6 +479,20 @@
         "sourceAll": "Todas"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "Filtrar por lista de reproducción",
+        "all": "Todas las listas de reproducción",
+        "unknown": "Lista de reproducción desconocida"
+      },
+      "folder": {
+        "label": "Filtrar por carpeta",
+        "all": "Todas las carpetas",
+        "none": "Sin carpeta",
+        "unknown": "Carpeta desconocida",
+        "untitled": "Carpeta sin nombre"
+      }
+    },
     "actions": {
       "play": "Reproducir",
       "pause": "Pausar",

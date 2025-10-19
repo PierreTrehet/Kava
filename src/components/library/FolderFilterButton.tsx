@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Filter, ChevronDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import type { LibraryFolder } from "@/lib/ipc";
 import { cn } from "@/lib/cn";
 
@@ -10,12 +11,8 @@ type FolderFilterButtonProps = {
   onChange: (folderId: string) => void;
 };
 
-const LABELS: Record<string, string> = {
-  all: "Tous les dossiers",
-  __none: "Sans dossier"
-};
-
 export function FolderFilterButton({ folders, activeFolderId, onChange }: FolderFilterButtonProps) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -80,10 +77,18 @@ export function FolderFilterButton({ folders, activeFolderId, onChange }: Folder
   };
 
   const resolveLabel = (id: string) => {
-    if (LABELS[id]) {
-      return LABELS[id];
+    if (id === "all") {
+      return t("library.filters.folder.all");
     }
-    return folders.find((folder) => folder.id === id)?.name ?? "Dossier inconnu";
+    if (id === "__none") {
+      return t("library.filters.folder.none");
+    }
+    const folder = folders.find((entry) => entry.id === id);
+    if (!folder) {
+      return t("library.filters.folder.unknown");
+    }
+    const trimmedName = folder.name?.trim() ?? "";
+    return trimmedName.length > 0 ? trimmedName : t("library.filters.folder.untitled");
   };
 
   const activeLabel = resolveLabel(activeFolderId);
@@ -116,7 +121,7 @@ export function FolderFilterButton({ folders, activeFolderId, onChange }: Folder
               className="fixed z-[1300] w-60 overflow-hidden rounded-xl border border-emerald/15 bg-white shadow-2xl"
             >
               <div className="border-b border-emerald/10 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60">
-                Filtrer par dossier
+                {t("library.filters.folder.label")}
               </div>
               <div className="max-h-64 overflow-y-auto">
                 {["all", "__none"].map((id) => {
@@ -148,7 +153,8 @@ export function FolderFilterButton({ folders, activeFolderId, onChange }: Folder
                 })}
                 {folders.map((folder) => {
                   const isActive = folder.id === activeFolderId;
-                  const label = folder.name || "Dossier sans nom";
+                  const trimmedName = folder.name?.trim() ?? "";
+                  const label = trimmedName.length > 0 ? trimmedName : t("library.filters.folder.untitled");
                   return (
                     <button
                       key={folder.id}

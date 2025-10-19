@@ -479,6 +479,20 @@
         "sourceAll": "全部"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "按播放列表筛选",
+        "all": "所有播放列表",
+        "unknown": "未知播放列表"
+      },
+      "folder": {
+        "label": "按文件夹筛选",
+        "all": "所有文件夹",
+        "none": "无文件夹",
+        "unknown": "未知文件夹",
+        "untitled": "未命名文件夹"
+      }
+    },
     "actions": {
       "play": "播放",
       "pause": "暂停",

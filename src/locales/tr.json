@@ -479,6 +479,20 @@
         "sourceAll": "Tümü"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "Çalma listesine göre filtrele",
+        "all": "Tüm çalma listeleri",
+        "unknown": "Bilinmeyen çalma listesi"
+      },
+      "folder": {
+        "label": "Klasöre göre filtrele",
+        "all": "Tüm klasörler",
+        "none": "Klasör yok",
+        "unknown": "Bilinmeyen klasör",
+        "untitled": "Adsız klasör"
+      }
+    },
     "actions": {
       "play": "Oynat",
       "pause": "Duraklat",

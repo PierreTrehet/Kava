@@ -203,6 +203,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
+  const [expertSelection, setExpertSelection] = useState<Record<string, boolean>>({});
   const {
     playlists,
     setAll: setPlaylists,
@@ -480,6 +481,85 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     });
     setAudioChoices(defaults);
   }, [analysisMeta, adaptiveVideoFormats, audioFormats]);
+
+  useEffect(() => {
+    setExpertSelection({});
+  }, [analysisMeta?.videoId]);
+
+  useEffect(() => {
+    if (showFormatModal) {
+      setExpertSelection({});
+    }
+  }, [showFormatModal]);
+
+  const expertFormatPlans = useMemo(() => {
+    const map: Record<string, DownloadPlan | null> = {};
+    progressiveFormats.forEach((format) => {
+      map[format.formatId] = { format };
+    });
+    adaptiveVideoFormats.forEach((format) => {
+      const audioId = audioChoices[format.formatId];
+      map[format.formatId] = audioId ? { format, audioId } : null;
+    });
+    audioFormats.forEach((format) => {
+      map[format.formatId] = { format };
+    });
+    if (mp3ConversionPlan) {
+      map[mp3ConversionPlan.format.formatId] = mp3ConversionPlan;
+    }
+    return map;
+  }, [progressiveFormats, adaptiveVideoFormats, audioFormats, audioChoices, mp3ConversionPlan]);
+
+  const selectedExpertIds = useMemo(() => Object.keys(expertSelection), [expertSelection]);
+  const selectedExpertCount = selectedExpertIds.length;
+  const hasInvalidSelection = useMemo(
+    () => selectedExpertIds.some((id) => !expertFormatPlans[id]),
+    [selectedExpertIds, expertFormatPlans]
+  );
+  const downloadSelectionDisabled = downloadBusy || selectedExpertCount === 0 || hasInvalidSelection;
+
+  useEffect(() => {
+    setExpertSelection((prev) => {
+      let changed = false;
+      const next: Record<string, boolean> = {};
+      Object.keys(prev).forEach((id) => {
+        if (expertFormatPlans[id]) {
+          next[id] = true;
+        } else {
+          changed = true;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [expertFormatPlans]);
+
+  const toggleExpertFormat = useCallback((formatId: string, value: boolean) => {
+    setExpertSelection((prev) => {
+      if (value) {
+        return { ...prev, [formatId]: true };
+      }
+      if (!prev[formatId]) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[formatId];
+      return next;
+    });
+  }, []);
+
+  const selectAllFormats = useCallback(() => {
+    const next: Record<string, boolean> = {};
+    Object.entries(expertFormatPlans).forEach(([formatId, plan]) => {
+      if (plan) {
+        next[formatId] = true;
+      }
+    });
+    setExpertSelection(next);
+  }, [expertFormatPlans]);
+
+  const deselectAllFormats = useCallback(() => {
+    setExpertSelection({});
+  }, []);
 
   const resetAnalysisState = useCallback(() => {
     setDraftUrl("");
@@ -788,7 +868,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   );
 
   const handleDownloadFormat = useCallback(
-    async (choice: DownloadPlan, metaOverride?: AnalyzeMeta) => {
+    async (choice: DownloadPlan, metaOverride?: AnalyzeMeta, options?: { allowSameUrl?: boolean }) => {
+      const allowSameUrl = options?.allowSameUrl ?? false;
       const normalizedUrl = draftUrl.trim();
       if (!normalizedUrl) {
         toast.error(t("downloads.errors.urlRequired"));
@@ -800,19 +881,21 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         return;
       }
 
-      const existing = [...queueItems, ...activeItems].find((item) => {
-        const itemUrl = item.meta?.url ?? item.url;
-        return itemUrl === normalizedUrl;
-      });
-      if (existing) {
-        toast.info(t("downloads.toasts.alreadyQueued"));
-        return;
-      }
+      if (!allowSameUrl) {
+        const existing = [...queueItems, ...activeItems].find((item) => {
+          const itemUrl = item.meta?.url ?? item.url;
+          return itemUrl === normalizedUrl;
+        });
+        if (existing) {
+          toast.info(t("downloads.toasts.alreadyQueued"));
+          return;
+        }
 
-      const lastEnqueued = lastEnqueuedRef.current;
-      if (lastEnqueued && lastEnqueued.url === normalizedUrl) {
-        toast.info(t("downloads.toasts.recentlyAdded"));
-        return;
+        const lastEnqueued = lastEnqueuedRef.current;
+        if (lastEnqueued && lastEnqueued.url === normalizedUrl) {
+          toast.info(t("downloads.toasts.recentlyAdded"));
+          return;
+        }
       }
 
       const { format, audioId, formatSelector: planSelector, audioOutputFormat } = choice;
@@ -874,6 +957,24 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     },
     [actions, activeItems, analysisMeta, draftUrl, queueItems, resetAnalysisState, t]
   );
+
+  const handleDownloadSelectedFormats = useCallback(async () => {
+    if (selectedExpertIds.length === 0) {
+      toast.error(t("downloads.errors.noFormatSelected"));
+      return;
+    }
+    if (hasInvalidSelection) {
+      toast.error(t("downloads.errors.audioTrackRequired"));
+      return;
+    }
+    for (const formatId of selectedExpertIds) {
+      const plan = expertFormatPlans[formatId];
+      if (plan) {
+        await handleDownloadFormat(plan, undefined, { allowSameUrl: true });
+      }
+    }
+    setExpertSelection({});
+  }, [selectedExpertIds, hasInvalidSelection, expertFormatPlans, handleDownloadFormat, t]);
 
   const handleStandardDownload = useCallback(() => {
     if (!selectedStandardPlan) {
@@ -952,18 +1053,20 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
   const formatSections = useMemo(() => {
     if (!analysisMeta || analysisStatus !== "success") {
-      return { sections: [] as React.ReactNode[], emptyMessage: null as string | null };
+      return { sections: [] as React.ReactNode[], emptyMessage: null as string | null, totalCount: 0 };
     }
     const nothingAvailable =
       progressiveFormats.length === 0 && adaptiveVideoFormats.length === 0 && audioFormats.length === 0;
     if (nothingAvailable) {
       return {
         sections: [],
-        emptyMessage: t("downloads.formats.emptyMessage")
+        emptyMessage: t("downloads.formats.emptyMessage"),
+        totalCount: 0
       };
     }
 
     const columns = {
+      select: t("downloads.playlist.modal.columns.select"),
       type: t("downloads.formats.columns.type"),
       details: t("downloads.formats.columns.details"),
       rate: t("downloads.formats.columns.rate"),
@@ -981,35 +1084,51 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     const associatedLabel = t("downloads.formats.audio.associatedLabel");
     const noAudioAvailable = t("downloads.formats.audio.noAudioAvailable");
 
-    const renderRow = (format: MediaFormat, action: React.ReactNode, extra?: React.ReactNode) => (
-      <tr key={format.formatId} className="border-t border-white/10 bg-white/5">
-        <td className="px-3 py-2 text-sm text-ink/80">{formatKindLabel(format)}</td>
-        <td className="px-3 py-2">
-          <p className="text-sm font-semibold text-ink">{describeFormat(format) || format.formatId}</p>
-          <div className="text-xs text-ink/60 space-x-2">
-            {formatResolution(format) ? <span>{formatResolution(format)}</span> : null}
-            {format.videoCodec ? <span>{format.videoCodec.toUpperCase()}</span> : null}
-            {format.audioCodec ? <span>{format.audioCodec.toUpperCase()}</span> : null}
-            {format.dynamicRange ? <span>{format.dynamicRange.toUpperCase()}</span> : null}
-          </div>
-          {format.formatNote ? (
-            <p className="text-[11px] text-ink/50">{format.formatNote}</p>
-          ) : null}
-          {extra}
-        </td>
-        <td className="px-3 py-2 text-sm text-ink/70">
-          {humanizeBitrate(format.kind === "audio" ? format.abr ?? format.tbr : format.tbr) || "—"}
-        </td>
-        <td className="px-3 py-2 text-sm text-ink/70">
-          {humanizeBytes(format.filesize ?? format.filesizeApprox) || "—"}
-        </td>
-        <td className="px-3 py-2 text-right">{action}</td>
-      </tr>
-    );
+    let totalCount = 0;
+
+    const renderRow = (format: MediaFormat, action: React.ReactNode, extra?: React.ReactNode) => {
+      const plan = expertFormatPlans[format.formatId] ?? null;
+      const checked = Boolean(expertSelection[format.formatId]);
+      const selectionDisabled = plan === null;
+      return (
+        <tr key={format.formatId} className="border-t border-white/10 bg-white/5">
+          <td className="px-3 py-2 align-middle">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={(event) => toggleExpertFormat(format.formatId, event.target.checked)}
+              disabled={selectionDisabled}
+              className="h-4 w-4 rounded border-emerald/40 text-emerald focus:ring-emerald/40"
+              aria-label={`${columns.select} ${describeFormat(format) || format.formatId}`}
+            />
+          </td>
+          <td className="px-3 py-2 text-sm text-ink/80">{formatKindLabel(format)}</td>
+          <td className="px-3 py-2">
+            <p className="text-sm font-semibold text-ink">{describeFormat(format) || format.formatId}</p>
+            <div className="space-x-2 text-xs text-ink/60">
+              {formatResolution(format) ? <span>{formatResolution(format)}</span> : null}
+              {format.videoCodec ? <span>{format.videoCodec.toUpperCase()}</span> : null}
+              {format.audioCodec ? <span>{format.audioCodec.toUpperCase()}</span> : null}
+              {format.dynamicRange ? <span>{format.dynamicRange.toUpperCase()}</span> : null}
+            </div>
+            {format.formatNote ? <p className="text-[11px] text-ink/50">{format.formatNote}</p> : null}
+            {extra}
+          </td>
+          <td className="px-3 py-2 text-sm text-ink/70">
+            {humanizeBitrate(format.kind === "audio" ? format.abr ?? format.tbr : format.tbr) || "—"}
+          </td>
+          <td className="px-3 py-2 text-sm text-ink/70">
+            {humanizeBytes(format.filesize ?? format.filesizeApprox) || "—"}
+          </td>
+          <td className="px-3 py-2 text-right">{action}</td>
+        </tr>
+      );
+    };
 
     const sections: React.ReactNode[] = [];
 
     if (progressiveFormats.length > 0) {
+      totalCount += progressiveFormats.length;
       sections.push(
         <section key="progressive" className="space-y-2">
           <header className="flex items-center justify-between">
@@ -1020,13 +1139,14 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
+                  <th className="w-12 px-3 py-2 text-left">{columns.select}</th>
                   <th className="px-3 py-2 text-left">{columns.type}</th>
                   <th className="px-3 py-2 text-left">{columns.details}</th>
                   <th className="px-3 py-2 text-left">{columns.rate}</th>
                   <th className="px-3 py-2 text-left">{columns.size}</th>
                   <th className="px-3 py-2 text-right">{columns.action}</th>
-              </tr>
-            </thead>
+                </tr>
+              </thead>
               <tbody>
                 {progressiveFormats.map((format) =>
                   renderRow(
@@ -1052,6 +1172,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     if (adaptiveVideoFormats.length > 0) {
+      totalCount += adaptiveVideoFormats.length;
       sections.push(
         <section key="adaptive" className="space-y-2">
           <header className="flex items-center justify-between">
@@ -1062,6 +1183,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
+                  <th className="w-12 px-3 py-2 text-left">{columns.select}</th>
                   <th className="px-3 py-2 text-left">{columns.type}</th>
                   <th className="px-3 py-2 text-left">{columns.details}</th>
                   <th className="px-3 py-2 text-left">{columns.rate}</th>
@@ -1118,6 +1240,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
 
     if (audioFormats.length > 0) {
+      const includeMp3Conversion = !hasNativeMp3 && Boolean(mp3ConversionPlan);
+      totalCount += audioFormats.length + (includeMp3Conversion ? 1 : 0);
       sections.push(
         <section key="audio" className="space-y-2">
           <header className="flex items-center justify-between">
@@ -1128,6 +1252,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             <table className="min-w-full bg-white/5 text-sm text-ink">
               <thead className="bg-black/10 text-xs uppercase text-ink/60">
                 <tr>
+                  <th className="w-12 px-3 py-2 text-left">{columns.select}</th>
                   <th className="px-3 py-2 text-left">{columns.type}</th>
                   <th className="px-3 py-2 text-left">{columns.details}</th>
                   <th className="px-3 py-2 text-left">{columns.rate}</th>
@@ -1152,7 +1277,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                     </button>
                   )
                 )}
-                {!hasNativeMp3 && mp3ConversionPlan
+                {includeMp3Conversion && mp3ConversionPlan
                   ? renderRow(
                       mp3ConversionPlan.format,
                       <button
@@ -1178,13 +1303,15 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
 
     if (subtitleFormats.length > 0) {
       sections.push(
-        <section key="subtitles" className="space-y-1 rounded-2xl border border-dashed border-emerald/30 bg-mint/10 p-3 text-xs text-ink/70">
+        <section
+          key="subtitles"
+          className="space-y-1 rounded-2xl border border-dashed border-emerald/30 bg-mint/10 p-3 text-xs text-ink/70"
+        >
           <p className="font-semibold text-ink">{t("downloads.formats.subtitles.title")}</p>
           <ul className="list-inside list-disc space-y-1">
             {subtitleFormats.map((format) => (
               <li key={format.formatId}>
-                {format.language?.toUpperCase() ?? t("downloads.formats.subtitles.unknownLanguage")}
-                {" "}·{" "}
+                {format.language?.toUpperCase() ?? t("downloads.formats.subtitles.unknownLanguage")} ·{" "}
                 {(format.displayExt ?? format.containerExt ?? "SUB").toUpperCase()}
               </li>
             ))}
@@ -1194,7 +1321,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       );
     }
 
-    return { sections, emptyMessage: null as string | null };
+    return { sections, emptyMessage: null as string | null, totalCount };
   }, [
     analysisMeta,
     analysisStatus,
@@ -1204,14 +1331,18 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     subtitleFormats,
     downloadBusy,
     audioChoices,
+    expertFormatPlans,
+    expertSelection,
     handleDownloadFormat,
     hasNativeMp3,
     mp3ConversionPlan,
     t,
+    toggleExpertFormat,
     formatKindLabel
   ]);
 
   const hasExpertFormats = formatSections.sections.length > 0;
+  const totalExpertFormats = formatSections.totalCount;
   const allowStandardControls = isStandardMode && analysisStatus === "success" && !isPlaylist;
   const standardChoiceOptions = standardChoices.map((choice) => ({ id: choice.id, label: choice.label }));
   const expertModalDisabled = Boolean(formatSections.emptyMessage) || !hasExpertFormats;
@@ -1388,13 +1519,53 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                 <X className="h-4 w-4" strokeWidth={2.5} />
               </Dialog.Close>
             </header>
-            <div className="mt-5 max-h-[70vh] space-y-5 overflow-y-auto pr-2">
+            <div className="mt-5 space-y-4">
               {formatSections.emptyMessage ? (
                 <p className="rounded-2xl border border-dashed border-emerald/30 bg-mint/10 px-4 py-6 text-sm text-emerald/70">
                   {formatSections.emptyMessage}
                 </p>
               ) : (
-                formatSections.sections
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald/20 bg-mint/10 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-3 text-sm text-ink/70">
+                      <span className="font-semibold text-ink">
+                        {t("downloads.playlist.modal.selectionCount", {
+                          selected: selectedExpertCount,
+                          total: totalExpertFormats
+                        })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={selectAllFormats}
+                        className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/50"
+                      >
+                        <Check className="h-3 w-3" />
+                        {t("common.actions.selectAll")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={deselectAllFormats}
+                        className="inline-flex items-center gap-2 rounded-full border border-emerald/25 bg-white px-3 py-1 text-xs font-semibold text-emerald transition hover:bg-mint/30"
+                      >
+                        {t("common.actions.deselectAll")}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadSelectedFormats}
+                      disabled={downloadSelectionDisabled}
+                      className={cn(
+                        "inline-flex items-center justify-center gap-2 rounded-2xl bg-emerald px-5 py-2 text-sm font-semibold text-white transition",
+                        downloadSelectionDisabled && "cursor-not-allowed opacity-50"
+                      )}
+                    >
+                      {downloadBusy ? t("common.states.processing") : t("downloads.playlist.modal.downloadSelection")}
+                    </button>
+                  </div>
+                  <div className="max-h-[65vh] overflow-y-auto pr-2">
+                    <div className="space-y-5">{formatSections.sections}</div>
+                  </div>
+                </>
               )}
             </div>
           </Dialog.Content>

@@ -574,6 +574,20 @@
         "sourceAll": "All"
       }
     },
+    "filters": {
+      "playlist": {
+        "label": "Filter by playlist",
+        "all": "All playlists",
+        "unknown": "Unknown playlist"
+      },
+      "folder": {
+        "label": "Filter by folder",
+        "all": "All folders",
+        "none": "No folder",
+        "unknown": "Unknown folder",
+        "untitled": "Untitled folder"
+      }
+    },
     "actions": {
       "play": "Play",
       "pause": "Pause",
