@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     db::{
-        utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, PlaylistRecord,
-        PreferencesRecord, LicenseRecord,
+        utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, LicenseRecord,
+        PlaylistRecord, PreferencesRecord,
     },
     player::PlayerController,
 };
@@ -29,8 +29,37 @@ struct AppStateInner {
 impl Default for AppState {
     fn default() -> Self {
         let db = Database::new().expect("failed to initialize database");
+        let restored_jobs = match db.list_downloads() {
+            Ok(jobs) => jobs,
+            Err(err) => {
+                tracing::warn!(
+                    target = "ultimate_downloader",
+                    %err,
+                    "failed to restore download queue from database"
+                );
+                Vec::new()
+            }
+        };
+
+        let mut queue_state = QueueState::default();
+        for mut job in restored_jobs {
+            if matches!(
+                job.state,
+                JobState::Downloading | JobState::Probing | JobState::Postproc
+            ) {
+                job.state = JobState::Error;
+                job.error = Some(JobError::Interrupted);
+                job.rate_bps = None;
+                job.eta_sec = None;
+            }
+            if job.progress.is_nan() || job.progress.is_infinite() {
+                job.progress = 0.0;
+            }
+            queue_state.jobs.push_back(job);
+        }
+
         let inner = AppStateInner {
-            queue: Mutex::new(QueueState::default()),
+            queue: Mutex::new(queue_state),
             conversions: Mutex::new(ConversionQueueState::default()),
             db,
             player: Mutex::new(PlayerController::new()),
@@ -762,6 +791,19 @@ impl AudioFormat {
             AudioFormat::Opus => "opus",
         }
     }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "mp3" => Some(AudioFormat::Mp3),
+            "flac" => Some(AudioFormat::Flac),
+            "aac" => Some(AudioFormat::Aac),
+            "m4a" => Some(AudioFormat::Aac),
+            "ogg" => Some(AudioFormat::Ogg),
+            "wav" => Some(AudioFormat::Wav),
+            "opus" => Some(AudioFormat::Opus),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -778,6 +820,15 @@ impl VideoFormat {
             VideoFormat::Mp4 => "mp4",
             VideoFormat::Webm => "webm",
             VideoFormat::Mkv => "mkv",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "mp4" => Some(VideoFormat::Mp4),
+            "webm" => Some(VideoFormat::Webm),
+            "mkv" => Some(VideoFormat::Mkv),
+            _ => None,
         }
     }
 }

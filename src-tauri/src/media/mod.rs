@@ -113,7 +113,7 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
             root = %resource_root.display(),
             "resource root"
         );
-        for relative in candidate_relatives() {
+        for relative in candidate_relatives(kind) {
             for filename in &filenames {
                 let path = resource_root.join(&relative).join(filename);
                 debug!(
@@ -134,7 +134,7 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
     }
 
     let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
-    for relative in candidate_relatives() {
+    for relative in candidate_relatives(kind) {
         for filename in &filenames {
             let path = dev_root.join(&relative).join(filename);
             debug!(
@@ -196,34 +196,46 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
     None
 }
 
-fn candidate_relatives() -> Vec<PathBuf> {
-    let mut dirs = vec![PathBuf::from("bin")];
+fn candidate_relatives(kind: BinaryKind) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let base_dirs = [PathBuf::from("bin"), PathBuf::from("resources/bin")];
+    for base in &base_dirs {
+        push_relative(&mut dirs, base.clone());
+    }
+
     let os = std::env::consts::OS;
     let arch = std::env::consts::ARCH;
+    let mut platform_suffixes: Vec<&'static str> = Vec::new();
 
     match (os, arch) {
-        ("windows", "x86_64") | ("windows", "amd64") => {
-            dirs.push(PathBuf::from("bin/win-x64"));
-        }
-        ("windows", "aarch64") | ("windows", "arm64") => {
-            dirs.push(PathBuf::from("bin/win-arm64"));
-        }
-        ("windows", arch) if arch.starts_with("x86") => {
-            dirs.push(PathBuf::from("bin/win-x86"));
-        }
-        ("linux", "x86_64") => {
-            dirs.push(PathBuf::from("bin/linux-x64"));
-        }
-        ("linux", "aarch64") | ("linux", "arm64") => {
-            dirs.push(PathBuf::from("bin/linux-arm64"));
-        }
-        ("macos", "aarch64") | ("macos", "arm64") => {
-            dirs.push(PathBuf::from("bin/macos-arm64"));
-        }
-        ("macos", "x86_64") => {
-            dirs.push(PathBuf::from("bin/macos-x64"));
-        }
+        ("windows", "x86_64") | ("windows", "amd64") => platform_suffixes.extend(["win-x64"]),
+        ("windows", "aarch64") | ("windows", "arm64") => platform_suffixes.push("win-arm64"),
+        ("windows", other) if other.starts_with("x86") => platform_suffixes.push("win-x86"),
+        ("linux", "x86_64") => platform_suffixes.push("linux-x64"),
+        ("linux", "aarch64") | ("linux", "arm64") => platform_suffixes.push("linux-arm64"),
+        ("macos", "aarch64") | ("macos", "arm64") => platform_suffixes.push("macos-arm64"),
+        ("macos", "x86_64") => platform_suffixes.push("macos-x64"),
         _ => {}
+    }
+
+    for suffix in &platform_suffixes {
+        for base in &base_dirs {
+            push_relative(&mut dirs, base.join(suffix));
+        }
+    }
+
+    if matches!(kind, BinaryKind::LibVlc) {
+        let lib_candidates = ["libvlc", "vlc", "vlc/bin"];
+        for sub in &lib_candidates {
+            for base in &base_dirs {
+                push_relative(&mut dirs, base.join(sub));
+            }
+            for suffix in &platform_suffixes {
+                for base in &base_dirs {
+                    push_relative(&mut dirs, base.join(suffix).join(sub));
+                }
+            }
+        }
     }
 
     dirs
@@ -260,6 +272,12 @@ fn candidate_filenames(kind: BinaryKind) -> Vec<String> {
 fn push_unique(names: &mut Vec<String>, candidate: &str) {
     if !names.iter().any(|existing| existing == candidate) {
         names.push(candidate.to_string());
+    }
+}
+
+fn push_relative(target: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !target.iter().any(|existing| existing == &candidate) {
+        target.push(candidate);
     }
 }
 
