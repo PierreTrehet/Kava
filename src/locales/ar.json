@@ -1,0 +1,797 @@
+{
+  "languages": {
+    "fr": "الفرنسية",
+    "en": "الإنجليزية",
+    "es": "الإسبانية",
+    "ptBR": "البرتغالية (البرازيل)",
+    "de": "الألمانية",
+    "it": "الإيطالية",
+    "id": "الإندونيسية",
+    "zhHans": "الصينية المبسطة",
+    "ar": "العربية",
+    "tr": "التركية"
+  },
+  "common": {
+    "actions": {
+      "cancel": "إلغاء",
+      "close": "إغلاق",
+      "download": "تنزيل",
+      "save": "حفظ",
+      "selectAll": "تحديد الكل",
+      "deselectAll": "إلغاء تحديد الكل",
+      "manage": "إدارة",
+      "open": "فتح",
+      "apply": "تطبيق",
+      "retry": "إعادة المحاولة",
+      "pause": "إيقاف مؤقت",
+      "resume": "استئناف",
+      "delete": "حذف",
+      "confirm": "تأكيد"
+    },
+    "states": {
+      "loading": "جارٍ التحميل…",
+      "processing": "جارٍ المعالجة…",
+      "idle": "في انتظار",
+      "error": "خطأ",
+      "success": "نجاح"
+    },
+    "labels": {
+      "audio": "صوت",
+      "video": "فيديو",
+      "playlist": "قائمة تشغيل",
+      "unknown": "غير معروف",
+      "untitled": "بدون عنوان",
+      "path": "المسار",
+      "duration": "المدة",
+      "format": "التنسيق",
+      "name": "الاسم",
+      "source": "المصدر",
+      "license": "الترخيص",
+      "uploader": "الفنان / القناة"
+    },
+    "quality": {
+      "low": "منخفضة",
+      "medium": "متوسطة",
+      "high": "مرتفعة"
+    },
+    "formats": {
+      "progressive": "تقدمي",
+      "video": "فيديو",
+      "audio": "صوت",
+      "subtitle": "ترجمة",
+      "other": "أخرى"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "أداة التحميل القصوى"
+    },
+    "nav": {
+      "downloads": {
+        "label": "التنزيلات",
+        "description": "التحليل وقائمة الانتظار"
+      },
+      "library": {
+        "label": "المكتبة",
+        "description": "مكتبة محلية"
+      },
+      "settings": {
+        "label": "الإعدادات",
+        "description": "التفضيلات والتشخيص"
+      },
+      "help": {
+        "label": "المساعدة",
+        "description": "الدعم والأسئلة الشائعة"
+      }
+    },
+    "freemiumNotice": "الخدمة المجانية: تبقّى {{count}} تنزيلًا",
+    "licenseBadge": "الترخيص: CC / قياسي / غير معروف (معلومة)",
+    "footerDisclaimer": "لا يقوم Kava بحظر التنزيلات بناءً على ترخيص المحتوى. أنت المسؤول عن التحقق من حقوق الاستخدام الخاصة بك."
+  },
+  "help": {
+    "title": "المساعدة والأسئلة الشائعة",
+    "subtitle": "نصائح لحل أكثر المشاكل شيوعًا.",
+    "placeholder": "يتم إعداد محتوى المساعدة."
+  },
+  "settings": {
+    "title": "الإعدادات",
+    "subtitle": "اضبط تفضيلاتك وبيانات التشخيص.",
+    "downloads": {
+      "title": "التنزيلات",
+      "description": "اختر الجودة الافتراضية المستخدمة في الوضع القياسي عند التنزيل.",
+      "defaultQualityLabel": "الجودة الافتراضية",
+      "qualityCurrent": "الجودة الحالية: {{quality}}",
+      "qualityOptions": {
+        "low": "منخفضة — تعطي أولوية للملفات الصغيرة (360p / صوت ~96 كيلوبت/ث)",
+        "medium": "متوسطة — توازن بين الحجم والجودة (720p / صوت ~160 كيلوبت/ث)",
+        "high": "عالية — أفضل جودة متاحة (1080p+ / صوت ~320 كيلوبت/ث)"
+      },
+      "qualityLabels": {
+        "low": "منخفضة",
+        "medium": "متوسطة",
+        "high": "عالية"
+      }
+    },
+    "language": {
+      "title": "اللغة",
+      "description": "اختر لغة التطبيق.",
+      "label": "لغة التطبيق"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "فشلت عملية التحليل. تحقق من الرابط ثم أعد المحاولة.",
+        "invalidUrl": "عنوان URL غير صالح. تحقق من الرابط قبل إعادة المحاولة.",
+        "ytdlpGeneric": "فشل التحليل: أعاد yt-dlp خطأ.",
+        "ytdlpMessage": "فشل التحليل: {{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "لم يتم العثور على أي تنسيق متوافق لهذا الرابط.",
+      "download": "تنزيل",
+      "downloading": "جارٍ التنفيذ…",
+      "openFormats": "فتح التنسيقات المتاحة",
+      "managePlaylist": "إدارة قائمة التشغيل",
+      "label": "الصق رابط الوسائط",
+      "analyzing": "جاري التحليل…",
+      "processingDownload": "جارٍ التنزيل…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "التنزيلات",
+      "empty": "لا توجد تنزيلات حالياً.",
+      "loading": "جارٍ التحديث…",
+      "columns": {
+        "title": "العنوان",
+        "format": "التنسيق",
+        "progress": "التقدم",
+        "rate": "المعدل",
+        "added": "أضيف",
+        "actions": "إجراءات"
+      },
+      "status": {
+        "completed": "مكتمل",
+        "paused": "موقوف مؤقتًا",
+        "canceled": "متوقف",
+        "error": "خطأ",
+        "active": "قيد التنفيذ"
+      },
+      "actions": {
+        "associatePlaylist": "ربط بقائمة تشغيل",
+        "associateFolder": "ربط بمجلد",
+        "pause": "إيقاف مؤقت",
+        "resume": "استئناف",
+        "retry": "إعادة المحاولة",
+        "cancel": "إلغاء",
+        "remove": "إزالة",
+        "cleanCompleted": "مسح المكتمل"
+      },
+      "badges": {
+        "source": "المصدر: {{source}}",
+        "playlist": "قائمة التشغيل: {{name}}",
+        "folder": "المجلد: {{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} عناصر",
+        "errorFallback": "خطأ",
+        "canceledFallback": "متوقف",
+        "pausedFallback": "موقوف مؤقتًا"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} مقطع",
+      "playlistCount": "{{count}} مقطع",
+      "playlistCount_plural": "{{count}} مقاطع",
+      "duration": "المدة {{duration}}",
+      "license": "الترخيص {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "المشاع الإبداعي",
+        "standard": "قياسي",
+        "unknown": "مجهول"
+      }
+    },
+    "sort": {
+      "label": "فرز",
+      "options": {
+        "title": "فرز حسب العنوان",
+        "uploader": "فرز حسب الفنان",
+        "createdAt": "فرز حسب التاريخ"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "أفضل مسار صوت متاح",
+      "mp3ConversionNote": "تحويل من {{reference}}",
+      "audioFormatFallback": "صوت {{ext}}",
+      "audioNativeLabel": "صوت ({{label}}، جودة {{quality}})",
+      "audioMp3FallbackLabel": "صوت MP3 (تحويل، جودة {{quality}})",
+      "audioMp3ConversionLabel": "صوت MP3 (تحويل، جودة {{quality}})",
+      "videoFormatFallback": "فيديو {{ext}}",
+      "videoLabel": "فيديو ({{label}}، جودة {{quality}})",
+      "qualityToken": {
+        "low": "منخفضة",
+        "medium": "متوسطة",
+        "high": "مرتفعة"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "اسم قائمة التشغيل مطلوب.",
+      "playlistCreateFailed": "تعذّر إنشاء قائمة التشغيل.",
+      "noDownloadSelected": "لم يتم اختيار أي تنزيل.",
+      "playlistAssociationFailed": "تعذّر ربط قائمة التشغيل.",
+      "folderCreateFailed": "تعذّر إنشاء المجلد.",
+      "folderAssociationFailed": "تعذّر ربط المجلد.",
+      "urlRequired": "الصق رابطًا قبل بدء التنزيل.",
+      "analysisInProgress": "جاري التحليل، يرجى الانتظار.",
+      "audioTrackRequired": "اختر مسارًا صوتيًا لهذا الفيديو.",
+      "enqueueFailed": "تعذّر بدء التنزيل.",
+      "noFormatSelected": "لم يتم اختيار تنسيق.",
+      "playlistAnalysisMissing": "تحليل قائمة التشغيل غير متوفر.",
+      "playlistSelectionRequired": "اختر عنصرًا واحدًا على الأقل من قائمة التشغيل.",
+      "noPlanForSelection": "لا يوجد تنسيق ملائم لهذا الاختيار.",
+      "analysisFailed": "فشل التحليل."
+    },
+    "toasts": {
+      "playlistCreated": "تم إنشاء قائمة التشغيل {{name}}",
+      "playlistCreateErrorTitle": "لا يمكن إنشاء قائمة التشغيل",
+      "playlistAssociationSuccess": "تم ربط قائمة التشغيل {{name}}",
+      "playlistDissociated": "تم فك ارتباط قائمة التشغيل",
+      "genericAssociationError": "فشل الربط",
+      "folderCreated": "المجلد {{name}} جاهز",
+      "folderCreateErrorTitle": "لا يمكن إنشاء المجلد",
+      "folderAssociationSuccess": "تم ربط المجلد {{name}}",
+      "folderDissociated": "تم فك ارتباط المجلد",
+      "alreadyQueued": "التنزيل موجود بالفعل في القائمة أو قيد التنفيذ.",
+      "recentlyAdded": "تمت إضافة التنزيل مؤخرًا.",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "تمت إضافة قائمة التشغيل ({{count}} عنصر)",
+      "downloadEnqueued": "تمت إضافة التنزيل"
+    },
+    "labels": {
+      "playlist": "قائمة تشغيل",
+      "untitled": "بدون عنوان",
+      "unknown": "غير معروف"
+    },
+    "formats": {
+      "emptyMessage": "لم يتم العثور على أي تنسيق صالح لهذا الرابط.",
+      "columns": {
+        "type": "النوع",
+        "details": "التفاصيل",
+        "rate": "معدل البث",
+        "size": "الحجم",
+        "action": "إجراء"
+      },
+      "progressive": {
+        "title": "فيديو تقدمي",
+        "description": "تدفق فيديو مع صوت مدمج."
+      },
+      "adaptive": {
+        "title": "فيديو تكيّفي",
+        "description": "اختر مسارًا صوتيًا متوافقًا."
+      },
+      "audio": {
+        "title": "مسارات الصوت",
+        "description": "نزّل الصوت المتاح أو حوّله إلى MP3.",
+        "associatedLabel": "الصوت المرتبط:",
+        "noAudioAvailable": "لا توجد مسارات صوتية متاحة.",
+        "downloadMp3": "تنزيل كملف MP3",
+        "mp3Hint": "يتم التحويل إلى MP3 تلقائيًا بعد التنزيل."
+      },
+      "subtitles": {
+        "title": "تم اكتشاف ترجمات",
+        "unknownLanguage": "لغة غير معروفة",
+        "notice": "سيتم توفير تنزيل الترجمات في إصدار لاحق."
+      }
+    },
+    "page": {
+      "badge": "إدارة",
+      "title": "التنزيلات",
+      "supportButton": "المنصات المدعومة",
+      "mode": {
+        "badge": "وضع التنزيل",
+        "playlistHint": "يتم تطبيق النمط القياسي على قوائم التشغيل.",
+        "description": "التبديل بين الاختيار السريع واختيار الصيغ المتقدم.",
+        "standard": "الوضع القياسي",
+        "expert": "وضع الخبراء"
+      }
+    },
+    "expertModal": {
+      "title": "التنسيقات المتاحة",
+      "description": "اختر تنسيقًا واستخدم زر \"تنزيل\" المرتبط به."
+    },
+    "playlist": {
+      "banner": "تم اكتشاف قائمة تشغيل؛ يتوفر فقط الوضع القياسي.",
+      "modal": {
+        "title": "قائمة التشغيل: اختيار العناصر",
+        "targetLabel": "التنسيق:",
+        "qualityLabel": "الجودة:",
+        "selectionCount": "المحدد: {{selected}}/{{total}}",
+        "selectAll": "تحديد الكل",
+        "deselectAll": "إلغاء تحديد الكل",
+        "downloadSelection": "تنزيل العناصر المحددة",
+        "columns": {
+          "select": "اختيار",
+          "title": "العنوان",
+          "uploader": "الفنان / القناة",
+          "duration": "المدة"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "قوائم التشغيل",
+      "subtitle": "نظم محتواك وجهز قوائم للاستماع أو المشاهدة.",
+      "placeholder": "اسم قائمة التشغيل",
+      "createButton": "إضافة",
+      "empty": {
+        "title": "لا توجد قوائم تشغيل بعد.",
+        "subtitle": "أنشئ أول قائمة تشغيل لك لجمع المفضلات كما تحب."
+      },
+      "countLabel": "{{count}} مقطع",
+      "countLabel_plural": "{{count}} مقطع",
+      "moreItems": "+ {{count}} أخرى",
+      "moreItems_plural": "+ {{count}} أخرى",
+      "addHint": "أضف الوسائط عبر قائمة “…” لعناصر المكتبة."
+    },
+    "detail": {
+      "state": {
+        "queued": "قيد الانتظار",
+        "analyzing": "جارٍ التحليل",
+        "ready": "جاهز",
+        "downloading": "جارٍ التنزيل",
+        "postprocessing": "ما بعد المعالجة",
+        "completed": "مكتمل",
+        "paused": "موقوف مؤقتًا",
+        "canceled": "أُلغي",
+        "error": "خطأ"
+      },
+      "info": {
+        "state": "الحالة",
+        "format": "التنسيق",
+        "duration": "المدة"
+      },
+      "progress": {
+        "title": "التقدم",
+        "rate": "المعدل {{value}}",
+        "eta": "الوقت المتبقي {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "غير معروف"
+      },
+      "preview": {
+        "loading": {
+          "title": "جارٍ التحليل…",
+          "subtitle": "يتم جلب البيانات الوصفية من {{url}}.",
+          "defaultUrl": "رابطك"
+        },
+        "error": {
+          "title": "تعذّر التحليل",
+          "subtitle": "تحقق من الرابط وأعد المحاولة."
+        },
+        "license": "الترخيص",
+        "playlist": {
+          "title": "قائمة التشغيل",
+          "badge": "{{count}} مقطع",
+          "empty": "ستظهر تفاصيل المقاطع بعد اكتمال التنزيل.",
+          "more": "… و{{count}} مقاطع إضافية."
+        }
+      },
+      "ready": {
+        "title": "جاهز للتنزيل",
+        "description": "انقر على \"{{action}}\" لإضافة هذا المحتوى إلى القائمة. سيظهر التقدم هنا عند بدء التنزيل."
+      },
+      "empty": {
+        "title": "لم يتم اختيار أي عنصر",
+        "description": "ألصق رابطًا لتحليل المصدر تلقائيًا أو اختر تنزيلًا موجودًا من القائمة."
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "المكتبة",
+      "subtitle": "تصفح تنزيلاتك السابقة.",
+      "errors": {
+        "loadFailed": "تعذر تحميل المكتبة.",
+        "missingFilePath": "مسار الملف مفقود.",
+        "noSelection": "لم يتم تحديد أي وسائط."
+      },
+      "labels": {
+        "playlist": "قائمة تشغيل"
+      },
+      "actions": {
+        "managePlaylists": "إدارة قوائم التشغيل",
+        "manageFolders": "إدارة المجلدات",
+        "activeConversions": "عمليات التحويل الجارية"
+      },
+      "toasts": {
+        "playlistSaveFailed": "تعذر حفظ قوائم التشغيل.",
+        "videoPreparing": "يتم تحضير الفيديو…",
+        "videoReady": "الفيديو جاهز للتشغيل",
+        "conversionFailedTitle": "فشل التحويل",
+        "conversionFailedMessage": "تعذر على ffmpeg تهيئة هذا الفيديو للمشغل المدمج.",
+        "embeddedUnavailableTitle": "المشغل المدمج غير متاح",
+        "embeddedUnavailableMessage": "تعذر إعداد تشغيل HTML5.",
+        "playingEmbedded": "يتم التشغيل عبر المشغل المدمج",
+        "playingConverted": "يتم التشغيل عبر التحويل التلقائي",
+        "html5FailedTitle": "تشغيل HTML5 غير متاح",
+        "html5FailedMessage": "ثبّت ترميزات النظام (GStreamer gst-libav / gst-plugins-bad) أو استخدم التشغيل الخارجي لهذا الفيديو.",
+        "fileMissing": "الملف غير موجود",
+        "fileMissingDescription": "لم يعد الملف متاحًا على قرصك.",
+        "playbackFailed": "تعذر التشغيل",
+        "playbackFailedVlc": "تعذر على libVLC تشغيل هذا الملف. تحقق من تثبيت VLC.",
+        "playbackFailedHtml5": "المشغل المدمج يفتقر إلى الترميزات اللازمة. ثبّت GStreamer (gst-libav, gst-plugins-bad).",
+        "deleteFailed": "تعذر إزالة الوسائط.",
+        "playlistCreated": "تم إنشاء قائمة التشغيل {{name}}",
+        "playlistCreateFailedTitle": "لا يمكن إنشاء قائمة التشغيل",
+        "playlistCreateFailedMessage": "تعذر إنشاء قائمة التشغيل.",
+        "playlistAssociationSuccess": "تم ربطها بقائمة التشغيل {{name}}",
+        "playlistDissociated": "تم فك ارتباط قائمة التشغيل",
+        "playlistAssociationFailedMessage": "تعذر ربط قائمة التشغيل.",
+        "genericAssociationError": "فشل الربط",
+        "folderCreated": "المجلد {{name}} جاهز",
+        "folderCreateFailedTitle": "لا يمكن إنشاء المجلد",
+        "folderCreateFailedMessage": "تعذر إنشاء المجلد.",
+        "folderUpdated": "تم تحديث المجلد {{name}}",
+        "folderUpdateFailedTitle": "لا يمكن تحديث المجلد",
+        "folderUpdateFailedMessage": "تعذر تحديث المجلد.",
+        "folderDeleted": "تم حذف المجلد",
+        "folderDeleteFailedTitle": "لا يمكن حذف المجلد",
+        "folderDeleteFailedMessage": "تعذر حذف المجلد.",
+        "folderAssociationSuccess": "تم ربطه بالمجلد {{name}}",
+        "folderDetached": "تم فك ارتباط المجلد",
+        "folderAssociationFailedTitle": "لا يمكن ربط المجلد",
+        "folderAssociationFailedMessage": "تعذر ربط المجلد.",
+        "cancelFailed": "فشل الإلغاء",
+        "cancelFailedMessage": "تعذر إلغاء التحويل.",
+        "openFolderFailed": "تعذر فتح المجلد",
+        "autoPlaySoon": "دعم التشغيل التلقائي قريبًا.",
+        "nextInQueue": "العنصر التالي في القائمة",
+        "previousInQueue": "العنصر السابق في القائمة"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "لا توجد وسائط تطابق بحثك.",
+        "subtitle": "قم بتنزيل محتوى لإثراء مكتبتك."
+      },
+      "table": {
+        "ariaLabel": "مكتبة الوسائط التي تم تنزيلها",
+        "columns": {
+          "media": "الوسائط",
+          "duration": "المدة",
+          "format": "التنسيق",
+          "source": "المصدر",
+          "collection": "المجلد / قائمة التشغيل",
+          "actions": "الإجراءات"
+        }
+      },
+      "search": {
+        "placeholder": "ابحث عن عنوان أو فنان",
+        "ariaLabel": "ابحث عن عنوان أو فنان"
+      },
+      "filters": {
+        "formatAll": "الكل",
+        "sourceAll": "الكل"
+      }
+    },
+    "filters": {
+      "playlist": {
+        "label": "تصفية حسب قائمة التشغيل",
+        "all": "جميع قوائم التشغيل",
+        "unknown": "قائمة تشغيل غير معروفة"
+      },
+      "folder": {
+        "label": "تصفية حسب المجلد",
+        "all": "جميع المجلدات",
+        "none": "بدون مجلد",
+        "unknown": "مجلد غير معروف",
+        "untitled": "مجلد بلا اسم"
+      }
+    },
+    "actions": {
+      "play": "تشغيل",
+      "pause": "إيقاف مؤقت",
+      "associateFolder": "ربط بمجلد",
+      "associatePlaylist": "ربط بقائمة تشغيل",
+      "convert": "تحويل الوسائط",
+      "delete": "إزالة من المكتبة"
+    },
+    "sources": {
+      "unknown": "مصدر غير معروف"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "خيارات المكتبة",
+        "playlistsTitle": "قوائم التشغيل",
+        "create": "إنشاء قائمة تشغيل",
+        "manage": "إدارة قوائم التشغيل…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "ربط بقائمة تشغيل",
+      "description": "تساعدك قوائم التشغيل على تنظيم الوسائط من واجهة المكتبة.",
+      "descriptionWithItem": "اختر قائمة تشغيل لـ «{{title}}». قوائم التشغيل متاحة في المكتبة لتصفية الوسائط.",
+      "searchPlaceholder": "ابحث عن قائمة تشغيل",
+      "noneOption": "بدون قائمة تشغيل",
+      "noResults": "لا توجد أي قائمة تشغيل مطابقة لبحثك.",
+      "itemCount": "{{count}} مقطع",
+      "itemCount_plural": "{{count}} مقاطع",
+      "createButton": "إنشاء قائمة تشغيل…",
+      "createNameLabel": "اسم قائمة التشغيل",
+      "createPlaceholder": "سهرة هادئة",
+      "back": "رجوع",
+      "createAction": "إنشاء",
+      "errors": {
+        "generic": "تعذر ربط قائمة التشغيل. حاول مرة أخرى.",
+        "nameRequired": "أدخل اسمًا للقائمة.",
+        "createFailed": "تعذر إنشاء قائمة التشغيل."
+      }
+    },
+    "folderAssociation": {
+      "title": "ربط بمجلد",
+      "description": "استخدم مجلدًا مخصصًا لتنظيم التنزيلات الخاصة بك.",
+      "descriptionWithItem": "اختر مجلدًا لـ «{{title}}». تساعدك المجلدات المخصصة في تصنيف التنزيلات.",
+      "searchPlaceholder": "ابحث عن مجلد",
+      "defaultOption": "المجلد الافتراضي",
+      "emptyMessage": "لا يوجد مجلد متوافق. أنشئ مجلدًا للبدء.",
+      "kind": {
+        "audio": "صوت",
+        "video": "فيديو",
+        "mixed": "مختلط"
+      },
+      "createButton": "إنشاء مجلد…",
+      "create": {
+        "nameLabel": "اسم المجلد",
+        "namePlaceholder": "تنزيلاتي",
+        "baseLabel": "المجلد الرئيسي",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "تصفح…",
+        "preview": "المسار النهائي: {{path}}",
+        "back": "رجوع",
+        "action": "إنشاء"
+      },
+      "errors": {
+        "generic": "تعذر ربط المجلد. حاول مرة أخرى.",
+        "nameRequired": "أدخل اسمًا للمجلد.",
+        "pathRequired": "أدخل مسارًا للمجلد.",
+        "createFailed": "تعذر إنشاء المجلد.",
+        "browseFailed": "تعذر اختيار المجلد."
+      }
+    },
+    "folderManager": {
+      "title": "إدارة المجلدات",
+      "description": "أنشئ وعدّل المجلدات المخصصة لتنظيم التنزيلات.",
+      "createSection": {
+        "title": "إنشاء مجلد",
+        "nameLabel": "الاسم",
+        "namePlaceholder": "تنزيلاتي",
+        "baseLabel": "المجلد الرئيسي",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "تصفح…",
+        "preview": "المسار النهائي: {{path}}",
+        "action": "إضافة"
+      },
+      "list": {
+        "title": "المجلدات المحفوظة",
+        "count": "{{count}} مجلد",
+        "count_plural": "{{count}} مجلد",
+        "empty": "لا توجد مجلدات محفوظة بعد."
+      },
+      "edit": {
+        "title": "تعديل {{name}}",
+        "nameLabel": "الاسم",
+        "baseLabel": "المجلد الرئيسي",
+        "preview": "المسار النهائي: {{path}}"
+      },
+      "actions": {
+        "open": "فتح المجلد",
+        "edit": "تعديل المجلد",
+        "delete": "حذف المجلد"
+      },
+      "kind": {
+        "audio": "صوت",
+        "video": "فيديو",
+        "mixed": "مختلط"
+      },
+      "errors": {
+        "nameRequired": "أدخل اسمًا للمجلد.",
+        "baseRequired": "اختر مجلدًا رئيسيًا.",
+        "createFailed": "تعذر إنشاء المجلد.",
+        "updateFailed": "تعذر تحديث المجلد.",
+        "deleteFailed": "تعذر حذف المجلد.",
+        "browseFailed": "تعذر اختيار المجلد."
+      },
+      "delete": {
+        "title": "هل تريد حذف هذا المجلد؟",
+        "description": "ستتم إزالة جميع الوسائط المرتبطة من المكتبة. ستبقى الملفات الموجودة على القرص بدون تغيير."
+      }
+    },
+    "playlistManager": {
+      "title": "قوائم التشغيل",
+      "subtitle": "نظم وسائطك وجهز جلسات استماع أو مشاهدة.",
+      "placeholder": "اسم قائمة التشغيل",
+      "createButton": "إضافة",
+      "empty": {
+        "title": "لا توجد قوائم تشغيل بعد.",
+        "subtitle": "أنشئ أول قائمة تشغيل لك لتجميع المفضلات كما تحب."
+      },
+      "countLabel": "{{count}} مقطع",
+      "countLabel_plural": "{{count}} مقاطع",
+      "moreItems": "+ {{count}} أخرى",
+      "moreItems_plural": "+ {{count}} أخرى",
+      "addHint": "أضف الوسائط عبر قائمة “…” لعناصر المكتبة."
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "تعذّر التشغيل",
+        "html5Description": "يتعذر على المشغّل المضمّن قراءة هذا الملف.",
+        "vlcDescription": "تعذّر على libVLC قراءة هذا الملف. تأكد من تثبيت libVLC ومن توفر الوسائط.",
+        "openExternal": "تعذّر فتح الملف بواسطة المشغّل الافتراضي."
+      },
+      "toasts": {
+        "previousTitle": "تم اختيار العنصر السابق من القائمة",
+        "nextTitle": "تم اختيار العنصر التالي من القائمة",
+        "queueDescription": "سيتم توفير التشغيل التلقائي قريبًا."
+      },
+      "overlay": {
+        "html5Video": "تشغيل عبر المشغّل المضمّن",
+        "vlcVideo": "تشغيل عبر libVLC"
+      },
+      "meta": {
+      "noSelectionTitle": "لا يوجد عنصر محدد",
+      "noSelectionSubtitle": "اختر وسيطًا لبدء التشغيل.",
+      "loadingTitle": "جاري التحليل",
+      "readyHint": "جاهز للتشغيل",
+      "defaultArtworkAlt": "صورة الوسائط"
+      },
+      "actions": {
+        "openExternal": "فتح عبر مشغّل النظام"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "أهم المنصات المتاحة",
+      "subtitle": "تحقق بسرعة مما إذا كانت خدمتك المفضلة مدعومة من محرك التنزيل.",
+      "searchTitle": "هل تريد معرفة ما هو متاح؟",
+      "searchSubtitle": "اكتب بضع حروف لاستعراض المئات من المنصات المدعومة.",
+      "searchPlaceholder": "ابحث عن منصة (YouTube و Twitch و RSS وغيرها)",
+      "noResults": "لا توجد نتائج لـ “{{query}}”.",
+      "noResultsHint": "جرّب كلمة مفتاحية أخرى أو جزءًا من اسم النطاق.",
+      "emptySearch": "ابدأ بالكتابة لعرض المنصات المتطابقة.",
+      "badge": {
+        "broken": "متعطل مؤقتًا"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "فيديوهات وقوائم تشغيل وقنوات"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "بث مباشر، VOD ولقطات"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "مقاطع قصيرة عمودية"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels ومنشورات وقصص عامة"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "فيديوهات عامة بتنسيق MP4/WebM"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "فيديوهات عامة و Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "فيديوهات الشركات والدورات التدريبية"
+      },
+      "rss": {
+        "label": "بودكاست RSS",
+        "title": "بودكاست RSS",
+        "description": "خلاصات صوتية وحلقات"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "فيديوهات إبداعية ومهنية"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "تحويل الوسائط",
+      "subtitle": "اختر تنسيق الإخراج لـ {{title}}.",
+      "unknownTitle": "هذا المحتوى",
+      "loading": "جارٍ التحضير…",
+      "errors": {
+        "pathMissing": "مسار الملف غير متوفر لهذا المحتوى.",
+        "fileMissing": "الملف غير موجود",
+        "noFormat": "اختر تنسيقًا",
+        "noDirectory": "حدد مجلد الإخراج"
+      },
+      "toasts": {
+        "enqueued": "تمت إضافة التحويل إلى القائمة",
+        "failed": "تعذر تنفيذ التحويل"
+      },
+      "source": {
+        "title": "المصدر",
+        "name": "الاسم",
+        "path": "المسار",
+        "duration": "المدة",
+        "container": "الحاوية",
+        "unknown": "غير معروف"
+      },
+      "suggestions": {
+        "title": "التنسيقات المقترحة"
+      },
+      "parameters": {
+        "title": "الإعدادات",
+        "audio": {
+          "bitrate": "معدل البث (كب/ث)",
+          "loudnorm": "تطبيع الصوت"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "الإعداد المسبق",
+          "maxResolution": "أقصى دقة",
+          "fps": "معدل الإطارات",
+          "source": "الإعداد الأصلي",
+          "remux": "Remux (بدون إعادة ترميز)"
+        },
+        "common": {
+          "copySubs": "نسخ الترجمة",
+          "copyChapters": "نسخ الفصول",
+          "overwrite": "استبدل إذا وُجد ملف"
+        }
+      },
+      "output": {
+        "title": "الإخراج",
+        "directory": "مجلد الإخراج",
+        "directoryPlaceholder": "C:\\Users\\Me\\Videos",
+        "template": "قالب التسمية",
+        "templateHint": "المتغيرات: %(title)s، %(uploader)s، %(id)s، %(fmt)s، %(ext)s",
+        "preview": "المعاينة: {{path}}"
+      },
+      "actions": {
+        "convert": "تحويل"
+      }
+    },
+    "progress": {
+      "title": "التحويلات الجارية",
+      "description": "راقب تقدّم التحويلات ويمكنك إلغاؤها عند الحاجة.",
+      "empty": {
+        "title": "لا توجد تحويلات نشطة.",
+        "subtitle": "ابدأ تحويلًا من المكتبة لتتبعه هنا."
+      },
+      "time": {
+        "seconds_one": "متبقٍ {{count}} ثانية",
+        "seconds_other": "متبقٍ {{count}} ثوانٍ",
+        "minutesSeconds": "متبقٍ {{minutes}} د {{seconds}} ث"
+      },
+      "rate": {
+        "kbps": "{{value}} كيلوبايت/ث",
+        "mbps": "{{value}} ميغابايت/ث"
+      }
+    }
+  }
+}

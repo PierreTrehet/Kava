@@ -6,7 +6,13 @@ use chrono::Utc;
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
-use crate::db::{utc_now_string, Database};
+use crate::{
+    db::{
+        utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, PlaylistRecord,
+        PreferencesRecord, LicenseRecord,
+    },
+    player::PlayerController,
+};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -15,7 +21,9 @@ pub struct AppState {
 
 struct AppStateInner {
     queue: Mutex<QueueState>,
+    conversions: Mutex<ConversionQueueState>,
     db: Database,
+    player: Mutex<PlayerController>,
 }
 
 impl Default for AppState {
@@ -23,7 +31,9 @@ impl Default for AppState {
         let db = Database::new().expect("failed to initialize database");
         let inner = AppStateInner {
             queue: Mutex::new(QueueState::default()),
+            conversions: Mutex::new(ConversionQueueState::default()),
             db,
+            player: Mutex::new(PlayerController::new()),
         };
         Self {
             inner: Arc::new(inner),
@@ -108,7 +118,8 @@ impl AppState {
             job.progress = progress.clamp(0.0, 100.0);
             job.rate_bps = rate_bps;
             job.eta_sec = eta_sec;
-            if progress >= 100.0 {
+            let is_playlist = job.playlist_total.unwrap_or(0) > 0;
+            if !is_playlist && progress >= 100.0 {
                 job.state = JobState::Done;
             }
         });
@@ -163,6 +174,33 @@ impl AppState {
         Ok(maybe_job)
     }
 
+    pub fn update_playlist_progress(
+        &self,
+        id: &str,
+        completed: u32,
+        total: u32,
+    ) -> Result<Option<DownloadJob>> {
+        if total == 0 {
+            return Ok(None);
+        }
+        let capped_completed = completed.min(total);
+        let maybe_job = self.with_job(id, |job| {
+            job.playlist_total = Some(total);
+            job.playlist_completed = Some(capped_completed);
+            let progress = (capped_completed as f32 / total as f32) * 100.0;
+            job.progress = progress.clamp(0.0, 100.0);
+        });
+
+        if let Some(job) = maybe_job.as_ref() {
+            self.inner
+                .db
+                .upsert_download(job)
+                .context("failed to persist playlist progress update")?;
+        }
+
+        Ok(maybe_job)
+    }
+
     fn with_job<F>(&self, id: &str, mut op: F) -> Option<DownloadJob>
     where
         F: FnMut(&mut DownloadJob),
@@ -179,6 +217,265 @@ impl AppState {
     fn queue_mut(&self) -> MutexGuard<'_, QueueState> {
         self.inner.queue.lock()
     }
+
+    pub fn player(&self) -> MutexGuard<'_, PlayerController> {
+        self.inner.player.lock()
+    }
+
+    pub fn delete_download_record(&self, id: &str) -> Result<()> {
+        self.inner
+            .db
+            .delete_download(id)
+            .context("failed to delete download record")
+    }
+
+    pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, TargetKind)>> {
+        self.inner.db.download_path_and_kind(id).map(|result| {
+            result.map(|(path, kind)| {
+                let target = TargetKind::from_str(kind.as_str());
+                (path, target)
+            })
+        })
+    }
+
+    pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
+        self.inner.db.update_download_path(id, path)
+    }
+
+    pub fn library_items(&self) -> Result<Vec<LibraryRecord>> {
+        self.inner.db.list_library_items()
+    }
+
+    pub fn playlists(&self) -> Result<Vec<PlaylistRecord>> {
+        self.inner.db.list_playlists()
+    }
+
+    pub fn save_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
+        self.inner.db.replace_playlists(playlists)
+    }
+
+    pub fn folders(&self) -> Result<Vec<FolderRecord>> {
+        self.inner.db.list_folders()
+    }
+
+    pub fn upsert_folder(&self, folder: &FolderRecord) -> Result<()> {
+        self.inner.db.upsert_folder(folder)
+    }
+
+    pub fn find_folder_by_path(&self, path: &str) -> Result<Option<FolderRecord>> {
+        self.inner.db.find_folder_by_path(path)
+    }
+
+    pub fn get_folder(&self, id: &str) -> Result<Option<FolderRecord>> {
+        self.inner.db.get_folder(id)
+    }
+
+    pub fn clear_folder_from_jobs(&self, folder_id: &str) -> Result<Vec<DownloadJob>> {
+        let mut queue = self.queue_mut();
+        let mut updated = Vec::new();
+        for job in queue.jobs.iter_mut() {
+            if job.folder_id.as_deref() == Some(folder_id) {
+                job.folder_id = None;
+                job.folder_name = None;
+                job.folder_path = None;
+                job.folder_kind = None;
+                job.updated_at = utc_now_string();
+                updated.push(job.clone());
+            }
+        }
+        Ok(updated)
+    }
+
+    pub fn delete_folder(&self, id: &str) -> Result<Vec<DownloadJob>> {
+        let updated_jobs = self.clear_folder_from_jobs(id)?;
+        for job in &updated_jobs {
+            self.inner
+                .db
+                .upsert_download(job)
+                .context("failed to persist job after folder deletion")?;
+        }
+        self.inner
+            .db
+            .clear_folder_references(id)
+            .context("failed to clear folder references")?;
+        self.inner
+            .db
+            .delete_folder(id)
+            .context("failed to delete folder")?;
+        Ok(updated_jobs)
+    }
+
+    pub fn update_download_playlist_fields(
+        &self,
+        id: &str,
+        playlist_id: Option<&str>,
+        playlist_name: Option<&str>,
+    ) -> Result<bool> {
+        self.inner
+            .db
+            .update_download_playlist(id, playlist_id, playlist_name)
+    }
+
+    pub fn update_download_folder_fields(
+        &self,
+        id: &str,
+        folder: Option<&FolderRecord>,
+    ) -> Result<bool> {
+        self.inner.db.update_download_folder(id, folder)
+    }
+
+    pub fn clear_all_playlist_assignments(&self) -> Result<()> {
+        self.inner
+            .db
+            .clear_all_playlist_assignments()
+            .context("failed to clear playlist assignments")
+    }
+
+    fn conversions_mut(&self) -> MutexGuard<'_, ConversionQueueState> {
+        self.inner.conversions.lock()
+    }
+
+    pub fn enqueue_conversion(&self, job: ConversionJob) -> Result<()> {
+        {
+            let mut queue = self.conversions_mut();
+            queue.jobs.push_back(job.clone());
+        }
+        self.inner
+            .db
+            .upsert_conversion(&job)
+            .context("failed to persist conversion job")?;
+        Ok(())
+    }
+
+    pub fn conversions_snapshot(&self) -> Vec<ConversionJob> {
+        let queue = self.conversions_mut();
+        queue.jobs.iter().cloned().collect()
+    }
+
+    pub fn get_conversion(&self, id: &str) -> Option<ConversionJob> {
+        let queue = self.conversions_mut();
+        queue.jobs.iter().find(|job| job.id == id).cloned()
+    }
+
+    pub fn modify_conversion<F>(&self, id: &str, mut op: F) -> Result<Option<ConversionJob>>
+    where
+        F: FnMut(&mut ConversionJob),
+    {
+        let maybe_job = {
+            let mut queue = self.conversions_mut();
+            if let Some(job) = queue.jobs.iter_mut().find(|job| job.id == id) {
+                op(job);
+                job.updated_at = utc_now_string();
+                Some(job.clone())
+            } else {
+                None
+            }
+        };
+
+        if let Some(ref job) = maybe_job {
+            self.inner
+                .db
+                .upsert_conversion(job)
+                .context("failed to persist conversion mutation")?;
+        }
+
+        Ok(maybe_job)
+    }
+
+    pub fn update_conversion_status(
+        &self,
+        id: &str,
+        status: ConversionStatus,
+    ) -> Result<Option<ConversionJob>> {
+        self.modify_conversion(id, move |job| {
+            job.status = status.clone();
+        })
+    }
+
+    pub fn update_conversion_progress(
+        &self,
+        id: &str,
+        progress: f32,
+        rate_bps: Option<u64>,
+        eta_sec: Option<u64>,
+        stage: Option<String>,
+    ) -> Result<Option<ConversionJob>> {
+        self.modify_conversion(id, move |job| {
+            job.progress = progress.clamp(0.0, 100.0);
+            job.rate_bps = rate_bps;
+            job.eta_sec = eta_sec;
+            job.stage = stage.clone();
+        })
+    }
+
+    pub fn update_conversion_error(
+        &self,
+        id: &str,
+        message: Option<String>,
+    ) -> Result<Option<ConversionJob>> {
+        self.modify_conversion(id, move |job| {
+            job.error_message = message.clone();
+            if message.is_some() {
+                job.status = ConversionStatus::Error;
+            }
+        })
+    }
+
+    pub fn set_conversion_output(
+        &self,
+        id: &str,
+        output_path: Option<String>,
+        size_bytes: Option<u64>,
+    ) -> Result<Option<ConversionJob>> {
+        self.modify_conversion(id, move |job| {
+            job.output_path = output_path.clone();
+            job.size_bytes = size_bytes;
+        })
+    }
+
+    pub fn remove_conversion(&self, id: &str) -> Result<Option<ConversionJob>> {
+        let removed = {
+            let mut queue = self.conversions_mut();
+            queue.remove_job(id)
+        };
+
+        if removed.is_some() {
+            self.inner
+                .db
+                .delete_conversion(id)
+                .context("failed to delete conversion record")?;
+        }
+
+        Ok(removed)
+    }
+
+    pub fn conversions(&self) -> Result<Vec<ConversionRecord>> {
+        self.inner.db.list_conversions()
+    }
+
+    pub fn preferences(&self) -> Result<Option<PreferencesRecord>> {
+        self.inner.db.get_preferences()
+    }
+
+    pub fn save_preferences(&self, prefs: &PreferencesRecord) -> Result<String> {
+        self.inner.db.save_preferences(prefs)
+    }
+
+    pub fn license(&self) -> Result<Option<LicenseRecord>> {
+        self.inner.db.get_license()
+    }
+
+    pub fn save_license(&self, record: &LicenseRecord) -> Result<()> {
+        self.inner.db.save_license(record)
+    }
+
+    pub fn clear_license(&self) -> Result<()> {
+        self.inner.db.delete_license()
+    }
+
+    pub fn completed_download_count(&self) -> Result<u64> {
+        self.inner.db.count_completed_downloads()
+    }
 }
 
 #[derive(Default)]
@@ -192,6 +489,108 @@ impl QueueState {
             return self.jobs.remove(position);
         }
         None
+    }
+}
+
+#[derive(Default)]
+pub struct ConversionQueueState {
+    pub jobs: VecDeque<ConversionJob>,
+}
+
+impl ConversionQueueState {
+    pub fn remove_job(&mut self, id: &str) -> Option<ConversionJob> {
+        if let Some(position) = self.jobs.iter().position(|job| job.id == id) {
+            return self.jobs.remove(position);
+        }
+        None
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConversionStatus {
+    Queued,
+    Running,
+    Paused,
+    Error,
+    Done,
+    Canceled,
+}
+
+impl ConversionStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ConversionStatus::Queued => "queued",
+            ConversionStatus::Running => "running",
+            ConversionStatus::Paused => "paused",
+            ConversionStatus::Error => "error",
+            ConversionStatus::Done => "done",
+            ConversionStatus::Canceled => "canceled",
+        }
+    }
+}
+
+impl Default for ConversionStatus {
+    fn default() -> Self {
+        ConversionStatus::Queued
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConversionJob {
+    pub id: String,
+    pub source_path: String,
+    pub desired_path: String,
+    pub output_path: Option<String>,
+    pub params_json: String,
+    pub status: ConversionStatus,
+    pub progress: f32,
+    pub rate_bps: Option<u64>,
+    pub eta_sec: Option<u64>,
+    pub stage: Option<String>,
+    pub log_excerpt: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub error_message: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub overwrite: bool,
+    pub source_kind: String,
+    pub target_container: String,
+}
+
+impl ConversionJob {
+    pub fn new(
+        id: String,
+        source_path: String,
+        desired_path: String,
+        params_json: String,
+        source_kind: String,
+        target_container: String,
+        overwrite: bool,
+    ) -> Self {
+        let now = utc_now_string();
+        Self {
+            id,
+            source_path,
+            desired_path,
+            output_path: None,
+            params_json,
+            status: ConversionStatus::Queued,
+            progress: 0.0,
+            rate_bps: None,
+            eta_sec: None,
+            stage: None,
+            log_excerpt: None,
+            created_at: now.clone(),
+            updated_at: now,
+            error_message: None,
+            duration_sec: None,
+            size_bytes: None,
+            overwrite,
+            source_kind,
+            target_container,
+        }
     }
 }
 
@@ -212,13 +611,23 @@ pub struct DownloadJob {
     pub title: Option<String>,
     pub uploader: Option<String>,
     pub license_label: Option<String>,
+    pub thumb_url: Option<String>,
     pub webpage_url: Option<String>,
     pub fmt: Option<String>,
     pub path: Option<String>,
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
+    pub playlist_total: Option<u32>,
+    pub playlist_completed: Option<u32>,
+    pub playlist_items: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub playlist_id: Option<String>,
+    pub playlist_name: Option<String>,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub folder_path: Option<String>,
+    pub folder_kind: Option<String>,
 }
 
 impl DownloadJob {
@@ -240,13 +649,23 @@ impl DownloadJob {
             title: None,
             uploader: None,
             license_label: None,
+            thumb_url: None,
             webpage_url: None,
             fmt: None,
             path: None,
             duration_sec: None,
             size_bytes: None,
+            playlist_total: None,
+            playlist_completed: None,
+            playlist_items: None,
             created_at: now.clone(),
             updated_at: now,
+            playlist_id: None,
+            playlist_name: None,
+            folder_id: None,
+            folder_name: None,
+            folder_path: None,
+            folder_kind: None,
         }
     }
 }
@@ -312,6 +731,13 @@ impl TargetKind {
             TargetKind::Video => "video",
         }
     }
+
+    pub fn from_str(value: &str) -> Self {
+        match value.to_ascii_lowercase().as_str() {
+            "video" => TargetKind::Video,
+            _ => TargetKind::Audio,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -322,6 +748,7 @@ pub enum AudioFormat {
     Aac,
     Ogg,
     Wav,
+    Opus,
 }
 
 impl AudioFormat {
@@ -332,6 +759,7 @@ impl AudioFormat {
             AudioFormat::Aac => "aac",
             AudioFormat::Ogg => "ogg",
             AudioFormat::Wav => "wav",
+            AudioFormat::Opus => "opus",
         }
     }
 }
@@ -341,6 +769,7 @@ impl AudioFormat {
 pub enum VideoFormat {
     Mp4,
     Webm,
+    Mkv,
 }
 
 impl VideoFormat {
@@ -348,6 +777,7 @@ impl VideoFormat {
         match self {
             VideoFormat::Mp4 => "mp4",
             VideoFormat::Webm => "webm",
+            VideoFormat::Mkv => "mkv",
         }
     }
 }
@@ -374,6 +804,18 @@ impl JobState {
             JobState::Done => "done",
             JobState::Error => "error",
             JobState::Paused => "paused",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Self {
+        match value {
+            "probing" => JobState::Probing,
+            "downloading" => JobState::Downloading,
+            "postproc" => JobState::Postproc,
+            "done" => JobState::Done,
+            "error" => JobState::Error,
+            "paused" => JobState::Paused,
+            _ => JobState::Queued,
         }
     }
 }
@@ -414,6 +856,23 @@ impl JobError {
             JobError::PathInvalid => "PATH_INVALID",
             JobError::Interrupted => "INTERRUPTED",
             JobError::AuthRequired => "AUTH_REQUIRED",
+        }
+    }
+
+    pub fn from_str(value: &str) -> Option<Self> {
+        match value {
+            "LICENSE_UNKNOWN" => Some(JobError::LicenseUnknown),
+            "YTDLP_ERROR" => Some(JobError::YtdlpError),
+            "NETWORK_ERROR" => Some(JobError::NetworkError),
+            "DISK_FULL" => Some(JobError::DiskFull),
+            "FFMPEG_MISSING" => Some(JobError::FfmpegMissing),
+            "VLC_MISSING" => Some(JobError::VlcMissing),
+            "UPDATE_REQUIRED" => Some(JobError::UpdateRequired),
+            "PERMISSION_DENIED" => Some(JobError::PermissionDenied),
+            "PATH_INVALID" => Some(JobError::PathInvalid),
+            "INTERRUPTED" => Some(JobError::Interrupted),
+            "AUTH_REQUIRED" => Some(JobError::AuthRequired),
+            _ => None,
         }
     }
 }

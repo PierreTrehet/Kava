@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,8 +13,12 @@ use tokio::time::sleep;
 
 use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest};
 use crate::state::{AppState, DownloadJob, JobError, JobState, TargetKind};
+use unicode_normalization::UnicodeNormalization;
 
 pub const QUEUE_EVENT: &str = "queue://job";
+
+const MAX_DOWNLOAD_ATTEMPTS: u8 = 2;
+const RETRY_DELAY_SECONDS: u64 = 4;
 
 #[derive(Clone, Serialize)]
 pub struct QueueEventPayload {
@@ -64,84 +69,224 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
         let app_state = state_handle.clone();
         drop(state_handle);
 
-        let job = match app_state.get_job(&job_id) {
-            Some(job) => job,
-            None => {
-                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, "job not found for download worker");
-                return;
-            }
-        };
-
-        if let Ok(Some(job)) = app_state.update_job_state(&job_id, JobState::Probing) {
-            emit_job_event(&app, &job);
-        }
-
         tracing::debug!(
             target = "ultimate_downloader",
             job_id = %job_id,
             "download worker started"
         );
 
-        let (audio_format, video_format, expected_format) = match job.target {
-            TargetKind::Audio => {
-                let fmt = job
-                    .audio_fmt
-                    .as_ref()
-                    .map(|fmt| fmt.as_str().to_string())
-                    .unwrap_or_else(|| "mp3".into());
-                (Some(fmt.clone()), None, Some(fmt))
-            }
-            TargetKind::Video => {
-                let fmt = job
-                    .video_fmt
-                    .as_ref()
-                    .map(|fmt| fmt.as_str().to_string())
-                    .unwrap_or_else(|| "mp4".into());
-                (None, Some(fmt.clone()), Some(fmt))
-            }
-        };
+        let mut attempt: u8 = 0;
 
-        let request = DownloadRequest {
-            url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
-            target: job.target.as_str().to_string(),
-            audio_format,
-            video_format,
-            output_dir: None,
-        };
+        loop {
+            attempt += 1;
 
-        match run_download(&app, &app_state, &job_id, &job, request).await {
-            Ok(outcome) => {
-                if let Ok(Some(job)) = app_state.modify_job(&job_id, |job| {
-                    job.state = JobState::Done;
-                    job.progress = 100.0;
-                    job.rate_bps = None;
-                    job.eta_sec = Some(0);
-                    job.path = outcome.output_path.clone();
-                    job.size_bytes = outcome.size_bytes;
-                    if let Some(ref fmt_value) = expected_format {
-                        job.fmt = Some(fmt_value.clone());
-                    }
-                    job.duration_sec = job.duration_sec.or(outcome.duration_sec);
-                    job.error = None;
-                    job.updated_at = crate::db::utc_now_string();
-                }) {
-                    emit_job_event(&app, &job);
+            let current_job = match app_state.get_job(&job_id) {
+                Some(job) => job,
+                None => {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        "job not found before attempt"
+                    );
+                    return;
                 }
+            };
 
-                // TODO: decrement freemium quota ici.
+            if matches!(current_job.state, JobState::Paused) {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    job_id = %job_id,
+                    attempt,
+                    "job paused before download attempt"
+                );
+                return;
             }
-            Err(DownloadFlowError::Paused) => {
-                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download paused by user");
-            }
-            Err(DownloadFlowError::Cancelled(_code)) => {
-                tracing::debug!(target = "ultimate_downloader", job_id = %job_id, "download cancelled");
-            }
-            Err(DownloadFlowError::Failed(error)) => {
-                tracing::warn!(target = "ultimate_downloader", job_id = %job_id, %error, "download worker failed");
-                if let Ok(Some(job)) =
-                    app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
-                {
+
+            let job = match app_state.modify_job(&job_id, |job| {
+                job.state = JobState::Probing;
+                job.progress = 0.0;
+                job.rate_bps = None;
+                job.eta_sec = None;
+                job.error = None;
+                job.updated_at = crate::db::utc_now_string();
+            }) {
+                Ok(Some(job)) => {
                     emit_job_event(&app, &job);
+                    job
+                }
+                Ok(None) => {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        "job disappeared during attempt preparation"
+                    );
+                    return;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        %error,
+                        "failed to prepare job for download attempt"
+                    );
+                    return;
+                }
+            };
+
+            let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+            let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+            let format_selector = job.fmt.clone();
+            let expected_format = format_selector
+                .clone()
+                .or_else(|| audio_format.clone())
+                .or_else(|| video_format.clone());
+
+            let request = DownloadRequest {
+                url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
+                target: job.target.as_str().to_string(),
+                audio_format,
+                video_format,
+                format_selector,
+                output_dir: None,
+                playlist_items: job.playlist_items.clone(),
+            };
+
+            match run_download(&app, &app_state, &job_id, &job, request).await {
+                Ok(outcome) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        output_path = ?outcome.output_path,
+                        size_bytes = ?outcome.size_bytes,
+                        "download completed"
+                    );
+                    match app_state.modify_job(&job_id, |job| {
+                        job.state = JobState::Done;
+                        job.progress = 100.0;
+                        job.rate_bps = None;
+                        job.eta_sec = Some(0);
+                        job.path = outcome.output_path.clone();
+                        job.size_bytes = outcome.size_bytes;
+                        if let Some(ref title) = outcome.inferred_title {
+                            job.title = Some(title.clone());
+                        }
+                        if let Some(ref artist) = outcome.inferred_artist {
+                            job.uploader = Some(artist.clone());
+                        }
+                        if let Some(ref artwork) = outcome.artwork_data_url {
+                            job.thumb_url = Some(artwork.clone());
+                        }
+                        if let Some(ref fmt_value) = expected_format {
+                            job.fmt = Some(fmt_value.clone());
+                        }
+                        if let Some(duration) = outcome.duration_sec {
+                            job.duration_sec = Some(duration);
+                        }
+                        if let Some(total) = job.playlist_total {
+                            job.playlist_completed = Some(total);
+                        }
+                        job.error = None;
+                        job.updated_at = crate::db::utc_now_string();
+                    }) {
+                        Ok(Some(job)) => {
+                            emit_job_event(&app, &job);
+                        }
+                        Ok(None) => {
+                            tracing::warn!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                "job missing while finalizing download"
+                            );
+                        }
+                        Err(error) => {
+                            tracing::error!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                %error,
+                                "failed to finalize download"
+                            );
+                        }
+                    }
+
+                    // TODO: decrement freemium quota ici.
+                    break;
+                }
+                Err(DownloadFlowError::Paused) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        "download paused by user"
+                    );
+                    break;
+                }
+                Err(DownloadFlowError::Cancelled(_code)) => {
+                    tracing::debug!(
+                        target = "ultimate_downloader",
+                        job_id = %job_id,
+                        attempt,
+                        "download cancelled"
+                    );
+                    break;
+                }
+                Err(DownloadFlowError::Failed(error)) => {
+                    if attempt < MAX_DOWNLOAD_ATTEMPTS {
+                        tracing::warn!(
+                            target = "ultimate_downloader",
+                            job_id = %job_id,
+                            %error,
+                            attempt,
+                            max_attempts = MAX_DOWNLOAD_ATTEMPTS,
+                            "download attempt failed, retrying after delay"
+                        );
+                        sleep(Duration::from_secs(RETRY_DELAY_SECONDS)).await;
+
+                        if let Some(job) = app_state.get_job(&job_id) {
+                            if matches!(job.state, JobState::Paused) {
+                                tracing::debug!(
+                                    target = "ultimate_downloader",
+                                    job_id = %job_id,
+                                    attempt,
+                                    "retry aborted because job paused"
+                                );
+                                return;
+                            }
+                            if matches!(job.state, JobState::Error) && job.error.is_some() {
+                                tracing::debug!(
+                                    target = "ultimate_downloader",
+                                    job_id = %job_id,
+                                    attempt,
+                                    "retry aborted because job already in error state"
+                                );
+                                return;
+                            }
+                        } else {
+                            tracing::warn!(
+                                target = "ultimate_downloader",
+                                job_id = %job_id,
+                                attempt,
+                                "job missing before retry, aborting"
+                            );
+                            return;
+                        }
+
+                        continue;
+                    } else {
+                        tracing::warn!(
+                            target = "ultimate_downloader",
+                            job_id = %job_id,
+                            %error,
+                            attempt,
+                            "download worker failed after retries"
+                        );
+                        if let Ok(Some(job)) =
+                            app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
+                        {
+                            emit_job_event(&app, &job);
+                        }
+                        break;
+                    }
                 }
             }
         }
@@ -165,6 +310,204 @@ enum DownloadFlowError {
     Failed(anyhow::Error),
 }
 
+fn normalize_nfc(text: &str) -> String {
+    text.nfc().collect::<String>()
+}
+
+fn strip_playlist_index_prefix(value: &str) -> String {
+    let mut segments = value.splitn(2, "__");
+    if let (Some(first), Some(rest)) = (segments.next(), segments.next()) {
+        if first.chars().all(|ch| ch.is_ascii_digit()) {
+            return rest.trim().to_string();
+        }
+    }
+    value.to_string()
+}
+
+fn sanitize_filename_component(raw: &str) -> Option<String> {
+    let normalized = normalize_nfc(raw);
+    let trimmed = normalized.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut output = String::with_capacity(trimmed.len());
+    for ch in trimmed.chars() {
+        let forbidden = matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|');
+        if forbidden || ch.is_control() {
+            output.push('_');
+        } else {
+            output.push(ch);
+        }
+    }
+    let collapsed_spaces = output
+        .split_whitespace()
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let cleaned = collapsed_spaces.trim_matches('.');
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
+}
+
+fn compute_name_parts(
+    job: &DownloadJob,
+    file_name: &str,
+    preferred_title: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    let prefix = format!("{}__", job.id);
+    let (base_part, extension) = match file_name.rsplit_once('.') {
+        Some((base, ext)) => (base.trim().to_string(), Some(ext.trim().to_string())),
+        None => (file_name.trim().to_string(), None),
+    };
+
+    let stripped_base = if let Some(stripped) = base_part.strip_prefix(&prefix) {
+        strip_playlist_index_prefix(stripped.trim().trim_matches('-').trim_matches('_').trim())
+    } else {
+        strip_playlist_index_prefix(base_part.trim())
+    };
+
+    let fallback_title = job
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+
+    let mut candidates = Vec::new();
+    if let Some(preferred) = preferred_title {
+        let trimmed = preferred.trim();
+        if !trimmed.is_empty() {
+            candidates.push(trimmed.to_string());
+        }
+    }
+    if !stripped_base.is_empty() {
+        candidates.push(stripped_base.clone());
+    }
+    if let Some(fallback) = fallback_title.clone() {
+        candidates.push(fallback);
+    }
+    candidates.push("Sans titre".to_string());
+    candidates.push(job.id.clone());
+
+    let sanitized_base = candidates
+        .into_iter()
+        .find_map(|candidate| sanitize_filename_component(&candidate))?;
+
+    let normalized_extension = extension
+        .map(|ext| ext.trim().trim_matches('.').to_string())
+        .filter(|ext| !ext.is_empty());
+
+    Some((sanitized_base, normalized_extension))
+}
+
+fn compose_candidate_name(base: &str, extension: Option<&str>, attempt: usize) -> String {
+    match (attempt, extension) {
+        (0, Some(ext)) => format!("{}.{}", base, ext),
+        (0, None) => base.to_string(),
+        (n, Some(ext)) => format!("{} ({}).{}", base, n + 1, ext),
+        (n, None) => format!("{} ({})", base, n + 1),
+    }
+}
+
+async fn rename_with_conflict_resolution(
+    current_path: &Path,
+    base: &str,
+    extension: Option<&str>,
+) -> PathBuf {
+    let parent = match current_path.parent() {
+        Some(dir) => dir.to_path_buf(),
+        None => return current_path.to_path_buf(),
+    };
+
+    let mut attempt: usize = 0;
+    loop {
+        let candidate_name = compose_candidate_name(base, extension, attempt);
+        let target_path = parent.join(&candidate_name);
+        if target_path == current_path {
+            return current_path.to_path_buf();
+        }
+        match tokio::fs::rename(current_path, &target_path).await {
+            Ok(_) => return target_path,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                attempt += 1;
+                if attempt > 100 {
+                    tracing::warn!(
+                        target = "ultimate_downloader",
+                        path = %current_path.display(),
+                        "rename aborted after too many collisions"
+                    );
+                    break;
+                }
+                continue;
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target = "ultimate_downloader",
+                    error = %err,
+                    path = %current_path.display(),
+                    "rename failed"
+                );
+                break;
+            }
+        }
+    }
+
+    current_path.to_path_buf()
+}
+
+async fn tidy_playlist_outputs(
+    app: &AppHandle,
+    output_dir: &Path,
+    job: &DownloadJob,
+) -> anyhow::Result<()> {
+    let mut entries = tokio::fs::read_dir(output_dir).await?;
+    while let Some(entry) = entries.next_entry().await? {
+        let metadata = entry.metadata().await.ok();
+        if metadata
+            .as_ref()
+            .map(|meta| !meta.is_file())
+            .unwrap_or(true)
+        {
+            continue;
+        }
+        let file_name_os = entry.file_name();
+        let file_name = match file_name_os.to_str() {
+            Some(value) => value.to_string(),
+            None => continue,
+        };
+        let prefix = format!("{}__", job.id);
+        if !file_name.starts_with(&prefix) {
+            continue;
+        }
+
+        let path = entry.path();
+
+        let preferred_title = match media::extract_media_tag_summary(app, &path).await {
+            Ok(summary) => summary.title,
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    %error,
+                    "unable to extract tags while tidying playlist output"
+                );
+                None
+            }
+        };
+
+        if let Some((base, extension)) =
+            compute_name_parts(job, &file_name, preferred_title.as_deref())
+        {
+            let _ = rename_with_conflict_resolution(&path, &base, extension.as_deref()).await;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 struct ProgressEvent {
     status: String,
@@ -184,16 +527,29 @@ async fn run_download(
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
 
     let ffmpeg_path = media::binary_path(app, BinaryKind::Ffmpeg);
-    let output_dir = request
-        .output_dir
-        .unwrap_or_else(|| media::default_output_dir(&request.target));
+    let output_dir = job
+        .folder_path
+        .as_ref()
+        .map(PathBuf::from)
+        .or_else(|| request.output_dir.clone())
+        .unwrap_or_else(|| media::default_output_dir(job.target.as_str()));
 
     tokio::fs::create_dir_all(&output_dir)
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
-    let output_template = output_dir.join(format!("{}.%(ext)s", job_id));
-    let output_template = output_template.to_string_lossy().into_owned();
+    let playlist_total = job.playlist_total.unwrap_or(0);
+    let mut playlist_completed = job.playlist_completed.unwrap_or(0);
+    let is_playlist = playlist_total > 0;
+
+    let name_template = if is_playlist {
+        format!("{}__%(playlist_index)s__%(title)s", job_id)
+    } else {
+        format!("{}__%(title)s", job_id)
+    };
+
+    let output_template_path = output_dir.join(format!("{}.%(ext)s", name_template));
+    let output_template = output_template_path.to_string_lossy().into_owned();
 
     const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
 
@@ -210,26 +566,66 @@ async fn run_download(
         .arg("--continue")
         .arg("--force-overwrites");
 
+    if !is_playlist {
+        command.arg("--no-playlist");
+    }
+
     if let Some(ref path) = ffmpeg_path {
         command.arg("--ffmpeg-location").arg(path);
     }
 
+    if let Some(selector) = request.format_selector.as_deref() {
+        command.arg("-f").arg(selector);
+    } else if matches!(job.target, TargetKind::Video) {
+        command.arg("-f").arg("bv*+ba/b");
+    }
+
     match job.target {
         TargetKind::Audio => {
-            let fmt = request.audio_format.as_deref().unwrap_or("mp3");
-            command
-                .arg("-x")
-                .arg("--audio-format")
-                .arg(fmt)
-                .arg("--audio-quality")
-                .arg("0")
-                .arg("--embed-thumbnail")
-                .arg("--add-metadata");
+            command.arg("-x");
+
+            let mut embed_thumbnail = false;
+
+            if let Some(fmt) = request.audio_format.as_deref() {
+                command
+                    .arg("--audio-format")
+                    .arg(fmt)
+                    .arg("--audio-quality")
+                    .arg("0");
+
+                let normalized_value = fmt.trim().to_ascii_lowercase();
+                let normalized = match normalized_value.as_str() {
+                    "aac" => "m4a",
+                    other => other,
+                };
+
+                embed_thumbnail = matches!(
+                    normalized,
+                    "mp3" | "m4a" | "mkv" | "mka" | "ogg" | "opus" | "flac"
+                );
+            }
+
+            if embed_thumbnail {
+                command.arg("--embed-thumbnail");
+            }
+
+            command.arg("--add-metadata");
         }
         TargetKind::Video => {
-            command.arg("-f").arg("bv*+ba/b");
-            let fmt = request.video_format.as_deref().unwrap_or("mp4");
-            command.arg("--merge-output-format").arg(fmt);
+            if let Some(fmt) = request.video_format.as_deref() {
+                if !fmt.eq_ignore_ascii_case("auto") {
+                    command.arg("--merge-output-format").arg(fmt);
+                }
+            } else if request.format_selector.is_none() {
+                command.arg("--merge-output-format").arg("mp4");
+            }
+            command.arg("--embed-thumbnail").arg("--add-metadata");
+        }
+    }
+
+    if let Some(items) = request.playlist_items.as_deref() {
+        if !items.is_empty() {
+            command.arg("--playlist-items").arg(items);
         }
     }
 
@@ -277,6 +673,35 @@ async fn run_download(
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?
     {
+        if is_playlist {
+            if let Some((current, total)) = parse_playlist_item_line(&line) {
+                if total > 0 {
+                    let completed = current.saturating_sub(1) as u32;
+                    if completed > playlist_completed && completed <= playlist_total {
+                        playlist_completed = completed;
+                        if let Ok(Some(master_job)) = app_state.update_playlist_progress(
+                            job_id,
+                            playlist_completed,
+                            playlist_total,
+                        ) {
+                            emit_job_event(app, &master_job);
+                        }
+                    }
+                }
+            } else if line.contains("Finished downloading playlist") {
+                playlist_completed = playlist_total;
+                if playlist_total > 0 {
+                    if let Ok(Some(master_job)) = app_state.update_playlist_progress(
+                        job_id,
+                        playlist_completed,
+                        playlist_total,
+                    ) {
+                        emit_job_event(app, &master_job);
+                    }
+                }
+            }
+        }
+
         if let Some(event) = parse_progress_line(&line) {
             if event.status == "downloading" {
                 if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Downloading) {
@@ -343,30 +768,101 @@ async fn run_download(
         )));
     }
 
-    let output_path = media::discover_downloaded_file(&output_dir, job_id)
-        .await
-        .map_err(|err| DownloadFlowError::Failed(err.into()))?;
-
-    let output_path = match output_path {
-        Some(path) => path,
-        None => {
-            return Err(DownloadFlowError::Failed(anyhow!(
-                "fichier final introuvable dans {}",
-                output_dir.display()
-            )));
+    if is_playlist && playlist_total > 0 && playlist_completed < playlist_total {
+        playlist_completed = playlist_total;
+        if let Ok(Some(master_job)) =
+            app_state.update_playlist_progress(job_id, playlist_completed, playlist_total)
+        {
+            emit_job_event(app, &master_job);
         }
-    };
+    }
 
-    let size_bytes = tokio::fs::metadata(&output_path)
-        .await
-        .map(|meta| meta.len())
-        .ok();
+    if is_playlist {
+        if let Err(err) = tidy_playlist_outputs(app, &output_dir, job).await {
+            tracing::warn!(
+                target = "ultimate_downloader",
+                job_id = %job_id,
+                error = %err,
+                "playlist cleanup failed"
+            );
+        }
+        Ok(DownloadOutcome {
+            output_path: None,
+            duration_sec: job.duration_sec,
+            size_bytes: None,
+            inferred_title: None,
+            inferred_artist: None,
+            artwork_data_url: None,
+        })
+    } else {
+        let output_path = media::discover_downloaded_file(&output_dir, job_id)
+            .await
+            .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
-    Ok(DownloadOutcome {
-        output_path: Some(output_path.display().to_string()),
-        duration_sec: job.duration_sec,
-        size_bytes,
-    })
+        let output_path = match output_path {
+            Some(path) => path,
+            None => {
+                return Err(DownloadFlowError::Failed(anyhow!(
+                    "fichier final introuvable dans {}",
+                    output_dir.display()
+                )));
+            }
+        };
+
+        let original_name = output_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("")
+            .to_string();
+
+        let tag_summary = match media::extract_media_tag_summary(app, &output_path).await {
+            Ok(summary) => Some(summary),
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    job_id = %job_id,
+                    path = %output_path.display(),
+                    %error,
+                    "unable to extract media tags"
+                );
+                None
+            }
+        };
+
+        let (meta_title, meta_artist, meta_cover, meta_duration) =
+            if let Some(summary) = tag_summary.as_ref() {
+                (
+                    summary.title.clone(),
+                    summary.artist.clone(),
+                    summary.cover_data_url.clone(),
+                    summary.duration_sec,
+                )
+            } else {
+                (None, None, None, None)
+            };
+
+        let final_path = if let Some((base, extension)) =
+            compute_name_parts(job, &original_name, meta_title.as_deref())
+        {
+            rename_with_conflict_resolution(&output_path, &base, extension.as_deref()).await
+        } else {
+            output_path.clone()
+        };
+
+        let size_bytes = tokio::fs::metadata(&final_path)
+            .await
+            .map(|meta| meta.len())
+            .ok();
+
+        Ok(DownloadOutcome {
+            output_path: Some(final_path.display().to_string()),
+            duration_sec: meta_duration.or(job.duration_sec),
+            size_bytes,
+            inferred_title: meta_title,
+            inferred_artist: meta_artist,
+            artwork_data_url: meta_cover,
+        })
+    }
 }
 
 fn parse_progress_line(line: &str) -> Option<ProgressEvent> {
@@ -396,6 +892,29 @@ fn value_to_f64(value: &Value) -> Option<f64> {
         Value::String(text) => text.parse::<f64>().ok(),
         _ => None,
     }
+}
+
+fn parse_playlist_item_line(line: &str) -> Option<(u32, u32)> {
+    const MARKER: &str = "Downloading item ";
+    let start = line.find(MARKER)?;
+    let remainder = &line[start + MARKER.len()..];
+    let of_idx = remainder.find(" of ")?;
+    let current_str = remainder[..of_idx].trim();
+    let current = current_str.parse::<u32>().ok()?;
+    let after_of = &remainder[of_idx + 4..];
+    let mut total_digits = String::new();
+    for ch in after_of.chars() {
+        if ch.is_ascii_digit() {
+            total_digits.push(ch);
+        } else {
+            break;
+        }
+    }
+    if total_digits.is_empty() {
+        return None;
+    }
+    let total = total_digits.parse::<u32>().ok()?;
+    Some((current, total))
 }
 
 enum ControlFlow {

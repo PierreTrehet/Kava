@@ -4,9 +4,126 @@ use anyhow::{Context, Result};
 use chrono::Utc;
 use directories::ProjectDirs;
 use parking_lot::Mutex;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde_json;
 
-use crate::state::{DownloadJob, JobError};
+use crate::state::{ConversionJob, DownloadJob, JobError, Source, TargetKind};
+
+#[derive(Debug, Clone)]
+pub struct LibraryRecord {
+    pub id: String,
+    pub video_id: Option<String>,
+    pub source: Source,
+    pub target: TargetKind,
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    pub license_label: Option<String>,
+    pub thumb_url: Option<String>,
+    pub webpage_url: Option<String>,
+    pub path: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub created_at: String,
+    pub playlist_id: Option<String>,
+    pub playlist_name: Option<String>,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub folder_path: Option<String>,
+    pub folder_kind: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaylistRecord {
+    pub id: String,
+    pub name: String,
+    pub item_ids: Vec<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct FolderRecord {
+    pub id: String,
+   pub name: String,
+   pub kind: String,
+   pub path: String,
+   pub created_at: String,
+   pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct PreferencesRecord {
+    pub out_dir: Option<String>,
+    pub audio_dir: Option<String>,
+    pub video_dir: Option<String>,
+    pub audio_default: Option<String>,
+    pub video_default: Option<String>,
+    pub download_quality: Option<String>,
+    pub theme: Option<String>,
+    pub lang: Option<String>,
+    pub lang_auto: bool,
+    pub updates_auto: bool,
+    pub filename_tpl: Option<String>,
+    pub norm_loudness: Option<i64>,
+    pub telemetry: Option<i64>,
+    pub saved_at: Option<String>,
+}
+
+impl Default for PreferencesRecord {
+    fn default() -> Self {
+        Self {
+            out_dir: None,
+            audio_dir: None,
+            video_dir: None,
+            audio_default: None,
+            video_default: None,
+            download_quality: None,
+            theme: None,
+            lang: None,
+            lang_auto: true,
+            updates_auto: true,
+            filename_tpl: None,
+            norm_loudness: None,
+            telemetry: None,
+            saved_at: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct LicenseRecord {
+    pub token: Option<String>,
+    pub plan: Option<String>,
+    pub status: Option<String>,
+    pub expires_at: Option<String>,
+    pub last_checked_at: Option<String>,
+    pub device_count: Option<i64>,
+    pub device_limit: Option<i64>,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConversionRecord {
+    pub id: String,
+    pub source_path: String,
+    pub desired_path: String,
+    pub source_kind: String,
+    pub target_container: String,
+    pub target_path: Option<String>,
+    pub params_json: Option<String>,
+    pub status: String,
+    pub stage: Option<String>,
+    pub progress: f32,
+    pub rate_bps: Option<u64>,
+    pub eta_sec: Option<u64>,
+    pub log_excerpt: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub error_message: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub overwrite: bool,
+}
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -35,12 +152,16 @@ impl Database {
                 title TEXT,
                 uploader TEXT,
                 license_label TEXT,
+                thumb_url TEXT,
                 webpage_url TEXT,
                 status TEXT CHECK(status IN ('queued','probing','downloading','postproc','paused','done','error')),
                 fmt TEXT,
                 path TEXT,
                 duration_sec INTEGER,
                 size_bytes INTEGER,
+                playlist_total INTEGER,
+                playlist_completed INTEGER,
+                playlist_items TEXT,
                 created_at TEXT,
                 updated_at TEXT,
                 error_code TEXT
@@ -57,13 +178,19 @@ impl Database {
             r#"CREATE TABLE IF NOT EXISTS prefs (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 out_dir TEXT,
+                audio_dir TEXT,
+                video_dir TEXT,
                 audio_default TEXT,
                 video_default TEXT,
+                download_quality TEXT,
                 theme TEXT,
                 lang TEXT,
+                lang_auto INTEGER,
+                updates_auto INTEGER,
                 filename_tpl TEXT,
                 norm_loudness INTEGER,
-                telemetry INTEGER
+                telemetry INTEGER,
+                saved_at TEXT
             );"#,
             r#"CREATE TABLE IF NOT EXISTS license (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -73,13 +200,50 @@ impl Database {
                 expires_at TEXT,
                 last_checked_at TEXT,
                 device_count INTEGER,
-                device_limit INTEGER
+                device_limit INTEGER,
+                email TEXT
             );"#,
             r#"CREATE TABLE IF NOT EXISTS feeds (
                 id TEXT PRIMARY KEY,
                 url TEXT UNIQUE,
                 title TEXT,
                 last_sync_at TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_playlists (
+                id TEXT PRIMARY KEY,
+                name TEXT,
+                item_ids TEXT,
+                created_at TEXT,
+                updated_at TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_folders (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                kind TEXT CHECK(kind IN ('audio','video','mixed')) NOT NULL,
+                path TEXT UNIQUE NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS conversions (
+                id TEXT PRIMARY KEY,
+                source_path TEXT NOT NULL,
+                desired_path TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                target_container TEXT NOT NULL,
+                target_path TEXT,
+                params_json TEXT,
+                status TEXT CHECK(status IN ('queued','running','paused','error','done','canceled')),
+                stage TEXT,
+                progress REAL,
+                rate_bps INTEGER,
+                eta_sec INTEGER,
+                log_excerpt TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                error_message TEXT,
+                duration_sec INTEGER,
+                size_bytes INTEGER,
+                overwrite INTEGER DEFAULT 0
             );"#,
         ];
 
@@ -88,6 +252,54 @@ impl Database {
             conn.execute(statement, [])
                 .with_context(|| format!("failed to execute schema statement: {statement}"))?;
         }
+        // Ensure new columns exist on older schemas (ignore errors when already present).
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN thumb_url TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN playlist_total INTEGER",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE downloads ADD COLUMN playlist_completed INTEGER",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_items TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_name TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_id TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_name TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_kind TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN desired_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN source_kind TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN target_container TEXT",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN target_path TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN params_json TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN status TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN stage TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN progress REAL", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN rate_bps INTEGER", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN eta_sec INTEGER", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN log_excerpt TEXT", []);
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN error_message TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN duration_sec INTEGER",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN size_bytes INTEGER", []);
+        let _ = conn.execute(
+            "ALTER TABLE conversions ADD COLUMN overwrite INTEGER DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN audio_dir TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN video_dir TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN download_quality TEXT", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN lang_auto INTEGER", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN updates_auto INTEGER", []);
+        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN saved_at TEXT", []);
+        let _ = conn.execute("ALTER TABLE license ADD COLUMN email TEXT", []);
         Ok(())
     }
 
@@ -95,11 +307,13 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             r#"INSERT INTO downloads (
-                id, video_id, source, kind, title, uploader, license_label, webpage_url,
-                status, fmt, path, duration_sec, size_bytes, created_at, updated_at, error_code
+                id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
+                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code,
+                playlist_id, playlist_name, folder_id, folder_name, folder_path, folder_kind
             ) VALUES (
-                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :webpage_url,
-                :status, :fmt, :path, :duration_sec, :size_bytes, :created_at, :updated_at, :error_code
+                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
+                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code,
+                :playlist_id, :playlist_name, :folder_id, :folder_name, :folder_path, :folder_kind
             )
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
@@ -108,14 +322,24 @@ impl Database {
                 title = excluded.title,
                 uploader = excluded.uploader,
                 license_label = excluded.license_label,
+                thumb_url = excluded.thumb_url,
                 webpage_url = excluded.webpage_url,
                 status = excluded.status,
                 fmt = excluded.fmt,
                 path = excluded.path,
                 duration_sec = excluded.duration_sec,
                 size_bytes = excluded.size_bytes,
+                playlist_total = excluded.playlist_total,
+                playlist_completed = excluded.playlist_completed,
+                playlist_items = excluded.playlist_items,
                 updated_at = excluded.updated_at,
-                error_code = excluded.error_code;
+                error_code = excluded.error_code,
+                playlist_id = excluded.playlist_id,
+                playlist_name = excluded.playlist_name,
+                folder_id = excluded.folder_id,
+                folder_name = excluded.folder_name,
+                folder_path = excluded.folder_path,
+                folder_kind = excluded.folder_kind;
             "#,
             params![
                 job.id,
@@ -125,15 +349,25 @@ impl Database {
                 job.title.as_deref(),
                 job.uploader.as_deref(),
                 job.license_label.as_deref(),
+                job.thumb_url.as_deref(),
                 job.webpage_url.as_deref(),
                 job.state.as_str(),
                 job.fmt.as_deref(),
                 job.path.as_deref(),
                 job.duration_sec,
                 job.size_bytes,
+                job.playlist_total.map(|value| value as i64),
+                job.playlist_completed.map(|value| value as i64),
+                job.playlist_items.as_deref(),
                 job.created_at,
                 job.updated_at,
                 job.error.as_ref().map(JobError::as_str),
+                job.playlist_id.as_deref(),
+                job.playlist_name.as_deref(),
+                job.folder_id.as_deref(),
+                job.folder_name.as_deref(),
+                job.folder_path.as_deref(),
+                job.folder_kind.as_deref(),
             ],
         )
         .context("failed to insert or update download")?;
@@ -145,6 +379,646 @@ impl Database {
         conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
             .context("failed to delete download")?;
         Ok(())
+    }
+
+    pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, String)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT path, kind FROM downloads WHERE id = ?1 LIMIT 1")
+            .context("failed to prepare download path lookup")?;
+        let mut rows = stmt
+            .query(params![id])
+            .context("failed to execute download path lookup")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate download path lookup")?
+        {
+            let path: Option<String> = row.get(0)?;
+            let kind: String = row.get(1)?;
+            Ok(Some((path, kind)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET path = ?2, updated_at = ?3 WHERE id = ?1",
+            params![id, path, utc_now_string()],
+        )
+        .context("failed to update download path")?;
+        Ok(())
+    }
+
+    pub fn clear_all_playlist_assignments(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET playlist_id = NULL, playlist_name = NULL",
+            [],
+        )
+        .context("failed to clear playlist assignments")?;
+        Ok(())
+    }
+
+    pub fn upsert_conversion(&self, job: &ConversionJob) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO conversions (
+                id, source_path, desired_path, source_kind, target_container, target_path, params_json, status, stage, progress,
+                rate_bps, eta_sec, log_excerpt, created_at, updated_at, error_message, duration_sec, size_bytes, overwrite
+            ) VALUES (
+                :id, :source_path, :desired_path, :source_kind, :target_container, :target_path, :params_json, :status, :stage, :progress,
+                :rate_bps, :eta_sec, :log_excerpt, :created_at, :updated_at, :error_message, :duration_sec, :size_bytes, :overwrite
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                source_path = excluded.source_path,
+                desired_path = excluded.desired_path,
+                source_kind = excluded.source_kind,
+                target_container = excluded.target_container,
+                target_path = excluded.target_path,
+                params_json = excluded.params_json,
+                status = excluded.status,
+                stage = excluded.stage,
+                progress = excluded.progress,
+                rate_bps = excluded.rate_bps,
+                eta_sec = excluded.eta_sec,
+                log_excerpt = excluded.log_excerpt,
+                updated_at = excluded.updated_at,
+                error_message = excluded.error_message,
+                duration_sec = excluded.duration_sec,
+                size_bytes = excluded.size_bytes,
+                overwrite = excluded.overwrite;
+            "#,
+            params![
+                job.id,
+                job.source_path,
+                job.desired_path,
+                job.source_kind,
+                job.target_container,
+                job.output_path.as_deref(),
+                job.params_json,
+                job.status.as_str(),
+                job.stage.as_deref(),
+                job.progress,
+                job.rate_bps.map(|value| value as i64),
+                job.eta_sec.map(|value| value as i64),
+                job.log_excerpt.as_deref(),
+                job.created_at,
+                job.updated_at,
+                job.error_message.as_deref(),
+                job.duration_sec.map(|value| value as i64),
+                job.size_bytes.map(|value| value as i64),
+                if job.overwrite { 1 } else { 0 },
+            ],
+        )
+        .context("failed to insert or update conversion")?;
+        Ok(())
+    }
+
+    pub fn list_conversions(&self) -> Result<Vec<ConversionRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            r#"SELECT
+                id,
+                source_path,
+                desired_path,
+                source_kind,
+                target_container,
+                target_path,
+                params_json,
+                status,
+                stage,
+                progress,
+                rate_bps,
+                eta_sec,
+                log_excerpt,
+                created_at,
+                updated_at,
+                error_message,
+                duration_sec,
+                size_bytes,
+                overwrite
+            FROM conversions
+            ORDER BY datetime(created_at) DESC"#,
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            Ok(ConversionRecord {
+                id: row.get(0)?,
+                source_path: row.get(1)?,
+                desired_path: row.get(2)?,
+                source_kind: row.get(3)?,
+                target_container: row.get(4)?,
+                target_path: row.get(5)?,
+                params_json: row.get(6)?,
+                status: row.get(7)?,
+                stage: row.get(8)?,
+                progress: row.get::<_, Option<f64>>(9)?.unwrap_or(0.0) as f32,
+                rate_bps: row.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
+                eta_sec: row.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u64),
+                log_excerpt: row.get(12)?,
+                created_at: row.get(13)?,
+                updated_at: row.get(14)?,
+                error_message: row.get(15)?,
+                duration_sec: row.get::<_, Option<i64>>(16)?.map(|v| v.max(0) as u64),
+                size_bytes: row.get::<_, Option<i64>>(17)?.map(|v| v.max(0) as u64),
+                overwrite: row.get::<_, Option<i64>>(18)?.unwrap_or(0) != 0,
+            })
+        })?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row?);
+        }
+
+        Ok(records)
+    }
+
+    pub fn delete_conversion(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM conversions WHERE id = ?1", params![id])
+            .context("failed to delete conversion")?;
+        Ok(())
+    }
+
+    pub fn list_library_items(&self) -> Result<Vec<LibraryRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                id,
+                video_id,
+                source,
+                kind,
+                title,
+                uploader,
+                license_label,
+                thumb_url,
+                webpage_url,
+                path,
+                duration_sec,
+                size_bytes,
+                created_at,
+                status,
+                playlist_id,
+                playlist_name,
+                folder_id,
+                folder_name,
+                folder_path,
+                folder_kind
+            FROM downloads
+            ORDER BY datetime(created_at) DESC
+            "#,
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let duration_opt: Option<i64> = row.get(10)?;
+            let size_opt: Option<i64> = row.get(11)?;
+            let status: String = row.get(13)?;
+            if !status.eq_ignore_ascii_case("done") {
+                return Ok(None);
+            }
+            Ok(Some(LibraryRecord {
+                id: row.get(0)?,
+                video_id: row.get(1)?,
+                source: Source::from_str(row.get::<_, String>(2)?.as_str()),
+                target: TargetKind::from_str(row.get::<_, String>(3)?.as_str()),
+                title: row.get(4)?,
+                uploader: row.get(5)?,
+                license_label: row.get(6)?,
+                thumb_url: row.get(7)?,
+                webpage_url: row.get(8)?,
+                path: row.get(9)?,
+                duration_sec: duration_opt.map(|value| value.max(0) as u64),
+                size_bytes: size_opt.map(|value| value.max(0) as u64),
+                created_at: row.get(12)?,
+                playlist_id: row.get(14)?,
+                playlist_name: row.get(15)?,
+                folder_id: row.get(16)?,
+                folder_name: row.get(17)?,
+                folder_path: row.get(18)?,
+                folder_kind: row.get(19)?,
+            }))
+        })?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            if let Some(record) = row? {
+                records.push(record);
+            }
+        }
+
+        Ok(records)
+    }
+
+    pub fn list_playlists(&self) -> Result<Vec<PlaylistRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, item_ids, created_at, updated_at FROM library_playlists ORDER BY datetime(created_at) ASC",
+            )
+            .context("failed to prepare playlist query")?;
+        let mut rows = stmt.query([]).context("failed to execute playlist query")?;
+        let mut results = Vec::new();
+
+        while let Some(row) = rows.next().context("failed to iterate playlist rows")? {
+            let id: String = row.get(0)?;
+            let name: String = row.get(1)?;
+            let item_ids_raw: String = row.get(2)?;
+            let created_at: String = row.get(3)?;
+            let updated_at: String = row.get(4)?;
+            let item_ids: Vec<String> = serde_json::from_str(&item_ids_raw).unwrap_or_default();
+            results.push(PlaylistRecord {
+                id,
+                name,
+                item_ids,
+                created_at,
+                updated_at,
+            });
+        }
+
+        Ok(results)
+    }
+
+    pub fn replace_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction()
+            .context("failed to open playlist transaction")?;
+
+        tx.execute("DELETE FROM library_playlists", [])
+            .context("failed to clear playlists")?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO library_playlists (id, name, item_ids, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                )
+                .context("failed to prepare playlist insert")?;
+            for playlist in playlists {
+                let item_ids_json = serde_json::to_string(&playlist.item_ids)
+                    .context("failed to serialize playlist items")?;
+                stmt.execute(params![
+                    &playlist.id,
+                    &playlist.name,
+                    item_ids_json,
+                    &playlist.created_at,
+                    &playlist.updated_at
+                ])
+                .context("failed to insert playlist")?;
+            }
+        }
+
+        tx.commit()
+            .context("failed to commit playlist transaction")?;
+        Ok(())
+    }
+
+    pub fn list_folders(&self) -> Result<Vec<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, kind, path, created_at, updated_at FROM library_folders ORDER BY datetime(created_at) ASC",
+            )
+            .context("failed to prepare folder query")?;
+        let mut rows = stmt.query([]).context("failed to execute folder query")?;
+        let mut results = Vec::new();
+        while let Some(row) = rows.next().context("failed to iterate folder rows")? {
+            results.push(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            });
+        }
+        Ok(results)
+    }
+
+    pub fn upsert_folder(&self, folder: &FolderRecord) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO library_folders (id, name, kind, path, created_at, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                kind = excluded.kind,
+                path = excluded.path,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                &folder.id,
+                &folder.name,
+                &folder.kind,
+                &folder.path,
+                &folder.created_at,
+                &folder.updated_at
+            ],
+        )
+        .context("failed to insert or update folder")?;
+        Ok(())
+    }
+
+    pub fn delete_folder(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM library_folders WHERE id = ?1", params![id])
+            .context("failed to delete folder")?;
+        Ok(())
+    }
+
+    pub fn clear_folder_references(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            "UPDATE downloads SET folder_id = NULL, folder_name = NULL, folder_path = NULL, folder_kind = NULL WHERE folder_id = ?1",
+            params![id],
+        )
+        .context("failed to clear folder references")?;
+        Ok(())
+    }
+
+    pub fn find_folder_by_path(&self, path: &str) -> Result<Option<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT id, name, kind, path, created_at, updated_at FROM library_folders WHERE path = ?1 LIMIT 1")
+            .context("failed to prepare folder lookup by path")?;
+        let mut rows = stmt
+            .query(params![path])
+            .context("failed to execute folder lookup")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate folder lookup rows")?
+        {
+            Ok(Some(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn get_folder(&self, id: &str) -> Result<Option<FolderRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare("SELECT id, name, kind, path, created_at, updated_at FROM library_folders WHERE id = ?1 LIMIT 1")
+            .context("failed to prepare folder lookup by id")?;
+        let mut rows = stmt
+            .query(params![id])
+            .context("failed to execute folder lookup by id")?;
+        if let Some(row) = rows
+            .next()
+            .context("failed to iterate folder lookup rows")?
+        {
+            Ok(Some(FolderRecord {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                kind: row.get(2)?,
+                path: row.get(3)?,
+                created_at: row.get(4)?,
+                updated_at: row.get(5)?,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn update_download_playlist(
+        &self,
+        id: &str,
+        playlist_id: Option<&str>,
+        playlist_name: Option<&str>,
+    ) -> Result<bool> {
+        let conn = self.conn.lock();
+        let updated_at = utc_now_string();
+        let rows = conn
+            .execute(
+                "UPDATE downloads SET playlist_id = ?2, playlist_name = ?3, updated_at = ?4 WHERE id = ?1",
+                params![id, playlist_id, playlist_name, updated_at],
+            )
+            .context("failed to update download playlist association")?;
+        Ok(rows > 0)
+    }
+
+    pub fn update_download_folder(&self, id: &str, folder: Option<&FolderRecord>) -> Result<bool> {
+        let conn = self.conn.lock();
+        let updated_at = utc_now_string();
+        let (folder_id, folder_name, folder_path, folder_kind) = match folder {
+            Some(record) => (
+                Some(record.id.as_str()),
+                Some(record.name.as_str()),
+                Some(record.path.as_str()),
+                Some(record.kind.as_str()),
+            ),
+            None => (None, None, None, None),
+        };
+
+        let rows = conn
+            .execute(
+                "UPDATE downloads SET folder_id = ?2, folder_name = ?3, folder_path = ?4, folder_kind = ?5, updated_at = ?6 WHERE id = ?1",
+                params![id, folder_id, folder_name, folder_path, folder_kind, updated_at],
+            )
+            .context("failed to update download folder association")?;
+        Ok(rows > 0)
+    }
+
+    pub fn get_preferences(&self) -> Result<Option<PreferencesRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT out_dir, audio_dir, video_dir, audio_default, video_default, download_quality, theme, lang, lang_auto, updates_auto, filename_tpl, norm_loudness, telemetry, saved_at FROM prefs WHERE id = 1 LIMIT 1",
+        )?;
+        let record = stmt
+            .query_row([], |row| {
+                let lang_auto_raw: Option<i64> = row.get(8)?;
+                let updates_auto_raw: Option<i64> = row.get(9)?;
+                Ok(PreferencesRecord {
+                    out_dir: row.get(0)?,
+                    audio_dir: row.get(1)?,
+                    video_dir: row.get(2)?,
+                    audio_default: row.get(3)?,
+                    video_default: row.get(4)?,
+                    download_quality: row.get(5)?,
+                    theme: row.get(6)?,
+                    lang: row.get(7)?,
+                    lang_auto: lang_auto_raw.unwrap_or(1) != 0,
+                    updates_auto: updates_auto_raw.unwrap_or(1) != 0,
+                    filename_tpl: row.get(10)?,
+                    norm_loudness: row.get::<_, Option<i64>>(11)?,
+                    telemetry: row.get::<_, Option<i64>>(12)?,
+                    saved_at: row.get(13)?,
+                })
+            })
+            .optional()?;
+        Ok(record)
+    }
+
+    pub fn save_preferences(&self, prefs: &PreferencesRecord) -> Result<String> {
+        let conn = self.conn.lock();
+        let saved_at = utc_now_string();
+        conn.execute(
+            r#"INSERT INTO prefs (
+                id,
+                out_dir,
+                audio_dir,
+                video_dir,
+                audio_default,
+                video_default,
+                download_quality,
+                theme,
+                lang,
+                lang_auto,
+                updates_auto,
+                filename_tpl,
+                norm_loudness,
+                telemetry,
+                saved_at
+            ) VALUES (
+                1,
+                ?1,
+                ?2,
+                ?3,
+                ?4,
+                ?5,
+                ?6,
+                ?7,
+                ?8,
+                ?9,
+                ?10,
+                ?11,
+                ?12,
+                ?13,
+                ?14
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                out_dir = excluded.out_dir,
+                audio_dir = excluded.audio_dir,
+                video_dir = excluded.video_dir,
+                audio_default = excluded.audio_default,
+                video_default = excluded.video_default,
+                download_quality = excluded.download_quality,
+                theme = excluded.theme,
+                lang = excluded.lang,
+                lang_auto = excluded.lang_auto,
+                updates_auto = excluded.updates_auto,
+                filename_tpl = excluded.filename_tpl,
+                norm_loudness = excluded.norm_loudness,
+                telemetry = excluded.telemetry,
+                saved_at = excluded.saved_at
+            "#,
+            params![
+                prefs.out_dir.as_deref(),
+                prefs.audio_dir.as_deref(),
+                prefs.video_dir.as_deref(),
+                prefs.audio_default.as_deref(),
+                prefs.video_default.as_deref(),
+                prefs.download_quality.as_deref(),
+                prefs.theme.as_deref(),
+                prefs.lang.as_deref(),
+                if prefs.lang_auto { 1 } else { 0 },
+                if prefs.updates_auto { 1 } else { 0 },
+                prefs.filename_tpl.as_deref(),
+                prefs.norm_loudness,
+                prefs.telemetry,
+                saved_at
+            ],
+        )
+        .context("failed to upsert preferences")?;
+        Ok(saved_at)
+    }
+
+    pub fn get_license(&self) -> Result<Option<LicenseRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT token, plan, status, expires_at, last_checked_at, device_count, device_limit, email FROM license WHERE id = 1 LIMIT 1",
+        )?;
+        let record = stmt
+            .query_row([], |row| {
+                Ok(LicenseRecord {
+                    token: row.get(0)?,
+                    plan: row.get(1)?,
+                    status: row.get(2)?,
+                    expires_at: row.get(3)?,
+                    last_checked_at: row.get(4)?,
+                    device_count: row.get::<_, Option<i64>>(5)?,
+                    device_limit: row.get::<_, Option<i64>>(6)?,
+                    email: row.get(7)?,
+                })
+            })
+            .optional()?;
+        Ok(record)
+    }
+
+    pub fn save_license(&self, record: &LicenseRecord) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO license (
+                id,
+                token,
+                plan,
+                status,
+                expires_at,
+                last_checked_at,
+                device_count,
+                device_limit,
+                email
+            ) VALUES (
+                1,
+                ?1,
+                ?2,
+                ?3,
+                ?4,
+                ?5,
+                ?6,
+                ?7,
+                ?8
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                token = excluded.token,
+                plan = excluded.plan,
+                status = excluded.status,
+                expires_at = excluded.expires_at,
+                last_checked_at = excluded.last_checked_at,
+                device_count = excluded.device_count,
+                device_limit = excluded.device_limit,
+                email = excluded.email
+            "#,
+            params![
+                record.token.as_deref(),
+                record.plan.as_deref(),
+                record.status.as_deref(),
+                record.expires_at.as_deref(),
+                record.last_checked_at.as_deref(),
+                record.device_count,
+                record.device_limit,
+                record.email.as_deref()
+            ],
+        )
+        .context("failed to upsert license")?;
+        Ok(())
+    }
+
+    pub fn delete_license(&self) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM license WHERE id = 1", [])
+            .context("failed to delete license record")?;
+        Ok(())
+    }
+
+    pub fn count_completed_downloads(&self) -> Result<u64> {
+        let conn = self.conn.lock();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM downloads WHERE status = 'done'",
+                [],
+                |row| row.get(0),
+            )
+            .context("failed to count completed downloads")?;
+        Ok(count.max(0) as u64)
     }
 }
 

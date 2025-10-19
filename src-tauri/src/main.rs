@@ -1,7 +1,10 @@
 mod commands;
+mod conversion;
+mod conversion_plan;
 mod db;
 mod diagnostics;
 mod media;
+mod player;
 mod state;
 mod worker;
 
@@ -20,7 +23,39 @@ fn main() {
             commands::resume_job,
             commands::cancel_job,
             commands::remove_job,
-            commands::diagnostics_get
+            commands::diagnostics_get,
+            commands::library_get_items,
+            commands::library_get_playlists,
+            commands::library_get_folders,
+            commands::library_create_folder,
+            commands::library_update_folder,
+            commands::library_delete_folder,
+            commands::library_get_default_paths,
+            commands::prefs_get,
+            commands::prefs_set,
+            commands::license_status,
+            commands::license_activate,
+            commands::license_verify,
+            commands::license_remove,
+            commands::system_check_update,
+            commands::system_open_logs,
+            commands::convert_prepare,
+            commands::convert_enqueue,
+            commands::convert_control,
+            commands::convert_remove,
+            commands::convert_list,
+            commands::shell_open_path,
+            commands::library_remove_items,
+            commands::library_save_playlists,
+            commands::downloads_set_playlist,
+            commands::downloads_set_folder,
+            commands::player_load,
+            commands::player_play,
+            commands::player_pause,
+            commands::player_stop,
+            commands::player_seek,
+            commands::player_set_volume,
+            commands::player_state
         ])
         .run(tauri::generate_context!())
         .expect("failed to run tauri application");

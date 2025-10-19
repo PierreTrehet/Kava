@@ -1,0 +1,797 @@
+{
+  "languages": {
+    "fr": "Fransızca",
+    "en": "İngilizce",
+    "es": "İspanyolca",
+    "ptBR": "Portekizce (Brezilya)",
+    "de": "Almanca",
+    "it": "İtalyanca",
+    "id": "Endonezce",
+    "zhHans": "Basitleştirilmiş Çince",
+    "ar": "Arapça",
+    "tr": "Türkçe"
+  },
+  "common": {
+    "actions": {
+      "cancel": "İptal",
+      "close": "Kapat",
+      "download": "İndir",
+      "save": "Kaydet",
+      "selectAll": "Tümünü seç",
+      "deselectAll": "Seçimi kaldır",
+      "manage": "Yönet",
+      "open": "Aç",
+      "apply": "Uygula",
+      "retry": "Tekrar dene",
+      "pause": "Duraklat",
+      "resume": "Sürdür",
+      "delete": "Sil",
+      "confirm": "Onayla"
+    },
+    "states": {
+      "loading": "Yükleniyor…",
+      "processing": "İşleniyor…",
+      "idle": "Beklemede",
+      "error": "Hata",
+      "success": "Başarılı"
+    },
+    "labels": {
+      "audio": "Ses",
+      "video": "Video",
+      "playlist": "Çalma listesi",
+      "unknown": "Bilinmiyor",
+      "untitled": "Başlıksız",
+      "path": "Yol",
+      "duration": "Süre",
+      "format": "Biçim",
+      "name": "Ad",
+      "source": "Kaynak",
+      "license": "Lisans",
+      "uploader": "Sanatçı / Kanal"
+    },
+    "quality": {
+      "low": "Düşük",
+      "medium": "Orta",
+      "high": "Yüksek"
+    },
+    "formats": {
+      "progressive": "Progresif",
+      "video": "Video",
+      "audio": "Ses",
+      "subtitle": "Altyazı",
+      "other": "Diğer"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "Nihai indirici"
+    },
+    "nav": {
+      "downloads": {
+        "label": "İndirmeler",
+        "description": "Analiz ve sıra"
+      },
+      "library": {
+        "label": "Kütüphane",
+        "description": "Yerel kütüphane"
+      },
+      "settings": {
+        "label": "Ayarlar",
+        "description": "Tercihler ve teşhis"
+      },
+      "help": {
+        "label": "Yardım",
+        "description": "Destek ve SSS"
+      }
+    },
+    "freemiumNotice": "Freemium: {{count}} indirme kaldı",
+    "licenseBadge": "Lisans: CC / Standart / Bilinmiyor (bilgi)",
+    "footerDisclaimer": "Kava içerik lisansına göre indirmeleri engellemez. Kullanım haklarınızı doğrulamak sizin sorumluluğunuzdadır."
+  },
+  "help": {
+    "title": "Yardım ve SSS",
+    "subtitle": "En yaygın sorunları çözmek için ipuçları.",
+    "placeholder": "Yardım içeriği hazırlanıyor."
+  },
+  "settings": {
+    "title": "Ayarlar",
+    "subtitle": "Tercihlerinizi ve teşhisleri ayarlayın.",
+    "downloads": {
+      "title": "İndirmeler",
+      "description": "Standart modda indirirken kullanılacak varsayılan kaliteyi seçin.",
+      "defaultQualityLabel": "Varsayılan kalite",
+      "qualityCurrent": "Mevcut kalite: {{quality}}",
+      "qualityOptions": {
+        "low": "Düşük — Daha küçük dosyaları önceliklendirir (360p / ~96 kbps ses)",
+        "medium": "Orta — Boyut ve kalite arasında denge (720p / ~160 kbps ses)",
+        "high": "Yüksek — Mevcut en iyi kalite (1080p+ / ~320 kbps ses)"
+      },
+      "qualityLabels": {
+        "low": "Düşük",
+        "medium": "Orta",
+        "high": "Yüksek"
+      }
+    },
+    "language": {
+      "title": "Dil",
+      "description": "Uygulamanın dilini seçin.",
+      "label": "Uygulama dili"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "Analiz başarısız oldu. Bağlantıyı kontrol edip tekrar deneyin.",
+        "invalidUrl": "Geçersiz URL. Tekrar denemeden önce bağlantıyı kontrol edin.",
+        "ytdlpGeneric": "Analiz başarısız: yt-dlp bir hata döndürdü.",
+        "ytdlpMessage": "Analiz başarısız: {{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "Bu URL için uyumlu bir format bulunamadı.",
+      "download": "İndir",
+      "downloading": "Devam ediyor…",
+      "openFormats": "Kullanılabilir formatları aç",
+      "managePlaylist": "Çalma listesini yönet",
+      "label": "Bir medya URL'si yapıştırın",
+      "analyzing": "Analiz ediliyor…",
+      "processingDownload": "İndiriliyor…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "İndirmeler",
+      "empty": "Şu anda indirme yok.",
+      "loading": "Güncelleniyor…",
+      "columns": {
+        "title": "Başlık",
+        "format": "Biçim",
+        "progress": "İlerleme",
+        "rate": "Hız",
+        "added": "Eklendi",
+        "actions": "İşlemler"
+      },
+      "status": {
+        "completed": "Tamamlandı",
+        "paused": "Duraklatıldı",
+        "canceled": "Durduruldu",
+        "error": "Hata",
+        "active": "Devam ediyor"
+      },
+      "actions": {
+        "associatePlaylist": "Çalma listesine bağla",
+        "associateFolder": "Klasöre bağla",
+        "pause": "Duraklat",
+        "resume": "Sürdür",
+        "retry": "Tekrar dene",
+        "cancel": "İptal",
+        "remove": "Kaldır",
+        "cleanCompleted": "Tamamlananları temizle"
+      },
+      "badges": {
+        "source": "Kaynak: {{source}}",
+        "playlist": "Çalma listesi: {{name}}",
+        "folder": "Klasör: {{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} öğe",
+        "errorFallback": "Hata",
+        "canceledFallback": "Durduruldu",
+        "pausedFallback": "Duraklatıldı"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} parça",
+      "playlistCount": "{{count}} parça",
+      "playlistCount_plural": "{{count}} parça",
+      "duration": "Süre {{duration}}",
+      "license": "Lisans {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "Creative Commons",
+        "standard": "Standart",
+        "unknown": "Bilinmiyor"
+      }
+    },
+    "sort": {
+      "label": "Sırala",
+      "options": {
+        "title": "Başlığa göre sırala",
+        "uploader": "Sanatçıya göre sırala",
+        "createdAt": "Tarihe göre sırala"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "mevcut en iyi ses parçası",
+      "mp3ConversionNote": "{{reference}} kaynağından dönüştürüldü",
+      "audioFormatFallback": "Ses {{ext}}",
+      "audioNativeLabel": "Ses ({{label}}, kalite {{quality}})",
+      "audioMp3FallbackLabel": "MP3 ses (dönüşüm, kalite {{quality}})",
+      "audioMp3ConversionLabel": "MP3 ses (dönüşüm, kalite {{quality}})",
+      "videoFormatFallback": "Video {{ext}}",
+      "videoLabel": "Video ({{label}}, kalite {{quality}})",
+      "qualityToken": {
+        "low": "düşük",
+        "medium": "orta",
+        "high": "yüksek"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "Çalma listesi adı gerekli.",
+      "playlistCreateFailed": "Çalma listesi oluşturulamadı.",
+      "noDownloadSelected": "Herhangi bir indirme seçilmedi.",
+      "playlistAssociationFailed": "Çalma listesi bağlanamadı.",
+      "folderCreateFailed": "Klasör oluşturulamadı.",
+      "folderAssociationFailed": "Klasör bağlanamadı.",
+      "urlRequired": "İndirmeye başlamadan önce bir URL yapıştırın.",
+      "analysisInProgress": "Analiz sürüyor. Lütfen bekleyin.",
+      "audioTrackRequired": "Bu video için bir ses parçası seçin.",
+      "enqueueFailed": "İndirme başlatılamadı.",
+      "noFormatSelected": "Herhangi bir format seçilmedi.",
+      "playlistAnalysisMissing": "Çalma listesi analizi bulunamadı.",
+      "playlistSelectionRequired": "Çalma listesinden en az bir öğe seçin.",
+      "noPlanForSelection": "Bu seçim için uygun format yok.",
+      "analysisFailed": "Analiz tamamlanamadı."
+    },
+    "toasts": {
+      "playlistCreated": "{{name}} çalma listesi oluşturuldu",
+      "playlistCreateErrorTitle": "Çalma listesi oluşturulamıyor",
+      "playlistAssociationSuccess": "{{name}} çalma listesine bağlandı",
+      "playlistDissociated": "Çalma listesi bağlantısı kaldırıldı",
+      "genericAssociationError": "Bağlantı başarısız",
+      "folderCreated": "{{name}} klasörü hazır",
+      "folderCreateErrorTitle": "Klasör oluşturulamıyor",
+      "folderAssociationSuccess": "{{name}} klasörüne bağlandı",
+      "folderDissociated": "Klasör bağlantısı kaldırıldı",
+      "alreadyQueued": "İndirme zaten kuyruğa alındı veya çalışıyor.",
+      "recentlyAdded": "İndirme az önce eklendi.",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "Çalma listesi kuyruğa eklendi ({{count}} öğe)",
+      "downloadEnqueued": "İndirme kuyruğa eklendi"
+    },
+    "labels": {
+      "playlist": "Çalma listesi",
+      "untitled": "Başlıksız",
+      "unknown": "Bilinmiyor"
+    },
+    "formats": {
+      "emptyMessage": "Bu URL için kullanılabilir format bulunamadı.",
+      "columns": {
+        "type": "Tür",
+        "details": "Detaylar",
+        "rate": "Bit hızı",
+        "size": "Boyut",
+        "action": "İşlem"
+      },
+      "progressive": {
+        "title": "Progresif video",
+        "description": "Ses içeren tek video akışı."
+      },
+      "adaptive": {
+        "title": "Uyarlanabilir video",
+        "description": "Uyumlu bir ses parçası seçin."
+      },
+      "audio": {
+        "title": "Ses parçaları",
+        "description": "Mevcut sesi indirin veya MP3'e dönüştürün.",
+        "associatedLabel": "İlgili ses:",
+        "noAudioAvailable": "Mevcut ses parçası yok.",
+        "downloadMp3": "MP3 olarak indir",
+        "mp3Hint": "İndirme sonrası otomatik olarak MP3'e dönüştürülür."
+      },
+      "subtitles": {
+        "title": "Algılanan altyazılar",
+        "unknownLanguage": "Bilinmeyen dil",
+        "notice": "Altyazı indirme özelliği ileride eklenecektir."
+      }
+    },
+    "page": {
+      "badge": "Yönet",
+      "title": "İndirmeler",
+      "supportButton": "Desteklenen platformlar",
+      "mode": {
+        "badge": "İndirme modu",
+        "playlistHint": "Çalma listeleri için standart akış uygulanır.",
+        "description": "Hızlı seçim veya gelişmiş formatlar arasında geçiş yapın.",
+        "standard": "Standart mod",
+        "expert": "Uzman modu"
+      }
+    },
+    "expertModal": {
+      "title": "Mevcut formatlar",
+      "description": "Bir format seçin ve ilgili \"İndir\" düğmesini kullanın."
+    },
+    "playlist": {
+      "banner": "Çalma listesi algılandı; sadece standart mod kullanılabilir.",
+      "modal": {
+        "title": "Çalma listesi: öğe seçimi",
+        "targetLabel": "Format:",
+        "qualityLabel": "Kalite:",
+        "selectionCount": "Seçim: {{selected}}/{{total}}",
+        "selectAll": "Tümünü seç",
+        "deselectAll": "Seçimi kaldır",
+        "downloadSelection": "Seçilenleri indir",
+        "columns": {
+          "select": "Seç",
+          "title": "Başlık",
+          "uploader": "Sanatçı / Kanal",
+          "duration": "Süre"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "Çalma listeleri",
+      "subtitle": "Ortamlarınızı düzenleyin ve dinleme ya da izleme oturumları hazırlayın.",
+      "placeholder": "Çalma listesi adı",
+      "createButton": "Ekle",
+      "empty": {
+        "title": "Henüz çalma listesi yok.",
+        "subtitle": "Favorilerinizi dilediğiniz gibi gruplayacak ilk çalma listenizi oluşturun."
+      },
+      "countLabel": "{{count}} parça",
+      "countLabel_plural": "{{count}} parça",
+      "moreItems": "+ {{count}} daha",
+      "moreItems_plural": "+ {{count}} daha",
+      "addHint": "Kitaplıktaki öğelerin “…” menüsünden medya ekleyin."
+    },
+    "detail": {
+      "state": {
+        "queued": "Kuyrukta",
+        "analyzing": "Analiz ediliyor",
+        "ready": "Hazır",
+        "downloading": "İndiriliyor",
+        "postprocessing": "Son işlem",
+        "completed": "Tamamlandı",
+        "paused": "Duraklatıldı",
+        "canceled": "İptal edildi",
+        "error": "Hata"
+      },
+      "info": {
+        "state": "Durum",
+        "format": "Biçim",
+        "duration": "Süre"
+      },
+      "progress": {
+        "title": "İlerleme",
+        "rate": "Hız {{value}}",
+        "eta": "Kalan {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "Bilinmiyor"
+      },
+      "preview": {
+        "loading": {
+          "title": "Analiz ediliyor…",
+          "subtitle": "Meta veriler {{url}} kaynağından alınıyor.",
+          "defaultUrl": "bağlantınız"
+        },
+        "error": {
+          "title": "Analiz başarısız",
+          "subtitle": "Lütfen bağlantıyı kontrol edip yeniden deneyin."
+        },
+        "license": "Lisans",
+        "playlist": {
+          "title": "Çalma listesi",
+          "badge": "{{count}} parça",
+          "empty": "Parça ayrıntıları indirme tamamlandığında gösterilecek.",
+          "more": "… ve {{count}} ek parça."
+        }
+      },
+      "ready": {
+        "title": "İndirmeye hazır",
+        "description": "Bu içeriği kuyruğa eklemek için \"{{action}}\" düğmesine basın. İndirme başladıktan sonra ilerleme burada görünecek."
+      },
+      "empty": {
+        "title": "Herhangi bir öğe seçilmedi",
+        "description": "Kaynağı otomatik analiz etmek için bir bağlantı yapıştırın veya kuyruktan mevcut bir indirmeyi seçin."
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "Kütüphane",
+      "subtitle": "Önceki indirmelerinizi gözden geçirin.",
+      "errors": {
+        "loadFailed": "Kütüphane yüklenemedi.",
+        "missingFilePath": "Dosya yolu eksik.",
+        "noSelection": "Herhangi bir medya seçilmedi."
+      },
+      "labels": {
+        "playlist": "Çalma listesi"
+      },
+      "actions": {
+        "managePlaylists": "Playlistleri yönet",
+        "manageFolders": "Klasörleri yönet",
+        "activeConversions": "Devam eden dönüştürmeler"
+      },
+      "toasts": {
+        "playlistSaveFailed": "Çalma listeleri kaydedilemedi.",
+        "videoPreparing": "Video hazırlanıyor…",
+        "videoReady": "Video oynatmaya hazır",
+        "conversionFailedTitle": "Dönüştürme başarısız",
+        "conversionFailedMessage": "ffmpeg bu videoyu gömülü oynatıcı için hazırlayamadı.",
+        "embeddedUnavailableTitle": "Gömülü oynatıcı kullanılamıyor",
+        "embeddedUnavailableMessage": "HTML5 oynatma hazırlanamadı.",
+        "playingEmbedded": "Gömülü oynatıcıyla oynatılıyor",
+        "playingConverted": "Otomatik dönüştürme ile oynatılıyor",
+        "html5FailedTitle": "HTML5 oynatma kullanılamıyor",
+        "html5FailedMessage": "Sistem codec'lerini (GStreamer gst-libav / gst-plugins-bad) kurun veya bu video için harici oynatıcı kullanın.",
+        "fileMissing": "Dosya bulunamadı",
+        "fileMissingDescription": "Dosya artık diskinizde mevcut değil.",
+        "playbackFailed": "Oynatma başarısız",
+        "playbackFailedVlc": "libVLC bu dosyayı oynatamadı. VLC kurulumunuzu kontrol edin.",
+        "playbackFailedHtml5": "Gömülü oynatıcıda gerekli codec'ler yok. GStreamer (gst-libav, gst-plugins-bad) kurun.",
+        "deleteFailed": "Medya kaldırılamadı.",
+        "playlistCreated": "{{name}} çalma listesi oluşturuldu",
+        "playlistCreateFailedTitle": "Çalma listesi oluşturulamıyor",
+        "playlistCreateFailedMessage": "Çalma listesi oluşturulamadı.",
+        "playlistAssociationSuccess": "{{name}} çalma listesine bağlandı",
+        "playlistDissociated": "Çalma listesi bağlantısı kaldırıldı",
+        "playlistAssociationFailedMessage": "Çalma listesine bağlanamadı.",
+        "genericAssociationError": "Bağlantı başarısız",
+        "folderCreated": "{{name}} klasörü hazır",
+        "folderCreateFailedTitle": "Klasör oluşturulamıyor",
+        "folderCreateFailedMessage": "Klasör oluşturulamadı.",
+        "folderUpdated": "{{name}} klasörü güncellendi",
+        "folderUpdateFailedTitle": "Klasör güncellenemiyor",
+        "folderUpdateFailedMessage": "Klasör güncellenemedi.",
+        "folderDeleted": "Klasör kaldırıldı",
+        "folderDeleteFailedTitle": "Klasör silinemiyor",
+        "folderDeleteFailedMessage": "Klasör silinemedi.",
+        "folderAssociationSuccess": "{{name}} klasörüne bağlandı",
+        "folderDetached": "Klasör bağlantısı kaldırıldı",
+        "folderAssociationFailedTitle": "Klasöre bağlanılamıyor",
+        "folderAssociationFailedMessage": "Klasör bağlanamadı.",
+        "cancelFailed": "İptal başarısız",
+        "cancelFailedMessage": "Dönüştürme iptal edilemedi.",
+        "openFolderFailed": "Klasör açılamadı",
+        "autoPlaySoon": "Otomatik oynatma yakında eklenecek.",
+        "nextInQueue": "Kuyruktaki sonraki öğe",
+        "previousInQueue": "Kuyruktaki önceki öğe"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "Aramanızla eşleşen medya bulunamadı.",
+        "subtitle": "Kütüphanenizi büyütmek için içerik indirin."
+      },
+      "table": {
+        "ariaLabel": "İndirilen medya kütüphanesi",
+        "columns": {
+          "media": "Medya",
+          "duration": "Süre",
+          "format": "Format",
+          "source": "Kaynak",
+          "collection": "Klasör / Playlist",
+          "actions": "Eylemler"
+        }
+      },
+      "search": {
+        "placeholder": "Bir başlık veya sanatçı ara",
+        "ariaLabel": "Bir başlık veya sanatçı ara"
+      },
+      "filters": {
+        "formatAll": "Tümü",
+        "sourceAll": "Tümü"
+      }
+    },
+    "filters": {
+      "playlist": {
+        "label": "Çalma listesine göre filtrele",
+        "all": "Tüm çalma listeleri",
+        "unknown": "Bilinmeyen çalma listesi"
+      },
+      "folder": {
+        "label": "Klasöre göre filtrele",
+        "all": "Tüm klasörler",
+        "none": "Klasör yok",
+        "unknown": "Bilinmeyen klasör",
+        "untitled": "Adsız klasör"
+      }
+    },
+    "actions": {
+      "play": "Oynat",
+      "pause": "Duraklat",
+      "associateFolder": "Bir klasöre bağla",
+      "associatePlaylist": "Bir playlist'e bağla",
+      "convert": "Medyayı dönüştür",
+      "delete": "Kütüphaneden kaldır"
+    },
+    "sources": {
+      "unknown": "Bilinmeyen kaynak"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "Kütüphane seçenekleri",
+        "playlistsTitle": "Playlistler",
+        "create": "Playlist oluştur",
+        "manage": "Playlistleri yönet…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "Bir playlist'e bağla",
+      "description": "Playlist'ler medya arşivinizi kütüphanede düzenlemenize yardımcı olur.",
+      "descriptionWithItem": "“{{title}}” için bir playlist seçin. Playlist'ler kütüphane görünümünde medyayı filtrelemek için kullanılabilir.",
+      "searchPlaceholder": "Playlist ara",
+      "noneOption": "Playlist yok",
+      "noResults": "Aramanızla eşleşen bir playlist bulunamadı.",
+      "itemCount": "{{count}} parça",
+      "itemCount_plural": "{{count}} parça",
+      "createButton": "Playlist oluştur…",
+      "createNameLabel": "Playlist adı",
+      "createPlaceholder": "Rahat akşamım",
+      "back": "Geri",
+      "createAction": "Oluştur",
+      "errors": {
+        "generic": "Playlist bağlanamadı. Lütfen tekrar deneyin.",
+        "nameRequired": "Lütfen bir playlist adı girin.",
+        "createFailed": "Playlist oluşturulamadı."
+      }
+    },
+    "folderAssociation": {
+      "title": "Bir klasöre bağla",
+      "description": "İndirmelerinizi düzenlemek için özel bir klasör kullanın.",
+      "descriptionWithItem": "“{{title}}” için bir klasör seçin. Özel klasörler indirmelerinizi sınıflandırmayı kolaylaştırır.",
+      "searchPlaceholder": "Klasör ara",
+      "defaultOption": "Varsayılan klasör",
+      "emptyMessage": "Uyumlu klasör yok. Başlamak için bir klasör oluşturun.",
+      "kind": {
+        "audio": "Ses",
+        "video": "Video",
+        "mixed": "Karışık"
+      },
+      "createButton": "Klasör oluştur…",
+      "create": {
+        "nameLabel": "Klasör adı",
+        "namePlaceholder": "İndirilenlerim",
+        "baseLabel": "Üst klasör",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "Gözat…",
+        "preview": "Nihai yol: {{path}}",
+        "back": "Geri",
+        "action": "Oluştur"
+      },
+      "errors": {
+        "generic": "Klasör bağlanamadı. Lütfen tekrar deneyin.",
+        "nameRequired": "Lütfen klasör adı girin.",
+        "pathRequired": "Lütfen bir klasör yolu girin.",
+        "createFailed": "Klasör oluşturulamadı.",
+        "browseFailed": "Klasör seçilemedi."
+      }
+    },
+    "folderManager": {
+      "title": "Klasörleri yönet",
+      "description": "İndirmelerinizi düzenlemek için özel klasörler oluşturun ve düzenleyin.",
+      "createSection": {
+        "title": "Klasör oluştur",
+        "nameLabel": "Ad",
+        "namePlaceholder": "İndirmelerim",
+        "baseLabel": "Üst klasör",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "Gözat…",
+        "preview": "Nihai yol: {{path}}",
+        "action": "Ekle"
+      },
+      "list": {
+        "title": "Kayıtlı klasörler",
+        "count": "{{count}} klasör",
+        "count_plural": "{{count}} klasör",
+        "empty": "Henüz kayıtlı klasör yok."
+      },
+      "edit": {
+        "title": "{{name}} klasörünü düzenle",
+        "nameLabel": "Ad",
+        "baseLabel": "Üst klasör",
+        "preview": "Nihai yol: {{path}}"
+      },
+      "actions": {
+        "open": "Klasörü aç",
+        "edit": "Klasörü düzenle",
+        "delete": "Klasörü sil"
+      },
+      "kind": {
+        "audio": "Ses",
+        "video": "Video",
+        "mixed": "Karışık"
+      },
+      "errors": {
+        "nameRequired": "Lütfen klasör adı girin.",
+        "baseRequired": "Lütfen bir üst klasör seçin.",
+        "createFailed": "Klasör oluşturulamadı.",
+        "updateFailed": "Klasör güncellenemedi.",
+        "deleteFailed": "Klasör silinemedi.",
+        "browseFailed": "Klasör seçilemedi."
+      },
+      "delete": {
+        "title": "Bu klasör silinsin mi?",
+        "description": "Bu klasöre bağlı tüm öğeler kütüphaneden kaldırılacak. Diskteki dosyalar etkilenmeyecek."
+      }
+    },
+    "playlistManager": {
+      "title": "Çalma listeleri",
+      "subtitle": "Ortamlarınızı düzenleyin ve dinleme ya da izleme oturumları hazırlayın.",
+      "placeholder": "Çalma listesi adı",
+      "createButton": "Ekle",
+      "empty": {
+        "title": "Henüz çalma listesi yok.",
+        "subtitle": "Favorilerinizi dilediğiniz gibi gruplayacak ilk çalma listenizi oluşturun."
+      },
+      "countLabel": "{{count}} parça",
+      "countLabel_plural": "{{count}} parça",
+      "moreItems": "+ {{count}} daha",
+      "moreItems_plural": "+ {{count}} daha",
+      "addHint": "Kitaplıktaki öğelerin “…” menüsünden medya ekleyin."
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "Oynatma başarısız",
+        "html5Description": "Gömülü oynatıcı bu dosyayı oynatamıyor.",
+        "vlcDescription": "libVLC bu dosyayı oynatamadı. libVLC'nin kurulu ve dosyanın erişilebilir olduğundan emin olun.",
+        "openExternal": "Dosya varsayılan oynatıcıyla açılamadı."
+      },
+      "toasts": {
+        "previousTitle": "Kuyruktan önceki seçim",
+        "nextTitle": "Kuyruktan sonraki seçim",
+        "queueDescription": "Otomatik oynatma yakında eklenecek."
+      },
+      "overlay": {
+        "html5Video": "Gömülü oynatıcı üzerinden oynatılıyor",
+        "vlcVideo": "libVLC üzerinden oynatılıyor"
+      },
+      "meta": {
+      "noSelectionTitle": "Seçim yok",
+      "noSelectionSubtitle": "Oynatmak için bir medya seçin.",
+      "loadingTitle": "Analiz sürüyor",
+      "readyHint": "Oynatmaya hazır",
+      "defaultArtworkAlt": "Medya görseli"
+      },
+      "actions": {
+        "openExternal": "Sistem oynatıcısıyla aç"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "Desteklenen başlıca platformlar",
+      "subtitle": "Favori hizmetinizin indirme motoru tarafından desteklenip desteklenmediğini hemen kontrol edin.",
+      "searchTitle": "Nelerin mevcut olduğunu görmek ister misiniz?",
+      "searchSubtitle": "Desteklenen yüzlerce platformu keşfetmek için birkaç harf yazın.",
+      "searchPlaceholder": "Platform ara (YouTube, Twitch, RSS vb.)",
+      "noResults": "“{{query}}” için sonuç bulunamadı.",
+      "noResultsHint": "Farklı bir anahtar sözcük veya alan adı parçası deneyin.",
+      "emptySearch": "Eşleşen platformları görmek için yazmaya başlayın.",
+      "badge": {
+        "broken": "Geçici sorun var"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "Videolar, çalma listeleri ve kanallar"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "Canlı yayınlar, VOD ve klipler"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "Kısa dikey videolar"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels, açık gönderiler ve hikâyeler"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "Herkese açık MP4/WebM videolar"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "Herkese açık videolar ve Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "Kurumsal videolar ve eğitimler"
+      },
+      "rss": {
+        "label": "Podcast RSS",
+        "title": "Podcast RSS",
+        "description": "Ses akışları ve bölümler"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "Yaratıcı ve profesyonel videolar"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "Medyayı dönüştür",
+      "subtitle": "{{title}} için çıkış formatını seçin.",
+      "unknownTitle": "bu içerik",
+      "loading": "Hazırlanıyor…",
+      "errors": {
+        "pathMissing": "Bu içerik için dosya yolu bulunamadı.",
+        "fileMissing": "Dosya bulunamadı",
+        "noFormat": "Bir format seçin",
+        "noDirectory": "Çıkış klasörü belirtin"
+      },
+      "toasts": {
+        "enqueued": "Dönüştürme kuyruğa eklendi",
+        "failed": "Dönüştürme başarısız"
+      },
+      "source": {
+        "title": "Kaynak",
+        "name": "Ad",
+        "path": "Yol",
+        "duration": "Süre",
+        "container": "Kapsayıcı",
+        "unknown": "Bilinmiyor"
+      },
+      "suggestions": {
+        "title": "Önerilen formatlar"
+      },
+      "parameters": {
+        "title": "Parametreler",
+        "audio": {
+          "bitrate": "Bit hızı (kb/s)",
+          "loudnorm": "Ses normalizasyonu"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "Ön ayar",
+          "maxResolution": "Maks. çözünürlük",
+          "fps": "FPS",
+          "source": "Kaynak",
+          "remux": "Remux (yeniden kodlama yok)"
+        },
+        "common": {
+          "copySubs": "Altyazıları kopyala",
+          "copyChapters": "Bölümleri kopyala",
+          "overwrite": "Dosya varsa üzerine yaz"
+        }
+      },
+      "output": {
+        "title": "Çıkış",
+        "directory": "Çıkış klasörü",
+        "directoryPlaceholder": "C:\\Users\\Me\\Videos",
+        "template": "Adlandırma şablonu",
+        "templateHint": "Değişkenler: %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "preview": "Önizleme: {{path}}"
+      },
+      "actions": {
+        "convert": "Dönüştür"
+      }
+    },
+    "progress": {
+      "title": "Devam eden dönüştürmeler",
+      "description": "Dönüştürme ilerlemesini takip edin ve gerekirse iptal edin.",
+      "empty": {
+        "title": "Aktif dönüştürme yok.",
+        "subtitle": "Buradan takip etmek için kitaplıktan bir dönüştürme başlatın."
+      },
+      "time": {
+        "seconds_one": "{{count}} sn kaldı",
+        "seconds_other": "{{count}} sn kaldı",
+        "minutesSeconds": "{{minutes}} dk {{seconds}} sn kaldı"
+      },
+      "rate": {
+        "kbps": "{{value}} KB/sn",
+        "mbps": "{{value}} MB/sn"
+      }
+    }
+  }
+}

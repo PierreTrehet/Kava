@@ -42,9 +42,9 @@ type QueueStore = {
 
 let queueEventListener: Promise<UnlistenFn> | null = null;
 
-export const useQueueStore = create<QueueStore>((set, get) => {
+export const useQueueStore = create<QueueStore>((set) => {
   if (typeof window !== "undefined" && !queueEventListener) {
-    queueEventListener = listen<QueueEventPayload>(QUEUE_EVENT, (event) => {
+    const listenerPromise = listen<QueueEventPayload>(QUEUE_EVENT, (event) => {
       const { job, removed } = event.payload;
       set((state) => {
         const nextJobs = [...state.jobs];
@@ -60,7 +60,11 @@ export const useQueueStore = create<QueueStore>((set, get) => {
         }
         return { ...state, jobs: nextJobs };
       });
-    }).catch((error) => {
+    });
+
+    queueEventListener = listenerPromise;
+
+    listenerPromise.catch((error) => {
       console.error("Unable to attach queue listener", error);
       queueEventListener = null;
     });
@@ -84,7 +88,7 @@ export const useQueueStore = create<QueueStore>((set, get) => {
         console.log("[queue] enqueue", payload);
         const response = await enqueueDownload(payload);
         console.log("[queue] enqueue success", response);
-        return response.id;
+        return response.ids?.[0] ?? response.id;
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));

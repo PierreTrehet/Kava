@@ -1,0 +1,797 @@
+{
+  "languages": {
+    "fr": "法语",
+    "en": "英语",
+    "es": "西班牙语",
+    "ptBR": "葡萄牙语（巴西）",
+    "de": "德语",
+    "it": "意大利语",
+    "id": "印尼语",
+    "zhHans": "简体中文",
+    "ar": "阿拉伯语",
+    "tr": "土耳其语"
+  },
+  "common": {
+    "actions": {
+      "cancel": "取消",
+      "close": "关闭",
+      "download": "下载",
+      "save": "保存",
+      "selectAll": "全选",
+      "deselectAll": "取消全选",
+      "manage": "管理",
+      "open": "打开",
+      "apply": "应用",
+      "retry": "重试",
+      "pause": "暂停",
+      "resume": "继续",
+      "delete": "删除",
+      "confirm": "确认"
+    },
+    "states": {
+      "loading": "加载中…",
+      "processing": "处理中…",
+      "idle": "待机",
+      "error": "错误",
+      "success": "成功"
+    },
+    "labels": {
+      "audio": "音频",
+      "video": "视频",
+      "playlist": "播放列表",
+      "unknown": "未知",
+      "untitled": "无标题",
+      "path": "路径",
+      "duration": "时长",
+      "format": "格式",
+      "name": "名称",
+      "source": "来源",
+      "license": "许可",
+      "uploader": "作者 / 频道"
+    },
+    "quality": {
+      "low": "低",
+      "medium": "中",
+      "high": "高"
+    },
+    "formats": {
+      "progressive": "渐进式",
+      "video": "视频",
+      "audio": "音频",
+      "subtitle": "字幕",
+      "other": "其他"
+    }
+  },
+  "appShell": {
+    "brand": {
+      "name": "Kava",
+      "tagline": "终极下载器"
+    },
+    "nav": {
+      "downloads": {
+        "label": "下载",
+        "description": "分析与队列"
+      },
+      "library": {
+        "label": "媒体库",
+        "description": "本地媒体库"
+      },
+      "settings": {
+        "label": "设置",
+        "description": "首选项与诊断"
+      },
+      "help": {
+        "label": "帮助",
+        "description": "支持与常见问题"
+      }
+    },
+    "freemiumNotice": "免费版：剩余 {{count}} 次下载",
+    "licenseBadge": "许可：CC / 标准 / 未知（信息）",
+    "footerDisclaimer": "Kava 不会根据内容许可阻止下载。您需自行确认使用权限。"
+  },
+  "help": {
+    "title": "帮助与常见问题",
+    "subtitle": "解决最常见问题的提示。",
+    "placeholder": "帮助内容正在准备中。"
+  },
+  "settings": {
+    "title": "设置",
+    "subtitle": "调整您的偏好和诊断。",
+    "downloads": {
+      "title": "下载",
+      "description": "选择标准模式下载时使用的默认质量。",
+      "defaultQualityLabel": "默认质量",
+      "qualityCurrent": "当前质量：{{quality}}",
+      "qualityOptions": {
+        "low": "低 — 优先较小文件（360p / 音频约96 kbps）",
+        "medium": "中 — 在大小与质量之间取得平衡（720p / 音频约160 kbps）",
+        "high": "高 — 最佳可用质量（1080p+ / 音频约320 kbps）"
+      },
+      "qualityLabels": {
+        "low": "低",
+        "medium": "中",
+        "high": "高"
+      }
+    },
+    "language": {
+      "title": "语言",
+      "description": "选择应用程序的语言。",
+      "label": "应用语言"
+    }
+  },
+  "downloads": {
+    "analysis": {
+      "errors": {
+        "default": "分析失败。请检查链接后重试。",
+        "invalidUrl": "无效的链接。重试前请确认链接。",
+        "ytdlpGeneric": "分析失败：yt-dlp 返回错误。",
+        "ytdlpMessage": "分析失败：{{message}}"
+      }
+    },
+    "pasteBar": {
+      "noCompatible": "未检测到与此 URL 兼容的格式。",
+      "download": "下载",
+      "downloading": "进行中…",
+      "openFormats": "打开可用格式",
+      "managePlaylist": "管理播放列表",
+      "label": "粘贴媒体 URL",
+      "analyzing": "分析中…",
+      "processingDownload": "正在下载…",
+      "placeholder": "https://"
+    },
+    "queue": {
+      "title": "下载",
+      "empty": "暂无下载。",
+      "loading": "正在刷新…",
+      "columns": {
+        "title": "标题",
+        "format": "格式",
+        "progress": "进度",
+        "rate": "速率",
+        "added": "添加时间",
+        "actions": "操作"
+      },
+      "status": {
+        "completed": "已完成",
+        "paused": "已暂停",
+        "canceled": "已停止",
+        "error": "错误",
+        "active": "进行中"
+      },
+      "actions": {
+        "associatePlaylist": "关联到播放列表",
+        "associateFolder": "关联到文件夹",
+        "pause": "暂停",
+        "resume": "继续",
+        "retry": "重试",
+        "cancel": "取消",
+        "remove": "移除",
+        "cleanCompleted": "清理已完成"
+      },
+      "badges": {
+        "source": "来源：{{source}}",
+        "playlist": "播放列表：{{name}}",
+        "folder": "文件夹：{{name}}"
+      },
+      "progress": {
+        "playlist": "{{done}}/{{total}} 个项目",
+        "errorFallback": "错误",
+        "canceledFallback": "已停止",
+        "pausedFallback": "已暂停"
+      },
+      "noActions": "—"
+    },
+    "card": {
+      "progress": {
+        "percent": "{{value}}%",
+        "playlist": "{{done}}/{{total}}"
+      },
+      "playlistProgress": "{{done}}/{{total}} 首",
+      "playlistCount": "{{count}} 首",
+      "playlistCount_plural": "{{count}} 首",
+      "duration": "时长 {{duration}}",
+      "license": "许可 {{license}}",
+      "licenseLabels": {
+        "creativeCommons": "知识共享",
+        "standard": "标准",
+        "unknown": "未知"
+      }
+    },
+    "sort": {
+      "label": "排序",
+      "options": {
+        "title": "按标题排序",
+        "uploader": "按创作者排序",
+        "createdAt": "按日期排序"
+      }
+    },
+    "standard": {
+      "bestAudioFallback": "最佳可用音轨",
+      "mp3ConversionNote": "从 {{reference}} 转换",
+      "audioFormatFallback": "音频 {{ext}}",
+      "audioNativeLabel": "音频（{{label}}，质量 {{quality}}）",
+      "audioMp3FallbackLabel": "MP3 音频（转换，质量 {{quality}}）",
+      "audioMp3ConversionLabel": "MP3 音频（转换，质量 {{quality}}）",
+      "videoFormatFallback": "视频 {{ext}}",
+      "videoLabel": "视频（{{label}}，质量 {{quality}}）",
+      "qualityToken": {
+        "low": "低",
+        "medium": "中",
+        "high": "高"
+      }
+    },
+    "errors": {
+      "playlistNameRequired": "必须填写播放列表名称。",
+      "playlistCreateFailed": "无法创建播放列表。",
+      "noDownloadSelected": "未选择任何下载项。",
+      "playlistAssociationFailed": "无法关联播放列表。",
+      "folderCreateFailed": "无法创建文件夹。",
+      "folderAssociationFailed": "无法关联文件夹。",
+      "urlRequired": "开始下载前请粘贴 URL。",
+      "analysisInProgress": "正在分析，请稍候。",
+      "audioTrackRequired": "请选择此视频的音轨。",
+      "enqueueFailed": "无法开始下载。",
+      "noFormatSelected": "未选择格式。",
+      "playlistAnalysisMissing": "未找到播放列表分析。",
+      "playlistSelectionRequired": "请至少选择播放列表中的一个项目。",
+      "noPlanForSelection": "没有适用于此选择的格式。",
+      "analysisFailed": "分析失败。"
+    },
+    "toasts": {
+      "playlistCreated": "播放列表 {{name}} 已创建",
+      "playlistCreateErrorTitle": "无法创建播放列表",
+      "playlistAssociationSuccess": "已关联到播放列表 {{name}}",
+      "playlistDissociated": "播放列表已取消关联",
+      "genericAssociationError": "关联失败",
+      "folderCreated": "文件夹 {{name}} 已准备好",
+      "folderCreateErrorTitle": "无法创建文件夹",
+      "folderAssociationSuccess": "已关联到文件夹 {{name}}",
+      "folderDissociated": "文件夹已取消关联",
+      "alreadyQueued": "下载已在队列或正在进行。",
+      "recentlyAdded": "下载刚刚添加过。",
+      "enqueueDescription": "{{title}} • {{uploader}}",
+      "playlistEnqueued": "播放列表已加入队列（{{count}} 个项目）",
+      "downloadEnqueued": "下载已加入队列"
+    },
+    "labels": {
+      "playlist": "播放列表",
+      "untitled": "无标题",
+      "unknown": "未知"
+    },
+    "formats": {
+      "emptyMessage": "未检测到可用于此 URL 的格式。",
+      "columns": {
+        "type": "类型",
+        "details": "详情",
+        "rate": "码率",
+        "size": "大小",
+        "action": "操作"
+      },
+      "progressive": {
+        "title": "渐进式视频",
+        "description": "包含音频的单一视频流。"
+      },
+      "adaptive": {
+        "title": "自适应视频",
+        "description": "请选择兼容的音轨。"
+      },
+      "audio": {
+        "title": "音频轨道",
+        "description": "下载可用音频或转换为 MP3。",
+        "associatedLabel": "关联音频：",
+        "noAudioAvailable": "没有可用的音频轨道。",
+        "downloadMp3": "下载为 MP3",
+        "mp3Hint": "下载后自动转换为 MP3。"
+      },
+      "subtitles": {
+        "title": "检测到的字幕",
+        "unknownLanguage": "未知语言",
+        "notice": "字幕下载将在后续版本提供。"
+      }
+    },
+    "page": {
+      "badge": "管理",
+      "title": "下载",
+      "supportButton": "支持的平台",
+      "mode": {
+        "badge": "下载模式",
+        "playlistHint": "对播放列表沿用标准流程。",
+        "description": "在快速选择和专家模式之间切换。",
+        "standard": "标准模式",
+        "expert": "专家模式"
+      }
+    },
+    "expertModal": {
+      "title": "可用格式",
+      "description": "选择一个格式，然后使用对应的 \"下载\" 按钮。"
+    },
+    "playlist": {
+      "banner": "检测到播放列表，仅可使用标准模式。",
+      "modal": {
+        "title": "播放列表：选择项目",
+        "targetLabel": "格式：",
+        "qualityLabel": "质量：",
+        "selectionCount": "已选择：{{selected}}/{{total}}",
+        "selectAll": "全选",
+        "deselectAll": "取消全选",
+        "downloadSelection": "下载所选",
+        "columns": {
+          "select": "选择",
+          "title": "标题",
+          "uploader": "作者 / 频道",
+          "duration": "时长"
+        }
+      }
+    },
+    "playlistManager": {
+      "title": "播放列表",
+      "subtitle": "整理你的媒体，并规划欣赏或观影的播放队列。",
+      "placeholder": "播放列表名称",
+      "createButton": "添加",
+      "empty": {
+        "title": "目前还没有播放列表。",
+        "subtitle": "创建你的第一份播放列表，随心分组收藏内容。"
+      },
+      "countLabel": "{{count}} 首曲目",
+      "countLabel_plural": "{{count}} 首曲目",
+      "moreItems": "+ {{count}} 首",
+      "moreItems_plural": "+ {{count}} 首",
+      "addHint": "可通过库中条目的“…”菜单添加媒体。"
+    },
+    "detail": {
+      "state": {
+        "queued": "排队中",
+        "analyzing": "分析中",
+        "ready": "就绪",
+        "downloading": "下载中",
+        "postprocessing": "后处理",
+        "completed": "已完成",
+        "paused": "已暂停",
+        "canceled": "已取消",
+        "error": "错误"
+      },
+      "info": {
+        "state": "状态",
+        "format": "格式",
+        "duration": "时长"
+      },
+      "progress": {
+        "title": "进度",
+        "rate": "速率 {{value}}",
+        "eta": "剩余 {{value}}"
+      },
+      "meta": {
+        "unknownUploader": "未知"
+      },
+      "preview": {
+        "loading": {
+          "title": "正在分析…",
+          "subtitle": "正在从 {{url}} 获取元数据。",
+          "defaultUrl": "您的链接"
+        },
+        "error": {
+          "title": "分析失败",
+          "subtitle": "请检查链接后重试。"
+        },
+        "license": "许可证",
+        "playlist": {
+          "title": "播放列表",
+          "badge": "{{count}} 首曲目",
+          "empty": "曲目详情将在下载完成后提供。",
+          "more": "… 以及另外 {{count}} 首曲目。"
+        }
+      },
+      "ready": {
+        "title": "准备下载",
+        "description": "点击“{{action}}”将此媒体加入队列。下载开始后，这里会显示进度。"
+      },
+      "empty": {
+        "title": "尚未选择条目",
+        "description": "粘贴链接以自动分析来源，或在队列中选择现有的下载项。"
+      }
+    }
+  },
+  "library": {
+    "page": {
+      "title": "媒体库",
+      "subtitle": "浏览你此前的下载内容。",
+      "errors": {
+        "loadFailed": "无法载入媒体库。",
+        "missingFilePath": "缺少文件路径。",
+        "noSelection": "尚未选中任何媒体。"
+      },
+      "labels": {
+        "playlist": "播放列表"
+      },
+      "actions": {
+        "managePlaylists": "管理播放列表",
+        "manageFolders": "管理文件夹",
+        "activeConversions": "正在进行的转换"
+      },
+      "toasts": {
+        "playlistSaveFailed": "无法保存播放列表。",
+        "videoPreparing": "正在准备视频…",
+        "videoReady": "视频已可播放",
+        "conversionFailedTitle": "转换失败",
+        "conversionFailedMessage": "ffmpeg 未能为内置播放器准备此视频。",
+        "embeddedUnavailableTitle": "内置播放器不可用",
+        "embeddedUnavailableMessage": "无法准备 HTML5 播放。",
+        "playingEmbedded": "通过内置播放器播放",
+        "playingConverted": "通过自动转换播放",
+        "html5FailedTitle": "HTML5 播放不可用",
+        "html5FailedMessage": "请安装系统编解码器（GStreamer gst-libav / gst-plugins-bad），或使用外部播放器。",
+        "fileMissing": "文件未找到",
+        "fileMissingDescription": "该文件已不在磁盘上。",
+        "playbackFailed": "播放失败",
+        "playbackFailedVlc": "libVLC 无法播放该文件。请检查你的 VLC 安装。",
+        "playbackFailedHtml5": "内置播放器缺少所需编解码器。请安装 GStreamer（gst-libav、gst-plugins-bad）。",
+        "deleteFailed": "无法移除媒体。",
+        "playlistCreated": "已创建播放列表 {{name}}",
+        "playlistCreateFailedTitle": "无法创建播放列表",
+        "playlistCreateFailedMessage": "无法创建该播放列表。",
+        "playlistAssociationSuccess": "已关联至播放列表 {{name}}",
+        "playlistDissociated": "已取消播放列表关联",
+        "playlistAssociationFailedMessage": "无法关联该播放列表。",
+        "genericAssociationError": "关联失败",
+        "folderCreated": "文件夹 {{name}} 已就绪",
+        "folderCreateFailedTitle": "无法创建文件夹",
+        "folderCreateFailedMessage": "无法创建该文件夹。",
+        "folderUpdated": "文件夹 {{name}} 已更新",
+        "folderUpdateFailedTitle": "无法更新文件夹",
+        "folderUpdateFailedMessage": "无法更新该文件夹。",
+        "folderDeleted": "文件夹已移除",
+        "folderDeleteFailedTitle": "无法删除文件夹",
+        "folderDeleteFailedMessage": "无法删除该文件夹。",
+        "folderAssociationSuccess": "已关联至文件夹 {{name}}",
+        "folderDetached": "已取消文件夹关联",
+        "folderAssociationFailedTitle": "无法关联文件夹",
+        "folderAssociationFailedMessage": "无法关联该文件夹。",
+        "cancelFailed": "取消失败",
+        "cancelFailedMessage": "无法取消转换。",
+        "openFolderFailed": "无法打开文件夹",
+        "autoPlaySoon": "自动播放功能即将上线。",
+        "nextInQueue": "队列中的下一个项目",
+        "previousInQueue": "队列中的上一个项目"
+      }
+    },
+    "list": {
+      "empty": {
+        "title": "没有符合搜索条件的媒体。",
+        "subtitle": "下载内容以充实你的媒体库。"
+      },
+      "table": {
+        "ariaLabel": "已下载媒体库",
+        "columns": {
+          "media": "媒体",
+          "duration": "时长",
+          "format": "格式",
+          "source": "来源",
+          "collection": "文件夹 / 播放列表",
+          "actions": "操作"
+        }
+      },
+      "search": {
+        "placeholder": "搜索标题或创作者",
+        "ariaLabel": "搜索标题或创作者"
+      },
+      "filters": {
+        "formatAll": "全部",
+        "sourceAll": "全部"
+      }
+    },
+    "filters": {
+      "playlist": {
+        "label": "按播放列表筛选",
+        "all": "所有播放列表",
+        "unknown": "未知播放列表"
+      },
+      "folder": {
+        "label": "按文件夹筛选",
+        "all": "所有文件夹",
+        "none": "无文件夹",
+        "unknown": "未知文件夹",
+        "untitled": "未命名文件夹"
+      }
+    },
+    "actions": {
+      "play": "播放",
+      "pause": "暂停",
+      "associateFolder": "关联到文件夹",
+      "associatePlaylist": "关联到播放列表",
+      "convert": "转换媒体",
+      "delete": "从媒体库移除"
+    },
+    "sources": {
+      "unknown": "未知来源"
+    },
+    "item": {
+      "menu": {
+        "openLabel": "媒体库选项",
+        "playlistsTitle": "播放列表",
+        "create": "创建播放列表",
+        "manage": "管理播放列表…"
+      }
+    },
+    "playlistAssociation": {
+      "title": "关联到播放列表",
+      "description": "播放列表可帮助你在媒体库中整理内容。",
+      "descriptionWithItem": "为“{{title}}”选择一个播放列表。你可以在媒体库中使用播放列表筛选内容。",
+      "searchPlaceholder": "搜索播放列表",
+      "noneOption": "无播放列表",
+      "noResults": "没有符合搜索条件的播放列表。",
+      "itemCount": "{{count}} 首曲目",
+      "itemCount_plural": "{{count}} 首曲目",
+      "createButton": "创建播放列表…",
+      "createNameLabel": "播放列表名称",
+      "createPlaceholder": "我的放松之夜",
+      "back": "返回",
+      "createAction": "创建",
+      "errors": {
+        "generic": "无法关联到播放列表，请重试。",
+        "nameRequired": "请输入播放列表名称。",
+        "createFailed": "无法创建播放列表。"
+      }
+    },
+    "folderAssociation": {
+      "title": "关联到文件夹",
+      "description": "使用自定义文件夹整理你的下载。",
+      "descriptionWithItem": "为“{{title}}”选择一个文件夹。自定义文件夹便于管理下载内容。",
+      "searchPlaceholder": "搜索文件夹",
+      "defaultOption": "默认文件夹",
+      "emptyMessage": "没有兼容的文件夹，请先创建一个。",
+      "kind": {
+        "audio": "音频",
+        "video": "视频",
+        "mixed": "混合"
+      },
+      "createButton": "创建文件夹…",
+      "create": {
+        "nameLabel": "文件夹名称",
+        "namePlaceholder": "我的下载",
+        "baseLabel": "父文件夹",
+        "basePlaceholderAudio": "%UserProfile%/Music",
+        "basePlaceholderVideo": "%UserProfile%/Videos",
+        "browse": "浏览…",
+        "preview": "最终路径：{{path}}",
+        "back": "返回",
+        "action": "创建"
+      },
+      "errors": {
+        "generic": "无法关联到文件夹，请重试。",
+        "nameRequired": "请输入文件夹名称。",
+        "pathRequired": "请输入文件夹路径。",
+        "createFailed": "无法创建文件夹。",
+        "browseFailed": "无法选择文件夹。"
+      }
+    },
+    "folderManager": {
+      "title": "管理文件夹",
+      "description": "创建并调整自定义文件夹，以便整理下载内容。",
+      "createSection": {
+        "title": "创建文件夹",
+        "nameLabel": "名称",
+        "namePlaceholder": "我的下载",
+        "baseLabel": "父文件夹",
+        "basePlaceholder": "%UserProfile%/Downloads",
+        "browse": "浏览…",
+        "preview": "最终路径：{{path}}",
+        "action": "添加"
+      },
+      "list": {
+        "title": "已保存的文件夹",
+        "count": "{{count}} 个文件夹",
+        "count_plural": "{{count}} 个文件夹",
+        "empty": "目前没有保存的文件夹。"
+      },
+      "edit": {
+        "title": "编辑 {{name}}",
+        "nameLabel": "名称",
+        "baseLabel": "父文件夹",
+        "preview": "最终路径：{{path}}"
+      },
+      "actions": {
+        "open": "打开文件夹",
+        "edit": "编辑文件夹",
+        "delete": "删除文件夹"
+      },
+      "kind": {
+        "audio": "音频",
+        "video": "视频",
+        "mixed": "混合"
+      },
+      "errors": {
+        "nameRequired": "请输入文件夹名称。",
+        "baseRequired": "请选择父文件夹。",
+        "createFailed": "无法创建文件夹。",
+        "updateFailed": "无法更新文件夹。",
+        "deleteFailed": "无法删除文件夹。",
+        "browseFailed": "无法选择文件夹。"
+      },
+      "delete": {
+        "title": "确定删除此文件夹？",
+        "description": "所有关联的媒体将从媒体库移除。磁盘上的文件将保持不变。"
+      }
+    },
+    "playlistManager": {
+      "title": "播放列表",
+      "subtitle": "整理你的媒体，并规划欣赏或观影的播放队列。",
+      "placeholder": "播放列表名称",
+      "createButton": "添加",
+      "empty": {
+        "title": "目前还没有播放列表。",
+        "subtitle": "创建你的第一份播放列表，随心分组收藏内容。"
+      },
+      "countLabel": "{{count}} 首曲目",
+      "countLabel_plural": "{{count}} 首曲目",
+      "moreItems": "+ {{count}} 首",
+      "moreItems_plural": "+ {{count}} 首",
+      "addHint": "可通过库中条目的“…”菜单添加媒体。"
+    },
+    "player": {
+      "errors": {
+        "playFailedTitle": "无法播放",
+        "html5Description": "内置播放器无法播放此文件。",
+        "vlcDescription": "libVLC 无法播放此文件。请确认已安装 libVLC 并且媒体可访问。",
+        "openExternal": "无法使用默认播放器打开该文件。"
+      },
+      "toasts": {
+        "previousTitle": "已从队列加载上一项",
+        "nextTitle": "已从队列加载下一项",
+        "queueDescription": "即将支持自动播放。"
+      },
+      "overlay": {
+        "html5Video": "通过内置播放器播放",
+        "vlcVideo": "通过 libVLC 播放"
+      },
+      "meta": {
+      "noSelectionTitle": "未选择内容",
+      "noSelectionSubtitle": "请选择要播放的媒体。",
+      "loadingTitle": "正在分析",
+      "readyHint": "准备播放",
+      "defaultArtworkAlt": "媒体封面"
+      },
+      "actions": {
+        "openExternal": "使用系统播放器打开"
+      }
+    }
+  },
+  "platforms": {
+    "modal": {
+      "title": "主要支持的平台",
+      "subtitle": "快速确认你常用的服务是否支持下载引擎。",
+      "searchTitle": "想查看有哪些平台可用？",
+      "searchSubtitle": "输入几个字母即可浏览数百个平台。",
+      "searchPlaceholder": "搜索平台（YouTube、Twitch、RSS 等）",
+      "noResults": "没有找到与“{{query}}”匹配的结果。",
+      "noResultsHint": "请尝试其他关键字或域名的一部分。",
+      "emptySearch": "开始输入即可显示匹配的平台。",
+      "badge": {
+        "broken": "暂时不可用"
+      }
+    },
+    "major": {
+      "youtube": {
+        "label": "YouTube",
+        "title": "YouTube",
+        "description": "视频、播放列表与频道"
+      },
+      "twitch": {
+        "label": "Twitch",
+        "title": "Twitch",
+        "description": "直播、回放与剪辑"
+      },
+      "tiktok": {
+        "label": "TikTok",
+        "title": "TikTok",
+        "description": "短竖屏视频"
+      },
+      "instagram": {
+        "label": "Instagram",
+        "title": "Instagram",
+        "description": "Reels、公开帖子与故事"
+      },
+      "twitter": {
+        "label": "Twitter / X",
+        "title": "Twitter / X",
+        "description": "公开的 MP4/WebM 视频"
+      },
+      "facebook": {
+        "label": "Facebook",
+        "title": "Facebook",
+        "description": "公开视频与 Watch"
+      },
+      "linkedin": {
+        "label": "LinkedIn",
+        "title": "LinkedIn",
+        "description": "企业视频与培训课程"
+      },
+      "rss": {
+        "label": "播客 RSS",
+        "title": "播客 RSS",
+        "description": "音频订阅源与节目"
+      },
+      "vimeo": {
+        "label": "Vimeo",
+        "title": "Vimeo",
+        "description": "创意与专业视频"
+      }
+    }
+  },
+  "conversion": {
+    "dialog": {
+      "title": "转换媒体",
+      "subtitle": "请选择 {{title}} 的输出格式。",
+      "unknownTitle": "此媒体",
+      "loading": "准备中…",
+      "errors": {
+        "pathMissing": "无法获取此媒体的文件路径。",
+        "fileMissing": "文件未找到",
+        "noFormat": "请选择格式",
+        "noDirectory": "请指定输出文件夹"
+      },
+      "toasts": {
+        "enqueued": "转换已加入队列",
+        "failed": "无法执行转换"
+      },
+      "source": {
+        "title": "源信息",
+        "name": "名称",
+        "path": "路径",
+        "duration": "时长",
+        "container": "封装格式",
+        "unknown": "未知"
+      },
+      "suggestions": {
+        "title": "推荐格式"
+      },
+      "parameters": {
+        "title": "参数设置",
+        "audio": {
+          "bitrate": "码率 (kb/s)",
+          "loudnorm": "音频归一化"
+        },
+        "video": {
+          "crf": "CRF",
+          "preset": "预设",
+          "maxResolution": "最高分辨率",
+          "fps": "帧率",
+          "source": "原始设置",
+          "remux": "Remux（不重新编码）"
+        },
+        "common": {
+          "copySubs": "复制字幕",
+          "copyChapters": "复制章节",
+          "overwrite": "如存在则覆盖"
+        }
+      },
+      "output": {
+        "title": "输出",
+        "directory": "输出文件夹",
+        "directoryPlaceholder": "C:\\Users\\Me\\Videos",
+        "template": "命名模板",
+        "templateHint": "变量：%(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "preview": "预览：{{path}}"
+      },
+      "actions": {
+        "convert": "开始转换"
+      }
+    },
+    "progress": {
+      "title": "正在转换",
+      "description": "监控转换进度，需要时可立即取消。",
+      "empty": {
+        "title": "当前没有转换任务。",
+        "subtitle": "在媒体库中启动转换后即可在此查看。"
+      },
+      "time": {
+        "seconds_one": "剩余 {{count}} 秒",
+        "seconds_other": "剩余 {{count}} 秒",
+        "minutesSeconds": "剩余 {{minutes}} 分 {{seconds}} 秒"
+      },
+      "rate": {
+        "kbps": "{{value}} KB/s",
+        "mbps": "{{value}} MB/s"
+      }
+    }
+  }
+}
