@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::anyhow;
-use chrono::{DateTime, Utc, Duration};
+use chrono::{DateTime, Duration, Utc};
+use directories::ProjectDirs;
 use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,12 +16,11 @@ use tauri::{AppHandle, Manager, State};
 use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
-use directories::ProjectDirs;
 
 use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_conversion_worker};
 use crate::conversion_plan::ConversionPlan;
 use crate::db::{
-    utc_now_string, FolderRecord, LibraryRecord, PlaylistRecord, PreferencesRecord, LicenseRecord,
+    utc_now_string, FolderRecord, LibraryRecord, LicenseRecord, PlaylistRecord, PreferencesRecord,
 };
 use crate::state::{
     AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
@@ -372,20 +372,6 @@ pub async fn enqueue_download(
     job.video_fmt = video_fmt.clone();
     job.webpage_url = Some(url.clone());
     job.fmt = format_id.clone();
-    if job.fmt.is_none() {
-        job.fmt = match job.target {
-            TargetKind::Audio => job
-                .audio_fmt
-                .as_ref()
-                .map(AudioFormat::as_str)
-                .map(str::to_string),
-            TargetKind::Video => job
-                .video_fmt
-                .as_ref()
-                .map(VideoFormat::as_str)
-                .map(str::to_string),
-        };
-    }
 
     if let Some(ref meta) = meta {
         job.video_id = meta.video_id.clone();
@@ -559,6 +545,30 @@ const AUDIO_EXTENSIONS: &[&str] = &[
 const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "flv", "mpg", "mpeg",
 ];
+const IGNORED_EXTENSIONS: &[&str] = &[
+    "part",
+    "tmp",
+    "temp",
+    "partial",
+    "crdownload",
+    "download",
+    "ini",
+    "db",
+    "lnk",
+    "url",
+    "json",
+    "txt",
+    "xml",
+    "jpg",
+    "jpeg",
+    "png",
+    "gif",
+    "bmp",
+    "webp",
+    "svg",
+    "heic",
+];
+const IGNORED_FILENAMES: &[&str] = &["desktop.ini", "thumbs.db", ".ds_store"];
 
 #[derive(Clone)]
 struct FolderMeta {
@@ -569,19 +579,26 @@ struct FolderMeta {
     kind: String,
 }
 
-fn classify_extension(extension: Option<&OsStr>, fallback: &'static str) -> &'static str {
-    let Some(ext) = extension
+fn classify_extension(extension: Option<&OsStr>, fallback: &'static str) -> Option<&'static str> {
+    let ext = extension
         .and_then(|value| value.to_str())
         .map(|value| value.to_ascii_lowercase())
-    else {
-        return fallback;
-    };
+        .unwrap_or_default();
+    if !ext.is_empty() && IGNORED_EXTENSIONS.contains(&ext.as_str()) {
+        return None;
+    }
+
     if AUDIO_EXTENSIONS.contains(&ext.as_str()) {
-        "audio"
-    } else if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
-        "video"
-    } else {
-        fallback
+        return Some("audio");
+    }
+    if VIDEO_EXTENSIONS.contains(&ext.as_str()) {
+        return Some("video");
+    }
+
+    match fallback {
+        "audio" if ext.is_empty() => Some("audio"),
+        "video" if ext.is_empty() => Some("video"),
+        _ => None,
     }
 }
 
@@ -661,7 +678,19 @@ async fn discover_files(
                 continue;
             }
 
-            let kind = classify_extension(path.extension(), fallback_kind);
+            if let Some(file_name_os) = path.file_name() {
+                if let Some(file_name_str) = file_name_os.to_str() {
+                    let lower = file_name_str.to_ascii_lowercase();
+                    if IGNORED_FILENAMES.contains(&lower.as_str()) {
+                        continue;
+                    }
+                }
+            }
+
+            let kind = match classify_extension(path.extension(), fallback_kind) {
+                Some(kind) => kind,
+                None => continue,
+            };
             let absolute_str = canonical_path.to_string_lossy().to_string();
             if absolute_str.is_empty() {
                 continue;
@@ -1178,8 +1207,8 @@ fn map_preferences(
         .lang
         .as_deref()
         .map(|value| normalize_language_code(Some(value)));
-    let system_language_normalized = system_language
-        .map(|value| normalize_language_code(Some(value)));
+    let system_language_normalized =
+        system_language.map(|value| normalize_language_code(Some(value)));
 
     let effective_language = if record.lang_auto {
         system_language_normalized
@@ -1292,7 +1321,8 @@ pub async fn system_check_update(_app: AppHandle) -> Result<UpdateStatus, String
 
 #[tauri::command]
 pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
-    let mut base_dir = if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    let mut base_dir = if let Some(project_dirs) =
+        ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
     {
         project_dirs.data_dir().to_path_buf()
     } else {
@@ -1358,7 +1388,12 @@ pub async fn license_activate(
         ("lifetime".to_string(), "active".to_string(), None, Some(5))
     } else if normalized.starts_with("MONTH-") {
         let expiry = (Utc::now() + Duration::days(MONTHLY_PLAN_DAYS)).to_rfc3339();
-        ("monthly".to_string(), "active".to_string(), Some(expiry), Some(3))
+        (
+            "monthly".to_string(),
+            "active".to_string(),
+            Some(expiry),
+            Some(3),
+        )
     } else if normalized.starts_with("FREE-") {
         ("free".to_string(), "free".to_string(), None, Some(1))
     } else {
@@ -1381,9 +1416,7 @@ pub async fn license_activate(
         email,
     };
 
-    state
-        .save_license(&record)
-        .map_err(|err| err.to_string())?;
+    state.save_license(&record).map_err(|err| err.to_string())?;
 
     license_status_internal(&state, state.license().map_err(|err| err.to_string())?)
 }
@@ -1414,9 +1447,7 @@ pub async fn license_verify(state: State<'_, AppState>) -> Result<LicenseStatusR
 
     record.last_checked_at = Some(utc_now_string());
 
-    state
-        .save_license(&record)
-        .map_err(|err| err.to_string())?;
+    state.save_license(&record).map_err(|err| err.to_string())?;
 
     license_status_internal(&state, Some(record))
 }
@@ -1456,12 +1487,8 @@ fn license_status_internal(
         token_present = record.token.is_some();
         expires_at = record.expires_at;
         last_checked_at = record.last_checked_at;
-        device_count = record
-            .device_count
-            .map(|value| value.max(0) as u32);
-        device_limit = record
-            .device_limit
-            .map(|value| value.max(0) as u32);
+        device_count = record.device_count.map(|value| value.max(0) as u32);
+        device_limit = record.device_limit.map(|value| value.max(0) as u32);
         email = record.email;
     }
 

@@ -136,17 +136,13 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
             let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
             let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
             let format_selector = job.fmt.clone();
-            let expected_format = format_selector
-                .clone()
-                .or_else(|| audio_format.clone())
-                .or_else(|| video_format.clone());
 
             let request = DownloadRequest {
                 url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
                 target: job.target.as_str().to_string(),
                 audio_format,
                 video_format,
-                format_selector,
+                format_selector: format_selector.clone(),
                 output_dir: None,
                 playlist_items: job.playlist_items.clone(),
             };
@@ -177,9 +173,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         if let Some(ref artwork) = outcome.artwork_data_url {
                             job.thumb_url = Some(artwork.clone());
                         }
-                        if let Some(ref fmt_value) = expected_format {
-                            job.fmt = Some(fmt_value.clone());
-                        }
+                        job.fmt = format_selector.clone();
                         if let Some(duration) = outcome.duration_sec {
                             job.duration_sec = Some(duration);
                         }
@@ -648,31 +642,48 @@ async fn run_download(
         .spawn()
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
-    let mut stdout = child
+    let stdout = child
         .stdout
         .take()
-        .map(BufReader::new)
-        .map(|reader| reader.lines())
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp stdout indisponible")))?;
+    let mut stdout_reader = BufReader::new(stdout);
+    let mut stdout_buffer = Vec::new();
 
     let stderr_buffer = Arc::new(Mutex::new(Vec::new()));
     if let Some(stderr) = child.stderr.take() {
         let buffer = stderr_buffer.clone();
         tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = reader.next_line().await {
-                let mut buf = buffer.lock().await;
-                buf.extend_from_slice(line.as_bytes());
-                buf.push(b'\n');
+            let mut reader = BufReader::new(stderr);
+            let mut chunk = Vec::new();
+            loop {
+                chunk.clear();
+                match reader.read_until(b'\n', &mut chunk).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        let mut buf = buffer.lock().await;
+                        buf.extend_from_slice(&chunk);
+                    }
+                    Err(_) => break,
+                }
             }
         });
     }
 
-    while let Some(line) = stdout
-        .next_line()
-        .await
-        .map_err(|err| DownloadFlowError::Failed(err.into()))?
-    {
+    loop {
+        stdout_buffer.clear();
+        let bytes_read = stdout_reader
+            .read_until(b'\n', &mut stdout_buffer)
+            .await
+            .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+        if bytes_read == 0 {
+            break;
+        }
+        let line_cow = String::from_utf8_lossy(&stdout_buffer);
+        let line = line_cow.trim_end_matches(|c| c == '\r' || c == '\n');
+        if line.is_empty() {
+            continue;
+        }
+
         if is_playlist {
             if let Some((current, total)) = parse_playlist_item_line(&line) {
                 if total > 0 {
@@ -702,7 +713,7 @@ async fn run_download(
             }
         }
 
-        if let Some(event) = parse_progress_line(&line) {
+        if let Some(event) = parse_progress_line(line) {
             if event.status == "downloading" {
                 if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Downloading) {
                     emit_job_event(app, &job);

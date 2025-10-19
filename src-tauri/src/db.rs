@@ -7,7 +7,9 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json;
 
-use crate::state::{ConversionJob, DownloadJob, JobError, Source, TargetKind};
+use crate::state::{
+    AudioFormat, ConversionJob, DownloadJob, JobError, JobState, Source, TargetKind, VideoFormat,
+};
 
 #[derive(Debug, Clone)]
 pub struct LibraryRecord {
@@ -44,11 +46,11 @@ pub struct PlaylistRecord {
 #[derive(Debug, Clone)]
 pub struct FolderRecord {
     pub id: String,
-   pub name: String,
-   pub kind: String,
-   pub path: String,
-   pub created_at: String,
-   pub updated_at: String,
+    pub name: String,
+    pub kind: String,
+    pub path: String,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone)]
@@ -149,12 +151,18 @@ impl Database {
                 video_id TEXT,
                 source TEXT CHECK(source IN ('youtube','soundcloud','tiktok','twitch','instagram','twitter','rss','unknown')),
                 kind TEXT CHECK(kind IN ('audio','video')),
+                url TEXT,
                 title TEXT,
                 uploader TEXT,
                 license_label TEXT,
                 thumb_url TEXT,
                 webpage_url TEXT,
+                audio_fmt TEXT,
+                video_fmt TEXT,
                 status TEXT CHECK(status IN ('queued','probing','downloading','postproc','paused','done','error')),
+                progress REAL,
+                rate_bps INTEGER,
+                eta_sec INTEGER,
                 fmt TEXT,
                 path TEXT,
                 duration_sec INTEGER,
@@ -164,7 +172,13 @@ impl Database {
                 playlist_items TEXT,
                 created_at TEXT,
                 updated_at TEXT,
-                error_code TEXT
+                error_code TEXT,
+                playlist_id TEXT,
+                playlist_name TEXT,
+                folder_id TEXT,
+                folder_name TEXT,
+                folder_path TEXT,
+                folder_kind TEXT
             );"#,
             r#"CREATE TABLE IF NOT EXISTS thumbnails (
                 id TEXT PRIMARY KEY,
@@ -253,6 +267,12 @@ impl Database {
                 .with_context(|| format!("failed to execute schema statement: {statement}"))?;
         }
         // Ensure new columns exist on older schemas (ignore errors when already present).
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN url TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN audio_fmt TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN video_fmt TEXT", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN progress REAL", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN rate_bps INTEGER", []);
+        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN eta_sec INTEGER", []);
         let _ = conn.execute("ALTER TABLE downloads ADD COLUMN thumb_url TEXT", []);
         let _ = conn.execute(
             "ALTER TABLE downloads ADD COLUMN playlist_total INTEGER",
@@ -307,24 +327,32 @@ impl Database {
         let conn = self.conn.lock();
         conn.execute(
             r#"INSERT INTO downloads (
-                id, video_id, source, kind, title, uploader, license_label, thumb_url, webpage_url,
-                status, fmt, path, duration_sec, size_bytes, playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code,
+                id, video_id, source, kind, url, title, uploader, license_label, thumb_url, webpage_url,
+                audio_fmt, video_fmt, status, progress, rate_bps, eta_sec, fmt, path, duration_sec, size_bytes,
+                playlist_total, playlist_completed, playlist_items, created_at, updated_at, error_code,
                 playlist_id, playlist_name, folder_id, folder_name, folder_path, folder_kind
             ) VALUES (
-                :id, :video_id, :source, :kind, :title, :uploader, :license_label, :thumb_url, :webpage_url,
-                :status, :fmt, :path, :duration_sec, :size_bytes, :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code,
+                :id, :video_id, :source, :kind, :url, :title, :uploader, :license_label, :thumb_url, :webpage_url,
+                :audio_fmt, :video_fmt, :status, :progress, :rate_bps, :eta_sec, :fmt, :path, :duration_sec, :size_bytes,
+                :playlist_total, :playlist_completed, :playlist_items, :created_at, :updated_at, :error_code,
                 :playlist_id, :playlist_name, :folder_id, :folder_name, :folder_path, :folder_kind
             )
             ON CONFLICT(id) DO UPDATE SET
                 video_id = excluded.video_id,
                 source = excluded.source,
                 kind = excluded.kind,
+                url = excluded.url,
                 title = excluded.title,
                 uploader = excluded.uploader,
                 license_label = excluded.license_label,
                 thumb_url = excluded.thumb_url,
                 webpage_url = excluded.webpage_url,
+                audio_fmt = excluded.audio_fmt,
+                video_fmt = excluded.video_fmt,
                 status = excluded.status,
+                progress = excluded.progress,
+                rate_bps = excluded.rate_bps,
+                eta_sec = excluded.eta_sec,
                 fmt = excluded.fmt,
                 path = excluded.path,
                 duration_sec = excluded.duration_sec,
@@ -346,21 +374,27 @@ impl Database {
                 job.video_id.as_deref(),
                 job.source.as_str(),
                 job.target.as_str(),
+                job.url.as_str(),
                 job.title.as_deref(),
                 job.uploader.as_deref(),
                 job.license_label.as_deref(),
                 job.thumb_url.as_deref(),
                 job.webpage_url.as_deref(),
+                job.audio_fmt.as_ref().map(|fmt| fmt.as_str()),
+                job.video_fmt.as_ref().map(|fmt| fmt.as_str()),
                 job.state.as_str(),
+                f64::from(job.progress),
+                job.rate_bps.map(|value| value as i64),
+                job.eta_sec.map(|value| value as i64),
                 job.fmt.as_deref(),
                 job.path.as_deref(),
-                job.duration_sec,
-                job.size_bytes,
+                job.duration_sec.map(|value| value as i64),
+                job.size_bytes.map(|value| value as i64),
                 job.playlist_total.map(|value| value as i64),
                 job.playlist_completed.map(|value| value as i64),
                 job.playlist_items.as_deref(),
-                job.created_at,
-                job.updated_at,
+                job.created_at.as_str(),
+                job.updated_at.as_str(),
                 job.error.as_ref().map(JobError::as_str),
                 job.playlist_id.as_deref(),
                 job.playlist_name.as_deref(),
@@ -379,6 +413,139 @@ impl Database {
         conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
             .context("failed to delete download")?;
         Ok(())
+    }
+
+    pub fn list_downloads(&self) -> Result<Vec<DownloadJob>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                r#"SELECT
+                    id,
+                    video_id,
+                    source,
+                    kind,
+                    url,
+                    title,
+                    uploader,
+                    license_label,
+                    thumb_url,
+                    webpage_url,
+                    audio_fmt,
+                    video_fmt,
+                    status,
+                    progress,
+                    rate_bps,
+                    eta_sec,
+                    fmt,
+                    path,
+                    duration_sec,
+                    size_bytes,
+                    playlist_total,
+                    playlist_completed,
+                    playlist_items,
+                    created_at,
+                    updated_at,
+                    error_code,
+                    playlist_id,
+                    playlist_name,
+                    folder_id,
+                    folder_name,
+                    folder_path,
+                    folder_kind
+                FROM downloads
+                ORDER BY datetime(created_at) ASC, datetime(updated_at) ASC"#,
+            )
+            .context("failed to prepare download listing statement")?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                let source: String = row.get(2)?;
+                let kind: String = row.get(3)?;
+
+                let url: Option<String> = row.get(4)?;
+                let webpage_url: Option<String> = row.get(9)?;
+                let resolved_url = url
+                    .clone()
+                    .filter(|value| !value.trim().is_empty())
+                    .or_else(|| webpage_url.clone())
+                    .unwrap_or_default();
+
+                let mut job = DownloadJob::new(
+                    id,
+                    resolved_url,
+                    Source::from_str(&source),
+                    TargetKind::from_str(&kind),
+                );
+
+                job.video_id = row.get(1)?;
+                job.title = row.get(5)?;
+                job.uploader = row.get(6)?;
+                job.license_label = row.get(7)?;
+                job.thumb_url = row.get(8)?;
+                job.webpage_url = webpage_url;
+                job.audio_fmt = row
+                    .get::<_, Option<String>>(10)?
+                    .and_then(|value| AudioFormat::from_str(&value));
+                job.video_fmt = row
+                    .get::<_, Option<String>>(11)?
+                    .and_then(|value| VideoFormat::from_str(&value));
+
+                let status: String = row.get(12)?;
+                job.state = JobState::from_str(&status);
+
+                if let Some(value) = row.get::<_, Option<f64>>(13)? {
+                    job.progress = value as f32;
+                } else if matches!(job.state, JobState::Done) {
+                    job.progress = 100.0;
+                }
+
+                job.rate_bps = row
+                    .get::<_, Option<i64>>(14)?
+                    .map(|value| value.max(0) as u64);
+                job.eta_sec = row
+                    .get::<_, Option<i64>>(15)?
+                    .map(|value| value.max(0) as u64);
+                job.fmt = row.get(16)?;
+                job.path = row.get(17)?;
+                job.duration_sec = row
+                    .get::<_, Option<i64>>(18)?
+                    .map(|value| value.max(0) as u64);
+                job.size_bytes = row
+                    .get::<_, Option<i64>>(19)?
+                    .map(|value| value.max(0) as u64);
+                job.playlist_total = row
+                    .get::<_, Option<i64>>(20)?
+                    .map(|value| value.max(0) as u32);
+                job.playlist_completed = row
+                    .get::<_, Option<i64>>(21)?
+                    .map(|value| value.max(0) as u32);
+                job.playlist_items = row.get(22)?;
+                job.created_at = row
+                    .get::<_, Option<String>>(23)?
+                    .unwrap_or_else(|| Utc::now().to_rfc3339());
+                job.updated_at = row
+                    .get::<_, Option<String>>(24)?
+                    .unwrap_or_else(|| Utc::now().to_rfc3339());
+                job.error = row
+                    .get::<_, Option<String>>(25)?
+                    .and_then(|value| JobError::from_str(&value));
+                job.playlist_id = row.get(26)?;
+                job.playlist_name = row.get(27)?;
+                job.folder_id = row.get(28)?;
+                job.folder_name = row.get(29)?;
+                job.folder_path = row.get(30)?;
+                job.folder_kind = row.get(31)?;
+
+                Ok(job)
+            })
+            .context("failed to iterate downloads")?;
+
+        let mut jobs = Vec::new();
+        for row in rows {
+            jobs.push(row?);
+        }
+        Ok(jobs)
     }
 
     pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, String)>> {
