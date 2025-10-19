@@ -30,7 +30,8 @@
         "msi"
       ],
       "resources": [
-        "resources/bin/**/*"
+        "resources/bin/**/*",
+        "resources/lib/**/*"
       ],
       "identifier": "com.example.ultimatedownloader",
       "icon": [
