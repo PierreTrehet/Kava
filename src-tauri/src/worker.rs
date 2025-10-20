@@ -3,6 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -453,6 +455,145 @@ async fn rename_with_conflict_resolution(
     current_path.to_path_buf()
 }
 
+async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Option<String> {
+    let mut entries = match tokio::fs::read_dir(output_dir).await {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::debug!(
+                target = "ultimate_downloader",
+                dir = %output_dir.display(),
+                %error,
+                "unable to scan directory for sidecar thumbnails"
+            );
+            return None;
+        }
+    };
+
+    let prefix = format!("{}__", job_id);
+    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
+
+    loop {
+        match entries.next_entry().await {
+            Ok(Some(entry)) => {
+                let file_type = match entry.file_type().await {
+                    Ok(file_type) => file_type,
+                    Err(error) => {
+                        tracing::debug!(
+                            target = "ultimate_downloader",
+                            path = %entry.path().display(),
+                            %error,
+                            "unable to inspect potential sidecar thumbnail"
+                        );
+                        continue;
+                    }
+                };
+                if !file_type.is_file() {
+                    continue;
+                }
+
+                let file_name = match entry.file_name().to_str() {
+                    Some(name) => name.to_string(),
+                    None => continue,
+                };
+
+                if !file_name.starts_with(&prefix) {
+                    continue;
+                }
+
+                let extension = entry
+                    .path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| ext.to_ascii_lowercase());
+
+                let extension = match extension {
+                    Some(ext) => ext,
+                    None => continue,
+                };
+
+                let priority = match extension.as_str() {
+                    "png" => 0,
+                    "jpg" | "jpeg" => 1,
+                    "webp" => 2,
+                    "bmp" => 3,
+                    "gif" => 4,
+                    _ => continue,
+                };
+
+                candidates.push((priority, entry.path()));
+            }
+            Ok(None) => break,
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    dir = %output_dir.display(),
+                    %error,
+                    "error while scanning directory for sidecar thumbnails"
+                );
+                break;
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let best_path = candidates
+        .iter()
+        .min_by_key(|(priority, _)| *priority)
+        .map(|(_, path)| path.clone());
+
+    let data_url = if let Some(ref path) = best_path {
+        match tokio::fs::read(path).await {
+            Ok(bytes) if !bytes.is_empty() => {
+                let mime = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| match ext.to_ascii_lowercase().as_str() {
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "bmp" => "image/bmp",
+                        "gif" => "image/gif",
+                        "webp" => "image/webp",
+                        _ => "image/octet-stream",
+                    })
+                    .unwrap_or("image/jpeg");
+                Some(format!(
+                    "data:{};base64,{}",
+                    mime,
+                    BASE64_STANDARD.encode(&bytes)
+                ))
+            }
+            Ok(_) => None,
+            Err(error) => {
+                tracing::debug!(
+                    target = "ultimate_downloader",
+                    path = %path.display(),
+                    %error,
+                    "failed to read sidecar thumbnail"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    for (_, path) in candidates {
+        if let Err(error) = tokio::fs::remove_file(&path).await {
+            tracing::debug!(
+                target = "ultimate_downloader",
+                path = %path.display(),
+                %error,
+                "failed to remove sidecar thumbnail"
+            );
+        }
+    }
+
+    data_url
+}
+
 async fn tidy_playlist_outputs(
     app: &AppHandle,
     output_dir: &Path,
@@ -606,14 +747,31 @@ async fn run_download(
             command.arg("--add-metadata");
         }
         TargetKind::Video => {
+            let mut merge_format: Option<String> = None;
+
             if let Some(fmt) = request.video_format.as_deref() {
                 if !fmt.eq_ignore_ascii_case("auto") {
+                    let normalized = fmt.trim().to_ascii_lowercase();
+                    merge_format = Some(normalized);
                     command.arg("--merge-output-format").arg(fmt);
                 }
             } else if request.format_selector.is_none() {
+                merge_format = Some("mp4".into());
                 command.arg("--merge-output-format").arg("mp4");
             }
-            command.arg("--embed-thumbnail").arg("--add-metadata");
+
+            let supports_embed = merge_format
+                .as_deref()
+                .map(|fmt| matches!(fmt, "mp4" | "m4v" | "mov" | "mkv" | "mka"))
+                .unwrap_or(true);
+
+            if supports_embed {
+                command.arg("--embed-thumbnail");
+            } else {
+                command.arg("--write-thumbnail");
+            }
+
+            command.arg("--add-metadata");
         }
     }
 
@@ -789,6 +947,7 @@ async fn run_download(
     }
 
     if is_playlist {
+        let _ = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
         if let Err(err) = tidy_playlist_outputs(app, &output_dir, job).await {
             tracing::warn!(
                 target = "ultimate_downloader",
@@ -865,13 +1024,15 @@ async fn run_download(
             .map(|meta| meta.len())
             .ok();
 
+        let sidecar_cover = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
+
         Ok(DownloadOutcome {
             output_path: Some(final_path.display().to_string()),
             duration_sec: meta_duration.or(job.duration_sec),
             size_bytes,
             inferred_title: meta_title,
             inferred_artist: meta_artist,
-            artwork_data_url: meta_cover,
+            artwork_data_url: meta_cover.or(sidecar_cover),
         })
     }
 }
