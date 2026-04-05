@@ -79,20 +79,11 @@
       "settings": {
         "label": "Einstellungen",
         "description": "Präferenzen & Diagnosen"
-      },
-      "help": {
-        "label": "Hilfe",
-        "description": "Support & FAQ"
       }
     },
     "freemiumNotice": "Freemium: {{count}} verbleibende Downloads",
     "licenseBadge": "Lizenz: CC / Standard / Unbekannt (Information)",
     "footerDisclaimer": "Kava blockiert Downloads nicht basierend auf Inhaltslizenzen. Sie sind verantwortlich, Ihre Nutzungsrechte zu prüfen."
-  },
-  "help": {
-    "title": "Hilfe & FAQ",
-    "subtitle": "Tipps zur Lösung der häufigsten Probleme.",
-    "placeholder": "Die Hilfeinhalte werden derzeit vorbereitet."
   },
   "settings": {
     "title": "Einstellungen",

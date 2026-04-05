@@ -9,3 +9,8 @@ pnpm-lock.yaml
 yarn.lock
 package-lock.json
 *.tsbuildinfo
+# Platform binaries packaged per release; exclude heavy executables from Git.
+/src-tauri/resources/bin/
+/src-tauri/bin/
+!/src-tauri/resources/bin/.gitkeep
+!/src-tauri/bin/.gitkeep

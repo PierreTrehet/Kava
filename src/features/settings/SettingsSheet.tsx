@@ -1,5 +1,4 @@
-import { getDiagnostics, type DiagnosticsInfo } from "@/lib/ipc";
-import { Dispatch, SetStateAction, useEffect, useState } from "react";
+import { Dispatch, SetStateAction } from "react";
 
 export type SettingsSheetProps = {
   open: boolean;
@@ -7,31 +6,6 @@ export type SettingsSheetProps = {
 };
 
 export function SettingsSheet({ open, onOpenChange }: SettingsSheetProps) {
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
-
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    refreshDiagnostics();
-  }, [open]);
-
-  const refreshDiagnostics = () => {
-    setLoading(true);
-    setError(null);
-    getDiagnostics()
-      .then((snapshot) => {
-        setDiagnostics(snapshot);
-        setLoading(false);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Impossible de recuperer les diagnostics");
-        setLoading(false);
-      });
-  };
-
   if (!open) {
     return null;
   }
@@ -88,34 +62,6 @@ export function SettingsSheet({ open, onOpenChange }: SettingsSheetProps) {
             </div>
           </fieldset>
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs uppercase text-white/50 flex items-center gap-2">
-              Diagnostics
-              <button
-                type="button"
-                onClick={refreshDiagnostics}
-                className="rounded border border-white/15 px-2 py-1 text-xs text-white/70 hover:bg-white/10"
-              >
-                Actualiser
-              </button>
-            </legend>
-            {loading ? (
-              <p className="text-xs text-white/60">Collecte des informations...</p>
-            ) : null}
-            {error ? (
-              <p className="text-xs text-red-300">{error}</p>
-            ) : null}
-            {diagnostics ? (
-              <ul className="space-y-1 text-white/60">
-                <li>Application : {diagnostics.app_version}</li>
-                <li>Tauri : {diagnostics.tauri_version}</li>
-                <li>OS : {diagnostics.os}</li>
-                <li>yt-dlp : {diagnostics.yt_dlp}</li>
-                <li>FFmpeg : {diagnostics.ffmpeg}</li>
-                <li>libVLC : {diagnostics.libvlc}</li>
-              </ul>
-            ) : null}
-          </fieldset>
         </form>
       </aside>
     </div>

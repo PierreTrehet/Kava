@@ -79,20 +79,11 @@
       "settings": {
         "label": "Settings",
         "description": "Preferences & diagnostics"
-      },
-      "help": {
-        "label": "Help",
-        "description": "Support & FAQ"
       }
     },
     "freemiumNotice": "Freemium: {{count}} downloads remaining",
     "licenseBadge": "License: CC / Standard / Unknown (information)",
     "footerDisclaimer": "Kava does not block downloads based on content licenses. You are responsible for verifying your usage rights."
-  },
-  "help": {
-    "title": "Help & FAQ",
-    "subtitle": "Tips to solve the most common issues.",
-    "placeholder": "Help content is being prepared."
   },
   "settings": {
     "title": "Settings",
@@ -205,7 +196,7 @@
         "os": "Operating system: {{value}}",
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
-        "vlc": "libVLC: {{value}}"
+        "mpv": "MPV: {{value}}"
       }
     }
   },
@@ -892,3 +883,4 @@
     }
   }
 }
+

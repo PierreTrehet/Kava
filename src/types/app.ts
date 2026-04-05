@@ -1,1 +1,1 @@
-export type AppView = "downloads" | "library" | "settings" | "help";
+export type AppView = "downloads" | "library" | "settings";

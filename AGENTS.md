@@ -1,407 +1,721 @@
-AGENTS.md — App desktop (Windows 10/11)
-0) But & non-objectifs
+# AGENTS.md — Kava (miroir du dépôt actuel)
 
-But
-Application Windows (Tauri + React) pour :
+Ce document décrit l'état réel du projet tel qu'il existe aujourd'hui dans le dépôt. Il remplace une ancienne version orientée vision produit / roadmap et doit être lu comme une photographie du code en place, pas comme une liste d'objectifs futurs.
 
-Analyser une URL provenant de YouTube, SoundCloud, TikTok, Twitch (VOD/Clips/Live), Instagram, Twitter/X et Podcasts RSS, afficher licence/métadonnées/miniature,
+Date de référence: 2026-04-05
+Racine analysée: `/mnt/e/Kava`
 
-Télécharger audio/vidéo, convertir (FFmpeg), tagger (ID3 + cover),
+## 0) Objectif du document
 
-Gérer une file d’attente (pause/reprise/annulation),
+But:
 
-Lire médias dans l’app (audio/vidéo) via libVLC,
+- donner aux agents et aux développeurs une vue fidèle de ce qui est réellement implémenté;
+- distinguer clairement le code actif du code prototype, du code legacy et des intentions non développées;
+- éviter de supposer l'existence de briques qui ne sont pas encore branchées dans l'application.
 
-Freemium (quota) + licences payantes (JWT, offline-verify),
+Règle de lecture:
 
-Auto-update app + binaire yt-dlp, journal local, diagnostics.
+- la source de vérité est le code;
+- si ce document diverge du code, le code a priorité;
+- plusieurs docs du dépôt (`README.md`, `docs/architecture.md`, `docs/windows-packaging.md`, ancienne version de ce fichier) restent partiellement orientées roadmap et ne reflètent pas toujours l'app réellement branchée.
 
-Hors-scope
+## 1) Snapshot rapide
 
-macOS / Linux ; Mac App Store.
+Le projet est une application desktop Windows basée sur Tauri + React/Vite/TypeScript avec backend Rust local.
 
-Contenus protégés/DRM.
+Ce qui fonctionne réellement aujourd'hui:
+
+- analyse d'URL via `yt-dlp`;
+- téléchargement audio et vidéo avec vraie file d'attente backend;
+- support des playlists avec sélection partielle;
+- bibliothèque locale avec recherche, filtres, playlists et dossiers personnalisés;
+- conversion média via `ffmpeg`;
+- lecture audio intégrée, backend player basé sur `mpv`;
+- persistance SQLite locale;
+- paramètres de base;
+- diagnostics, licence locale mockée et vérification d'update stub côté backend.
+
+Ce qui n'est pas réellement implémenté ou pas branché de bout en bout:
+
+- backend de paiement réel;
+- vérification de licence JWT/ED25519;
+- auto-update réel;
+- enforcement du quota free au moment du téléchargement;
+- import cookies réellement branché vers `yt-dlp`;
+- player `libVLC` réellement utilisé;
+- surface UI complète pour diagnostics / licence / update;
+- suite de tests automatisés versionnée dans le repo.
+
+## 2) Nommage et incohérences actuelles
+
+Le dépôt mélange encore plusieurs noms:
+
+- produit affiché: `Kava` dans `src-tauri/tauri.conf.json`;
+- nom npm: `ultimate-downloader` dans `package.json`;
+- nom crate Rust: `ultimate-downloader` dans `src-tauri/Cargo.toml`;
+- certains chemins de données/logs utilisent encore `UltimateDownloader`;
+- la base SQLite s'appelle `ultimate_downloader.db`.
+
+Conséquence:
+
+- toute description de l'app doit tenir compte de ce renommage inachevé;
+- si un agent touche packaging, stockage local ou identité produit, il doit vérifier chaque couche séparément.
+
+## 3) Arborescence réellement active
+
+Entrées principales actives:
+
+- frontend:
+  - `src/main.tsx`
+  - `src/App.tsx`
+- pages montées:
+  - `src/pages/Downloads/DownloadsPage.tsx`
+  - `src/pages/Library/LibraryPage.tsx`
+  - `src/pages/Settings/SettingsPage.tsx`
+- backend Tauri:
+  - `src-tauri/src/main.rs`
+  - `src-tauri/src/commands/mod.rs`
+  - `src-tauri/src/worker.rs`
+  - `src-tauri/src/conversion.rs`
+  - `src-tauri/src/player.rs`
+  - `src-tauri/src/db.rs`
+  - `src-tauri/src/state.rs`
+
+Code présent mais non central / partiellement legacy:
+
+- `src/features/*`: contient des briques UI et stores plus anciennes; la plupart ne sont pas montées par `src/App.tsx`;
+- `src/features/analysis/format-utils.tsx`: encore importé par la page Downloads actuelle;
+- `recovered_local_work/`: archive de travail récupéré, non branchée dans l'application active;
+- plusieurs composants UI existent mais ne sont pas utilisés dans le flux monté courant.
+
+Implication pour les agents:
+
+- ne pas supposer qu'un dossier `features` reflète l'app réellement affichée;
+- toujours partir des pages montées et des commandes Tauri enregistrées.
+
+## 4) Stack réelle et packages
+
+### Frontend
+
+Technos réellement utilisées:
+
+- React 18
+- TypeScript
+- Vite
+- Tailwind CSS
+- Radix UI
+- Zustand
+- Framer Motion
+- i18next / react-i18next
+- react-hook-form
+- react-hotkeys-hook
+- TanStack Table
+- react-virtuoso
+- sonner
+
+Packages visibles dans `package.json`:
+
+- `@radix-ui/react-dialog`
+- `@radix-ui/react-scroll-area`
+- `@radix-ui/react-tabs`
+- `@tanstack/react-table`
+- `@tauri-apps/api`
+- `class-variance-authority`
+- `date-fns`
+- `framer-motion`
+- `i18next`
+- `lucide-react`
+- `react`
+- `react-dom`
+- `react-hook-form`
+- `react-hotkeys-hook`
+- `react-i18next`
+- `react-virtuoso`
+- `sonner`
+- `tailwind-merge`
+- `zustand`
+
+Outillage dev frontend:
+
+- `vite`
+- `typescript`
+- `eslint`
+- `tailwindcss`
+- `postcss`
+- `autoprefixer`
+- `@tauri-apps/cli`
+
+### Backend Rust / Tauri
+
+Technos et crates réellement importantes:
+
+- `tauri`
+- `tokio`
+- `serde`
+- `serde_json`
+- `anyhow`
+- `thiserror`
+- `tracing`
+- `tracing-subscriber`
+- `uuid`
+- `chrono`
+- `parking_lot`
+- `once_cell`
+- `rusqlite` avec SQLite embarqué (`bundled`)
+- `walkdir`
+- `dirs`
+- `directories`
+- `sanitize-filename`
+- `id3`
+- `base64`
+- `unicode-normalization`
+- `url`
+- `libloading`
+- `windows-sys`
+
+### Outils binaires packagés
+
+Présents dans le dépôt / resources:
+
+- `yt-dlp.exe`
+- `ffmpeg.exe`
+- `ffprobe.exe`
+- `ffplay.exe`
+- `mpv.exe`
+- `mpv.com`
+- scripts d'update Windows (`updater.bat`, `installer/updater.ps1`)
+- ressources `libVLC` packagées côté build
+
+Important:
+
+- le dépôt versionne surtout les binaires Windows `win-x64`;
+- il n'y a pas de bundle ARM64 complet commité dans l'état actuel du repo.
+
+## 5) Produit réellement livré aujourd'hui
+
+L'application actuelle est centrée sur trois onglets/pages:
+
+- `Downloads`
+- `Library`
+- `Settings`
+
+### Downloads
+
+La page de téléchargement actuelle permet:
+
+- coller une URL et lancer une analyse automatique;
+- détecter média simple ou playlist;
+- choisir un téléchargement audio ou vidéo;
+- choisir une qualité simple (`low`, `medium`, `high`) en mode standard;
+- ouvrir un mode expert avec sélection de formats détaillés;
+- sélectionner finement les éléments d'une playlist;
+- suivre la progression des jobs via la file backend;
+- associer un téléchargement terminé à une playlist ou à un dossier personnalisé.
+
+Remarque importante:
+
+- l'analyse est déclenchée automatiquement à la saisie d'URL dans l'UI active; le produit actuel n'est pas structuré autour d'un bouton "Analyser" obligatoire.
+
+### Library
+
+La bibliothèque actuelle gère réellement:
+
+- scan du contenu téléchargé;
+- agrégation avec la base SQLite;
+- scan de dossiers personnalisés;
+- recherche texte;
+- filtres par source, format, playlist, dossier;
+- multisélection (`Ctrl/Cmd`, `Shift`);
+- menus contextuels;
+- suppression d'entrées;
+- association / dissociation à des playlists;
+- association / dissociation à des dossiers;
+- déplacement physique de fichiers vers un dossier personnalisé selon le flux choisi;
+- ouverture du lecteur audio intégré;
+- ouverture externe de vidéos.
+
+### Settings
+
+La page paramètres réellement montée expose surtout:
+
+- qualité de téléchargement par défaut;
+- dossier audio;
+- dossier vidéo;
+- langue;
+- option "utiliser la langue système".
+
+Elle ne reflète pas encore toute la surface de préférences stockée côté backend.
+
+## 6) Analyse URL et téléchargement
+
+### Commandes réelles
+
+Les principales commandes Tauri exposées autour du téléchargement sont:
+
+- `analyze_url`
+- `enqueue_download`
+- `pause_download`
+- `resume_download`
+- `cancel_download`
+- `remove_job`
+- `get_queue_state`
+- `get_queue_history`
+
+### Analyse
+
+Implémentation réelle:
+
+- la commande `analyze_url` tente d'abord une inspection playlist;
+- sinon elle lance une analyse `yt-dlp` standard.
+
+Appels `yt-dlp` réellement utilisés:
+
+- playlist: `--dump-single-json` avec mode flat selon le contexte;
+- média simple: `--dump-json --no-playlist --skip-download --no-warnings --ignore-config`.
+
+Sources normalisées réellement reconnues dans le backend:
+
+- `youtube`
+- `soundcloud`
+- `tiktok`
+- `twitch`
+- `instagram`
+- `twitter`
+- `rss`
+- `unknown`
+
+Important:
+
+- le payload contient bien `cookiesProfile`, mais ce champ n'est pas branché jusqu'aux commandes `yt-dlp`;
+- le payload contient aussi `outTemplate`, mais ce paramètre n'est pas réellement utilisé par le handler Rust actuel.
+
+### Téléchargement réel
+
+Le worker de téléchargement est réel et actif dans `src-tauri/src/worker.rs`.
+
+Ce n'est pas une simple simulation:
+
+- il pilote `yt-dlp` en process enfant;
+- il parse la progression;
+- il gère pause, reprise et annulation par changement d'état + kill/restart du process;
+- un mode simulation existe seulement en fallback via la variable d'environnement `UD_DOWNLOAD_SIMULATION=1`.
+
+Arguments `yt-dlp` visibles dans le flux réel:
+
+- `--newline`
+- `--ignore-config`
+- `--no-warnings`
+- `--no-simulate`
+- `--progress-template`
+- `--output`
+- `--continue`
+- `--force-overwrites`
+
+En mode audio:
+
+- `-x`
+- `--audio-format`
+- `--audio-quality 0`
+- ajout des métadonnées
+- embed de miniature quand le format le permet
+
+En mode vidéo:
+
+- sélection de format explicite ou fallback `bv*+ba/b`
+- `--merge-output-format`
+- ajout de métadonnées
+- écriture / embed de miniature selon le flux
+
+Fonctionnalités réellement présentes dans le worker:
+
+- sous-sélection de playlists via `--playlist-items`;
+- normalisation d'état et émission d'événements;
+- extraction de métadonnées finales;
+- renommage du fichier final;
+- nettoyage de sidecars résiduels;
+- capture de thumbnail vidéo via `ffmpeg` si besoin.
 
-Téléversement de médias vers un serveur (app locale).
+État de file réellement manipulé:
 
-0.1) Plateformes visées (cibles officielles)
+- `queued`
+- `probing`
+- `downloading`
+- `postproc`
+- `done`
+- `error`
+- `paused`
+
+Canal d'événements réel:
+
+- `queue://job`
+
+Limitation importante:
+
+- `remove_job` accepte `deleteFile`, mais la suppression physique de fichier n'est pas complètement implémentée dans ce flux précis; le code contient encore un `TODO`.
+
+## 7) Plateformes réellement couvertes
+
+Le backend d'analyse/téléchargement repose principalement sur ce que `yt-dlp` expose réellement aujourd'hui dans le code branché.
+
+Plateformes explicitement normalisées par le backend:
 
-YouTube : vidéos, playlists, chaînes (audio/vidéo).
+- YouTube
+- SoundCloud
+- TikTok
+- Twitch
+- Instagram
+- Twitter/X
+- Podcasts RSS
 
-SoundCloud : pistes, sets, profils (audio).
+Le front contient aussi un catalogue plus large dans `src/data/platforms.ts` pour la modale d'exploration des plateformes, avec par exemple:
 
-TikTok : courtes vidéos (audio/vidéo).
+- YouTube
+- Twitch
+- TikTok
+- Instagram
+- Twitter/X
+- Facebook
+- LinkedIn
+- Vimeo
+- Podcasts RSS
 
-Twitch : VOD, Clips, Live (capture en cours, audio/vidéo).
+Important:
 
-Instagram : posts/vidéos/Reels publics (audio/vidéo).
+- la modale de plateformes côté UI ne signifie pas que chaque source de cette liste bénéficie d'un flux complet spécifiquement développé;
+- la source de vérité pour le support réel reste le couple `yt-dlp` + normalisation backend.
 
-Twitter/X : vidéos publiques (audio/vidéo).
+## 8) Bibliothèque, playlists et dossiers
 
-Podcasts RSS : parsing de flux RSS → enclosures (audio).
+La bibliothèque actuelle va plus loin qu'un simple listing de téléchargements.
 
-Remarques produit
+Capacités réellement implémentées:
 
-Authentification facultative (cookies) pour contenus privés/limités (Instagram, Twitter/X, parfois YouTube âge-restreint).
+- fusion entre données persistées et scan filesystem;
+- récupération des métadonnées de téléchargement depuis SQLite;
+- gestion de playlists locales;
+- gestion de dossiers personnalisés;
+- association d'un item à une playlist;
+- association d'un item à un dossier avec mouvement de fichier;
+- dissociation avec retour possible vers le dossier par défaut;
+- suppression d'items de bibliothèque et nettoyage des références playlist.
 
-Live Twitch : capture HLS résiliente ; VOD/Clips standards.
+Tables backend concernées:
 
-Tous les sites sont affichés comme “source” dans la carte d’analyse, avec licence (info) si détectable.
+- `downloads`
+- `download_meta`
+- `library_playlists`
+- `library_folders`
+- `thumbnails`
 
-1) Légal & conformité (sans blocage)
+Important:
 
-Aucun blocage technique selon la licence détectée.
+- l'ancienne description du projet ne reflétait pas du tout cette partie "library organization", qui est aujourd'hui bien plus développée que ce que la spec historique laissait entendre.
 
-Affichage licence (CC/Standard/Inconnue) + disclaimer : l’utilisateur est responsable des droits.
+## 9) Conversion FFmpeg
 
-EULA/Privacy : pas de PII hors paiement ; télémétrie opt-in ; logs locaux.
+Le projet contient un vrai sous-système de conversion indépendant du téléchargement.
 
-Dépendances : utiliser builds LGPL (FFmpeg/libVLC) en lien dynamique ; inclure textes de licence ; fournir sources si modifiées.
+Commandes Tauri réelles:
 
-2) Plateforme & distribution (Windows)
+- `convert_prepare`
+- `convert_enqueue`
+- `convert_control`
+- `convert_remove`
+- `convert_list`
 
-Cibles : Windows 10/11 x64 & ARM64.
+Canal d'événements:
 
-Runtime : WebView2 Evergreen (bootstrapper si absent).
+- `conversion://job`
 
-Packaging : Inno Setup / NSIS ou MSIX.
+Implémentation:
 
-Signature : Authenticode (idéalement certificat EV).
+- inspection initiale avec `ffprobe`;
+- suggestions de conversion générées côté Rust;
+- exécution de jobs de conversion;
+- UI dédiée avec dialogues de préparation et de progression.
 
-Chemins :
+Suggestions actuellement codées en dur:
 
-App : %LocalAppData%\Programs\TonApp\
+- vidéo:
+  - MP4 H264/AAC
+  - MKV H265/AAC
+  - WebM VP9/Opus
+  - remux vers conteneur source
+- audio:
+  - MP3
+  - AAC/M4A
+  - Opus
+  - FLAC
+  - WAV
 
-Data : %AppData%\TonApp\ ; Logs : %LocalAppData%\TonApp\Logs\
+Limitation backend actuelle:
 
-Sortie : %UserProfile%\Music (audio) / %UserProfile%\Videos (vidéo)
+- seule l'action `cancel` est réellement supportée par `convert_control`;
+- `pause` et `resume` renvoient actuellement une commande non prise en charge.
 
-3) Architecture (overview)
+## 10) Player réel
 
-Shell : Tauri (Rust) + IPC.
+Point critique: le lecteur réellement branché n'est pas `libVLC`.
 
-UI : React/TS, Tailwind + Radix + shadcn/ui, Framer Motion.
+Backend actuel:
 
-Téléchargement : spawn yt-dlp.exe (process enfant), lire stdout (progress JSON), post-proc ffmpeg.exe.
+- implémenté dans `src-tauri/src/player.rs`;
+- basé sur `mpv`;
+- expose un fallback `mediaElement` / HTML.
 
-Player : libVLC (DLL + plugins\) via FFI Rust ; fallback <video> (MP4/WebM).
+Commandes Tauri réelles:
 
-Data locale : SQLite (bibliothèque, prefs, licence, thumbnails, feeds podcasts).
+- `player_load`
+- `player_play`
+- `player_pause`
+- `player_stop`
+- `player_seek`
+- `player_set_volume`
+- `player_state`
 
-Backend léger : paiement/licence (JWT), webhooks, ytdlp/latest (hash). Aucun média côté serveur.
+UI active:
 
-4) Rôles / Agents
-4.1 Agent Product/UX
+- `src/pages/Library/LibraryPlayerPane.tsx`
 
-UI kit : AppShell, Cards média, Dialog/Sheet, Tabs Queue/Bibliothèque, Data Table virtuelle (React-Virtuoso), Progress, Toasts.
+Comportement réel:
 
-Animations : hover 120 ms ; press 90 ms ; dialog 180–220 ms ; transitions de listes.
+- lecture audio intégrée dans l'application;
+- polling périodique de l'état player depuis le frontend;
+- fallback `<audio>` côté front quand le backend utilisé est `mediaElement`;
+- pour les vidéos dans la bibliothèque active, l'UI ouvre le fichier à l'extérieur via `openPath(...)` au lieu de lire la vidéo dans un player embarqué complet.
 
-A11y : ARIA, focus ring, cibles ≥ 44 px, AA+, clavier, prefers-reduced-motion.
+Présence de `libVLC` dans le repo:
 
-Raccourcis : Ctrl+V coller, Enter analyser/télécharger, Ctrl+J file, Ctrl+, paramètres, Space/P play/pause.
+- des DLL/plugins `libVLC` sont toujours packagés;
+- `build.rs` vérifie et prépare encore cette partie;
+- mais le code player branché aujourd'hui n'utilise pas `libVLC` comme moteur principal.
 
-Copies obligatoires :
+Conséquence:
 
-“Vous êtes responsable de vérifier vos droits d’usage.” (onboarding/footer)
+- toute documentation agent doit parler d'un player `mpv` avec traces résiduelles `libVLC`, pas d'un player `libVLC` réellement opérationnel.
 
-Badge : “Licence : CC / Standard / Inconnue (information)”.
+## 11) Paramètres, licence, quota, diagnostics, update
 
-4.2 Agent Desktop (Shell & IPC)
+### Préférences
 
-Contrats IPC (JSON)
+Le backend persiste plus de champs que ceux exposés dans la page Settings actuelle.
 
-analyzeUrl { url, cookiesProfile? } -> { ok, meta?, reason? }
-Meta = { id, source:"youtube"|"soundcloud"|"tiktok"|"twitch"|"instagram"|"twitter"|"rss", title, uploader, durationSec?, licenseLabel?, thumbUrl?, formats[], webpageUrl }
+Préférences réellement stockées:
 
-enqueueDownload { url, source?, target:"audio"|"video", audioFmt?:"mp3"|"flac"|"aac"|"ogg"|"wav", videoFmt?:"mp4"|"webm", outTemplate? } -> { id }
+- `audioDefault`
+- `videoDefault`
+- `theme`
+- `updatesAuto`
+- `filenameTemplate`
+- `normLoudness`
+- `telemetry`
+- répertoires audio/vidéo
+- langue / langue système
 
-queue.events → { id, state, pct?, rateBps?, etaSec?, stage?, error? }
+Mais la page Settings montée n'expose aujourd'hui que la partie basique.
 
-pause|resume|cancel|retry { id } -> { ok }
+### Licence
 
-remove { id, deleteFile? } -> { ok }
+Un sous-système licence existe, mais il s'agit d'une implémentation locale mockée, pas d'une architecture serveur complète.
 
-preferences.get/set (cf. schéma plus bas)
+Commandes réelles:
 
-library.query { q?, sort?, asc?, limit, offset } -> { items[], total }
+- `license_status`
+- `license_activate`
+- `license_verify`
+- `license_remove`
 
-player.load/ctrl/state.events
+Comportement réel:
 
-license.activate/status/deactivate
+- activation basée sur préfixes de clé;
+- `LIFE-*` => plan lifetime;
+- `MONTH-*` => plan mensuel;
+- `FREE-*` => plan free.
 
-payments.openCheckout { plan }
+Ce n'est pas:
 
-updater.check/apply
+- une vérification JWT signée;
+- une activation réseau complète;
+- un vrai device binding robuste.
 
-diagnostics.get
+### Quota free
 
-États job : queued → probing → downloading → postproc → done|error
-Erreurs : LICENSE_UNKNOWN, YTDLP_ERROR, NETWORK_ERROR, DISK_FULL, FFMPEG_MISSING, VLC_MISSING, UPDATE_REQUIRED, PERMISSION_DENIED, PATH_INVALID, INTERRUPTED, AUTH_REQUIRED (site qui nécessite cookies).
+Le quota free existe comme calcul informatif backend:
 
-4.3 Agent Media (yt-dlp / FFmpeg / Tags)
+- quota actuel: 10 téléchargements;
+- calcul basé sur le nombre de téléchargements terminés.
 
-Général
+Limitation importante:
 
-Analyse : yt-dlp --dump-json <url> → parse license, title, uploader, duration, thumbnail, formats, extractor.
+- le quota n'est pas réellement bloquant dans le flux `enqueue_download`;
+- il n'y a donc pas aujourd'hui de paywall pleinement enforced par le code actif.
 
-Téléchargement audio :
-yt-dlp -x --audio-format <fmt> --audio-quality 0 --embed-thumbnail --add-metadata <url>
+### Diagnostics
 
-Téléchargement vidéo :
-yt-dlp -f "bv*+ba/b" -o "<path>" <url> (mux bestvideo+bestaudio si possible)
+Un endpoint diagnostics existe côté backend et renvoie notamment:
 
-Post-proc : ffmpeg (convert/remux, loudnorm optionnel), cover HD, ID3v2.3/2.4.
+- version app;
+- version Tauri;
+- OS / architecture;
+- état / version `yt-dlp`;
+- état / version `ffmpeg`;
+- état / version `mpv`.
 
-Nommage : %(uploader)s - %(title)s [%(id)s].%(ext)s.
+Commande réelle:
 
-Miniatures : priorité URL ; fallback ffmpeg -ss 5 -vframes 1.
+- `diagnostics_get`
 
-Tags avancés : TagLib/Mutagen (optionnel) ; commentaire avec webpageUrl + licenseLabel.
+Fonction complémentaire:
 
-Cookies (optionnel) : prise en charge Netscape cookie file ou --cookies-from-browser (Chrome/Edge) pour contenus privés/âgés.
+- `system_open_logs` ouvre le dossier local des logs.
 
-Rate-limit : backoff exponentiel sur erreurs HTTP/429.
+### Update
 
-Spécifique par plateforme
+Le backend expose une vérification d'update, mais elle est stub.
 
-YouTube : audio/vidéo/playlist/chaîne ; sous-titres si présents. Afficher “Standard/CC/Inconnue” (info).
+Commande réelle:
 
-SoundCloud : extraire pistes/sets ; choisir “original”/“high” si dispo ; tags artiste/genre.
+- `system_check_update`
 
-TikTok : vidéo courte ; audio/vidéo ; gérer filigranes selon formats exposés par l’extracteur (si non dispo, pas de “no-watermark”).
+État actuel:
 
-Twitch :
+- renvoie essentiellement "up_to_date";
+- pas de vrai flux auto-update complet branché dans le produit courant.
 
-VOD/Clips : HLS/DASH ; joindre audio/vidéo.
+## 12) Base SQLite réelle
 
-Live : capture HLS (ex. --hls-use-mpegts pour robustesse) ; indiquer statut “LIVE” en UI ; fichier segmenté si interrompu.
+La base locale réelle gérée par `src-tauri/src/db.rs` contient au minimum:
 
-Instagram : Reels/vidéos publiques ; cookies requis pour privés ; gérer redirections CDN.
+- `downloads`
+- `thumbnails`
+- `download_meta`
+- `prefs`
+- `license`
+- `feeds`
+- `library_playlists`
+- `library_folders`
+- `conversions`
 
-Twitter/X : vidéos publiques ; cookies parfois requis ; qualité max via formats “best” si dispo.
+### Table `downloads`
 
-Podcasts RSS : parser feed → télécharger enclosures audio (mp3/m4a/ogg) ; tags depuis <title>/<author> ; gestion “déjà téléchargé”.
+La table `downloads` est plus riche que dans l'ancienne spec. Elle inclut notamment:
 
-4.4 Agent Player (libVLC)
+- identifiants de job et vidéo;
+- `source`, `kind`, `status`;
+- `url`;
+- format audio / vidéo;
+- progression, débit, ETA;
+- titre, uploader, licence, miniature, URL de page;
+- informations playlist et dossier;
+- chemin, durée, taille, erreur;
+- timestamps.
 
-Chargement : libvlc.dll, libvlccore.dll, plugins\. Définir VLC_PLUGIN_PATH si besoin.
+### Tables additionnelles importantes
 
-Contrôles : play/pause/seek/rate/volume, audio-only, sous-titres, snapshot.
+Tables absentes de l'ancienne version documentaire mais réellement présentes:
 
-Fallback : <video> pour MP4/WebM si libVLC indispo.
+- `download_meta`
+- `library_playlists`
+- `library_folders`
+- `conversions`
 
-KPI : latence < 150 ms ; 1080p fluide.
+Implication:
 
-4.5 Agent Licence & Paiement
+- toute description sérieuse du projet doit désormais inclure l'organisation de bibliothèque et la conversion, pas seulement les téléchargements.
 
-JWT (ED25519) { plan, exp, device_limit }, offline-verify + grace period.
+## 13) Ressources Windows et packaging réels
 
-Freemium : quota (ex. 10) → paywall.
+Le projet est bien orienté Windows desktop avec Tauri.
 
-Device binding (option) : hash matériel salé.
+Éléments visibles dans la config:
 
-PSP : Stripe / Lemon Squeezy / Paddle ; webhooks.
+- `productName`: `Kava`
+- `version`: `0.1.0`
+- `identifier`: `com.example.ultimatedownloader`
+- bundles configurés: `nsis`, `msi`
+- resources packagées:
+  - `resources/bin/**/*`
+  - `resources/lib/**/*`
 
-4.6 Agent Backend (léger)
+Allowlist shell Tauri:
 
-Endpoints : POST /checkout, POST /webhook, GET /license/verify, GET /ytdlp/latest.
+- limitée aux binaires `yt-dlp` et `ffmpeg`.
 
-DB : customers, licenses, activations, events, abuse_flags.
+Présence concrète de ressources natives:
 
-Sec : signature JWT, rate-limit, logs sans PII.
+- `yt-dlp`
+- `ffmpeg`
+- `ffprobe`
+- `ffplay`
+- `mpv`
+- restes `libVLC`
 
-4.7 Agent Build & Release (Windows)
+État réel du packaging:
 
-Artefacts : x64/ARM64.
+- le dépôt contient des scripts et artefacts Windows utiles;
+- mais il ne faut pas documenter aujourd'hui un pipeline release totalement finalisé/signé comme si c'était déjà verrouillé de bout en bout.
 
-Bundles : yt-dlp.exe, ffmpeg.exe, libVLC (DLL + plugins\).
+## 14) Écarts majeurs entre l'ancienne spec et le code actuel
 
-Signature : Authenticode (fichiers + installeur).
+Les écarts les plus importants sont les suivants:
 
-Per-user install (éviter UAC).
+- le player réel est `mpv`, pas `libVLC`;
+- la bibliothèque locale et la conversion sont bien plus avancées que ce que l'ancienne spec disait;
+- le système licence/paiement est aujourd'hui un mock local, pas un backend complet avec JWT;
+- le quota free est calculé mais pas réellement enforced;
+- l'update est stub, pas un auto-update complet prêt production;
+- la page Settings actuelle n'expose qu'une partie des préférences disponibles;
+- les cookies sont prévus dans les payloads mais pas réellement branchés vers `yt-dlp`;
+- certaines docs décrivent Windows x64 + ARM64, mais seul l'écosystème `win-x64` est vraiment visible dans les ressources du repo;
+- il n'y a pas de suite de tests versionnée dans l'état actuel du dépôt;
+- des pans entiers de `src/features` et `recovered_local_work` ne représentent pas le flux monté actuel.
 
-Auto-update : manifest signé, rollback possible.
+## 15) Outils et modules qu'un agent doit connaître
 
-SmartScreen : réputation via signatures cohérentes + HTTPS + versioning.
+Outils runtime réellement structurants:
 
-4.8 Agent QA
+- `yt-dlp` pour l'analyse et le téléchargement;
+- `ffmpeg` / `ffprobe` pour post-traitement, thumbnails et conversion;
+- `mpv` pour la lecture;
+- SQLite via `rusqlite`;
+- Tauri IPC pour la liaison front/back.
 
-e2e : analyse multi-plateformes (YouTube/SoundCloud/TikTok/Twitch/Instagram/Twitter/RSS), téléchargements audio/vidéo, file (pause/reprise/annulation), quota Free → paywall, player libVLC, auto-update dry-run.
+Modules backend structurants:
 
-Résilience : coupures réseau/429, espace disque, permissions.
+- `src-tauri/src/commands/mod.rs`
+- `src-tauri/src/worker.rs`
+- `src-tauri/src/conversion.rs`
+- `src-tauri/src/player.rs`
+- `src-tauri/src/db.rs`
+- `src-tauri/src/state.rs`
+- `src-tauri/src/diagnostics.rs`
 
-Perf : 10 jobs en parallèle ; UI fluide.
+Modules frontend structurants:
 
-A11y : clavier/lecteurs d’écran.
+- `src/App.tsx`
+- `src/pages/Downloads/*`
+- `src/pages/Library/*`
+- `src/pages/Settings/*`
+- `src/lib/ipc.ts`
+- `src/data/platforms.ts`
+- `src/data/languages.ts`
 
-4.9 Agent Docs & Légal
+## 16) Consignes pour les futurs agents
 
-EULA (responsabilité utilisateur), Privacy (pas de PII hors paiement), FAQ légale.
+Quand vous travaillez sur ce dépôt:
 
-Crédits OSS.
+- partez toujours de `src/App.tsx` pour identifier le flux réellement monté;
+- vérifiez si un composant ou store est effectivement utilisé avant d'en déduire une feature produit;
+- considérez `mpv` comme le moteur de lecture réel aujourd'hui;
+- considérez licence/update/paiement comme zones partielles ou mockées tant que le code ne montre pas mieux;
+- ne décrivez pas ARM64, libVLC, paywall bloquant, backend de paiement ou auto-update complet comme des fonctionnalités acquises sans vérification explicite dans le code;
+- après un changement, privilégiez une validation réelle de l'application en live via Tauri sur Windows plutôt qu'une validation purement théorique;
+- utilisez Playwright pour rejouer les parcours affectés, vérifier les régressions et confirmer visuellement que l'UI se comporte correctement;
+- quand une modification touche l'interface, la validation attendue inclut l'état visuel, les interactions clés et l'absence de dysfonctionnement évident dans l'application en cours d'exécution;
+- si vous documentez les capacités du produit, distinguez toujours "présent dans le code", "présent mais non branché", et "prévu seulement dans la docs".
 
-Guide : SmartScreen & vérification de signature.
+## 17) Résumé exécutable
 
-5) Schéma local (SQLite)
-CREATE TABLE downloads (
-  id TEXT PRIMARY KEY,
-  video_id TEXT,
-  source TEXT CHECK(source IN ('youtube','soundcloud','tiktok','twitch','instagram','twitter','rss')),
-  kind TEXT CHECK(kind IN ('audio','video')),
-  title TEXT, uploader TEXT,
-  license_label TEXT, webpage_url TEXT,
-  status TEXT CHECK(status IN ('queued','probing','downloading','postproc','done','error')),
-  fmt TEXT, path TEXT,
-  duration_sec INTEGER, size_bytes INTEGER,
-  created_at TEXT, updated_at TEXT,
-  error_code TEXT
-);
+Description courte fidèle du projet aujourd'hui:
 
-CREATE TABLE thumbnails (
-  id TEXT PRIMARY KEY,
-  video_id TEXT, local_path TEXT,
-  source_url TEXT, w INTEGER, h INTEGER,
-  created_at TEXT
-);
-
-CREATE TABLE prefs (
-  id INTEGER PRIMARY KEY CHECK (id=1),
-  out_dir TEXT,
-  audio_default TEXT,  -- mp3|flac|aac|ogg|wav
-  video_default TEXT,  -- mp4|webm
-  theme TEXT,          -- dark|light|system
-  lang TEXT,           -- fr|en
-  filename_tpl TEXT,
-  norm_loudness INTEGER,
-  telemetry INTEGER
-);
-
-CREATE TABLE license (
-  id INTEGER PRIMARY KEY CHECK (id=1),
-  token TEXT, plan TEXT, status TEXT,
-  expires_at TEXT, last_checked_at TEXT,
-  device_count INTEGER, device_limit INTEGER
-);
-
-CREATE TABLE feeds (           -- Podcasts RSS (optionnel)
-  id TEXT PRIMARY KEY,
-  url TEXT UNIQUE, title TEXT,
-  last_sync_at TEXT
-);
-
-6) Comportements clés
-
-Analyse : carte résultat (miniature, titre, durée, source, licence (info), uploader, formats).
-
-Téléchargement audio (MP3 “0” par défaut), cover + ID3, normalisation (loudnorm) si activée.
-
-Téléchargement vidéo : bestvideo+bestaudio ; remux MP4/WebM.
-
-Queue : progression (%/kbps/ETA), actions, erreurs normalisées.
-
-Bibliothèque : recherche/tri, ouvrir dossier, retag, Lire.
-
-Player : play/pause/seek/rate/volume, sous-titres si présents.
-
-Freemium : compteur visible ; paywall à 0.
-
-Auto-update : vérif silencieuse ; “Mise à jour disponible”.
-
-7) Sécurité & vie privée
-
-Validation stricte des URLs ; exécution yt-dlp/ffmpeg en répertoire temp isolé.
-
-Cookies : import opt-in (Netscape file / from-browser), chiffrés en local ; effaçables par l’utilisateur.
-
-Pas d’upload média ; logs locaux ; télémétrie opt-in.
-
-Clés : publique embarquée (vérif JWT), privée serveur only.
-
-8) Accessibilité & performance
-
-Clavier-only OK ; focus visible ; ARIA ; contraste AA+.
-
-Animer transform/opacity ; éviter gros blurs ; listes virtuelles ; limiter re-renders.
-
-9) Bibliothèques validées
-
-UI : Tailwind, Radix, shadcn/ui, Framer Motion, lucide-react.
-
-Player : libVLC (DLL + plugins\).
-
-Téléchargement : yt-dlp.exe ; FFmpeg (LGPL).
-
-Tags : TagLib / Mutagen (optionnel).
-
-Infos : MediaInfo.
-
-State : Zustand / Redux Toolkit.
-
-DB : SQLite (Tauri).
-
-Table/Liste : TanStack Table + React-Virtuoso.
-
-Observabilité : Sentry desktop (sans PII).
-
-10) Critères d’acceptation (MVP Windows)
-
-Analyse : coller une URL de chaque plateforme (YT/SC/TK/TW/IG/X/RSS) → carte avec miniature, titre, durée (si dispo), source, licence (info), uploader, formats.
-
-Télécharger audio (MP3 par défaut) → fichier créé, tags + cover présents, visible en Bibliothèque, lecture OK.
-
-Télécharger vidéo (MP4 par défaut) → lecture OK dans player libVLC.
-
-Queue : pause/reprise/annulation ; erreurs normalisées ; UI fluide.
-
-Freemium : quota décrémente ; à 0 → paywall.
-
-Licence : clé activée → offline-verify ; grace period OK.
-
-Auto-update : détection + application sans perte.
-
-Installation signée ; aucune alerte SmartScreen bloquante après réputation initiale.
-
-11) Copies UX (extraits)
-
-Disclaimer : “Vous êtes responsable de l’usage de l’application et de la vérification de vos droits sur les contenus téléchargés.”
-
-Badge licence : “Licence : CC / Standard / Inconnue (information)”.
-
-Quota Free : “Il vous reste X téléchargements gratuits. Débloquez l’illimité.”
-
-Erreur : “Action impossible. Code : {ERROR_CODE}. Voir Diagnostics.”
-
-12) Spécificités Windows
-
-WebView2 : bootstrapper si absent.
-
-libVLC : pack libvlc.dll, libvlccore.dll, plugins\ ; VLC_PLUGIN_PATH si utile.
-
-FFmpeg/yt-dlp : resources\bin\win-{arch}\ ; vérifier SHA-256 au premier run ; mise à jour via backend ytdlp/latest.
-
-Chemins : %LocalAppData% / %AppData% ; éviter Program Files pour écriture.
-
-UAC : installation per-user.
-
-Long paths : \\?\ si nécessaire.
-
-13) Diagnostics & QA
-
-Diagnostics (UI) : versions App/Tauri/yt-dlp/FFmpeg, OS/arch, présence libVLC, WebView2, logs récents (copiables).
-
-Sentry : exceptions non fatales (sans PII).
-
-Tests : inclure cas authentification/cookies (IG/Twitter/X) & Live Twitch.
-
-14) Évolutions (hooks)
-
-Podcasts RSS : auto-sync nouveaux épisodes, retag.
-
-Améliorations Twitch Live : reprise automatique sur coupure (--hls-use-mpegts).
-
-Mode conformité (opt-in) : masquage doux de contenus non libres (sans blocage).
-
-15) “Done definition”
-
-App signée, UI fluide, A11y validée, multi-plateformes visées supportées, téléchargements fiables, player stable, auto-update OK, freemium/paywall corrects, diagnostics utiles, copies légales visibles, dépendances OSS créditées.
+Kava est une application desktop Windows Tauri + React permettant d'analyser des URLs média via `yt-dlp`, de télécharger audio/vidéo, de gérer une vraie file d'attente, d'organiser une bibliothèque locale avec playlists et dossiers personnalisés, de convertir des fichiers via `ffmpeg`, et de lire l'audio via un player backend `mpv`. Le backend persiste l'état en SQLite et expose aussi des briques de licence locale mockée, diagnostics et update stub. Le dépôt contient encore plusieurs traces de l'ancien nom `ultimate-downloader`, du legacy UI et des ressources `libVLC`, mais ces éléments ne doivent pas être confondus avec les fonctionnalités réellement branchées dans l'application active.

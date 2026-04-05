@@ -79,20 +79,11 @@
       "settings": {
         "label": "Impostazioni",
         "description": "Preferenze e diagnostica"
-      },
-      "help": {
-        "label": "Aiuto",
-        "description": "Supporto e FAQ"
       }
     },
     "freemiumNotice": "Freemium: {{count}} download rimanenti",
     "licenseBadge": "Licenza: CC / Standard / Sconosciuta (informazioni)",
     "footerDisclaimer": "Kava non blocca i download in base alla licenza del contenuto. L’utente è responsabile di verificare i propri diritti d’uso."
-  },
-  "help": {
-    "title": "Guida e FAQ",
-    "subtitle": "Suggerimenti per risolvere i problemi più comuni.",
-    "placeholder": "Il contenuto della guida è in preparazione."
   },
   "settings": {
     "title": "Impostazioni",

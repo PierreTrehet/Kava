@@ -2,7 +2,7 @@ import { ReactNode, useMemo } from "react";
 import { cn } from "@/lib/cn";
 import type { AppView } from "@/types/app";
 import type { LucideIcon } from "lucide-react";
-import { Download, Library, Settings, LifeBuoy } from "lucide-react";
+import { Download, Library, Settings } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 const kavaLogo = new URL("../../assets/Kava logo.svg", import.meta.url).href;
@@ -39,12 +39,6 @@ export function AppShell({ activeView, onNavigate, main, right, mainBare = false
         label: t("appShell.nav.settings.label"),
         description: t("appShell.nav.settings.description"),
         icon: Settings
-      },
-      {
-        id: "help",
-        label: t("appShell.nav.help.label"),
-        description: t("appShell.nav.help.description"),
-        icon: LifeBuoy
       }
     ],
     [t]
@@ -99,11 +93,6 @@ export function AppShell({ activeView, onNavigate, main, right, mainBare = false
                   );
                 })}
               </nav>
-            </div>
-
-            <div className="relative z-10 mt-10 rounded-2xl bg-white/20 p-4 text-xs text-emerald/80 shadow-innerSoft">
-              <p className="font-semibold text-emerald">{t("appShell.freemiumNotice", { count: 10 })}</p>
-              <p className="mt-2 leading-relaxed text-emerald/70">{t("appShell.licenseBadge")}</p>
             </div>
 
             <div className="pointer-events-none absolute inset-0 z-0 after:absolute after:inset-0 after:bg-[url('/textures/hibiscus.svg')] after:bg-[length:140%] after:bg-bottom after:bg-no-repeat after:opacity-[0.04]" />

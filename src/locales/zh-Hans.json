@@ -79,20 +79,11 @@
       "settings": {
         "label": "设置",
         "description": "首选项与诊断"
-      },
-      "help": {
-        "label": "帮助",
-        "description": "支持与常见问题"
       }
     },
     "freemiumNotice": "免费版：剩余 {{count}} 次下载",
     "licenseBadge": "许可：CC / 标准 / 未知（信息）",
     "footerDisclaimer": "Kava 不会根据内容许可阻止下载。您需自行确认使用权限。"
-  },
-  "help": {
-    "title": "帮助与常见问题",
-    "subtitle": "解决最常见问题的提示。",
-    "placeholder": "帮助内容正在准备中。"
   },
   "settings": {
     "title": "设置",

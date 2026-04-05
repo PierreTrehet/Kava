@@ -7,8 +7,12 @@ use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json;
 
-use crate::state::{
-    AudioFormat, ConversionJob, DownloadJob, JobError, JobState, Source, TargetKind, VideoFormat,
+use crate::{
+    media::normalize_source,
+    state::{
+        AudioFormat, ConversionJob, DownloadJob, JobError, JobState, Source, TargetKind,
+        VideoFormat,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -32,6 +36,22 @@ pub struct LibraryRecord {
     pub folder_name: Option<String>,
     pub folder_path: Option<String>,
     pub folder_kind: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadMetaRecord {
+    pub id: String,
+    pub video_id: Option<String>,
+    pub source: String,
+    pub webpage_url: Option<String>,
+    pub thumb_url: Option<String>,
+    pub license_label: Option<String>,
+    pub title: Option<String>,
+    pub uploader: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +151,60 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+impl DownloadMetaRecord {
+    pub fn from_job(job: &DownloadJob) -> Self {
+        let webpage_url = job
+            .webpage_url
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                let trimmed = job.url.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(job.url.clone())
+                }
+            });
+
+        let mut source = job.source.as_str().to_string();
+        if source == "unknown" {
+            if let Some(ref url) = webpage_url {
+                let normalized = normalize_source(url);
+                if normalized != "unknown" {
+                    source = normalized.to_string();
+                }
+            }
+            if source == "unknown" {
+                let normalized = normalize_source(&job.url);
+                if normalized != "unknown" {
+                    source = normalized.to_string();
+                }
+            }
+        }
+
+        let title = job.title.clone().filter(|value| !value.trim().is_empty());
+        let uploader = job
+            .uploader
+            .clone()
+            .filter(|value| !value.trim().is_empty());
+
+        Self {
+            id: job.id.clone(),
+            video_id: job.video_id.clone(),
+            source,
+            webpage_url,
+            thumb_url: job.thumb_url.clone(),
+            license_label: job.license_label.clone(),
+            title,
+            uploader,
+            duration_sec: job.duration_sec,
+            size_bytes: job.size_bytes,
+            created_at: job.created_at.clone(),
+            updated_at: job.updated_at.clone(),
+        }
+    }
+}
+
 impl Database {
     pub fn new() -> Result<Self> {
         let base_dir = resolve_data_dir()?;
@@ -188,6 +262,20 @@ impl Database {
                 w INTEGER,
                 h INTEGER,
                 created_at TEXT
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS download_meta (
+                id TEXT PRIMARY KEY,
+                video_id TEXT,
+                source TEXT,
+                webpage_url TEXT,
+                thumb_url TEXT,
+                license_label TEXT,
+                title TEXT,
+                uploader TEXT,
+                duration_sec INTEGER,
+                size_bytes INTEGER,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
             );"#,
             r#"CREATE TABLE IF NOT EXISTS prefs (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -405,6 +493,102 @@ impl Database {
             ],
         )
         .context("failed to insert or update download")?;
+        Ok(())
+    }
+
+    pub fn upsert_download_meta(&self, record: &DownloadMetaRecord) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute(
+            r#"INSERT INTO download_meta (
+                id, video_id, source, webpage_url, thumb_url, license_label, title, uploader,
+                duration_sec, size_bytes, created_at, updated_at
+            ) VALUES (
+                :id, :video_id, :source, :webpage_url, :thumb_url, :license_label, :title, :uploader,
+                :duration_sec, :size_bytes, :created_at, :updated_at
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                video_id = excluded.video_id,
+                source = excluded.source,
+                webpage_url = excluded.webpage_url,
+                thumb_url = excluded.thumb_url,
+                license_label = excluded.license_label,
+                title = excluded.title,
+                uploader = excluded.uploader,
+                duration_sec = excluded.duration_sec,
+                size_bytes = excluded.size_bytes,
+                updated_at = excluded.updated_at
+            "#,
+            params![
+                record.id.as_str(),
+                record.video_id.as_deref(),
+                record.source.as_str(),
+                record.webpage_url.as_deref(),
+                record.thumb_url.as_deref(),
+                record.license_label.as_deref(),
+                record.title.as_deref(),
+                record.uploader.as_deref(),
+                record.duration_sec.map(|value| value as i64),
+                record.size_bytes.map(|value| value as i64),
+                record.created_at.as_str(),
+                record.updated_at.as_str(),
+            ],
+        )
+        .context("failed to upsert download metadata")?;
+        Ok(())
+    }
+
+    pub fn get_download_meta(&self, id: &str) -> Result<Option<DownloadMetaRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn
+            .prepare(
+                r#"SELECT
+                    id,
+                    video_id,
+                    source,
+                    webpage_url,
+                    thumb_url,
+                    license_label,
+                    title,
+                    uploader,
+                    duration_sec,
+                    size_bytes,
+                    created_at,
+                    updated_at
+                FROM download_meta
+                WHERE id = ?1
+                LIMIT 1"#,
+            )
+            .context("failed to prepare download meta lookup")?;
+
+        let record = stmt
+            .query_row(params![id], |row| {
+                let duration_opt: Option<i64> = row.get(8)?;
+                let size_opt: Option<i64> = row.get(9)?;
+                Ok(DownloadMetaRecord {
+                    id: row.get(0)?,
+                    video_id: row.get(1)?,
+                    source: row.get(2)?,
+                    webpage_url: row.get(3)?,
+                    thumb_url: row.get(4)?,
+                    license_label: row.get(5)?,
+                    title: row.get(6)?,
+                    uploader: row.get(7)?,
+                    duration_sec: duration_opt.map(|value| value.max(0) as u64),
+                    size_bytes: size_opt.map(|value| value.max(0) as u64),
+                    created_at: row.get(10)?,
+                    updated_at: row.get(11)?,
+                })
+            })
+            .optional()
+            .context("failed to execute download meta lookup")?;
+
+        Ok(record)
+    }
+
+    pub fn delete_download_meta(&self, id: &str) -> Result<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM download_meta WHERE id = ?1", params![id])
+            .context("failed to delete download metadata record")?;
         Ok(())
     }
 

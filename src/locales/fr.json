@@ -68,10 +68,10 @@
       "tagline": "Téléchargeur ultime"
     },
     "nav": {
-  "downloads": {
-    "label": "Downloads",
-    "description": "Analyse & file d'attente"
-  },
+      "downloads": {
+        "label": "Downloads",
+        "description": "Analyse & file d'attente"
+      },
       "library": {
         "label": "Bibliothèque",
         "description": "Bibliothèque locale"
@@ -79,20 +79,11 @@
       "settings": {
         "label": "Réglages",
         "description": "Préférences & diagnostics"
-      },
-      "help": {
-        "label": "Aide",
-        "description": "Assistance & FAQ"
       }
     },
     "freemiumNotice": "Freemium : {{count}} téléchargements restants",
     "licenseBadge": "Licence : CC / Standard / Inconnue (information)",
     "footerDisclaimer": "Kava ne bloque pas les téléchargements selon la licence du contenu. L’utilisateur est responsable de vérifier ses droits d’utilisation."
-  },
-  "help": {
-    "title": "Aide & FAQ",
-    "subtitle": "Conseils pour résoudre les problèmes les plus courants.",
-    "placeholder": "Le contenu d’aide est en cours de préparation."
   },
   "settings": {
     "title": "Réglages",
@@ -205,7 +196,7 @@
         "os": "Système d’exploitation : {{value}}",
         "ytdlp": "yt-dlp : {{value}}",
         "ffmpeg": "FFmpeg : {{value}}",
-        "vlc": "libVLC : {{value}}"
+        "mpv": "MPV : {{value}}"
       }
     }
   },
@@ -892,3 +883,5 @@
     }
   }
 }
+
+

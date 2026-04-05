@@ -1,25 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import * as Dialog from "@radix-ui/react-dialog";
 import { open as openDialog } from "@tauri-apps/api/dialog";
 import { exists, createDir } from "@tauri-apps/api/fs";
 import { homeDir, join } from "@tauri-apps/api/path";
 import {
-  activateLicense,
-  checkForUpdatesNow,
-  getDiagnostics,
-  getLicenseStatus,
   getPreferences,
-  openLogsFolder,
   openPath,
-  removeLicense,
   updatePreferences,
-  verifyLicense,
-  type DiagnosticsInfo,
-  type LicenseStatusSnapshot,
   type PreferencesSnapshot,
-  type UpdateStatusSnapshot,
   type PreferencesUpdatePayload
 } from "@/lib/ipc";
 import { LANGUAGE_DEFINITIONS, type SupportedLanguage } from "@/data/languages";
@@ -167,18 +156,10 @@ export function SettingsPage() {
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
   const [savedSnapshot, setSavedSnapshot] = useState<SettingsDraft | null>(null);
   const [preferencesMeta, setPreferencesMeta] = useState<PreferencesSnapshot | null>(null);
-  const [license, setLicense] = useState<LicenseStatusSnapshot | null>(null);
-  const [licenseKey, setLicenseKey] = useState("");
-  const [licenseBusy, setLicenseBusy] = useState(false);
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatusSnapshot | null>(null);
   const [saving, setSaving] = useState(false);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [audioPath, setAudioPath] = useState<PathStatus>({ resolved: "", exists: true, loading: false });
   const [videoPath, setVideoPath] = useState<PathStatus>({ resolved: "", exists: true, loading: false });
-  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
-  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
-  const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
-  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const systemLanguage = useMemo(() => resolveSystemLanguage(), []);
 
@@ -196,7 +177,7 @@ export function SettingsPage() {
 
   const hydratePreferences = useCallback(async () => {
     try {
-      const [prefSnapshot, licenseSnapshot] = await Promise.all([getPreferences(), getLicenseStatus()]);
+      const prefSnapshot = await getPreferences();
       const draftSnapshot: SettingsDraft = {
         audioDir: prefSnapshot.audioDir,
         videoDir: prefSnapshot.videoDir,
@@ -210,7 +191,6 @@ export function SettingsPage() {
       setSavedSnapshot(draftSnapshot);
       setLastSavedAt(prefSnapshot.savedAt ?? null);
       syncStoreFromSnapshot(prefSnapshot);
-      setLicense(licenseSnapshot);
     } finally {
       setLoading(false);
     }
@@ -382,121 +362,6 @@ export function SettingsPage() {
     [t]
   );
 
-  const handleLicenseRefresh = useCallback(async () => {
-    try {
-      const snapshot = await getLicenseStatus();
-      setLicense(snapshot);
-    } catch (error) {
-      console.error("settings: license status refresh failed", error);
-      toast.error(t("settings.license.errors.refresh"));
-    }
-  }, [t]);
-
-  const handleActivateLicense = useCallback(async () => {
-    if (!licenseKey.trim()) {
-      toast.error(t("settings.license.errors.emptyKey"));
-      return;
-    }
-    setLicenseBusy(true);
-    try {
-      const snapshot = await activateLicense({ key: licenseKey.trim(), email: license?.email ?? undefined });
-      setLicense(snapshot);
-      setLicenseKey("");
-      toast.success(t("settings.license.messages.activated"));
-    } catch (error) {
-      console.error("settings: license activation failed", error);
-      toast.error(t("settings.license.errors.activate"));
-    } finally {
-      setLicenseBusy(false);
-    }
-  }, [licenseKey, license, t]);
-
-  const handleVerifyLicense = useCallback(async () => {
-    setLicenseBusy(true);
-    try {
-      const snapshot = await verifyLicense();
-      setLicense(snapshot);
-      toast.success(t("settings.license.messages.verified"));
-    } catch (error) {
-      console.error("settings: license verification failed", error);
-      toast.error(t("settings.license.errors.verify"));
-    } finally {
-      setLicenseBusy(false);
-    }
-  }, [t]);
-
-  const handleRemoveLicense = useCallback(async () => {
-    const confirmed = window.confirm(t("settings.license.removeConfirm"));
-    if (!confirmed) {
-      return;
-    }
-    setLicenseBusy(true);
-    try {
-      const snapshot = await removeLicense();
-      setLicense(snapshot);
-      toast.success(t("settings.license.messages.removed"));
-    } catch (error) {
-      console.error("settings: license removal failed", error);
-      toast.error(t("settings.license.errors.remove"));
-    } finally {
-      setLicenseBusy(false);
-    }
-  }, [t]);
-
-  const handleCheckUpdates = useCallback(async () => {
-    try {
-      const status = await checkForUpdatesNow();
-      setUpdateStatus(status);
-      if (status.status === "update_available" && status.availableVersion) {
-        toast.success(t("settings.system.updateAvailable", { version: status.availableVersion }));
-      } else {
-        toast(t("settings.system.upToDate"));
-      }
-    } catch (error) {
-      console.error("settings: update check failed", error);
-      toast.error(t("settings.system.updateFailed"));
-    }
-  }, [t]);
-
-  const handleOpenLogs = useCallback(async () => {
-    try {
-      const result = await openLogsFolder();
-      if (!result.ok) {
-        throw new Error("OPEN_FAILED");
-      }
-    } catch (error) {
-      console.error("settings: open logs failed", error);
-      toast.error(t("settings.system.openLogsFailed"));
-    }
-  }, [t]);
-
-  const handleDiagnostics = useCallback(() => {
-    setDiagnosticsOpen(true);
-    setDiagnosticsLoading(true);
-    setDiagnosticsError(null);
-    getDiagnostics()
-      .then((snapshot) => {
-        setDiagnostics(snapshot);
-        setDiagnosticsLoading(false);
-      })
-      .catch((error) => {
-        console.error("settings: diagnostics fetch failed", error);
-        setDiagnosticsError(t("settings.system.diagnosticsFailed"));
-        setDiagnosticsLoading(false);
-      });
-  }, [t]);
-
-  const quotaInfo = useMemo(() => {
-    if (!license || license.quotaLimit == null || license.quotaRemaining == null) {
-      return null;
-    }
-    const limit = license.quotaLimit;
-    const remaining = Math.max(0, license.quotaRemaining);
-    const used = Math.min(limit, limit - remaining);
-    const percent = limit > 0 ? (remaining / limit) * 100 : 0;
-    return { limit, remaining, used, percent };
-  }, [license]);
-
   const savedLabel = useMemo(() => {
     const formatted = formatSavedTime(lastSavedAt, i18n.language);
     return formatted ? t("settings.feedback.savedAt", { time: formatted }) : null;
@@ -527,14 +392,8 @@ export function SettingsPage() {
           <a className={anchorClass} href="#downloads">
             {t("settings.sections.downloads")}
           </a>
-          <a className={anchorClass} href="#license">
-            {t("settings.sections.license")}
-          </a>
           <a className={anchorClass} href="#language">
             {t("settings.sections.language")}
-          </a>
-          <a className={anchorClass} href="#system">
-            {t("settings.sections.system")}
           </a>
         </nav>
       </header>
@@ -673,110 +532,6 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="license" className="flex flex-col gap-6">
-            <header className="space-y-1">
-              <h2 className="text-xl font-semibold text-ink">{t("settings.license.title")}</h2>
-              <p className="text-sm text-ink/60">{t("settings.license.description")}</p>
-            </header>
-            <div className="flex flex-col gap-4 rounded-2xl border border-emerald/20 bg-white/80 p-6">
-              <div className="flex flex-col gap-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-semibold text-ink">
-                    {t("settings.license.statusLabel")}: {t(`settings.license.status.${license?.status ?? "free"}`)} ·
-                    {" "}
-                    {t(`settings.license.plan.${license?.plan ?? "free"}`)}
-                  </div>
-                  <button
-                    type="button"
-                    className="text-sm font-semibold text-emerald underline-offset-2 hover:underline"
-                    onClick={() => window.open("https://kava.app/account", "_blank")}
-                  >
-                    {t("settings.license.manage")}
-                  </button>
-                </div>
-                {quotaInfo ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs text-ink/70">
-                      <span>
-                        {t("settings.license.quota", {
-                          remaining: quotaInfo.remaining,
-                          total: quotaInfo.limit
-                        })}
-                      </span>
-                    </div>
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-emerald/10">
-                      <div
-                        className="h-full rounded-full bg-emerald transition-all"
-                        style={{ width: `${quotaInfo.percent}%` }}
-                      />
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-ink/60">{t("settings.license.quotaUnlimited")}</p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-3">
-                <label className="text-sm font-semibold text-ink" htmlFor="license-key">
-                  {t("settings.license.keyLabel")}
-                </label>
-                <div className="flex flex-col gap-2 md:flex-row md:items-center">
-                  <input
-                    id="license-key"
-                    value={licenseKey}
-                    onChange={(event) => setLicenseKey(event.target.value)}
-                    placeholder={t("settings.license.keyPlaceholder")}
-                    className="flex-1 rounded-lg border border-emerald/30 bg-white px-3 py-2 text-sm text-ink transition focus:border-emerald/50 focus:outline-none focus:ring-2 focus:ring-emerald/20"
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={handleActivateLicense}
-                      disabled={licenseBusy}
-                    className={
-                      licenseBusy
-                        ? "rounded-lg px-4 py-2 text-sm font-semibold bg-emerald/40 text-white transition"
-                        : "rounded-lg px-4 py-2 text-sm font-semibold bg-emerald text-white transition hover:bg-emerald/90"
-                    }
-                    >
-                      {licenseBusy ? t("settings.license.working") : t("settings.license.activate")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleVerifyLicense}
-                      disabled={licenseBusy}
-                      className="rounded-lg border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
-                    >
-                      {t("settings.license.verify")}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex flex-col gap-2">
-                  <label className="text-sm font-semibold text-ink" htmlFor="license-email">
-                    {t("settings.license.emailLabel")}
-                  </label>
-                  <input
-                    id="license-email"
-                    value={license?.email ?? ""}
-                    readOnly
-                    placeholder={t("settings.license.emailPlaceholder")}
-                    className="rounded-lg border border-emerald/20 bg-white px-3 py-2 text-sm text-ink/70"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleRemoveLicense}
-                  disabled={licenseBusy}
-                  className="self-start rounded-lg border border-coral/40 px-4 py-2 text-sm font-semibold text-coral transition hover:border-coral/60 hover:bg-coral/10"
-                >
-                  {t("settings.license.remove")}
-                </button>
-              </div>
-            </div>
-          </section>
-
           <section id="language" className="flex flex-col gap-6">
             <header className="space-y-1">
               <h2 className="text-xl font-semibold text-ink">{t("settings.language.title")}</h2>
@@ -831,99 +586,17 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="system" className="flex flex-col gap-6">
-            <header className="space-y-1">
-              <h2 className="text-xl font-semibold text-ink">{t("settings.system.title")}</h2>
-              <p className="text-sm text-ink/60">{t("settings.system.description")}</p>
-            </header>
-            <div className="flex flex-col gap-4 rounded-2xl border border-emerald/20 bg-white/80 p-6">
-              <label className="flex items-center gap-3 text-sm font-semibold text-ink">
-                <input
-                  type="checkbox"
-                  checked={draft.updatesAuto}
-                  onChange={(event) =>
-                    setDraft((prev) => (prev ? { ...prev, updatesAuto: event.target.checked } : prev))
-                  }
-                  className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
-                />
-                {t("settings.system.autoUpdateLabel")}
-              </label>
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={handleCheckUpdates}
-                  className="rounded-lg border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                >
-                  {t("settings.system.checkNow")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenLogs}
-                  className="rounded-lg border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                >
-                  {t("settings.system.openLogs")}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDiagnostics}
-                  className="rounded-lg border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-                >
-                  {t("settings.system.viewDiagnostics")}
-                </button>
-              </div>
-              {updateStatus ? (
-                <p className="text-xs text-ink/60">
-                  {updateStatus.status === "update_available" && updateStatus.availableVersion
-                    ? t("settings.system.updateAvailable", { version: updateStatus.availableVersion })
-                    : t("settings.system.upToDate")}
-                </p>
-              ) : null}
-            </div>
-          </section>
-
         <footer className="flex items-center justify-between gap-3 border-t border-emerald/10 pt-6 text-xs text-ink/60">
           <div className="flex items-center gap-2">
             {saving ? <span>{t("settings.feedback.saving")}</span> : savedLabel ? <span>{savedLabel}</span> : null}
           </div>
-          <button type="button" className={anchorClass} onClick={handleLicenseRefresh}>
-            {t("settings.feedback.refreshLicense")}
-          </button>
         </footer>
       </div>
     </div>
 
-    <Dialog.Root open={diagnosticsOpen} onOpenChange={setDiagnosticsOpen}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-white p-6 shadow-2xl focus:outline-none">
-          <div className="flex items-start justify-between">
-            <div>
-              <Dialog.Title className="text-lg font-semibold text-ink">{t("settings.system.diagnosticsTitle")}</Dialog.Title>
-              <Dialog.Description className="text-sm text-ink/60">
-                {t("settings.system.diagnosticsSubtitle")}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50">
-              ×
-            </Dialog.Close>
-          </div>
-          <div className="mt-4 space-y-2 text-sm text-ink/70">
-            {diagnosticsLoading ? <p>{t("settings.system.diagnosticsLoading")}</p> : null}
-            {diagnosticsError ? <p className="text-coral">{diagnosticsError}</p> : null}
-            {diagnostics ? (
-              <ul className="space-y-1">
-                <li>{t("settings.system.diagnostics.appVersion", { value: diagnostics.app_version })}</li>
-                <li>{t("settings.system.diagnostics.tauriVersion", { value: diagnostics.tauri_version })}</li>
-                <li>{t("settings.system.diagnostics.os", { value: diagnostics.os })}</li>
-                <li>{t("settings.system.diagnostics.ytdlp", { value: diagnostics.yt_dlp })}</li>
-                <li>{t("settings.system.diagnostics.ffmpeg", { value: diagnostics.ffmpeg })}</li>
-                <li>{t("settings.system.diagnostics.vlc", { value: diagnostics.libvlc })}</li>
-              </ul>
-            ) : null}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
   </div>
 );
 }
+
+
+

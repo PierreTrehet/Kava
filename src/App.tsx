@@ -6,7 +6,6 @@ import { DownloadsPage } from "@/pages/Downloads/DownloadsPage";
 import { DetailPane } from "@/pages/Downloads/DetailPane";
 import { LibraryPage } from "@/pages/Library/LibraryPage";
 import { SettingsPage } from "@/pages/Settings/SettingsPage";
-import { HelpPage } from "@/pages/Help/HelpPage";
 import type { QueueItem, AnalyzeMeta, AnalysisStatus } from "@/pages/Downloads/types";
 import { usePreferencesStore } from "@/store/preferencesStore";
 import { i18n } from "@/lib/i18n";
@@ -40,7 +39,6 @@ function App() {
   useShortcut("ctrl+j", () => setActiveView("downloads"));
   useShortcut("ctrl+l", () => setActiveView("library"));
   useShortcut(["ctrl+;", "ctrl+,"], () => setActiveView("settings"));
-  useShortcut(["f1", "ctrl+shift+?"], () => setActiveView("help"));
 
   const handleNavigate = (view: AppView) => {
     setActiveView(view);
@@ -69,10 +67,6 @@ function App() {
       break;
     case "settings":
       mainContent = <SettingsPage />;
-      rightPane = undefined;
-      break;
-    case "help":
-      mainContent = <HelpPage />;
       rightPane = undefined;
       break;
     default:

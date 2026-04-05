@@ -8,7 +8,7 @@ import { useTranslation } from "react-i18next";
 import { PasteBar } from "./PasteBar";
 import { QueueList } from "./QueueList";
 import { enqueueDownloadRequest, useDownloadsState } from "./state";
-import type { QueueItem, AnalyzeMeta, AnalysisStatus } from "./types";
+import type { QueueItem, AnalyzeMeta, AnalysisStatus, PlaylistEntrySummary } from "./types";
 import { analyzeMedia } from "./ipc";
 import { DetailPane } from "./DetailPane";
 import { PlatformSupportModal } from "@/components/library/PlatformSupportModal";
@@ -118,6 +118,12 @@ const pickByQuality = <T,>(items: T[], quality: "low" | "medium" | "high"): T | 
     default:
       return items[0];
   }
+};
+
+const getPlaylistEntryKey = (entry: PlaylistEntrySummary, fallbackIndex: number) => {
+  const base = entry.videoId || entry.url || "entry";
+  const suffix = entry.index ?? fallbackIndex;
+  return `${base}#${suffix}`;
 };
 
 const QUALITY_BADGE_LABEL_KEYS: Record<"low" | "medium" | "high", string> = {
@@ -676,9 +682,13 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   }, [standardChoices, selectedStandardChoice]);
 
   const playlistEntries = useMemo(() => analysisMeta?.playlist?.entries ?? [], [analysisMeta]);
-  const allPlaylistKeys = useMemo(
-    () => playlistEntries.map((entry) => entry.videoId ?? entry.url),
+  const playlistEntriesWithKeys = useMemo(
+    () => playlistEntries.map((entry, index) => ({ entry, key: getPlaylistEntryKey(entry, index) })),
     [playlistEntries]
+  );
+  const allPlaylistKeys = useMemo(
+    () => playlistEntriesWithKeys.map((item) => item.key),
+    [playlistEntriesWithKeys]
   );
 
   const selectedPlaylistCount = useMemo(
@@ -838,7 +848,12 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         throw new Error(t("downloads.errors.noDownloadSelected"));
       }
       try {
-        const response = await setDownloadFolder({ id: item.id, folderId: folderId ?? null });
+        const response = await setDownloadFolder({
+          id: item.id,
+          folderId: folderId ?? null,
+          path: item.outPath ?? null,
+          kind: item.kind
+        });
         if (response.folderId && response.folderName) {
           const rawKind = response.folderKind ?? "mixed";
           const resolvedKind: LibraryFolder["kind"] =
@@ -999,12 +1014,11 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       return;
     }
 
-    const filteredEntries = analysisMeta.playlist?.entries.filter((entry) => {
-      const key = entry.videoId ?? entry.url;
-      return playlistSelection[key];
-    });
+    const filteredEntries = playlistEntriesWithKeys
+      .filter(({ key }) => playlistSelection[key])
+      .map(({ entry }) => entry);
 
-    if (!filteredEntries || filteredEntries.length === 0) {
+    if (filteredEntries.length === 0) {
       toast.error(t("downloads.errors.playlistSelectionRequired"));
       return;
     }
@@ -1031,6 +1045,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     analysisMeta,
     currentPlaylistPlan,
     handleDownloadFormat,
+    playlistEntriesWithKeys,
     playlistSelection,
     selectedPlaylistCount,
     t
@@ -1361,8 +1376,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     if (isPlaylist) {
       if (analysisMeta?.playlist) {
         const initialSelection: Record<string, boolean> = {};
-        analysisMeta.playlist.entries.forEach((entry) => {
-          const key = entry.videoId ?? entry.url;
+        analysisMeta.playlist.entries.forEach((entry, index) => {
+          const key = getPlaylistEntryKey(entry, index);
           initialSelection[key] = true;
         });
         setPlaylistSelection(initialSelection);
@@ -1662,8 +1677,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
                   </tr>
                 </thead>
                 <tbody>
-                  {playlistEntries.map((entry) => {
-                    const key = entry.videoId ?? entry.url;
+                  {playlistEntriesWithKeys.map(({ entry, key }) => {
                     const checked = playlistSelection[key] ?? true;
                     return (
                       <tr key={key} className="border-t border-white/10 bg-white/5">

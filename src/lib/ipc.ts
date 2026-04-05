@@ -300,7 +300,7 @@ export type DiagnosticsInfo = {
   os: string;
   yt_dlp: string;
   ffmpeg: string;
-  libvlc: string;
+  mpv: string;
 };
 
 export async function getDiagnostics() {
@@ -368,6 +368,8 @@ export async function setDownloadPlaylist(payload: DownloadsSetPlaylistPayload) 
 export type DownloadsSetFolderPayload = {
   id: string;
   folderId?: string | null;
+  path?: string | null;
+  kind?: "audio" | "video" | "mixed" | null;
 };
 
 export type FolderAssociationResponse = {

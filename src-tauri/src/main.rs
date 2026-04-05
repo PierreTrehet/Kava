@@ -4,6 +4,7 @@ mod conversion_plan;
 mod db;
 mod diagnostics;
 mod media;
+mod path_utils;
 mod player;
 mod state;
 mod worker;
@@ -13,7 +14,11 @@ use tracing_subscriber::EnvFilter;
 fn main() {
     setup_tracing();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    let builder = builder;
+
+    builder
         .manage(state::AppState::default())
         .invoke_handler(tauri::generate_handler![
             commands::analyze_url,

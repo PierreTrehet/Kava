@@ -20,7 +20,6 @@ import {
   type LibraryItemDTO,
   type LibraryPlaylistDTO
 } from "./ipc";
-import { playerLoad, playerPause, playerPlay } from "./player-ipc";
 import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
 import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
@@ -39,6 +38,7 @@ import {
   type LibraryFolder
 } from "@/lib/ipc";
 import type { DownloadJob } from "@/lib/ipc";
+import { playerLoad, playerPlay, playerPause } from "./player-ipc";
 import { FolderPlus, ListMusic, Loader2, Trash2 } from "lucide-react";
 import { resolveSourceLabel } from "@/lib/sourceLabels";
 import { useQueueStore } from "@/store/queueStore";
@@ -211,15 +211,15 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const queueJobs = useQueueStore((state) => state.jobs);
   const refreshQueue = useQueueStore((state) => state.refresh);
 
-  const { currentId, status, load, setQueue, play, pause, applySnapshot, setStatus } = usePlayerStore((state) => ({
+  const { currentId, status, engine, load, setQueue, play, pause, applySnapshot } = usePlayerStore((state) => ({
     currentId: state.currentId,
     status: state.status,
+    engine: state.engine,
     load: state.load,
     setQueue: state.setQueue,
     play: state.play,
     pause: state.pause,
-    applySnapshot: state.applySnapshot,
-    setStatus: state.setStatus
+    applySnapshot: state.applySnapshot
   }));
 
   const [error, setError] = useState<string | null>(null);
@@ -588,30 +588,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     []
   );
 
-  const playViaVlc = useCallback(
-    async (entry: LibraryEntry) => {
-      try {
-        const baseQueue = audioQueueIds.includes(entry.id) ? [...audioQueueIds] : [...audioQueueIds, entry.id];
-        const queue = baseQueue.length > 0 ? baseQueue : [entry.id];
-        setQueue(queue);
-        load(entry.id, queue);
-        const snapshot = await playerLoad(entry.path, entry.kind);
-        applySnapshot(snapshot);
-        const playingSnapshot = await playerPlay();
-        applySnapshot(playingSnapshot);
-        play();
-        return true;
-      } catch (err) {
-        console.error("library: libVLC play failed", err);
-        setStatus("idle");
-        return false;
-      }
-    },
-    [applySnapshot, audioQueueIds, load, play, setQueue, setStatus]
-  );
-
   const handlePlay = useCallback(
-    async (entry: LibraryEntry) => {
+    (entry: LibraryEntry) => {
       if (!entry.path) {
         toast.error(t("library.page.toasts.fileMissing"), {
           description: t("library.page.toasts.fileMissingDescription")
@@ -620,41 +598,65 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       }
 
       if (entry.kind === "video") {
-        try {
-          const result = await openPath(entry.path);
-          if (!result.ok) {
-            throw new Error("OPEN_FAILED");
+        void openPath(entry.path)
+          .then((result) => {
+            if (!result.ok) {
+              throw new Error("OPEN_FAILED");
+            }
+            markSelection(entry);
+          })
+          .catch((error) => {
+            console.error("library: external video playback failed", error);
+            toast.error(t("library.player.errors.openExternal"));
+          });
+        return;
+      }
+
+      const baseQueue = audioQueueIds.includes(entry.id) ? [...audioQueueIds] : [...audioQueueIds, entry.id];
+      const queue = baseQueue.length > 0 ? baseQueue : [entry.id];
+      const fallbackToHtml = () => {
+        load(entry.id, queue, "mediaElement");
+        play();
+        toast.error(t("library.page.toasts.playbackFailed"), {
+          description: t("library.page.toasts.playbackFailedHtml5")
+        });
+      };
+
+      setQueue(queue);
+      load(entry.id, queue, "mpv");
+      markSelection(entry);
+
+      void playerLoad(entry.path, entry.kind)
+        .then(async (snapshot) => {
+          applySnapshot(snapshot);
+          try {
+            const playSnapshot = await playerPlay();
+            applySnapshot(playSnapshot);
+          } catch (error) {
+            console.error("library: player play failed", error);
+            fallbackToHtml();
           }
-          markSelection(entry);
-        } catch (error) {
-          console.error("library: external video playback failed", error);
-          toast.error(t("library.player.errors.openExternal"));
-        }
-        return;
-      }
-
-      const vlcOk = await playViaVlc(entry);
-      if (vlcOk) {
-        markSelection(entry);
-        return;
-      }
-
-      toast.error(t("library.page.toasts.playbackFailed"), {
-        description: t("library.page.toasts.playbackFailedVlc")
-      });
+        })
+        .catch((error) => {
+          console.error("library: player load failed", error);
+          fallbackToHtml();
+        });
     },
-    [markSelection, playViaVlc, t]
+    [applySnapshot, audioQueueIds, load, markSelection, play, setQueue, t]
   );
 
-  const handlePause = useCallback(async () => {
-    try {
-      const snapshot = await playerPause();
-      applySnapshot(snapshot);
+  const handlePause = useCallback(() => {
+    if (engine === "mediaElement") {
       pause();
-    } catch (err) {
-      console.error("library: pause failed", err);
+      return;
     }
-  }, [applySnapshot, pause]);
+    void playerPause()
+      .then(applySnapshot)
+      .catch((error) => {
+        console.error("library: player pause failed", error);
+        toast.error(t("library.player.errors.playFailedTitle"));
+      });
+  }, [applySnapshot, engine, pause, t]);
 
   const entriesById = useMemo(() => {
     return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
@@ -872,7 +874,12 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       try {
         let lastSuccessName: string | null = null;
         for (const entry of folderDialogEntries) {
-          const response = await setDownloadFolder({ id: entry.id, folderId: folderId ?? null });
+          const response = await setDownloadFolder({
+            id: entry.id,
+            folderId: folderId ?? null,
+            path: entry.path,
+            kind: entry.kind
+          });
           if (response.folderId && response.folderName) {
             const rawKind = response.folderKind ?? "mixed";
             const resolvedKind: LibraryFolder["kind"] =

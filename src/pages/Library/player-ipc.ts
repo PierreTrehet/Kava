@@ -10,6 +10,7 @@ export type PlayerSnapshot = {
   durationMs: number;
   volume: number;
   usingVlc: boolean;
+  engine: "none" | "mediaElement" | "mpv";
 };
 
 export async function playerLoad(path: string, kind: PlayerKind) {

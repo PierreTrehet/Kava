@@ -1,12 +1,12 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { convertFileSrc } from "@tauri-apps/api/tauri";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import type { LibraryEntry } from "@/store/libraryStore";
 import { usePlayerStore } from "@/store/playerStore";
-import { playerPause, playerPlay, playerSeek, playerSetVolume, playerState } from "./player-ipc";
 import { cn } from "@/lib/cn";
 import { Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, VolumeX } from "lucide-react";
+import { playerPause, playerPlay, playerSeek, playerSetVolume, playerState } from "./player-ipc";
 
 type LibraryPlayerPaneProps = {
   items: LibraryEntry[];
@@ -39,26 +39,67 @@ const resolveArtwork = (entry: LibraryEntry | null) => {
   }
 };
 
+const resolveMediaSource = (path: string) => {
+  if (!path) {
+    return "";
+  }
+  if (/^(https?:)?\/\//i.test(path) || path.startsWith("data:")) {
+    return path;
+  }
+  try {
+    return convertFileSrc(path, "stream");
+  } catch (error) {
+    console.warn("Unable to convert media path", error);
+    return path;
+  }
+};
+
 export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: LibraryPlayerPaneProps) {
   const { t } = useTranslation();
-  const { currentId, status, engine, shuffle, repeat, volume, progressSec, durationSec, toggleShuffle, cycleRepeat, applySnapshot, setVolume, setProgress, next, previous } =
-    usePlayerStore((state) => ({
-      currentId: state.currentId,
-      status: state.status,
-      engine: state.engine,
-      shuffle: state.shuffle,
-      repeat: state.repeat,
-      volume: state.volume,
-      progressSec: state.progressSec,
-      durationSec: state.durationSec,
-      toggleShuffle: state.toggleShuffle,
-      cycleRepeat: state.cycleRepeat,
-      applySnapshot: state.applySnapshot,
-      setVolume: state.setVolume,
-      setProgress: state.setProgress,
-      next: state.next,
-      previous: state.previous
-    }));
+  const {
+    currentId,
+    status,
+    engine,
+    shuffle,
+    repeat,
+    volume,
+    progressSec,
+    durationSec,
+    toggleShuffle,
+    cycleRepeat,
+    setVolume,
+    setProgress,
+    setDuration,
+    setStatus,
+    play: markPlaying,
+    pause: markPaused,
+    next,
+    previous,
+    applySnapshot
+  } = usePlayerStore((state) => ({
+    currentId: state.currentId,
+    status: state.status,
+    engine: state.engine,
+    shuffle: state.shuffle,
+    repeat: state.repeat,
+    volume: state.volume,
+    progressSec: state.progressSec,
+    durationSec: state.durationSec,
+    toggleShuffle: state.toggleShuffle,
+    cycleRepeat: state.cycleRepeat,
+    setVolume: state.setVolume,
+    setProgress: state.setProgress,
+    setDuration: state.setDuration,
+    setStatus: state.setStatus,
+    play: state.play,
+    pause: state.pause,
+    next: state.next,
+    previous: state.previous,
+    applySnapshot: state.applySnapshot
+  }));
+
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastLoadedIdRef = useRef<string | null>(null);
 
   const currentEntry = useMemo(
     () => items.find((item) => item.id === currentId) ?? null,
@@ -89,17 +130,162 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     displayEntry != null && currentEntry != null ? displayEntry.id === currentEntry.id : currentEntry != null;
 
   useEffect(() => {
-    if (!currentId) {
+    if (engine !== "mediaElement") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
       return;
     }
 
-    if (engine !== "vlc") {
+    const handleTime = () => {
+      setProgress(audio.currentTime);
+    };
+    const handleDuration = () => {
+      if (Number.isFinite(audio.duration)) {
+        setDuration(audio.duration);
+      }
+    };
+    const handleEnded = () => {
+      const nextId = next();
+      if (!nextId) {
+        setStatus("idle");
+        setProgress(0);
+        return;
+      }
+      const entry = audioItemsById.get(nextId);
+      if (!entry) {
+        setStatus("idle");
+        return;
+      }
+      void onRequestPlay(entry);
+    };
+    const handlePlay = () => {
+      markPlaying();
+    };
+    const handlePause = () => {
+      if (audio.ended) {
+        return;
+      }
+      markPaused();
+    };
+    const handleError = () => {
+      toast.error(t("library.player.errors.playFailedTitle"), {
+        description: t("library.player.errors.html5Description")
+      });
+      setStatus("idle");
+    };
+
+    audio.addEventListener("timeupdate", handleTime);
+    audio.addEventListener("durationchange", handleDuration);
+    audio.addEventListener("ended", handleEnded);
+    audio.addEventListener("play", handlePlay);
+    audio.addEventListener("pause", handlePause);
+    audio.addEventListener("error", handleError);
+
+    return () => {
+      audio.removeEventListener("timeupdate", handleTime);
+      audio.removeEventListener("durationchange", handleDuration);
+      audio.removeEventListener("ended", handleEnded);
+      audio.removeEventListener("play", handlePlay);
+      audio.removeEventListener("pause", handlePause);
+      audio.removeEventListener("error", handleError);
+    };
+  }, [audioItemsById, engine, markPaused, markPlaying, next, onRequestPlay, setDuration, setProgress, setStatus, t]);
+
+  useEffect(() => {
+    if (engine !== "mediaElement") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    const entry = currentEntry;
+    if (!entry || entry.kind !== "audio" || !entry.path) {
+      lastLoadedIdRef.current = null;
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      setProgress(0);
+      setDuration(0);
+      return;
+    }
+
+    if (lastLoadedIdRef.current === entry.id) {
+      return;
+    }
+
+    try {
+      const source = resolveMediaSource(entry.path);
+      lastLoadedIdRef.current = entry.id;
+      audio.src = source;
+      audio.load();
+      audio.currentTime = 0;
+      setProgress(0);
+      const hintedDuration = Number.isFinite(entry.durationSec ?? NaN) ? entry.durationSec ?? 0 : 0;
+      setDuration(hintedDuration);
+      audio.volume = Math.min(Math.max(volume, 0), 1);
+    } catch (error) {
+      console.error("library: unable to prepare audio playback", error);
+      toast.error(t("library.player.errors.playFailedTitle"), {
+        description: t("library.player.errors.html5Description")
+      });
+      setStatus("idle");
+    }
+  }, [currentEntry, engine, setDuration, setProgress, setStatus, t, volume]);
+
+  useEffect(() => {
+    if (engine !== "mediaElement") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    audio.volume = Math.min(Math.max(volume, 0), 1);
+  }, [engine, volume]);
+
+  useEffect(() => {
+    if (engine !== "mediaElement") {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio || !currentEntry || currentEntry.kind !== "audio") {
+      return;
+    }
+
+    if (status === "playing") {
+      const playPromise = audio.play();
+      if (playPromise) {
+        playPromise.catch((error) => {
+          console.error("library: audio element play() failed", error);
+          toast.error(t("library.player.errors.playFailedTitle"), {
+            description: t("library.player.errors.html5Description")
+          });
+          setStatus("idle");
+        });
+      }
+    } else if (status === "paused") {
+      if (!audio.paused) {
+        audio.pause();
+      }
+    } else if (status === "idle") {
+      if (!audio.paused) {
+        audio.pause();
+      }
+      audio.currentTime = 0;
+      setProgress(0);
+    }
+  }, [currentEntry, engine, setProgress, setStatus, status, t]);
+
+  useEffect(() => {
+    if (engine === "mediaElement") {
       return;
     }
 
     let cancelled = false;
-
-    const sync = async () => {
+    const tick = async () => {
       try {
         const snapshot = await playerState();
         if (!cancelled) {
@@ -107,62 +293,112 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
         }
       } catch (error) {
         if (!cancelled) {
-          console.warn("player_state failed", error);
+          console.error("library: unable to refresh backend player state", error);
         }
       }
     };
 
-    sync();
-    const interval = setInterval(sync, 1000);
+    tick();
+    const intervalId = window.setInterval(tick, 1000);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      window.clearInterval(intervalId);
     };
-  }, [currentId, applySnapshot, engine]);
+  }, [applySnapshot, engine]);
 
-  const handleTogglePlay = async () => {
+  const handleTogglePlay = useCallback(() => {
     if (!displayEntry) {
       return;
     }
-    if (isPreviewCurrent) {
-      try {
-        const snapshot = status === "playing" ? await playerPause() : await playerPlay();
-        applySnapshot(snapshot);
-      } catch (error) {
-        console.error("toggle play failed", error);
-        toast.error(t("library.player.errors.playFailedTitle"), {
-          description: t("library.player.errors.vlcDescription")
-        });
-      }
-    } else {
-      await onRequestPlay(displayEntry);
-    }
-  };
 
-  const handleSeek = async (value: number) => {
-    if (!displayEntry || !isPreviewCurrent) {
+    if (engine !== "mediaElement") {
+      if (!isPreviewCurrent) {
+        onRequestPlay(displayEntry);
+        return;
+      }
+
+      const action = status === "playing" ? playerPause : playerPlay;
+      void action()
+        .then(applySnapshot)
+        .catch((error) => {
+          console.error("library: backend playback toggle failed", error);
+          toast.error(t("library.player.errors.playFailedTitle"));
+        });
       return;
     }
-    const positionMs = Math.round(value * 1000);
-    try {
-      const snapshot = await playerSeek(positionMs);
-      applySnapshot(snapshot);
-      setProgress(snapshot.positionMs / 1000);
-    } catch (error) {
-      console.error("seek failed", error);
-    }
-  };
 
-  const handleVolume = async (value: number) => {
-    const percent = Math.round(value * 100);
-    try {
-      const snapshot = await playerSetVolume(percent);
-      applySnapshot(snapshot);
-    } catch (error) {
-      console.warn("volume update failed", error);
+    const audio = audioRef.current;
+    if (isPreviewCurrent) {
+      if (status === "playing") {
+        markPaused();
+        if (audio && !audio.paused) {
+          audio.pause();
+        }
+      } else {
+        markPlaying();
+        if (audio) {
+          const playPromise = audio.play();
+          if (playPromise) {
+            playPromise.catch((error) => {
+              console.error("library: audio element play() failed", error);
+            });
+          }
+        }
+      }
+      return;
     }
-    setVolume(value);
-  };
+
+    onRequestPlay(displayEntry);
+  }, [applySnapshot, displayEntry, engine, isPreviewCurrent, markPaused, markPlaying, onRequestPlay, status, t]);
+
+  const handleSeek = useCallback(
+    (value: number) => {
+      if (!displayEntry || !isPreviewCurrent) {
+        return;
+      }
+      if (engine !== "mediaElement") {
+        const nextPosition = Math.max(0, value);
+        setProgress(nextPosition);
+        void playerSeek(Math.round(nextPosition * 1000))
+          .then(applySnapshot)
+          .catch((error) => {
+            console.error("library: backend seek failed", error);
+            toast.error(t("library.player.errors.playFailedTitle"));
+          });
+        return;
+      }
+      const audio = audioRef.current;
+      if (!audio) {
+        return;
+      }
+      const nextPosition = Math.max(0, Math.min(value, Number.isFinite(audio.duration) ? audio.duration : value));
+      audio.currentTime = nextPosition;
+      setProgress(nextPosition);
+    },
+    [applySnapshot, displayEntry, engine, isPreviewCurrent, setProgress, t]
+  );
+
+  const handleVolume = useCallback(
+    (value: number) => {
+      const normalized = Math.min(Math.max(value, 0), 1);
+      if (engine !== "mediaElement") {
+        setVolume(normalized);
+        void playerSetVolume(Math.round(normalized * 100))
+          .then(applySnapshot)
+          .catch((error) => {
+            console.error("library: backend set volume failed", error);
+            toast.error(t("library.player.errors.playFailedTitle"));
+          });
+        return;
+      }
+      const audio = audioRef.current;
+      if (audio) {
+        audio.volume = normalized;
+      }
+      setVolume(normalized);
+    },
+    [applySnapshot, engine, setVolume, t]
+  );
 
   const disabledNavigation =
     audioItems.length <= 1 || !currentEntry || currentEntry.kind !== "audio" || !audioItemsById.has(currentEntry.id);
@@ -187,6 +423,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
 
   return (
     <div className="flex flex-col gap-5 rounded-[28px] bg-white/90 p-6 shadow-soft">
+      <audio ref={audioRef} preload="metadata" className="hidden" aria-hidden="true" />
       <div className="relative aspect-square w-full overflow-hidden rounded-3xl bg-mint/30">
         {artwork ? (
           <img
@@ -323,7 +560,6 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
           className="flex-1 cursor-pointer appearance-none rounded-full bg-mint/30 accent-emerald"
         />
       </div>
-
     </div>
   );
 }

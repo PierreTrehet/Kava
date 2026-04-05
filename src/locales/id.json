@@ -79,20 +79,11 @@
       "settings": {
         "label": "Pengaturan",
         "description": "Preferensi & diagnostik"
-      },
-      "help": {
-        "label": "Bantuan",
-        "description": "Dukungan & FAQ"
       }
     },
     "freemiumNotice": "Freemium: {{count}} unduhan tersisa",
     "licenseBadge": "Lisensi: CC / Standar / Tidak diketahui (informasi)",
     "footerDisclaimer": "Kava tidak memblokir unduhan berdasarkan lisensi konten. Anda bertanggung jawab untuk memverifikasi hak penggunaan Anda."
-  },
-  "help": {
-    "title": "Bantuan & FAQ",
-    "subtitle": "Tips untuk menyelesaikan masalah yang paling umum.",
-    "placeholder": "Konten bantuan sedang disiapkan."
   },
   "settings": {
     "title": "Pengaturan",

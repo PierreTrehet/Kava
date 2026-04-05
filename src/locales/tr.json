@@ -79,20 +79,11 @@
       "settings": {
         "label": "Ayarlar",
         "description": "Tercihler ve teşhis"
-      },
-      "help": {
-        "label": "Yardım",
-        "description": "Destek ve SSS"
       }
     },
     "freemiumNotice": "Freemium: {{count}} indirme kaldı",
     "licenseBadge": "Lisans: CC / Standart / Bilinmiyor (bilgi)",
     "footerDisclaimer": "Kava içerik lisansına göre indirmeleri engellemez. Kullanım haklarınızı doğrulamak sizin sorumluluğunuzdadır."
-  },
-  "help": {
-    "title": "Yardım ve SSS",
-    "subtitle": "En yaygın sorunları çözmek için ipuçları.",
-    "placeholder": "Yardım içeriği hazırlanıyor."
   },
   "settings": {
     "title": "Ayarlar",
