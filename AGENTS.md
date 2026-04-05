@@ -714,6 +714,33 @@ Quand vous travaillez sur ce dépôt:
 - quand une modification touche l'interface, la validation attendue inclut l'état visuel, les interactions clés et l'absence de dysfonctionnement évident dans l'application en cours d'exécution;
 - si vous documentez les capacités du produit, distinguez toujours "présent dans le code", "présent mais non branché", et "prévu seulement dans la docs".
 
+### Procédure pratique pour lancer Tauri Windows depuis WSL
+
+Quand un agent doit lancer l'application Windows depuis l'environnement WSL `/mnt/e/Kava`, utiliser en priorité la procédure suivante:
+
+- travailler sur le checkout Windows `E:\Kava`, pas uniquement sur `/mnt/e/Kava`;
+- vérifier que les dépendances Node ont bien été installées côté Windows, car un `node_modules` installé uniquement sous Linux ne contient pas les binaires natifs Windows requis par Tauri et Rollup;
+- ne pas relancer `npm install` côté Windows si `E:\Kava\node_modules` est déjà présent et que les paquets natifs Windows requis ont déjà été validés;
+- si besoin, exécuter `cmd.exe /C "cd /d E:\Kava && D:\npm.cmd install"` pour réinstaller les dépendances côté Windows;
+- vérifier ensuite la présence de `node_modules\@tauri-apps\cli-win32-x64-msvc` et `node_modules\@rollup\rollup-win32-x64-msvc`;
+- lancer Tauri avec `npx`, pas avec `npm run tauri`, pour éviter les problèmes de résolution de `tauri` dans certains shells Windows démarrés depuis WSL;
+- commande de référence:
+
+```bash
+cmd.exe /C "set PATH=D:\;C:\Users\pierr\.cargo\bin;%PATH% && cd /d E:\Kava && D:\npx.cmd tauri dev"
+```
+
+- cette commande doit démarrer Vite sur `http://localhost:1420`, puis compiler Rust et ouvrir la fenêtre native `Kava`;
+- si l'agent veut juste vérifier que l'app est bien lancée, contrôler ensuite `Get-Process ultimate-downloader,Kava` et `Get-Process msedgewebview2` côté Windows.
+
+Pièges déjà rencontrés:
+
+- `Could not determine Node.js install directory` avec certains lancements PowerShell: contourner en appelant explicitement `D:\node.exe` ou `D:\npx.cmd`;
+- `'npm' n'est pas reconnu` dans `beforeDevCommand`: le shell Windows lancé n'a pas le bon `PATH`;
+- `'tauri' n'est pas reconnu` via `npm run tauri -- dev`: préférer `D:\npx.cmd tauri dev`;
+- `Cannot find module '@tauri-apps/cli-win32-x64-msvc'`: refaire `npm install` côté Windows dans `E:\Kava`;
+- warning `Missing libVLC runtime`: à ce jour c'est un warning de packaging cohérent avec l'état du dépôt, pas une preuve que le player `libVLC` est réellement branché.
+
 ## 17) Résumé exécutable
 
 Description courte fidèle du projet aujourd'hui:
