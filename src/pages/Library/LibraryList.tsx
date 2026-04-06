@@ -119,7 +119,7 @@ export function LibraryList({
     >
       <div
         role="row"
-        className="grid shrink-0 grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,240px)_minmax(0,80px)] items-center gap-4 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
+        className="grid shrink-0 grid-cols-[320px_96px_124px_152px_176px_120px] items-start gap-x-6 border-b border-emerald/10 px-6 py-3 text-xs font-semibold uppercase tracking-wide text-emerald/60"
       >
         <span className="flex flex-col gap-2">
           <span>{t("library.list.table.columns.media")}</span>
@@ -132,13 +132,13 @@ export function LibraryList({
             aria-label={t("library.list.search.ariaLabel")}
           />
         </span>
-        <span>{t("library.list.table.columns.duration")}</span>
-        <span className="flex flex-col gap-1">
+        <span className="self-center pl-2 text-center">{t("library.list.table.columns.duration")}</span>
+        <span className="flex flex-col items-center gap-1">
           <span>{t("library.list.table.columns.format")}</span>
           <select
             value={formatFilter}
             onChange={(event) => onFormatFilterChange(event.target.value)}
-            className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+            className="w-full rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
           >
             <option value="all">{t("library.list.filters.formatAll")}</option>
             {formatOptions.map((option) => (
@@ -148,12 +148,12 @@ export function LibraryList({
             ))}
           </select>
         </span>
-        <span className="flex flex-col gap-1">
+        <span className="flex flex-col items-center gap-1">
           <span>{t("library.list.table.columns.source")}</span>
           <select
             value={sourceFilter}
             onChange={(event) => onSourceFilterChange(event.target.value)}
-            className="rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
+            className="w-full rounded-lg border border-emerald/20 bg-white px-2 py-1 text-[11px] font-medium normal-case text-ink outline-none transition focus:border-emerald/40 focus:ring-2 focus:ring-emerald/20"
           >
             <option value="all">{t("library.list.filters.sourceAll")}</option>
             {sourceOptions.map((option) => (
@@ -163,8 +163,8 @@ export function LibraryList({
             ))}
           </select>
         </span>
-        <span>{t("library.list.table.columns.collection")}</span>
-        <span className="text-right">{t("library.list.table.columns.actions")}</span>
+        <span className="self-center text-center">{t("library.list.table.columns.collection")}</span>
+        <span className="self-center text-center">{t("library.list.table.columns.actions")}</span>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto pb-4" role="rowgroup">
         {items.map((entry) => {
@@ -188,7 +188,7 @@ export function LibraryList({
               onClick={(event) => onItemClick(entry, event)}
               onContextMenu={(event) => onItemContextMenu(entry, event)}
               className={cn(
-                "grid grid-cols-[320px_minmax(0,120px)_minmax(0,120px)_minmax(0,140px)_minmax(0,200px)_minmax(0,80px)] items-center gap-4 px-6 py-4 text-sm text-ink transition",
+                "grid grid-cols-[320px_96px_124px_152px_176px_120px] items-center gap-x-6 px-6 py-4 text-sm text-ink transition",
                 "border-b border-emerald/5 last:border-b-0",
                 "cursor-pointer hover:bg-mint/20",
                 isSelected ? "bg-emerald/10" : "",
@@ -248,11 +248,11 @@ export function LibraryList({
                   ) : null}
                 </div>
               </div>
-              <span className="text-sm font-medium text-emerald/80">{durationLabel}</span>
-              <span className="rounded-full bg-mint/30 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/80">
+              <span className="pl-2 text-center text-sm font-medium text-emerald/80">{durationLabel}</span>
+              <span className="justify-self-center rounded-full bg-mint/30 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/80">
                 {formatLabel}
               </span>
-              <span className="rounded-full bg-mint/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/70">
+              <span className="justify-self-center rounded-full bg-mint/20 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald/70">
                 {badgeText}
               </span>
               <div className="flex items-center justify-center gap-3">
@@ -279,7 +279,7 @@ export function LibraryList({
                   <ListMusic className="h-4 w-4" strokeWidth={2.2} />
                 </button>
               </div>
-              <div className="flex items-center justify-end gap-3">
+              <div className="flex items-center justify-center gap-3">
                 <button
                   type="button"
                   onClick={(event) => {

@@ -6,6 +6,7 @@ mod diagnostics;
 mod media;
 mod path_utils;
 mod player;
+mod runtime;
 mod state;
 mod worker;
 
@@ -43,6 +44,8 @@ fn main() {
             commands::license_verify,
             commands::license_remove,
             commands::system_check_update,
+            commands::system_check_runtime,
+            commands::system_update_ytdlp,
             commands::system_open_logs,
             commands::convert_prepare,
             commands::convert_enqueue,

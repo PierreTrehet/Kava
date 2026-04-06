@@ -7,6 +7,7 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
+use directories::ProjectDirs;
 use dirs;
 use id3::{Tag, TagLike};
 use serde::Serialize;
@@ -73,41 +74,81 @@ impl BinaryKind {
     }
 }
 
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BinarySource {
+    Runtime,
+    Bundled,
+    System,
+    Missing,
+}
+
+impl BinarySource {}
+
+#[derive(Debug, Clone)]
+struct ResolvedBinary {
+    path: PathBuf,
+    source: BinarySource,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct BinaryStatus {
     pub present: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    pub source: BinarySource,
 }
 
 pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
-    let resource_path = resolve_binary(app, kind);
-
-    match resource_path {
-        Some(path) => {
-            let exists = path.exists();
-            let version = if exists {
-                extract_version(&path, kind)
-            } else {
-                None
-            };
-
-            BinaryStatus {
-                present: exists,
-                path: Some(path.display().to_string()),
-                version,
-            }
-        }
+    match resolve_binary_candidate(app, kind) {
+        Some(resolved) => BinaryStatus {
+            present: resolved.path.exists(),
+            path: Some(resolved.path.display().to_string()),
+            version: extract_version(&resolved.path, kind),
+            source: resolved.source,
+        },
         None => BinaryStatus {
             present: false,
             path: None,
             version: None,
+            source: BinarySource::Missing,
         },
     }
 }
 
+pub fn runtime_bin_dir() -> PathBuf {
+    let platform_dir = platform_dir_name();
+    if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    {
+        return project_dirs.data_dir().join("bin").join(platform_dir);
+    }
+
+    env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".ultimate_downloader")
+        .join("bin")
+        .join(platform_dir)
+}
+
 fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
+    resolve_binary_candidate(app, kind).map(|resolved| resolved.path)
+}
+
+fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<ResolvedBinary> {
     let filenames = candidate_filenames(kind);
+    let runtime_root = runtime_bin_dir();
+
+    if let Some(path) = find_in_roots(&[runtime_root], &filenames) {
+        debug!(
+            target = "ultimate_downloader",
+            path = %path.display(),
+            "selected runtime binary"
+        );
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::Runtime,
+        });
+    }
 
     if let Some(resource_root) = app.path_resolver().resource_dir() {
         debug!(
@@ -115,47 +156,32 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
             root = %resource_root.display(),
             "resource root"
         );
-        for relative in candidate_relatives(kind) {
-            for filename in &filenames {
-                let path = resource_root.join(&relative).join(filename);
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "trying resource path"
-                );
-                if path.exists() {
-                    debug!(
-                        target = "ultimate_downloader",
-                        path = %path.display(),
-                        "selected resource binary"
-                    );
-                    return Some(path);
-                }
-            }
+        let resource_roots = candidate_search_roots(&resource_root, kind);
+        if let Some(path) = find_in_roots(&resource_roots, &filenames) {
+            debug!(
+                target = "ultimate_downloader",
+                path = %path.display(),
+                "selected bundled binary"
+            );
+            return Some(ResolvedBinary {
+                path,
+                source: BinarySource::Bundled,
+            });
         }
     }
 
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    for base in ["bin", "resources"].iter() {
-        let dev_root = manifest_dir.join(base);
-        for relative in candidate_relatives(kind) {
-            for filename in &filenames {
-                let path = dev_root.join(&relative).join(filename);
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "trying dev path"
-                );
-                if path.exists() {
-                    debug!(
-                        target = "ultimate_downloader",
-                        path = %path.display(),
-                        "selected dev binary"
-                    );
-                    return Some(path);
-                }
-            }
-        }
+    let dev_roots = candidate_search_roots(&manifest_dir, kind);
+    if let Some(path) = find_in_roots(&dev_roots, &filenames) {
+        debug!(
+            target = "ultimate_downloader",
+            path = %path.display(),
+            "selected dev binary"
+        );
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::Bundled,
+        });
     }
 
     if let Some(path) = find_in_path(&filenames) {
@@ -164,49 +190,62 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
             path = %path.display(),
             "using system binary"
         );
-        return Some(path);
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::System,
+        });
     }
 
     None
 }
 
-fn candidate_relatives(kind: BinaryKind) -> Vec<PathBuf> {
+fn platform_dir_name() -> &'static str {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("windows", "x86_64") | ("windows", "amd64") => "win-x64",
+        ("windows", "aarch64") | ("windows", "arm64") => "win-arm64",
+        ("windows", other) if other.starts_with("x86") => "win-x86",
+        ("linux", "x86_64") => "linux-x64",
+        ("linux", "aarch64") | ("linux", "arm64") => "linux-arm64",
+        ("macos", "aarch64") | ("macos", "arm64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-x64",
+        _ => "generic",
+    }
+}
+
+fn platform_suffixes() -> Vec<&'static str> {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("windows", "x86_64") | ("windows", "amd64") => vec!["win-x64"],
+        ("windows", "aarch64") | ("windows", "arm64") => vec!["win-arm64"],
+        ("windows", other) if other.starts_with("x86") => vec!["win-x86"],
+        ("linux", "x86_64") => vec!["linux-x64"],
+        ("linux", "aarch64") | ("linux", "arm64") => vec!["linux-arm64"],
+        ("macos", "aarch64") | ("macos", "arm64") => vec!["macos-arm64"],
+        ("macos", "x86_64") => vec!["macos-x64"],
+        _ => Vec::new(),
+    }
+}
+
+fn candidate_search_roots(base: &Path, kind: BinaryKind) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let base_dirs = [PathBuf::from("bin"), PathBuf::from("resources/bin")];
-    for base in &base_dirs {
-        push_relative(&mut dirs, base.clone());
+    for base_dir in &base_dirs {
+        push_unique_path(&mut dirs, base.join(base_dir));
     }
 
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let mut platform_suffixes: Vec<&'static str> = Vec::new();
-
-    match (os, arch) {
-        ("windows", "x86_64") | ("windows", "amd64") => platform_suffixes.extend(["win-x64"]),
-        ("windows", "aarch64") | ("windows", "arm64") => platform_suffixes.push("win-arm64"),
-        ("windows", other) if other.starts_with("x86") => platform_suffixes.push("win-x86"),
-        ("linux", "x86_64") => platform_suffixes.push("linux-x64"),
-        ("linux", "aarch64") | ("linux", "arm64") => platform_suffixes.push("linux-arm64"),
-        ("macos", "aarch64") | ("macos", "arm64") => platform_suffixes.push("macos-arm64"),
-        ("macos", "x86_64") => platform_suffixes.push("macos-x64"),
-        _ => {}
-    }
-
-    for suffix in &platform_suffixes {
-        for base in &base_dirs {
-            push_relative(&mut dirs, base.join(suffix));
+    for suffix in platform_suffixes() {
+        for base_dir in &base_dirs {
+            push_unique_path(&mut dirs, base.join(base_dir).join(suffix));
         }
     }
 
     if matches!(kind, BinaryKind::Mpv) {
-        let mpv_candidates = ["mpv", "mpv-player"];
-        for sub in &mpv_candidates {
-            for base in &base_dirs {
-                push_relative(&mut dirs, base.join(sub));
+        for sub in ["mpv", "mpv-player"] {
+            for base_dir in &base_dirs {
+                push_unique_path(&mut dirs, base.join(base_dir).join(sub));
             }
-            for suffix in &platform_suffixes {
-                for base in &base_dirs {
-                    push_relative(&mut dirs, base.join(suffix).join(sub));
+            for suffix in platform_suffixes() {
+                for base_dir in &base_dirs {
+                    push_unique_path(&mut dirs, base.join(base_dir).join(suffix).join(sub));
                 }
             }
         }
@@ -249,10 +288,23 @@ fn push_unique(names: &mut Vec<String>, candidate: &str) {
     }
 }
 
-fn push_relative(target: &mut Vec<PathBuf>, candidate: PathBuf) {
+fn push_unique_path(target: &mut Vec<PathBuf>, candidate: PathBuf) {
     if !target.iter().any(|existing| existing == &candidate) {
         target.push(candidate);
     }
+}
+
+fn find_in_roots(roots: &[PathBuf], filenames: &[String]) -> Option<PathBuf> {
+    for root in roots {
+        for name in filenames {
+            let candidate = root.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
 }
 
 fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
@@ -270,7 +322,7 @@ fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
     None
 }
 
-fn extract_version(path: &PathBuf, kind: BinaryKind) -> Option<String> {
+fn extract_version(path: &Path, kind: BinaryKind) -> Option<String> {
     let args = kind.version_args()?;
     let output = Command::new(path).args(args).output().ok()?;
 
@@ -857,8 +909,11 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
 
 #[cfg(test)]
 mod tests {
-    use super::extract_source_url_from_tags;
+    use super::{extract_source_url_from_tags, find_in_roots};
     use serde_json::{json, Map, Value};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn extract_source_url_prefers_explicit_url_tags() {
@@ -887,6 +942,41 @@ mod tests {
             extract_source_url_from_tags(&tags),
             Some("https://www.youtube.com/watch?v=abc123".into())
         );
+    }
+
+    #[test]
+    fn find_in_roots_prefers_earlier_roots() {
+        let base = unique_temp_dir("media-roots");
+        let runtime_root = base.join("runtime");
+        let bundled_root = base.join("bundled");
+        let dev_root = base.join("dev");
+        let system_root = base.join("system");
+        fs::create_dir_all(&runtime_root).expect("runtime root");
+        fs::create_dir_all(&bundled_root).expect("bundled root");
+        fs::create_dir_all(&dev_root).expect("dev root");
+        fs::create_dir_all(&system_root).expect("system root");
+
+        fs::write(runtime_root.join("yt-dlp.exe"), b"runtime").expect("write runtime binary");
+        fs::write(bundled_root.join("yt-dlp.exe"), b"bundled").expect("write bundled binary");
+        fs::write(dev_root.join("yt-dlp.exe"), b"dev").expect("write dev binary");
+        fs::write(system_root.join("yt-dlp.exe"), b"system").expect("write system binary");
+
+        let selected = find_in_roots(
+            &[runtime_root.clone(), bundled_root, dev_root, system_root],
+            &[String::from("yt-dlp.exe")],
+        )
+        .expect("binary should be found");
+
+        assert_eq!(selected, runtime_root.join("yt-dlp.exe"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time before unix epoch");
+        std::env::temp_dir().join(format!("{prefix}-{}", now.as_nanos()))
     }
 }
 

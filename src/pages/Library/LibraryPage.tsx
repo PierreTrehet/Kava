@@ -359,13 +359,8 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     if (!activePlaylistId) {
       return items;
     }
-    const playlist = playlists.find((entry) => entry.id === activePlaylistId);
-    if (!playlist) {
-      return items;
-    }
-    const allowed = new Set(playlist.itemIds);
-    return items.filter((entry) => allowed.has(entry.id));
-  }, [items, playlists, activePlaylistId]);
+    return items.filter((entry) => entry.playlistId === activePlaylistId);
+  }, [items, activePlaylistId]);
 
   const filteredByFolder = useMemo(() => {
     if (activeFolderId === "all") {

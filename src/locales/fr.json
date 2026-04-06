@@ -180,8 +180,21 @@
       "description": "Contrôlez les mises à jour automatiques et les diagnostics.",
       "autoUpdateLabel": "Rechercher automatiquement les mises à jour",
       "checkNow": "Rechercher une mise à jour",
+      "checkingNow": "Vérification du runtime…",
+      "updateYtdlp": "Mettre à jour yt-dlp",
+      "updatingYtdlp": "Mise à jour de yt-dlp…",
       "openLogs": "Ouvrir le dossier des logs",
       "viewDiagnostics": "Voir les diagnostics",
+      "checkedAt": "Dernière vérification runtime : {{value}}",
+      "neverChecked": "jamais",
+      "runtimeLoading": "Collecte de l’état des dépendances runtime…",
+      "localVersion": "Version locale : {{value}}",
+      "latestVersion": "Dernière version stable : {{value}}",
+      "binaryPath": "Chemin résolu : {{value}}",
+      "unknownVersion": "inconnue",
+      "unknownPath": "non résolu",
+      "latestFallback": "la plus récente",
+      "updateInstalled": "yt-dlp a été mis à jour vers {{version}}",
       "updateAvailable": "Mise à jour disponible ({{version}})",
       "upToDate": "Déjà à jour",
       "updateFailed": "Impossible de vérifier les mises à jour",
@@ -190,6 +203,31 @@
       "diagnosticsSubtitle": "Versions et informations système.",
       "diagnosticsLoading": "Collecte des diagnostics…",
       "diagnosticsFailed": "Impossible de récupérer les diagnostics",
+      "sources": {
+        "runtime": "Copie runtime",
+        "bundled": "Packagé",
+        "system": "PATH système",
+        "missing": "Absent"
+      },
+      "status": {
+        "ok": "Prêt",
+        "missing": "Absent",
+        "update_available": "Mise à jour disponible",
+        "error": "Vérification échouée"
+      },
+      "errors": {
+        "queueBusy": "Terminez ou retirez les téléchargements en file avant de mettre à jour yt-dlp.",
+        "checksumFailed": "Le fichier yt-dlp téléchargé ne correspond pas au checksum attendu.",
+        "networkFailed": "Impossible de joindre le service officiel de release yt-dlp.",
+        "updateFailed": "Impossible de mettre à jour yt-dlp pour le moment."
+      },
+      "startupIssues": {
+        "title": "Les dépendances runtime demandent une attention",
+        "ytdlpMissing": "yt-dlp est absent.",
+        "ytdlpOutdated": "yt-dlp {{version}} est disponible.",
+        "ffmpegMissing": "FFmpeg est absent.",
+        "mpvMissing": "MPV est absent."
+      },
       "diagnostics": {
         "appVersion": "Application : {{value}}",
         "tauriVersion": "Tauri : {{value}}",
@@ -731,13 +769,13 @@
         "html5Video": "Vidéo en lecture via lecteur intégré",
         "vlcVideo": "Vidéo en lecture via libVLC"
       },
-    "meta": {
-      "noSelectionTitle": "Aucune sélection",
-      "noSelectionSubtitle": "Sélectionnez un média",
-      "loadingTitle": "Analyse en cours",
-      "readyHint": "Sélection prête à être lue",
-      "defaultArtworkAlt": "Pochette du média"
-    },
+      "meta": {
+        "noSelectionTitle": "Aucune sélection",
+        "noSelectionSubtitle": "Sélectionnez un média",
+        "loadingTitle": "Analyse en cours",
+        "readyHint": "Sélection prête à être lue",
+        "defaultArtworkAlt": "Pochette du média"
+      },
       "actions": {
         "openExternal": "Ouvrir via lecteur système"
       }
@@ -883,5 +921,3 @@
     }
   }
 }
-
-

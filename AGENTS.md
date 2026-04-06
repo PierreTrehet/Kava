@@ -732,12 +732,46 @@ cmd.exe /C "set PATH=D:\;C:\Users\pierr\.cargo\bin;%PATH% && cd /d E:\Kava && D:
 
 - cette commande doit démarrer Vite sur `http://localhost:1420`, puis compiler Rust et ouvrir la fenêtre native `Kava`;
 - si l'agent veut juste vérifier que l'app est bien lancée, contrôler ensuite `Get-Process ultimate-downloader,Kava` et `Get-Process msedgewebview2` côté Windows.
+- si cette commande échoue alors que `node_modules` Windows est bien présent, passer au fallback ci-dessous au lieu de boucler sur `npx`.
+
+Fallback réellement utile si le shell Windows lancé depuis WSL ne résout pas correctement `npm` ou `tauri`:
+
+- vérifier d'abord si un ancien process Vite écoute déjà sur `1420`, sinon `beforeDevCommand` échouera avec `Port 1420 is already in use`;
+- pour identifier le process fautif:
+
+```bash
+powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort 1420 -State Listen | Select-Object OwningProcess"
+```
+
+- pour le tuer si besoin:
+
+```bash
+cmd.exe /C "taskkill /PID <PID> /F"
+```
+
+- si `npm` n'est pas reconnu depuis `beforeDevCommand`, créer un shim temporaire `E:\Kava\npm.cmd` qui délègue explicitement à `D:\npm.cmd`:
+
+```bash
+cmd.exe /C "cd /d E:\Kava && (echo @echo off> npm.cmd) && (echo call D:\npm.cmd %%*>> npm.cmd)"
+```
+
+- lancer ensuite Tauri sans passer par `npx`, via Node + le CLI JS packagé:
+
+```bash
+cmd.exe /C "cd /d E:\Kava && set PATH=D:\;C:\Users\pierr\.cargo\bin;%PATH% && D:\node.exe E:\Kava\node_modules\@tauri-apps\cli\tauri.js dev"
+```
+
+- cette commande est le fallback le plus robuste observé dans ce dépôt quand `npx` ou `tauri.cmd` échouent à résoudre `node` ou `npm` dans un shell Windows démarré depuis WSL;
+- le shim `E:\Kava\npm.cmd` est un contournement local de dev; il ne doit pas être commité.
 
 Pièges déjà rencontrés:
 
 - `Could not determine Node.js install directory` avec certains lancements PowerShell: contourner en appelant explicitement `D:\node.exe` ou `D:\npx.cmd`;
 - `'npm' n'est pas reconnu` dans `beforeDevCommand`: le shell Windows lancé n'a pas le bon `PATH`;
+- dans ce cas, `tauri dev` peut pourtant être correctement résolu, puis échouer plus tard au moment de `npm run dev`; le shim temporaire `E:\Kava\npm.cmd` + lancement via `D:\node.exe ...\tauri.js dev` contourne ce cas;
 - `'tauri' n'est pas reconnu` via `npm run tauri -- dev`: préférer `D:\npx.cmd tauri dev`;
+- `'node' n'est pas reconnu` via `node_modules\.bin\tauri.cmd`: ne pas insister sur le wrapper `.cmd`, appeler directement `D:\node.exe E:\Kava\node_modules\@tauri-apps\cli\tauri.js dev`;
+- `Port 1420 is already in use`: un ancien Vite Windows tourne encore; tuer le PID qui écoute avant de relancer Tauri;
 - `Cannot find module '@tauri-apps/cli-win32-x64-msvc'`: refaire `npm install` côté Windows dans `E:\Kava`;
 - warning `Missing libVLC runtime`: à ce jour c'est un warning de packaging cohérent avec l'état du dépôt, pas une preuve que le player `libVLC` est réellement branché.
 

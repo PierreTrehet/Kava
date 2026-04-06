@@ -24,6 +24,7 @@ use crate::db::{
     utc_now_string, DownloadMetaRecord, FolderRecord, LibraryRecord, LicenseRecord, PlaylistRecord,
     PreferencesRecord,
 };
+use crate::runtime::{self, RuntimeHealthSnapshot};
 use crate::state::{
     AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
     Source, TargetKind, VideoFormat,
@@ -578,7 +579,7 @@ pub struct PlayerVolumePayload {
     pub volume: i32,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Clone)]
 pub struct LibraryItem {
     pub id: String,
     #[serde(rename = "videoId")]
@@ -680,6 +681,11 @@ struct FolderMeta {
     kind: String,
 }
 
+#[derive(Clone)]
+struct ScannedLibraryItem {
+    item: LibraryItem,
+}
+
 fn classify_extension(extension: Option<&OsStr>, fallback: &'static str) -> Option<&'static str> {
     let ext = extension
         .and_then(|value| value.to_str())
@@ -710,6 +716,71 @@ fn canonical_token(path: &Path) -> Option<String> {
 
 fn system_time_to_iso(time: SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+fn normalize_match_text(value: &str) -> String {
+    value
+        .split_whitespace()
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn normalize_optional_match_text(value: Option<&str>) -> Option<String> {
+    value
+        .map(normalize_match_text)
+        .filter(|normalized| !normalized.is_empty() && normalized != "inconnu")
+}
+
+fn score_scanned_match(
+    record_kind: &str,
+    record_title: &str,
+    record_uploader: Option<&str>,
+    record_webpage_url: Option<&str>,
+    record_folder_id: Option<&str>,
+    candidate: &LibraryItem,
+) -> Option<u8> {
+    if candidate.kind != record_kind {
+        return None;
+    }
+
+    let candidate_title = normalize_match_text(&candidate.title);
+    if candidate_title.is_empty() {
+        return None;
+    }
+
+    let wanted_title = normalize_match_text(record_title);
+    if wanted_title.is_empty() || wanted_title != candidate_title {
+        return None;
+    }
+
+    let wanted_url = normalize_optional_match_text(record_webpage_url);
+    let candidate_url = normalize_optional_match_text(candidate.webpage_url.as_deref());
+    if wanted_url.is_some() && wanted_url == candidate_url {
+        return Some(100);
+    }
+
+    let wanted_uploader = normalize_optional_match_text(record_uploader);
+    let candidate_uploader = normalize_optional_match_text(Some(candidate.uploader.as_str()));
+    if wanted_uploader.is_some() && wanted_uploader == candidate_uploader {
+        let mut score = 80;
+        if record_folder_id.is_some() && record_folder_id == candidate.folder_id.as_deref() {
+            score += 5;
+        }
+        return Some(score);
+    }
+
+    if wanted_uploader.is_none() || candidate_uploader.is_none() {
+        let mut score = 60;
+        if record_folder_id.is_some() && record_folder_id == candidate.folder_id.as_deref() {
+            score += 5;
+        }
+        return Some(score);
+    }
+
+    None
 }
 
 fn directories_to_scan(custom: &[(PathBuf, &'static str)]) -> Vec<(PathBuf, &'static str)> {
@@ -754,7 +825,8 @@ async fn discover_files(
     pending_tokens: &HashSet<String>,
     targets: &[(PathBuf, &'static str)],
     folders: &[FolderMeta],
-) -> Vec<LibraryItem> {
+    playlist_assignments: &HashMap<String, (String, String)>,
+) -> Vec<ScannedLibraryItem> {
     let mut results = Vec::new();
 
     for (dir, fallback_kind) in targets {
@@ -862,30 +934,35 @@ async fn discover_files(
 
             let id_seed = format!("fs:{}", token);
             let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, id_seed.as_bytes()).to_string();
+            let library_id = format!("fs-{}", id);
+            let playlist_assignment = playlist_assignments.get(&library_id);
 
-            results.push(LibraryItem {
-                id: format!("fs-{}", id),
-                video_id: None,
-                source,
-                source_label,
-                kind: kind.into(),
-                title,
-                uploader,
-                license_label: None,
-                path: display_path.clone(),
-                artwork_path: summary
-                    .as_ref()
-                    .and_then(|meta| meta.cover_data_url.clone()),
-                webpage_url: source_url,
-                duration_sec: summary.as_ref().and_then(|meta| meta.duration_sec),
-                size_bytes,
-                created_at,
-                playlist_id: None,
-                playlist_name: None,
-                folder_id: folder_meta.map(|folder| folder.id.clone()),
-                folder_name: folder_meta.map(|folder| folder.name.clone()),
-                folder_path: folder_meta.map(|folder| folder.path_string.clone()),
-                folder_kind: folder_meta.map(|folder| folder.kind.clone()),
+            results.push(ScannedLibraryItem {
+                item: LibraryItem {
+                    id: library_id,
+                    video_id: None,
+                    source,
+                    source_label,
+                    kind: kind.into(),
+                    title,
+                    uploader,
+                    license_label: None,
+                    path: display_path.clone(),
+                    artwork_path: summary
+                        .as_ref()
+                        .and_then(|meta| meta.cover_data_url.clone()),
+                    webpage_url: source_url,
+                    duration_sec: summary.as_ref().and_then(|meta| meta.duration_sec),
+                    size_bytes,
+                    created_at,
+                    playlist_id: playlist_assignment.map(|(playlist_id, _)| playlist_id.clone()),
+                    playlist_name: playlist_assignment
+                        .map(|(_, playlist_name)| playlist_name.clone()),
+                    folder_id: folder_meta.map(|folder| folder.id.clone()),
+                    folder_name: folder_meta.map(|folder| folder.name.clone()),
+                    folder_path: folder_meta.map(|folder| folder.path_string.clone()),
+                    folder_kind: folder_meta.map(|folder| folder.kind.clone()),
+                },
             });
 
             known_paths.insert(token);
@@ -952,8 +1029,18 @@ pub async fn library_get_items(
     state: State<'_, AppState>,
 ) -> Result<Vec<LibraryItem>, String> {
     let folder_records = state.folders().map_err(|err| err.to_string())?;
+    let playlist_records = state.playlists().map_err(|err| err.to_string())?;
     let mut folder_meta: Vec<FolderMeta> = Vec::new();
     let mut custom_targets: Vec<(PathBuf, &'static str)> = Vec::new();
+    let mut playlist_assignments: HashMap<String, (String, String)> = HashMap::new();
+
+    for playlist in playlist_records {
+        for item_id in playlist.item_ids {
+            playlist_assignments
+                .entry(item_id)
+                .or_insert((playlist.id.clone(), playlist.name.clone()));
+        }
+    }
 
     for record in folder_records {
         let raw_path = PathBuf::from(&record.path);
@@ -1008,15 +1095,22 @@ pub async fn library_get_items(
 
     let mut items = Vec::new();
     let mut known_paths = HashSet::new();
+    let mut deferred_records = Vec::new();
     for record in records {
-        let path = match record.path {
-            Some(path) => normalize_path_str(&path).into_owned(),
-            None => continue,
+        let path = record
+            .path
+            .as_ref()
+            .map(|path| normalize_path_str(path).into_owned());
+
+        let Some(path) = path else {
+            deferred_records.push(record);
+            continue;
         };
 
         let path_ref = Path::new(&path);
 
         if !path_ref.is_file() {
+            deferred_records.push(record);
             continue;
         }
 
@@ -1026,6 +1120,7 @@ pub async fn library_get_items(
             .map(|token| pending_tokens.contains(token))
             .unwrap_or(false)
         {
+            deferred_records.push(record);
             continue;
         }
 
@@ -1245,11 +1340,267 @@ pub async fn library_get_items(
         &pending_tokens,
         &scan_targets,
         &folder_meta,
+        &playlist_assignments,
     )
     .await;
-    items.extend(filesystem_items);
+
+    let mut claimed_scan_indexes = HashSet::new();
+
+    for record in deferred_records {
+        let queue_job = queue_jobs.iter().find(|job| job.id == record.id);
+        let meta = state
+            .get_download_metadata(&record.id)
+            .map_err(|err| err.to_string())?;
+
+        let fallback_title = record
+            .path
+            .as_ref()
+            .and_then(|raw_path| Path::new(raw_path).file_stem())
+            .and_then(|os| os.to_str())
+            .unwrap_or("Sans titre")
+            .to_string();
+
+        let title = record
+            .title
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                meta.as_ref()
+                    .and_then(|m| m.title.clone())
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .or_else(|| {
+                queue_job
+                    .and_then(|job| job.title.clone())
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .unwrap_or(fallback_title);
+
+        let uploader = record
+            .uploader
+            .clone()
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                meta.as_ref()
+                    .and_then(|m| m.uploader.clone())
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .or_else(|| {
+                queue_job
+                    .and_then(|job| job.uploader.clone())
+                    .filter(|value| !value.trim().is_empty())
+            })
+            .unwrap_or_else(|| "Inconnu".to_string());
+
+        let webpage_url = meta
+            .as_ref()
+            .and_then(|m| m.webpage_url.clone())
+            .or_else(|| record.webpage_url.clone())
+            .or_else(|| queue_job.and_then(|job| job.webpage_url.clone()))
+            .or_else(|| {
+                queue_job.and_then(|job| {
+                    if job.url.trim().is_empty() {
+                        None
+                    } else {
+                        Some(job.url.clone())
+                    }
+                })
+            });
+
+        let mut best_match: Option<(usize, u8)> = None;
+        for (index, scanned) in filesystem_items.iter().enumerate() {
+            if claimed_scan_indexes.contains(&index) {
+                continue;
+            }
+            let Some(score) = score_scanned_match(
+                record.target.as_str(),
+                &title,
+                Some(&uploader),
+                webpage_url.as_deref(),
+                record.folder_id.as_deref(),
+                &scanned.item,
+            ) else {
+                continue;
+            };
+
+            match best_match {
+                Some((_, current_score)) if current_score >= score => {}
+                _ => best_match = Some((index, score)),
+            }
+        }
+
+        let Some((match_index, _)) = best_match else {
+            continue;
+        };
+
+        let scanned = &filesystem_items[match_index].item;
+        claimed_scan_indexes.insert(match_index);
+
+        let mut source = meta
+            .as_ref()
+            .and_then(|m| {
+                let trimmed = m.source.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            })
+            .unwrap_or_else(|| record.source.as_str().to_string());
+
+        if source == "unknown" {
+            if let Some(job) = queue_job {
+                let job_source = job.source.as_str();
+                if job_source != "unknown" {
+                    source = job_source.to_string();
+                }
+            }
+        }
+
+        if source == "unknown" {
+            if let Some(ref url) = webpage_url {
+                if let Some(detected) = infer_source_from_url(url) {
+                    source = detected.to_string();
+                }
+            }
+        }
+
+        let source_label = source_display_label(&source)
+            .map(|label| label.to_string())
+            .or_else(|| {
+                webpage_url
+                    .as_ref()
+                    .and_then(|url| infer_source_from_url(url))
+                    .and_then(source_display_label)
+                    .map(|label| label.to_string())
+            })
+            .or_else(|| scanned.source_label.clone());
+
+        let video_id = record
+            .video_id
+            .clone()
+            .or_else(|| meta.as_ref().and_then(|m| m.video_id.clone()))
+            .or_else(|| queue_job.and_then(|job| job.video_id.clone()));
+
+        let repaired_item = LibraryItem {
+            id: record.id.clone(),
+            video_id,
+            source,
+            source_label,
+            kind: record.target.as_str().to_string(),
+            title,
+            uploader,
+            license_label: record
+                .license_label
+                .clone()
+                .or_else(|| meta.as_ref().and_then(|m| m.license_label.clone()))
+                .or_else(|| queue_job.and_then(|job| job.license_label.clone())),
+            path: scanned.path.clone(),
+            artwork_path: record
+                .thumb_url
+                .clone()
+                .or_else(|| meta.as_ref().and_then(|m| m.thumb_url.clone()))
+                .or_else(|| queue_job.and_then(|job| job.thumb_url.clone()))
+                .or_else(|| scanned.artwork_path.clone()),
+            webpage_url: webpage_url.or_else(|| scanned.webpage_url.clone()),
+            duration_sec: record
+                .duration_sec
+                .or_else(|| meta.as_ref().and_then(|m| m.duration_sec))
+                .or_else(|| queue_job.and_then(|job| job.duration_sec))
+                .or(scanned.duration_sec),
+            size_bytes: record
+                .size_bytes
+                .or_else(|| meta.as_ref().and_then(|m| m.size_bytes))
+                .or_else(|| queue_job.and_then(|job| job.size_bytes))
+                .or(scanned.size_bytes),
+            created_at: record.created_at.clone(),
+            playlist_id: record.playlist_id.clone(),
+            playlist_name: record.playlist_name.clone(),
+            folder_id: record.folder_id.clone().or_else(|| scanned.folder_id.clone()),
+            folder_name: record.folder_name.clone().or_else(|| scanned.folder_name.clone()),
+            folder_path: record.folder_path.clone().or_else(|| scanned.folder_path.clone()),
+            folder_kind: record.folder_kind.clone().or_else(|| scanned.folder_kind.clone()),
+        };
+
+        if record.path.as_deref() != Some(repaired_item.path.as_str()) {
+            if let Err(error) = state.update_download_path(&record.id, Some(&repaired_item.path)) {
+                warn!(
+                    target = "ultimate_downloader",
+                    item_id = %record.id,
+                    path = %repaired_item.path,
+                    %error,
+                    "library_get_items: failed to repair missing download path"
+                );
+            }
+        }
+
+        items.push(repaired_item);
+    }
+
+    for (index, scanned) in filesystem_items.into_iter().enumerate() {
+        if claimed_scan_indexes.contains(&index) {
+            continue;
+        }
+        items.push(scanned.item);
+    }
 
     Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{score_scanned_match, LibraryItem};
+
+    fn sample_item(title: &str, uploader: &str, kind: &str, webpage_url: Option<&str>) -> LibraryItem {
+        LibraryItem {
+            id: "fs-test".into(),
+            video_id: None,
+            source: "unknown".into(),
+            source_label: None,
+            kind: kind.into(),
+            title: title.into(),
+            uploader: uploader.into(),
+            license_label: None,
+            path: "C:/tmp/file.mp3".into(),
+            artwork_path: None,
+            webpage_url: webpage_url.map(str::to_string),
+            duration_sec: None,
+            size_bytes: None,
+            created_at: "2026-04-06T00:00:00Z".into(),
+            playlist_id: None,
+            playlist_name: None,
+            folder_id: None,
+            folder_name: None,
+            folder_path: None,
+            folder_kind: None,
+        }
+    }
+
+    #[test]
+    fn scanned_match_prefers_exact_webpage_url() {
+        let item = sample_item(
+            "IIIXL",
+            "Moments",
+            "audio",
+            Some("https://soundcloud.com/playlist/sets/iiixl"),
+        );
+        let score = score_scanned_match(
+            "audio",
+            "IIIXL",
+            Some("Moments"),
+            Some("https://soundcloud.com/playlist/sets/iiixl"),
+            None,
+            &item,
+        );
+        assert_eq!(score, Some(100));
+    }
+
+    #[test]
+    fn scanned_match_accepts_title_and_uploader_without_url() {
+        let item = sample_item("IIIXL", "Moments", "audio", None);
+        let score = score_scanned_match("audio", "IIIXL", Some("Moments"), None, None, &item);
+        assert_eq!(score, Some(80));
+    }
 }
 
 #[tauri::command]
@@ -1619,6 +1970,39 @@ pub async fn system_check_update(_app: AppHandle) -> Result<UpdateStatus, String
         status: "up_to_date".to_string(),
         available_version: None,
     })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RuntimeCheckPayload {
+    #[serde(rename = "includeRemote")]
+    pub include_remote: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn system_check_runtime(
+    app: AppHandle,
+    payload: Option<RuntimeCheckPayload>,
+) -> Result<RuntimeHealthSnapshot, String> {
+    let include_remote = payload
+        .and_then(|value| value.include_remote)
+        .unwrap_or(false);
+    runtime::collect_runtime_health(&app, include_remote)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn system_update_ytdlp(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RuntimeHealthSnapshot, String> {
+    if state.has_non_terminal_jobs() {
+        return Err("QUEUE_BUSY".to_string());
+    }
+
+    runtime::update_ytdlp(&app)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2120,7 +2504,7 @@ pub async fn downloads_set_playlist(
                 playlist_name.as_deref(),
             )
             .map_err(|err| err.to_string())?;
-        if !updated {
+        if !updated && !job_id.starts_with("fs-") {
             return Err("job not found".into());
         }
     }

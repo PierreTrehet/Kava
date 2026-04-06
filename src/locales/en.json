@@ -180,8 +180,21 @@
       "description": "Control automatic updates and diagnostics.",
       "autoUpdateLabel": "Check for updates automatically",
       "checkNow": "Check for updates now",
+      "checkingNow": "Checking runtime…",
+      "updateYtdlp": "Update yt-dlp",
+      "updatingYtdlp": "Updating yt-dlp…",
       "openLogs": "Open logs folder",
       "viewDiagnostics": "View diagnostics",
+      "checkedAt": "Last runtime check: {{value}}",
+      "neverChecked": "never",
+      "runtimeLoading": "Collecting runtime dependency status…",
+      "localVersion": "Local version: {{value}}",
+      "latestVersion": "Latest stable version: {{value}}",
+      "binaryPath": "Resolved path: {{value}}",
+      "unknownVersion": "unknown",
+      "unknownPath": "not resolved",
+      "latestFallback": "latest",
+      "updateInstalled": "yt-dlp updated to {{version}}",
       "updateAvailable": "Update available ({{version}})",
       "upToDate": "Already up to date",
       "updateFailed": "Unable to check updates",
@@ -190,6 +203,31 @@
       "diagnosticsSubtitle": "Versions and environment information.",
       "diagnosticsLoading": "Collecting diagnostics…",
       "diagnosticsFailed": "Unable to retrieve diagnostics",
+      "sources": {
+        "runtime": "Runtime copy",
+        "bundled": "Bundled",
+        "system": "System PATH",
+        "missing": "Missing"
+      },
+      "status": {
+        "ok": "Ready",
+        "missing": "Missing",
+        "update_available": "Update available",
+        "error": "Check failed"
+      },
+      "errors": {
+        "queueBusy": "Finish or remove queued downloads before updating yt-dlp.",
+        "checksumFailed": "Downloaded yt-dlp did not match the expected checksum.",
+        "networkFailed": "Unable to reach the official yt-dlp release service.",
+        "updateFailed": "Unable to update yt-dlp right now."
+      },
+      "startupIssues": {
+        "title": "Runtime dependencies need attention",
+        "ytdlpMissing": "yt-dlp is missing.",
+        "ytdlpOutdated": "yt-dlp {{version}} is available.",
+        "ffmpegMissing": "FFmpeg is missing.",
+        "mpvMissing": "MPV is missing."
+      },
       "diagnostics": {
         "appVersion": "Application: {{value}}",
         "tauriVersion": "Tauri: {{value}}",
@@ -731,13 +769,13 @@
         "html5Video": "Playing via embedded player",
         "vlcVideo": "Playing via libVLC"
       },
-    "meta": {
-      "noSelectionTitle": "Nothing selected",
-      "noSelectionSubtitle": "Choose a media item to start playing.",
-      "loadingTitle": "Analysis in progress",
-      "readyHint": "Ready to play",
-      "defaultArtworkAlt": "Artwork thumbnail"
-    },
+      "meta": {
+        "noSelectionTitle": "Nothing selected",
+        "noSelectionSubtitle": "Choose a media item to start playing.",
+        "loadingTitle": "Analysis in progress",
+        "readyHint": "Ready to play",
+        "defaultArtworkAlt": "Artwork thumbnail"
+      },
       "actions": {
         "openExternal": "Open with system player"
       }
@@ -883,4 +921,3 @@
     }
   }
 }
-

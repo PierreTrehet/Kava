@@ -531,6 +531,14 @@ impl AppState {
     pub fn completed_download_count(&self) -> Result<u64> {
         self.inner.db.count_completed_downloads()
     }
+
+    pub fn has_non_terminal_jobs(&self) -> bool {
+        let queue = self.queue_mut();
+        queue
+            .jobs
+            .iter()
+            .any(|job| !matches!(job.state, JobState::Done | JobState::Error))
+    }
 }
 
 #[derive(Default)]
