@@ -13,8 +13,9 @@ use tokio::process::Command as TokioCommand;
 use tokio::sync::Mutex;
 use tokio::time::sleep;
 
-use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest};
-use crate::state::{AppState, DownloadJob, JobError, JobState, TargetKind};
+use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest, YOUTUBE_EXTRACTOR_ARGS};
+use crate::path_utils::normalize_path;
+use crate::state::{AppState, DownloadJob, JobError, JobState, Source, TargetKind};
 use unicode_normalization::UnicodeNormalization;
 
 pub const QUEUE_EVENT: &str = "queue://job";
@@ -50,7 +51,7 @@ pub fn emit_job_removed(app: &AppHandle, job: &DownloadJob) {
 
 fn emit_payload(app: &AppHandle, payload: QueueEventPayload) {
     if let Err(error) = app.emit_all(QUEUE_EVENT, payload) {
-        tracing::warn!(target = "ultimate_downloader", %error, "failed to emit queue event");
+        tracing::warn!(target = "kava", %error, "failed to emit queue event");
     }
 }
 
@@ -61,7 +62,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
     }
 
     tracing::info!(
-        target = "ultimate_downloader",
+        target = "kava",
         job_id = %job_id,
         "spawning download worker"
     );
@@ -72,7 +73,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
         drop(state_handle);
 
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job_id,
             "download worker started"
         );
@@ -86,7 +87,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 Some(job) => job,
                 None => {
                     tracing::warn!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         "job not found before attempt"
                     );
@@ -96,7 +97,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
 
             if matches!(current_job.state, JobState::Paused) {
                 tracing::debug!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     job_id = %job_id,
                     attempt,
                     "job paused before download attempt"
@@ -118,7 +119,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 }
                 Ok(None) => {
                     tracing::warn!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         "job disappeared during attempt preparation"
                     );
@@ -126,7 +127,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 }
                 Err(error) => {
                     tracing::error!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         %error,
                         "failed to prepare job for download attempt"
@@ -152,7 +153,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
             match run_download(&app, &app_state, &job_id, &job, request).await {
                 Ok(outcome) => {
                     tracing::debug!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         attempt,
                         output_path = ?outcome.output_path,
@@ -182,22 +183,41 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         if let Some(total) = job.playlist_total {
                             job.playlist_completed = Some(total);
                         }
+                        if matches!(job.source, Source::Unknown) {
+                            let url_candidate = job
+                                .webpage_url
+                                .clone()
+                                .filter(|value| !value.trim().is_empty())
+                                .unwrap_or_else(|| job.url.clone());
+                            let normalized = media::normalize_source(&url_candidate);
+                            if normalized != "unknown" {
+                                job.source = Source::from_str(normalized);
+                            }
+                        }
                         job.error = None;
                         job.updated_at = crate::db::utc_now_string();
                     }) {
                         Ok(Some(job)) => {
                             emit_job_event(&app, &job);
+                            if let Err(error) = app_state.sync_download_meta_from_job(&job) {
+                                tracing::warn!(
+                                    target = "kava",
+                                    job_id = %job_id,
+                                    %error,
+                                    "failed to persist completed job metadata"
+                                );
+                            }
                         }
                         Ok(None) => {
                             tracing::warn!(
-                                target = "ultimate_downloader",
+                                target = "kava",
                                 job_id = %job_id,
                                 "job missing while finalizing download"
                             );
                         }
                         Err(error) => {
                             tracing::error!(
-                                target = "ultimate_downloader",
+                                target = "kava",
                                 job_id = %job_id,
                                 %error,
                                 "failed to finalize download"
@@ -210,7 +230,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 }
                 Err(DownloadFlowError::Paused) => {
                     tracing::debug!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         attempt,
                         "download paused by user"
@@ -219,7 +239,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 }
                 Err(DownloadFlowError::Cancelled(_code)) => {
                     tracing::debug!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         job_id = %job_id,
                         attempt,
                         "download cancelled"
@@ -229,7 +249,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                 Err(DownloadFlowError::Failed(error)) => {
                     if attempt < MAX_DOWNLOAD_ATTEMPTS {
                         tracing::warn!(
-                            target = "ultimate_downloader",
+                            target = "kava",
                             job_id = %job_id,
                             %error,
                             attempt,
@@ -241,7 +261,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         if let Some(job) = app_state.get_job(&job_id) {
                             if matches!(job.state, JobState::Paused) {
                                 tracing::debug!(
-                                    target = "ultimate_downloader",
+                                    target = "kava",
                                     job_id = %job_id,
                                     attempt,
                                     "retry aborted because job paused"
@@ -250,7 +270,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                             }
                             if matches!(job.state, JobState::Error) && job.error.is_some() {
                                 tracing::debug!(
-                                    target = "ultimate_downloader",
+                                    target = "kava",
                                     job_id = %job_id,
                                     attempt,
                                     "retry aborted because job already in error state"
@@ -259,7 +279,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                             }
                         } else {
                             tracing::warn!(
-                                target = "ultimate_downloader",
+                                target = "kava",
                                 job_id = %job_id,
                                 attempt,
                                 "job missing before retry, aborting"
@@ -270,7 +290,7 @@ pub fn spawn_download_worker(app: AppHandle, job_id: String) {
                         continue;
                     } else {
                         tracing::warn!(
-                            target = "ultimate_downloader",
+                            target = "kava",
                             job_id = %job_id,
                             %error,
                             attempt,
@@ -389,15 +409,25 @@ fn compute_name_parts(
     candidates.push("Sans titre".to_string());
     candidates.push(job.id.clone());
 
-    let sanitized_base = candidates
-        .into_iter()
-        .find_map(|candidate| sanitize_filename_component(&candidate))?;
-
     let normalized_extension = extension
         .map(|ext| ext.trim().trim_matches('.').to_string())
         .filter(|ext| !ext.is_empty());
 
-    Some((sanitized_base, normalized_extension))
+    let mut id_fallback: Option<String> = None;
+
+    for candidate in candidates {
+        if let Some(cleaned) = sanitize_filename_component(&candidate) {
+            if cleaned.eq_ignore_ascii_case(job.id.as_str()) {
+                if id_fallback.is_none() {
+                    id_fallback = Some(cleaned);
+                }
+                continue;
+            }
+            return Some((cleaned, normalized_extension.clone()));
+        }
+    }
+
+    id_fallback.map(|value| (value, normalized_extension))
 }
 
 fn compose_candidate_name(base: &str, extension: Option<&str>, attempt: usize) -> String {
@@ -432,7 +462,7 @@ async fn rename_with_conflict_resolution(
                 attempt += 1;
                 if attempt > 100 {
                     tracing::warn!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         path = %current_path.display(),
                         "rename aborted after too many collisions"
                     );
@@ -442,7 +472,7 @@ async fn rename_with_conflict_resolution(
             }
             Err(err) => {
                 tracing::warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     error = %err,
                     path = %current_path.display(),
                     "rename failed"
@@ -460,7 +490,7 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
         Ok(entries) => entries,
         Err(error) => {
             tracing::debug!(
-                target = "ultimate_downloader",
+                target = "kava",
                 dir = %output_dir.display(),
                 %error,
                 "unable to scan directory for sidecar thumbnails"
@@ -479,7 +509,7 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
                     Ok(file_type) => file_type,
                     Err(error) => {
                         tracing::debug!(
-                            target = "ultimate_downloader",
+                            target = "kava",
                             path = %entry.path().display(),
                             %error,
                             "unable to inspect potential sidecar thumbnail"
@@ -525,7 +555,7 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
             Ok(None) => break,
             Err(error) => {
                 tracing::debug!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     dir = %output_dir.display(),
                     %error,
                     "error while scanning directory for sidecar thumbnails"
@@ -568,7 +598,7 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
             Ok(_) => None,
             Err(error) => {
                 tracing::debug!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     path = %path.display(),
                     %error,
                     "failed to read sidecar thumbnail"
@@ -583,7 +613,7 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
     for (_, path) in candidates {
         if let Err(error) = tokio::fs::remove_file(&path).await {
             tracing::debug!(
-                target = "ultimate_downloader",
+                target = "kava",
                 path = %path.display(),
                 %error,
                 "failed to remove sidecar thumbnail"
@@ -592,6 +622,118 @@ async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Opti
     }
 
     data_url
+}
+
+async fn capture_video_thumbnail(
+    ffmpeg_path: &Path,
+    source_path: &Path,
+    output_dir: &Path,
+    job_id: &str,
+) -> Option<String> {
+    if !source_path.is_file() {
+        return None;
+    }
+
+    let capture_path = output_dir.join(format!("{}__frame.jpg", job_id));
+
+    let mut command = TokioCommand::new(ffmpeg_path);
+    command
+        .arg("-hide_banner")
+        .arg("-loglevel")
+        .arg("error")
+        .arg("-y")
+        .arg("-ss")
+        .arg("00:00:02")
+        .arg("-i")
+        .arg(source_path)
+        .arg("-frames:v")
+        .arg("1")
+        .arg("-vf")
+        .arg("thumbnail,scale=640:-1")
+        .arg(&capture_path);
+
+    match command.status().await {
+        Ok(status) if status.success() => match tokio::fs::read(&capture_path).await {
+            Ok(bytes) if !bytes.is_empty() => {
+                let encoded = BASE64_STANDARD.encode(&bytes);
+                let _ = tokio::fs::remove_file(&capture_path).await;
+                Some(format!("data:image/jpeg;base64,{}", encoded))
+            }
+            Ok(_) => {
+                let _ = tokio::fs::remove_file(&capture_path).await;
+                None
+            }
+            Err(error) => {
+                tracing::debug!(
+                    target = "kava",
+                    path = %capture_path.display(),
+                    %error,
+                    "failed to read generated thumbnail"
+                );
+                let _ = tokio::fs::remove_file(&capture_path).await;
+                None
+            }
+        },
+        Ok(status) => {
+            tracing::debug!(
+                target = "kava",
+                code = ?status.code(),
+                "ffmpeg returned non-zero when capturing thumbnail"
+            );
+            let _ = tokio::fs::remove_file(&capture_path).await;
+            None
+        }
+        Err(error) => {
+            tracing::debug!(
+                target = "kava",
+                %error,
+                "failed to spawn ffmpeg for thumbnail capture"
+            );
+            None
+        }
+    }
+}
+
+async fn cleanup_job_residuals(output_dir: &Path, job_id: &str, preserve: &Path) {
+    let mut entries = match tokio::fs::read_dir(output_dir).await {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::debug!(
+                target = "kava",
+                dir = %output_dir.display(),
+                %error,
+                "unable to scan directory for residual files"
+            );
+            return;
+        }
+    };
+
+    let prefix = format!("{}__", job_id);
+
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if !matches!(entry.file_type().await, Ok(kind) if kind.is_file()) {
+            continue;
+        }
+        let file_name = match entry.file_name().to_str() {
+            Some(name) => name.to_string(),
+            None => continue,
+        };
+        if !file_name.starts_with(&prefix) {
+            continue;
+        }
+        let path = entry.path();
+        if path == preserve {
+            continue;
+        }
+        if let Err(error) = tokio::fs::remove_file(&path).await {
+            tracing::debug!(
+                target = "kava",
+                path = %path.display(),
+                %error,
+                "failed to remove residual file"
+            );
+        }
+    }
 }
 
 async fn tidy_playlist_outputs(
@@ -625,7 +767,7 @@ async fn tidy_playlist_outputs(
             Ok(summary) => summary.title,
             Err(error) => {
                 tracing::debug!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     path = %path.display(),
                     %error,
                     "unable to extract tags while tidying playlist output"
@@ -701,6 +843,10 @@ async fn run_download(
         .arg("--continue")
         .arg("--force-overwrites");
 
+    if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
+        command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
+    }
+
     if !is_playlist {
         command.arg("--no-playlist");
     }
@@ -762,7 +908,7 @@ async fn run_download(
 
             let supports_embed = merge_format
                 .as_deref()
-                .map(|fmt| matches!(fmt, "mp4" | "m4v" | "mov" | "mkv" | "mka"))
+                .map(|fmt| matches!(fmt, "mp4" | "m4v" | "mov" | "mkv" | "mka" | "webm"))
                 .unwrap_or(true);
 
             if supports_embed {
@@ -786,7 +932,7 @@ async fn run_download(
     command.stderr(std::process::Stdio::piped());
 
     tracing::debug!(
-        target = "ultimate_downloader",
+        target = "kava",
         job_id = %job_id,
         yt_dlp = %yt_dlp_path.display(),
         ffmpeg = ffmpeg_path
@@ -950,7 +1096,7 @@ async fn run_download(
         let _ = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
         if let Err(err) = tidy_playlist_outputs(app, &output_dir, job).await {
             tracing::warn!(
-                target = "ultimate_downloader",
+                target = "kava",
                 job_id = %job_id,
                 error = %err,
                 "playlist cleanup failed"
@@ -989,7 +1135,7 @@ async fn run_download(
             Ok(summary) => Some(summary),
             Err(error) => {
                 tracing::debug!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     job_id = %job_id,
                     path = %output_path.display(),
                     %error,
@@ -1025,14 +1171,27 @@ async fn run_download(
             .ok();
 
         let sidecar_cover = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
+        let mut artwork_data = meta_cover.or(sidecar_cover);
+
+        if artwork_data.is_none() && matches!(job.target, TargetKind::Video) {
+            if let Some(ref ffmpeg) = ffmpeg_path {
+                if let Some(fallback) =
+                    capture_video_thumbnail(ffmpeg, &final_path, &output_dir, job_id).await
+                {
+                    artwork_data = Some(fallback);
+                }
+            }
+        }
+
+        cleanup_job_residuals(&output_dir, job_id, &final_path).await;
 
         Ok(DownloadOutcome {
-            output_path: Some(final_path.display().to_string()),
+            output_path: Some(normalize_path(&final_path)),
             duration_sec: meta_duration.or(job.duration_sec),
             size_bytes,
             inferred_title: meta_title,
             inferred_artist: meta_artist,
-            artwork_data_url: meta_cover.or(sidecar_cover),
+            artwork_data_url: artwork_data,
         })
     }
 }
@@ -1185,7 +1344,7 @@ fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_st
         Ok(Some(job)) => emit_job_event(app, &job),
         Ok(None) => (),
         Err(error) => {
-            tracing::warn!(target = "ultimate_downloader", %error, "failed to update job state")
+            tracing::warn!(target = "kava", %error, "failed to update job state")
         }
     }
 }

@@ -1,4 +1,4 @@
-# Ultimate Downloader (Windows)
+# Kava (Windows)
 
 Application desktop Windows basee sur Tauri + React conforme au cahier des charges defini dans `AGENTS.md`.
 
@@ -17,6 +17,30 @@ Application desktop Windows basee sur Tauri + React conforme au cahier des charg
 - `npm run tauri` : proxy vers `tauri` (CLI a installer).
 - `npm run lint` : lint TypeScript/React.
 - `npm run setup:wsl` : prepare l'environnement natif (Rust, dependances GTK/WebKit, symlinks) sous WSL/Ubuntu.
+
+## Build Windows (checklist)
+
+> Ces commandes sont prévues pour Windows 10/11 en PowerShell. Ne pas utiliser Yarn (le repo ne versionne pas `yarn.lock`).
+
+### Prérequis
+
+- Node.js LTS (npm ≥ 8)  
+- Rust stable + toolchain `x86_64-pc-windows-msvc`  
+- Visual Studio Build Tools (C++/MSVC)  
+- CLI Tauri 1.x : `cargo install tauri-cli --version ^1.5 --locked`
+
+### Nettoyage rapide avant build
+
+```powershell
+git pull --ff-only
+Remove-Item -Recurse -Force .\dist, .\src-tauri\target -ErrorAction SilentlyContinue
+npm install          # régénère node_modules + package-lock.json
+npm run build        # build React
+cargo tauri build --target x86_64-pc-windows-msvc
+```
+
+Le bundle signé/installeur est généré dans `src-tauri\target\x86_64-pc-windows-msvc\release\bundle\`.  
+Ajoute `-- --release` à la commande Tauri si tu veux forcer une build release explicite.
 
 ## Prochaines etapes
 
@@ -41,3 +65,11 @@ Application desktop Windows basee sur Tauri + React conforme au cahier des charg
 - `analyze_url` appelle `media::analyze_with_ytdlp` et renvoie une erreur quand `yt-dlp` est absent/not found.
 - Le worker actuel pilote `yt-dlp`/`ffmpeg` (progress temps reel) ; reste a enrichir persistence (SQLite, thumbnails) et emission events bibliotheque/player.
 - Pause/resume/cancel devront s'appuyer sur la gestion de processus (voir docs/architecture.md pour les TODO detail).
+
+
+
+Pour lancer Tauri en mode dev sur windows :
+Set-Location C:\Users\pierr\Kava
+$libvlcPath = "$PWD\src-tauri\resources\bin\win-x64\libvlc"
+$env:PATH = "$libvlcPath;$env:PATH"
+cargo tauri dev

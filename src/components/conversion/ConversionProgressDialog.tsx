@@ -19,6 +19,10 @@ export function ConversionProgressDialog({
 }: ConversionProgressDialogProps) {
   const { t } = useTranslation();
   const inProgress = jobs.filter((job) => job.status === "queued" || job.status === "running");
+  const describeStatus = (status: ConversionJob["status"]) =>
+    t(`conversion.progress.status.${status}`);
+  const describeStage = (stage?: string | null) =>
+    stage ? t(`conversion.progress.stage.${stage}`, { defaultValue: stage }) : null;
 
   const formatEta = (seconds?: number | null) => {
     if (seconds == null || seconds < 0) {
@@ -90,7 +94,7 @@ export function ConversionProgressDialog({
                           {label}
                         </p>
                         <p className="text-xs text-emerald/60">
-                          {job.stage ?? job.status} • {percent}%
+                          {describeStage(job.stage) ?? describeStatus(job.status)} • {percent}%
                         </p>
                         <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/60">
                           <div

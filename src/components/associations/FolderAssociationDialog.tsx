@@ -142,8 +142,7 @@ export function FolderAssociationDialog({
   const dialogDescription = useMemo(() => {
     if (itemCount && itemCount > 1) {
       return t("library.folderAssociation.descriptionWithItems", {
-        count: itemCount,
-        defaultValue: "Choose a folder for {{count}} items."
+        count: itemCount
       });
     }
     if (itemTitle) {

@@ -11,7 +11,7 @@ pub struct DiagnosticsSnapshot {
     pub arch: String,
     pub yt_dlp: BinaryStatus,
     pub ffmpeg: BinaryStatus,
-    pub libvlc: BinaryStatus,
+    pub mpv: BinaryStatus,
 }
 
 pub fn collect(app: &AppHandle) -> DiagnosticsSnapshot {
@@ -22,6 +22,6 @@ pub fn collect(app: &AppHandle) -> DiagnosticsSnapshot {
         arch: std::env::consts::ARCH.to_string(),
         yt_dlp: probe_binary(app, BinaryKind::YtDlp),
         ffmpeg: probe_binary(app, BinaryKind::Ffmpeg),
-        libvlc: probe_binary(app, BinaryKind::LibVlc),
+        mpv: probe_binary(app, BinaryKind::Mpv),
     }
 }

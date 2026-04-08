@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 type RepeatMode = "off" | "all" | "one";
 type PlayerStatus = "idle" | "loading" | "playing" | "paused";
-type PlaybackEngine = "none" | "vlc";
+type PlaybackEngine = "none" | "mediaElement" | "mpv";
 
 type PlayerSnapshotPayload = {
   state: "idle" | "playing" | "paused" | "stopped" | "error";
@@ -12,6 +12,7 @@ type PlayerSnapshotPayload = {
   path: string;
   kind: "audio" | "video";
   usingVlc: boolean;
+  engine?: PlaybackEngine;
 };
 
 type PlayerStore = {
@@ -70,7 +71,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   volume: 0.8,
   progressSec: 0,
   durationSec: 0,
-  load: (id, queue, engine = "vlc") => {
+  load: (id, queue, engine = "mediaElement") => {
     set({
       currentId: id,
       queue,
@@ -94,13 +95,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   applySnapshot: (snapshot) => {
     const normalizedStatus: PlayerStatus =
       snapshot.state === "playing" ? "playing" : snapshot.state === "paused" ? "paused" : "idle";
+    const resolvedEngine: PlaybackEngine = snapshot.engine ?? "mediaElement";
 
     set(() => ({
       status: normalizedStatus,
       progressSec: Math.max(snapshot.positionMs, 0) / 1000,
       durationSec: Math.max(snapshot.durationMs, 0) / 1000,
       volume: Math.min(Math.max(snapshot.volume / 100, 0), 1),
-      engine: snapshot.usingVlc ? "vlc" : "none"
+      engine: resolvedEngine
     }));
   },
   toggleShuffle: () =>

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     db::{
-        utc_now_string, ConversionRecord, Database, FolderRecord, LibraryRecord, LicenseRecord,
-        PlaylistRecord, PreferencesRecord,
+        utc_now_string, ConversionRecord, Database, DownloadMetaRecord, FolderRecord,
+        LibraryRecord, LicenseRecord, PlaylistRecord, PreferencesRecord,
     },
     player::PlayerController,
 };
@@ -33,7 +33,7 @@ impl Default for AppState {
             Ok(jobs) => jobs,
             Err(err) => {
                 tracing::warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     %err,
                     "failed to restore download queue from database"
                 );
@@ -73,7 +73,7 @@ impl Default for AppState {
 impl AppState {
     pub fn enqueue_job(&self, mut job: DownloadJob) -> Result<()> {
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job.id,
             "queueing job"
         );
@@ -90,7 +90,7 @@ impl AppState {
             .context("failed to persist download")?;
 
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job.id,
             "job persisted"
         );
@@ -269,6 +269,32 @@ impl AppState {
 
     pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
         self.inner.db.update_download_path(id, path)
+    }
+
+    pub fn sync_download_meta_from_job(&self, job: &DownloadJob) -> Result<()> {
+        let record = DownloadMetaRecord::from_job(job);
+        self.upsert_download_metadata(record)
+    }
+
+    pub fn upsert_download_metadata(&self, record: DownloadMetaRecord) -> Result<()> {
+        let mut record = record;
+        if record.created_at.trim().is_empty() {
+            record.created_at = utc_now_string();
+        }
+        if record.updated_at.trim().is_empty() {
+            record.updated_at = utc_now_string();
+        }
+        self.inner
+            .db
+            .upsert_download_meta(&record)
+            .context("failed to persist download metadata")
+    }
+
+    pub fn get_download_metadata(&self, id: &str) -> Result<Option<DownloadMetaRecord>> {
+        self.inner
+            .db
+            .get_download_meta(id)
+            .context("failed to retrieve download metadata")
     }
 
     pub fn library_items(&self) -> Result<Vec<LibraryRecord>> {
@@ -505,6 +531,14 @@ impl AppState {
     pub fn completed_download_count(&self) -> Result<u64> {
         self.inner.db.count_completed_downloads()
     }
+
+    pub fn has_non_terminal_jobs(&self) -> bool {
+        let queue = self.queue_mut();
+        queue
+            .jobs
+            .iter()
+            .any(|job| !matches!(job.state, JobState::Done | JobState::Error))
+    }
 }
 
 #[derive(Default)]
@@ -699,7 +733,7 @@ impl DownloadJob {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Youtube,

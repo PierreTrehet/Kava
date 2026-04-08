@@ -27,7 +27,7 @@ pub struct ConversionEventPayload {
 
 fn emit_conversion_payload(app: &AppHandle, payload: ConversionEventPayload) {
     if let Err(error) = app.emit_all(CONVERSION_EVENT, payload) {
-        tracing::warn!(target = "ultimate_downloader", %error, "failed to emit conversion event");
+        tracing::warn!(target = "kava", %error, "failed to emit conversion event");
     }
 }
 
@@ -60,10 +60,10 @@ pub fn spawn_conversion_worker(app: AppHandle, job_id: String) {
         drop(state_handle);
 
         if let Err(err) = run_conversion_job(&app, &app_state, &job_id).await {
-            tracing::error!(target = "ultimate_downloader", job_id = %job_id, %err, "conversion worker failed");
+            tracing::error!(target = "kava", job_id = %job_id, %err, "conversion worker failed");
             let _ = app_state
                 .update_conversion_error(&job_id, Some(err.to_string()))
-                .map_err(|error| tracing::error!(target = "ultimate_downloader", %error, "conversion error persistence failed"))
+                .map_err(|error| tracing::error!(target = "kava", %error, "conversion error persistence failed"))
                 .map(|maybe| maybe.map(|job| emit_conversion_event(&app, &job)));
         }
     });

@@ -1,0 +1,222 @@
+- generic [ref=e2]:
+  - generic [ref=e432]:
+    - generic [ref=e433]:
+      - complementary [ref=e434]:
+        - img "Kava" [ref=e436]
+        - navigation [ref=e437]:
+          - button "Downloads" [ref=e438] [cursor=pointer]:
+            - img [ref=e439]
+          - button "Bibliothèque" [ref=e443] [cursor=pointer]:
+            - img [ref=e444]
+          - button "Réglages" [ref=e449] [cursor=pointer]:
+            - img [ref=e450]
+      - generic [ref=e453]:
+        - main [ref=e454]:
+          - generic [ref=e457]:
+            - generic [ref=e458]:
+              - generic [ref=e459]:
+                - generic [ref=e460]:
+                  - button "Tous" [ref=e461] [cursor=pointer]
+                  - button "Musiques" [ref=e462] [cursor=pointer]
+                  - button "Vidéos" [ref=e463] [cursor=pointer]
+                - generic [ref=e464]:
+                  - img [ref=e465]
+                  - searchbox "Rechercher un titre ou un artiste" [ref=e468]
+              - generic [ref=e469]:
+                - button "Toutes les playlists" [ref=e470] [cursor=pointer]:
+                  - img [ref=e471]
+                  - generic [ref=e473]: Toutes les playlists
+                  - img [ref=e474]
+                - button "Tous les dossiers" [ref=e476] [cursor=pointer]:
+                  - img [ref=e477]
+                  - generic [ref=e479]: Tous les dossiers
+                  - img [ref=e480]
+                - generic [ref=e482]:
+                  - combobox [ref=e483]:
+                    - option "Tous" [selected]
+                    - option "M4A"
+                    - option "MP3"
+                    - option "MP4"
+                  - generic: Format
+                - generic [ref=e484]:
+                  - combobox [ref=e485]:
+                    - option "Toutes" [selected]
+                    - option "soundcloud"
+                    - option "youtube"
+                  - generic: Sources
+                - button "Gérer les playlists" [ref=e486] [cursor=pointer]
+                - button "Gérer les dossiers" [ref=e487] [cursor=pointer]
+            - generic [ref=e490]:
+              - button "Paradise Sunset Lire youtube mp3 2:58 Tropical Escape Tropical Paradise Sunset Tropic Wave Standard Associer à un dossier Associer à une playlist Convertir le média Supprimer de la bibliothèque" [ref=e491] [cursor=pointer]:
+                - generic [ref=e492]:
+                  - generic [ref=e493]:
+                    - generic [ref=e494]:
+                      - img "Paradise Sunset" [ref=e495]
+                      - button "Lire" [ref=e496]:
+                        - img [ref=e497]
+                    - generic [ref=e499]:
+                      - generic [ref=e500]:
+                        - generic [ref=e501]: youtube
+                        - generic [ref=e502]: mp3
+                        - generic [ref=e503]: 2:58
+                        - generic [ref=e504]: Tropical Escape
+                        - generic [ref=e505]: Tropical
+                      - heading "Paradise Sunset" [level=3] [ref=e506]
+                      - paragraph [ref=e507]: Tropic Wave
+                      - generic [ref=e513]: Lecture
+                      - paragraph [ref=e514]: Standard
+                  - generic [ref=e515]:
+                    - button "Associer à un dossier" [ref=e516]:
+                      - img [ref=e517]
+                    - button "Associer à une playlist" [ref=e521]:
+                      - img [ref=e522]
+                    - button "Convertir le média" [ref=e528]:
+                      - img [ref=e529]
+                    - button "Supprimer de la bibliothèque" [ref=e534]:
+                      - img [ref=e535]
+              - button "Ocean Breeze Lire YouTube mp3 4:10 Tropical Escape Tropical Ocean Breeze Sunny Beats Creative Commons Associer à un dossier Associer à une playlist Convertir le média Supprimer de la bibliothèque" [ref=e541] [cursor=pointer]:
+                - generic [ref=e542]:
+                  - generic [ref=e543]:
+                    - generic [ref=e544]:
+                      - img "Ocean Breeze" [ref=e545]
+                      - button "Lire" [ref=e546]:
+                        - img [ref=e547]
+                    - generic [ref=e549]:
+                      - generic [ref=e550]:
+                        - generic [ref=e551]: YouTube
+                        - generic [ref=e552]: mp3
+                        - generic [ref=e553]: 4:10
+                        - generic [ref=e554]: Tropical Escape
+                        - generic [ref=e555]: Tropical
+                      - heading "Ocean Breeze" [level=3] [ref=e556]
+                      - paragraph [ref=e557]: Sunny Beats
+                      - generic [ref=e563]: Lecture
+                      - paragraph [ref=e564]: Creative Commons
+                  - generic [ref=e565]:
+                    - button "Associer à un dossier" [ref=e566]:
+                      - img [ref=e567]
+                    - button "Associer à une playlist" [ref=e571]:
+                      - img [ref=e572]
+                    - button "Convertir le média" [ref=e578]:
+                      - img [ref=e579]
+                    - button "Supprimer de la bibliothèque" [ref=e584]:
+                      - img [ref=e585]
+              - button "Night Drive Notes Lire SoundCloud m4a 3:41 Studio Focus Night Drive Notes Neon Harbor Standard Associer à un dossier Associer à une playlist Convertir le média Supprimer de la bibliothèque" [ref=e591] [cursor=pointer]:
+                - generic [ref=e592]:
+                  - generic [ref=e593]:
+                    - generic [ref=e594]:
+                      - img "Night Drive Notes" [ref=e595]
+                      - button "Lire" [ref=e596]:
+                        - img [ref=e597]
+                    - generic [ref=e599]:
+                      - generic [ref=e600]:
+                        - generic [ref=e601]: SoundCloud
+                        - generic [ref=e602]: m4a
+                        - generic [ref=e603]: 3:41
+                        - generic [ref=e604]: Studio Focus
+                      - heading "Night Drive Notes" [level=3] [ref=e605]
+                      - paragraph [ref=e606]: Neon Harbor
+                      - generic [ref=e612]: Lecture
+                      - paragraph [ref=e613]: Standard
+                  - generic [ref=e614]:
+                    - button "Associer à un dossier" [ref=e615]:
+                      - img [ref=e616]
+                    - button "Associer à une playlist" [ref=e620]:
+                      - img [ref=e621]
+                    - button "Convertir le média" [ref=e627]:
+                      - img [ref=e628]
+                    - button "Supprimer de la bibliothèque" [ref=e633]:
+                      - img [ref=e634]
+              - button "Tropical House Live Set Lire YouTube mp4 62:05 Live Sets Tropical House Live Set Kava Sessions Standard Associer à un dossier Associer à une playlist Convertir le média Supprimer de la bibliothèque" [ref=e640] [cursor=pointer]:
+                - generic [ref=e641]:
+                  - generic [ref=e642]:
+                    - generic [ref=e643]:
+                      - img "Tropical House Live Set" [ref=e644]
+                      - button "Lire" [ref=e645]:
+                        - img [ref=e646]
+                    - generic [ref=e648]:
+                      - generic [ref=e649]:
+                        - generic [ref=e650]: YouTube
+                        - generic [ref=e651]: mp4
+                        - generic [ref=e652]: 62:05
+                        - generic [ref=e653]: Live Sets
+                      - heading "Tropical House Live Set" [level=3] [ref=e654]
+                      - paragraph [ref=e655]: Kava Sessions
+                      - generic [ref=e661]: Lecture
+                      - paragraph [ref=e662]: Standard
+                  - generic [ref=e663]:
+                    - button "Associer à un dossier" [ref=e664]:
+                      - img [ref=e665]
+                    - button "Associer à une playlist" [ref=e669]:
+                      - img [ref=e670]
+                    - button "Convertir le média" [ref=e676]:
+                      - img [ref=e677]
+                    - button "Supprimer de la bibliothèque" [ref=e682]:
+                      - img [ref=e683]
+        - complementary [ref=e689]:
+          - button "Masquer le panneau de lecture" [ref=e690] [cursor=pointer]:
+            - img [ref=e691]
+          - generic [ref=e696]:
+            - generic [ref=e697]:
+              - img "Night Drive Notes" [ref=e699]
+              - generic [ref=e700]:
+                - generic [ref=e701]:
+                  - generic [ref=e702]:
+                    - paragraph [ref=e703]: Night Drive Notes
+                    - paragraph [ref=e704]: Neon Harbor
+                  - button "Lire" [ref=e705] [cursor=pointer]:
+                    - img [ref=e706]
+                - generic [ref=e709]:
+                  - generic [ref=e710]: SoundCloud
+                  - generic [ref=e711]: audio
+                  - generic [ref=e712]: 3:41
+            - generic [ref=e713]:
+              - generic [ref=e714]:
+                - heading "File d'écoute" [level=4] [ref=e715]
+                - generic [ref=e716]: "2"
+              - generic [ref=e718]:
+                - button "1 Paradise Sunset Tropic Wave 2:58" [ref=e719] [cursor=pointer]:
+                  - generic [ref=e720]: "1"
+                  - generic [ref=e721]:
+                    - generic [ref=e722]: Paradise Sunset
+                    - generic [ref=e723]: Tropic Wave
+                  - generic [ref=e724]: 2:58
+                - button "2 Ocean Breeze Sunny Beats 4:10" [ref=e725] [cursor=pointer]:
+                  - generic [ref=e726]: "2"
+                  - generic [ref=e727]:
+                    - generic [ref=e728]: Ocean Breeze
+                    - generic [ref=e729]: Sunny Beats
+                  - generic [ref=e730]: 4:10
+    - generic [ref=e733]:
+      - generic [ref=e734]:
+        - img "Night Drive Notes" [ref=e736]
+        - generic [ref=e737]:
+          - paragraph [ref=e738]: Night Drive Notes
+          - paragraph [ref=e739]: Neon Harbor
+          - generic [ref=e740]:
+            - generic [ref=e741]: SoundCloud
+            - generic [ref=e742]: 3:41
+      - generic [ref=e743]:
+        - generic [ref=e744]:
+          - button "Lecture aléatoire" [ref=e745] [cursor=pointer]:
+            - img [ref=e746]
+          - button "Précédent" [ref=e752] [cursor=pointer]:
+            - img [ref=e753]
+          - button "Lire" [ref=e756] [cursor=pointer]:
+            - img [ref=e757]
+          - button "Suivant" [ref=e759] [cursor=pointer]:
+            - img [ref=e760]
+          - button "Répéter" [ref=e763] [cursor=pointer]:
+            - img [ref=e764]
+        - generic [ref=e769]:
+          - slider [ref=e770] [cursor=pointer]: "0"
+          - generic [ref=e771]:
+            - generic [ref=e772]: 0:00
+            - generic [ref=e773]: 3:41
+      - generic [ref=e774]:
+        - button "Activer le mini-player" [ref=e775] [cursor=pointer]:
+          - img [ref=e776]
+        - button "Couper le son" [ref=e781] [cursor=pointer]:
+          - img [ref=e782]
+        - slider [ref=e786] [cursor=pointer]: "0.8"
+  - region "Notifications alt+T"

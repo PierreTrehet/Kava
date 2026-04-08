@@ -1,0 +1,16 @@
+- generic [ref=e2]:
+  - generic [ref=e402]:
+    - img "Night Drive Notes" [ref=e404]
+    - generic [ref=e405]:
+      - paragraph [ref=e406]: Night Drive Notes
+      - paragraph [ref=e407]: Neon Harbor
+    - generic [ref=e408]:
+      - button "Précédent" [ref=e409] [cursor=pointer]:
+        - img [ref=e410]
+      - button "Lire" [ref=e413] [cursor=pointer]:
+        - img [ref=e414]
+      - button "Suivant" [ref=e416] [cursor=pointer]:
+        - img [ref=e417]
+      - button "Restaurer la fenêtre" [ref=e420] [cursor=pointer]:
+        - img [ref=e421]
+  - region "Notifications alt+T"

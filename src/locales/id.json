@@ -65,7 +65,7 @@
   "appShell": {
     "brand": {
       "name": "Kava",
-      "tagline": "Pengunduh terbaik"
+      "tagline": "Kava"
     },
     "nav": {
       "downloads": {
@@ -79,44 +79,173 @@
       "settings": {
         "label": "Pengaturan",
         "description": "Preferensi & diagnostik"
-      },
-      "help": {
-        "label": "Bantuan",
-        "description": "Dukungan & FAQ"
       }
     },
     "freemiumNotice": "Freemium: {{count}} unduhan tersisa",
     "licenseBadge": "Lisensi: CC / Standar / Tidak diketahui (informasi)",
-    "footerDisclaimer": "Kava tidak memblokir unduhan berdasarkan lisensi konten. Anda bertanggung jawab untuk memverifikasi hak penggunaan Anda."
-  },
-  "help": {
-    "title": "Bantuan & FAQ",
-    "subtitle": "Tips untuk menyelesaikan masalah yang paling umum.",
-    "placeholder": "Konten bantuan sedang disiapkan."
+    "footerDisclaimer": "Kava tidak memblokir unduhan berdasarkan lisensi konten. Anda bertanggung jawab untuk memverifikasi hak penggunaan Anda.",
+    "supplement": {
+      "show": "Tampilkan panel pemutaran",
+      "hide": "Sembunyikan panel pemutaran"
+    },
+    "chrome": {
+      "minimize": "Minimalkan",
+      "maximize": "Maksimalkan",
+      "restore": "Pulihkan",
+      "close": "Tutup"
+    }
   },
   "settings": {
     "title": "Pengaturan",
     "subtitle": "Sesuaikan preferensi dan diagnostik Anda.",
+    "loading": "Memuat preferensi…",
+    "sections": {
+      "navigation": "Bagian pengaturan",
+      "downloads": "Unduhan",
+      "license": "Akun dan lisensi",
+      "language": "Bahasa",
+      "system": "Sistem dan diagnostik"
+    },
+    "feedback": {
+      "saved": "Pengaturan disimpan",
+      "saveFailed": "Tidak dapat menyimpan preferensi",
+      "saving": "Menyimpan…",
+      "savedAt": "Pengaturan disimpan • {{time}}",
+      "refreshLicense": "Segarkan lisensi",
+      "loadFailed": "Tidak dapat memuat preferensi"
+    },
     "downloads": {
       "title": "Unduhan",
-      "description": "Pilih kualitas bawaan yang digunakan dalam mode standar saat mengunduh.",
-      "defaultQualityLabel": "Kualitas bawaan",
-      "qualityCurrent": "Kualitas saat ini: {{quality}}",
-      "qualityOptions": {
-        "low": "Rendah — memprioritaskan berkas kecil (360p / audio ~96 kbps)",
-        "medium": "Sedang — seimbang antara ukuran dan kualitas (720p / audio ~160 kbps)",
-        "high": "Tinggi — kualitas terbaik yang tersedia (1080p+ / audio ~320 kbps)"
+      "description": "Pilih kualitas default dan folder untuk unduhan Anda.",
+      "defaultQualityLabel": "Kualitas default",
+      "quality": {
+        "low": "Rendah — file lebih kecil",
+        "medium": "Sedang — seimbang",
+        "high": "Tinggi — kualitas terbaik yang tersedia"
       },
-      "qualityLabels": {
-        "low": "Rendah",
-        "medium": "Sedang",
-        "high": "Tinggi"
+      "audioDirLabel": "Folder audio default",
+      "videoDirLabel": "Folder video default",
+      "browse": "Telusuri…",
+      "open": "Buka folder",
+      "create": "Buat folder",
+      "createConfirmMessage": "Buat folder ini?",
+      "createSuccess": "Folder dibuat",
+      "createFailed": "Tidak dapat membuat folder",
+      "checking": "Memeriksa…",
+      "missing": "Folder tidak ditemukan",
+      "resolvedPath": "Path yang diselesaikan: {{path}}",
+      "errors": {
+        "openFolder": "Tidak dapat membuka folder ini"
+      }
+    },
+    "license": {
+      "title": "Akun dan lisensi",
+      "description": "Kelola lisensi dan kuota freemium Anda.",
+      "statusLabel": "Status lisensi",
+      "manage": "Kelola lisensi",
+      "quota": "{{remaining}} dari {{total}} unduhan tersisa",
+      "quotaUnlimited": "Unduhan tanpa batas",
+      "keyLabel": "Kunci lisensi",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "Aktifkan",
+      "verify": "Periksa validitas",
+      "working": "Memproses…",
+      "emailLabel": "Email akun",
+      "emailPlaceholder": "Belum terhubung",
+      "remove": "Hapus lisensi",
+      "removeConfirm": "Hapus lisensi saat ini?",
+      "plan": {
+        "free": "Gratis",
+        "monthly": "Bulanan",
+        "lifetime": "Seumur hidup",
+        "unknown": "Tidak diketahui"
+      },
+      "status": {
+        "free": "Gratis",
+        "active": "Aktif",
+        "expired": "Kedaluwarsa"
+      },
+      "messages": {
+        "activated": "Lisensi diaktifkan",
+        "verified": "Lisensi diverifikasi",
+        "removed": "Lisensi dihapus"
+      },
+      "errors": {
+        "refresh": "Tidak dapat menyegarkan lisensi",
+        "emptyKey": "Masukkan kunci lisensi",
+        "activate": "Aktivasi gagal",
+        "verify": "Verifikasi gagal",
+        "remove": "Gagal menghapus lisensi"
       }
     },
     "language": {
       "title": "Bahasa",
-      "description": "Pilih bahasa aplikasi.",
-      "label": "Bahasa aplikasi"
+      "description": "Pilih bahasa antarmuka.",
+      "selectLabel": "Bahasa aplikasi",
+      "autoLabel": "Gunakan bahasa sistem secara otomatis",
+      "systemLabel": "Bahasa sistem: {{language}}"
+    },
+    "system": {
+      "title": "Sistem dan diagnostik",
+      "description": "Kontrol pembaruan otomatis dan diagnostik.",
+      "autoUpdateLabel": "Periksa pembaruan secara otomatis",
+      "checkNow": "Periksa pembaruan sekarang",
+      "checkingNow": "Memeriksa runtime…",
+      "updateYtdlp": "Perbarui yt-dlp",
+      "updatingYtdlp": "Memperbarui yt-dlp…",
+      "openLogs": "Buka folder log",
+      "viewDiagnostics": "Lihat diagnostik",
+      "checkedAt": "Pemeriksaan runtime terakhir: {{value}}",
+      "neverChecked": "tidak pernah",
+      "runtimeLoading": "Mengumpulkan status dependensi runtime…",
+      "localVersion": "Versi lokal: {{value}}",
+      "latestVersion": "Versi stabil terbaru: {{value}}",
+      "binaryPath": "Path yang diselesaikan: {{value}}",
+      "unknownVersion": "tidak diketahui",
+      "unknownPath": "belum diselesaikan",
+      "latestFallback": "terbaru",
+      "updateInstalled": "yt-dlp diperbarui ke {{version}}",
+      "updateAvailable": "Pembaruan tersedia ({{version}})",
+      "upToDate": "Sudah terbaru",
+      "updateFailed": "Tidak dapat memeriksa pembaruan",
+      "openLogsFailed": "Tidak dapat membuka folder log",
+      "diagnosticsTitle": "Diagnostik",
+      "diagnosticsSubtitle": "Versi dan informasi lingkungan.",
+      "diagnosticsLoading": "Mengumpulkan diagnostik…",
+      "diagnosticsFailed": "Tidak dapat mengambil diagnostik",
+      "sources": {
+        "runtime": "Salinan runtime",
+        "bundled": "Dibundel",
+        "system": "PATH sistem",
+        "missing": "Tidak ada"
+      },
+      "status": {
+        "ok": "Siap",
+        "missing": "Tidak ada",
+        "update_available": "Pembaruan tersedia",
+        "error": "Pemeriksaan gagal"
+      },
+      "errors": {
+        "queueBusy": "Selesaikan atau hapus unduhan dalam antrean sebelum memperbarui yt-dlp.",
+        "checksumFailed": "yt-dlp yang diunduh tidak cocok dengan checksum yang diharapkan.",
+        "networkFailed": "Tidak dapat menjangkau layanan rilis resmi yt-dlp.",
+        "updateFailed": "Tidak dapat memperbarui yt-dlp sekarang."
+      },
+      "startupIssues": {
+        "title": "Dependensi runtime memerlukan perhatian",
+        "ytdlpMissing": "yt-dlp tidak ditemukan.",
+        "ytdlpOutdated": "yt-dlp {{version}} tersedia.",
+        "ffmpegMissing": "FFmpeg tidak ditemukan.",
+        "mpvMissing": "MPV tidak ditemukan."
+      },
+      "diagnostics": {
+        "appVersion": "Aplikasi: {{value}}",
+        "tauriVersion": "Tauri: {{value}}",
+        "os": "Sistem operasi: {{value}}",
+        "ytdlp": "yt-dlp: {{value}}",
+        "ffmpeg": "FFmpeg: {{value}}",
+        "mpv": "MPV: {{value}}"
+      }
     }
   },
   "downloads": {
@@ -125,7 +254,11 @@
         "default": "Analisis gagal. Periksa tautan lalu coba lagi.",
         "invalidUrl": "URL tidak valid. Periksa tautan sebelum mencoba lagi.",
         "ytdlpGeneric": "Analisis gagal: yt-dlp mengembalikan kesalahan.",
-        "ytdlpMessage": "Analisis gagal: {{message}}"
+        "ytdlpMessage": "Analisis gagal: {{message}}",
+        "temporarilyUnavailable": "Konten ini sementara tidak tersedia. Coba lagi sebentar lagi.",
+        "privateContent": "Konten ini tidak tersedia untuk umum atau memerlukan masuk.",
+        "unsupported": "Sumber ini belum dapat dianalisis dengan benar saat ini.",
+        "geoRestricted": "Konten ini tidak tersedia di wilayah Anda."
       }
     },
     "pasteBar": {
@@ -179,7 +312,14 @@
         "canceledFallback": "Dihentikan",
         "pausedFallback": "Dijeda"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "Antrean",
+      "filters": {
+        "all": "Semua",
+        "active": "Aktif",
+        "paused": "Jeda",
+        "completed": "Selesai"
+      }
     },
     "card": {
       "progress": {
@@ -389,6 +529,9 @@
         "title": "Belum ada item yang dipilih",
         "description": "Tempel URL untuk menganalisis sumber secara otomatis atau pilih unduhan yang sudah ada di antrean."
       }
+    },
+    "hero": {
+      "analyze": "Analisis"
     }
   },
   "library": {
@@ -401,7 +544,8 @@
         "noSelection": "Tidak ada media yang dipilih."
       },
       "labels": {
-        "playlist": "Playlist"
+        "playlist": "Playlist",
+        "folder": "Folder"
       },
       "actions": {
         "managePlaylists": "Kelola playlist",
@@ -452,6 +596,10 @@
         "autoPlaySoon": "Dukungan putar otomatis segera hadir.",
         "nextInQueue": "Item berikutnya dalam antrean",
         "previousInQueue": "Item sebelumnya dalam antrean"
+      },
+      "context": {
+        "singleSelection": "1 item dipilih",
+        "multiSelection": "{{count}} item dipilih"
       }
     },
     "list": {
@@ -477,7 +625,8 @@
       "filters": {
         "formatAll": "Semua",
         "sourceAll": "Semua"
-      }
+      },
+      "playingBadge": "Memutar"
     },
     "filters": {
       "playlist": {
@@ -491,7 +640,14 @@
         "none": "Tanpa folder",
         "unknown": "Folder tidak dikenal",
         "untitled": "Folder tanpa nama"
-      }
+      },
+      "kind": {
+        "all": "Semua",
+        "audio": "Audio",
+        "video": "Video"
+      },
+      "formatPlaceholder": "Format",
+      "sourcePlaceholder": "Sumber"
     },
     "actions": {
       "play": "Putar",
@@ -530,7 +686,8 @@
         "generic": "Tidak dapat menghubungkan playlist. Coba lagi.",
         "nameRequired": "Masukkan nama playlist.",
         "createFailed": "Tidak dapat membuat playlist."
-      }
+      },
+      "descriptionWithItems": "Pilih playlist untuk {{count}} item."
     },
     "folderAssociation": {
       "title": "Hubungkan ke folder",
@@ -562,7 +719,8 @@
         "pathRequired": "Masukkan path folder.",
         "createFailed": "Tidak dapat membuat folder.",
         "browseFailed": "Tidak dapat memilih folder."
-      }
+      },
+      "descriptionWithItems": "Pilih folder untuk {{count}} item."
     },
     "folderManager": {
       "title": "Kelola folder",
@@ -644,15 +802,19 @@
         "vlcVideo": "Diputar melalui libVLC"
       },
       "meta": {
-      "noSelectionTitle": "Tidak ada pilihan",
-      "noSelectionSubtitle": "Pilih media untuk mulai memutar.",
-      "loadingTitle": "Analisis sedang berlangsung",
-      "readyHint": "Siap diputar",
-      "defaultArtworkAlt": "Gambar media"
+        "noSelectionTitle": "Tidak ada pilihan",
+        "noSelectionSubtitle": "Pilih media untuk mulai memutar.",
+        "loadingTitle": "Analisis sedang berlangsung",
+        "readyHint": "Siap diputar",
+        "defaultArtworkAlt": "Gambar media"
       },
       "actions": {
         "openExternal": "Buka dengan pemutar sistem"
       }
+    },
+    "panel": {
+      "upNextTitle": "Berikutnya",
+      "upNextEmpty": "Track berikutnya dalam antrean akan muncul di sini."
     }
   },
   "platforms": {
@@ -791,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} KB/d",
         "mbps": "{{value}} MB/d"
+      },
+      "status": {
+        "queued": "Dalam antrean",
+        "running": "Sedang berjalan",
+        "paused": "Dijeda",
+        "error": "Kesalahan",
+        "done": "Selesai",
+        "canceled": "Dibatalkan"
+      },
+      "stage": {
+        "encode": "Mengodekan"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "Tidak dapat mengubah mode jendela.",
+    "pinToggleFailed": "Tidak dapat mengubah mode selalu di atas.",
+    "idleTitle": "Pemutar siap",
+    "idleSubtitle": "Pilih lagu dari perpustakaan untuk memulai pemutaran.",
+    "previous": "Sebelumnya",
+    "next": "Berikutnya",
+    "unpinWindow": "Lepas sematan jendela",
+    "pinWindow": "Tetap di depan",
+    "restoreWindow": "Pulihkan jendela",
+    "expandWindow": "Keluar dari mini player",
+    "shuffle": "Acak",
+    "repeat": "Ulang",
+    "miniPlayer": "Aktifkan mini player",
+    "unmute": "Nyalakan suara",
+    "mute": "Bisukan"
   }
 }

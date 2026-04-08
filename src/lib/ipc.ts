@@ -1,4 +1,19 @@
 import { invoke } from "@tauri-apps/api/tauri";
+import {
+  getBrowserAnalyzeUrlResponse,
+  getBrowserCommandStatus,
+  getBrowserConversionJobs,
+  getBrowserDefaultDownloadPaths,
+  getBrowserDiagnostics,
+  getBrowserFolderAssociation,
+  getBrowserLibraryFolders,
+  getBrowserPlaylistAssociation,
+  getBrowserPreferences,
+  getBrowserQueueSnapshot,
+  getBrowserRuntimeHealth,
+  updateBrowserPreferences
+} from "@/lib/browserMocks";
+import { isTauriApp } from "@/lib/tauri";
 
 export type AnalyzeUrlPayload = {
   url: string;
@@ -12,7 +27,12 @@ export type AnalyzeUrlResponse = {
   reason?: string;
 };
 
-export type MediaFormatKind = "audio" | "video" | "progressive" | "subtitle" | "other";
+export type MediaFormatKind =
+  | 'audio'
+  | 'video'
+  | 'progressive'
+  | 'subtitle'
+  | 'other';
 
 export type MediaFormat = {
   formatId: string;
@@ -39,7 +59,14 @@ export type MediaFormat = {
 
 export type MediaMeta = {
   id: string;
-  source: "youtube" | "soundcloud" | "tiktok" | "twitch" | "instagram" | "twitter" | "rss";
+  source:
+    | 'youtube'
+    | 'soundcloud'
+    | 'tiktok'
+    | 'twitch'
+    | 'instagram'
+    | 'twitter'
+    | 'rss';
   title: string;
   uploader: string;
   durationSec?: number;
@@ -52,7 +79,7 @@ export type MediaMeta = {
 export type PlaylistMeta = {
   id: string;
   title: string;
-  source: MediaMeta["source"] | "unknown";
+  source: MediaMeta['source'] | 'unknown';
   count: number;
   entries: PlaylistEntryMeta[];
   uploader?: string;
@@ -69,17 +96,35 @@ export type PlaylistEntryMeta = {
   index?: number;
 };
 
+const invokeCommand = async <T>(
+  command: string,
+  args?: Record<string, unknown>,
+  browserFallback?: () => T | Promise<T>
+) => {
+  if (isTauriApp()) {
+    return invoke<T>(command, args);
+  }
+  if (browserFallback) {
+    return browserFallback();
+  }
+  throw new Error(`TAURI_UNAVAILABLE:${command}`);
+};
+
+const nowIsoForMocks = () => new Date().toISOString();
+
 export async function analyzeUrl(payload: AnalyzeUrlPayload) {
-  return invoke<AnalyzeUrlResponse>("analyze_url", { payload });
+  return invokeCommand<AnalyzeUrlResponse>("analyze_url", { payload }, () =>
+    getBrowserAnalyzeUrlResponse(payload.url)
+  );
 }
 
 export type EnqueueDownloadPayload = {
   url: string;
-  source?: MediaMeta["source"];
-  target: "audio" | "video";
+  source?: MediaMeta['source'];
+  target: 'audio' | 'video';
   formatId?: string;
-  audioFmt?: "mp3" | "flac" | "aac" | "ogg" | "wav" | "opus";
-  videoFmt?: "mp4" | "webm" | "mkv";
+  audioFmt?: 'mp3' | 'flac' | 'aac' | 'ogg' | 'wav' | 'opus';
+  videoFmt?: 'mp4' | 'webm' | 'mkv';
   outTemplate?: string;
   meta?: EnqueueDownloadMeta;
   playlist?: EnqueueDownloadPlaylist;
@@ -114,33 +159,47 @@ export type EnqueueDownloadPlaylistEntry = {
 };
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {
-  return invoke<{ id: string; ids: string[] }>("enqueue_download", { payload });
+  return invokeCommand<{ id: string; ids: string[] }>(
+    "enqueue_download",
+    { payload },
+    () => {
+      const id = `browser-job-${Date.now()}`;
+      return { id, ids: [id] };
+    }
+  );
 }
 
-export type JobState = "queued" | "probing" | "downloading" | "postproc" | "done" | "error" | "paused";
+export type JobState =
+  | 'queued'
+  | 'probing'
+  | 'downloading'
+  | 'postproc'
+  | 'done'
+  | 'error'
+  | 'paused';
 
 export type JobError =
-  | "LICENSE_UNKNOWN"
-  | "YTDLP_ERROR"
-  | "NETWORK_ERROR"
-  | "DISK_FULL"
-  | "FFMPEG_MISSING"
-  | "VLC_MISSING"
-  | "UPDATE_REQUIRED"
-  | "PERMISSION_DENIED"
-  | "PATH_INVALID"
-  | "INTERRUPTED"
-  | "AUTH_REQUIRED";
+  | 'LICENSE_UNKNOWN'
+  | 'YTDLP_ERROR'
+  | 'NETWORK_ERROR'
+  | 'DISK_FULL'
+  | 'FFMPEG_MISSING'
+  | 'VLC_MISSING'
+  | 'UPDATE_REQUIRED'
+  | 'PERMISSION_DENIED'
+  | 'PATH_INVALID'
+  | 'INTERRUPTED'
+  | 'AUTH_REQUIRED';
 
-export type Source = MediaMeta["source"] | "unknown";
+export type Source = MediaMeta['source'] | 'unknown';
 
 export type DownloadJob = {
   id: string;
   url: string;
   source: Source;
-  target: "audio" | "video";
-  audio_fmt?: "mp3" | "flac" | "aac" | "ogg" | "wav";
-  video_fmt?: "mp4" | "webm";
+  target: 'audio' | 'video';
+  audio_fmt?: 'mp3' | 'flac' | 'aac' | 'ogg' | 'wav';
+  video_fmt?: 'mp4' | 'webm';
   state: JobState;
   progress: number;
   rate_bps?: number;
@@ -165,7 +224,7 @@ export type DownloadJob = {
   folder_id?: string;
   folder_name?: string;
   folder_path?: string;
-  folder_kind?: "audio" | "video" | "mixed";
+  folder_kind?: 'audio' | 'video' | 'mixed';
 };
 
 export type QueueSnapshot = {
@@ -195,7 +254,7 @@ export type ConversionProbeStream = {
 };
 
 export type ConversionProbeMeta = {
-  kind: "audio" | "video" | "unknown";
+  kind: 'audio' | 'video' | 'unknown';
   container?: string;
   duration_sec?: number;
   bitrate?: number;
@@ -209,11 +268,11 @@ export type ConversionProbeMeta = {
 export type ConversionSuggestion = {
   id: string;
   label: string;
-  kind: "audio" | "video";
+  kind: 'audio' | 'video';
   container: string;
   video_codec?: string;
   audio_codec?: string;
-  mode: "encode" | "remux";
+  mode: 'encode' | 'remux';
 };
 
 export type ConversionPreparation = {
@@ -273,7 +332,7 @@ export type ConversionJob = {
   desired_path: string;
   output_path?: string | null;
   params_json: string;
-  status: "queued" | "running" | "paused" | "error" | "done" | "canceled";
+  status: 'queued' | 'running' | 'paused' | 'error' | 'done' | 'canceled';
   progress: number;
   rate_bps?: number | null;
   eta_sec?: number | null;
@@ -300,55 +359,137 @@ export type DiagnosticsInfo = {
   os: string;
   yt_dlp: string;
   ffmpeg: string;
-  libvlc: string;
+  mpv: string;
+};
+
+export type RuntimeBinarySource = 'runtime' | 'bundled' | 'system' | 'missing';
+
+export type RuntimeHealthStatus =
+  | 'ok'
+  | 'missing'
+  | 'update_available'
+  | 'error';
+
+export type RuntimeBinaryHealth = {
+  present: boolean;
+  source: RuntimeBinarySource;
+  path?: string | null;
+  localVersion?: string | null;
+  status: RuntimeHealthStatus;
+};
+
+export type RuntimeYtDlpHealth = RuntimeBinaryHealth & {
+  latestVersion?: string | null;
+  channel: string;
+  updateAvailable: boolean;
+};
+
+export type RuntimeHealthSnapshot = {
+  checkedAt: string;
+  remoteChecked: boolean;
+  remoteError?: string | null;
+  ytDlp: RuntimeYtDlpHealth;
+  ffmpeg: RuntimeBinaryHealth;
+  mpv: RuntimeBinaryHealth;
 };
 
 export async function getDiagnostics() {
-  return invoke<DiagnosticsInfo>("diagnostics_get");
+  return invokeCommand<DiagnosticsInfo>("diagnostics_get", undefined, () =>
+    getBrowserDiagnostics()
+  );
+}
+
+export async function checkRuntimeHealth(payload?: {
+  includeRemote?: boolean;
+}) {
+  return invokeCommand<RuntimeHealthSnapshot>(
+    "system_check_runtime",
+    {
+      payload: { includeRemote: payload?.includeRemote ?? false }
+    },
+    () => getBrowserRuntimeHealth(payload?.includeRemote ?? false)
+  );
+}
+
+export async function updateYtdlpRuntime() {
+  return invokeCommand<RuntimeHealthSnapshot>(
+    "system_update_ytdlp",
+    undefined,
+    () => getBrowserRuntimeHealth(true)
+  );
 }
 
 export async function getQueueSnapshot() {
-  return invoke<QueueSnapshot>("get_queue_snapshot");
+  return invokeCommand<QueueSnapshot>("get_queue_snapshot", undefined, () =>
+    getBrowserQueueSnapshot()
+  );
 }
 
 export async function openPath(path: string) {
-  return invoke<CommandStatus>("shell_open_path", { path });
+  return invokeCommand<CommandStatus>("shell_open_path", { path }, () =>
+    getBrowserCommandStatus()
+  );
 }
 
 export async function convertPrepare(path: string) {
-  return invoke<ConversionPreparation>("convert_prepare", { payload: { path } });
+  return invokeCommand<ConversionPreparation>("convert_prepare", {
+    payload: { path }
+  });
 }
 
 export async function convertEnqueue(plan: ConversionPlanPayload) {
-  return invoke<{ jobId: string }>("convert_enqueue", { plan });
+  return invokeCommand<{ jobId: string }>("convert_enqueue", { plan }, () => ({
+    jobId: `conversion-browser-${Date.now()}`
+  }));
 }
 
-export async function convertControl(jobId: string, cmd: "pause" | "resume" | "cancel") {
-  return invoke<CommandStatus>("convert_control", { payload: { jobId, cmd } });
+export async function convertControl(
+  jobId: string,
+  cmd: 'pause' | 'resume' | 'cancel'
+) {
+  return invokeCommand<CommandStatus>(
+    "convert_control",
+    { payload: { jobId, cmd } },
+    () => getBrowserCommandStatus()
+  );
 }
 
 export async function convertRemove(jobId: string) {
-  return invoke<CommandStatus>("convert_remove", { payload: { jobId } });
+  return invokeCommand<CommandStatus>(
+    "convert_remove",
+    { payload: { jobId } },
+    () => getBrowserCommandStatus()
+  );
 }
 
 export async function convertList() {
-  return invoke<ConversionJob[]>("convert_list");
+  return invokeCommand<ConversionJob[]>("convert_list", undefined, () =>
+    getBrowserConversionJobs()
+  );
 }
 
 export async function pauseJob(payload: { id: string }) {
-  return invoke<CommandStatus>("pause_job", { payload });
+  return invokeCommand<CommandStatus>("pause_job", { payload }, () =>
+    getBrowserCommandStatus()
+  );
 }
 
 export async function resumeJob(payload: { id: string }) {
-  return invoke<CommandStatus>("resume_job", { payload });
+  return invokeCommand<CommandStatus>("resume_job", { payload }, () =>
+    getBrowserCommandStatus()
+  );
 }
 
 export async function cancelJob(payload: { id: string }) {
-  return invoke<CommandStatus>("cancel_job", { payload });
+  return invokeCommand<CommandStatus>("cancel_job", { payload }, () =>
+    getBrowserCommandStatus()
+  );
 }
 
 export async function removeJob(payload: { id: string; deleteFile?: boolean }) {
-  return invoke<CommandStatus>("remove_job", { payload });
+  return invokeCommand<CommandStatus>("remove_job", { payload }, () =>
+    getBrowserCommandStatus()
+  );
 }
 
 export type DownloadsSetPlaylistPayload = {
@@ -361,65 +502,100 @@ export type PlaylistAssociationResponse = {
   playlistName?: string | null;
 };
 
-export async function setDownloadPlaylist(payload: DownloadsSetPlaylistPayload) {
-  return invoke<PlaylistAssociationResponse>("downloads_set_playlist", { payload });
+export async function setDownloadPlaylist(
+  payload: DownloadsSetPlaylistPayload
+) {
+  return invokeCommand<PlaylistAssociationResponse>(
+    "downloads_set_playlist",
+    { payload },
+    () => getBrowserPlaylistAssociation(payload.playlistId)
+  );
 }
 
 export type DownloadsSetFolderPayload = {
   id: string;
   folderId?: string | null;
+  path?: string | null;
+  kind?: 'audio' | 'video' | 'mixed' | null;
 };
 
 export type FolderAssociationResponse = {
   folderId?: string | null;
   folderName?: string | null;
   folderPath?: string | null;
-  folderKind?: "audio" | "video" | "mixed" | null;
+  folderKind?: 'audio' | 'video' | 'mixed' | null;
   folderCreatedAt?: string | null;
   folderUpdatedAt?: string | null;
   resolvedPath?: string | null;
 };
 
 export async function setDownloadFolder(payload: DownloadsSetFolderPayload) {
-  return invoke<FolderAssociationResponse>("downloads_set_folder", { payload });
+  return invokeCommand<FolderAssociationResponse>(
+    "downloads_set_folder",
+    { payload },
+    () => getBrowserFolderAssociation(payload.folderId)
+  );
 }
 
 export type LibraryFolder = {
   id: string;
   name: string;
-  kind: "audio" | "video" | "mixed";
+  kind: 'audio' | 'video' | 'mixed';
   path: string;
   createdAt: string;
   updatedAt: string;
 };
 
 export async function fetchLibraryFolders() {
-  return invoke<LibraryFolder[]>("library_get_folders");
+  return invokeCommand<LibraryFolder[]>("library_get_folders", undefined, () =>
+    getBrowserLibraryFolders()
+  );
 }
 
 export type CreateLibraryFolderPayload = {
   name: string;
-  kind: "audio" | "video" | "mixed";
+  kind: 'audio' | 'video' | 'mixed';
   path: string;
 };
 
 export async function createLibraryFolder(payload: CreateLibraryFolderPayload) {
-  return invoke<LibraryFolder>("library_create_folder", { payload });
+  return invokeCommand<LibraryFolder>(
+    "library_create_folder",
+    { payload },
+    () => ({
+      id: `browser-folder-${Date.now()}`,
+      createdAt: nowIsoForMocks(),
+      updatedAt: nowIsoForMocks(),
+      ...payload
+    })
+  );
 }
 
 export type UpdateLibraryFolderPayload = {
   id: string;
   name: string;
-  kind: "audio" | "video" | "mixed";
+  kind: 'audio' | 'video' | 'mixed';
   path: string;
 };
 
 export async function updateLibraryFolder(payload: UpdateLibraryFolderPayload) {
-  return invoke<LibraryFolder>("library_update_folder", { payload });
+  return invokeCommand<LibraryFolder>(
+    "library_update_folder",
+    { payload },
+    () => ({
+      ...payload,
+      createdAt: nowIsoForMocks(),
+      updatedAt: nowIsoForMocks()
+    })
+  );
 }
 
 export async function deleteLibraryFolder(payload: { id: string }) {
-  return invoke<CommandStatus>("library_delete_folder", { payload });
+  return invokeCommand<CommandStatus>(
+    "library_delete_folder",
+    { payload },
+    () => getBrowserCommandStatus()
+  );
 }
 
 export type DefaultDownloadPaths = {
@@ -428,7 +604,11 @@ export type DefaultDownloadPaths = {
 };
 
 export async function getDefaultDownloadPaths() {
-  return invoke<DefaultDownloadPaths>("library_get_default_paths");
+  return invokeCommand<DefaultDownloadPaths>(
+    "library_get_default_paths",
+    undefined,
+    () => getBrowserDefaultDownloadPaths()
+  );
 }
 
 export type PreferencesSnapshot = {
@@ -466,11 +646,15 @@ export type PreferencesUpdatePayload = {
 };
 
 export async function getPreferences() {
-  return invoke<PreferencesSnapshot>("prefs_get");
+  return invokeCommand<PreferencesSnapshot>("prefs_get", undefined, () =>
+    getBrowserPreferences()
+  );
 }
 
 export async function updatePreferences(payload: PreferencesUpdatePayload) {
-  return invoke<PreferencesSnapshot>("prefs_set", { payload });
+  return invokeCommand<PreferencesSnapshot>("prefs_set", { payload }, () =>
+    updateBrowserPreferences(payload)
+  );
 }
 
 export type LicenseStatusSnapshot = {
@@ -492,30 +676,57 @@ export type LicenseActivatePayload = {
 };
 
 export async function getLicenseStatus() {
-  return invoke<LicenseStatusSnapshot>("license_status");
+  return invokeCommand<LicenseStatusSnapshot>("license_status", undefined, () => ({
+    status: "mock",
+    plan: "free",
+    tokenPresent: false,
+    quotaRemaining: 10,
+    quotaLimit: 10
+  }));
 }
 
 export async function activateLicense(payload: LicenseActivatePayload) {
-  return invoke<LicenseStatusSnapshot>("license_activate", { payload });
+  return invokeCommand<LicenseStatusSnapshot>("license_activate", { payload }, () => ({
+    status: "active",
+    plan: payload.key.startsWith("LIFE-") ? "lifetime" : "monthly",
+    tokenPresent: true,
+    email: payload.email ?? "demo@kava.app"
+  }));
 }
 
 export async function verifyLicense() {
-  return invoke<LicenseStatusSnapshot>("license_verify");
+  return invokeCommand<LicenseStatusSnapshot>("license_verify", undefined, () => ({
+    status: "mock",
+    plan: "free",
+    tokenPresent: false,
+    quotaRemaining: 10,
+    quotaLimit: 10
+  }));
 }
 
 export async function removeLicense() {
-  return invoke<LicenseStatusSnapshot>("license_remove");
+  return invokeCommand<LicenseStatusSnapshot>("license_remove", undefined, () => ({
+    status: "removed",
+    plan: "free",
+    tokenPresent: false
+  }));
 }
 
 export type UpdateStatusSnapshot = {
-  status: "update_available" | "up_to_date" | string;
+  status: 'update_available' | 'up_to_date' | string;
   availableVersion?: string | null;
 };
 
 export async function checkForUpdatesNow() {
-  return invoke<UpdateStatusSnapshot>("system_check_update");
+  return invokeCommand<UpdateStatusSnapshot>(
+    "system_check_update",
+    undefined,
+    () => ({ status: "up_to_date", availableVersion: null })
+  );
 }
 
 export async function openLogsFolder() {
-  return invoke<CommandStatus>("system_open_logs");
+  return invokeCommand<CommandStatus>("system_open_logs", undefined, () =>
+    getBrowserCommandStatus()
+  );
 }

@@ -65,7 +65,7 @@
   "appShell": {
     "brand": {
       "name": "Kava",
-      "tagline": "أداة التحميل القصوى"
+      "tagline": "Kava"
     },
     "nav": {
       "downloads": {
@@ -79,44 +79,173 @@
       "settings": {
         "label": "الإعدادات",
         "description": "التفضيلات والتشخيص"
-      },
-      "help": {
-        "label": "المساعدة",
-        "description": "الدعم والأسئلة الشائعة"
       }
     },
     "freemiumNotice": "الخدمة المجانية: تبقّى {{count}} تنزيلًا",
     "licenseBadge": "الترخيص: CC / قياسي / غير معروف (معلومة)",
-    "footerDisclaimer": "لا يقوم Kava بحظر التنزيلات بناءً على ترخيص المحتوى. أنت المسؤول عن التحقق من حقوق الاستخدام الخاصة بك."
-  },
-  "help": {
-    "title": "المساعدة والأسئلة الشائعة",
-    "subtitle": "نصائح لحل أكثر المشاكل شيوعًا.",
-    "placeholder": "يتم إعداد محتوى المساعدة."
+    "footerDisclaimer": "لا يقوم Kava بحظر التنزيلات بناءً على ترخيص المحتوى. أنت المسؤول عن التحقق من حقوق الاستخدام الخاصة بك.",
+    "supplement": {
+      "show": "إظهار لوحة التشغيل",
+      "hide": "إخفاء لوحة التشغيل"
+    },
+    "chrome": {
+      "minimize": "تصغير",
+      "maximize": "تكبير",
+      "restore": "استعادة",
+      "close": "إغلاق"
+    }
   },
   "settings": {
     "title": "الإعدادات",
-    "subtitle": "اضبط تفضيلاتك وبيانات التشخيص.",
+    "subtitle": "اضبط تفضيلاتك ومعلومات التشخيص.",
+    "loading": "جارٍ تحميل التفضيلات…",
+    "sections": {
+      "navigation": "أقسام الإعدادات",
+      "downloads": "التنزيلات",
+      "license": "الحساب والترخيص",
+      "language": "اللغة",
+      "system": "النظام والتشخيص"
+    },
+    "feedback": {
+      "saved": "تم حفظ الإعدادات",
+      "saveFailed": "تعذر حفظ التفضيلات",
+      "saving": "جارٍ الحفظ…",
+      "savedAt": "تم حفظ الإعدادات • {{time}}",
+      "refreshLicense": "تحديث الترخيص",
+      "loadFailed": "تعذر تحميل التفضيلات"
+    },
     "downloads": {
       "title": "التنزيلات",
-      "description": "اختر الجودة الافتراضية المستخدمة في الوضع القياسي عند التنزيل.",
+      "description": "اختر الجودة الافتراضية والمجلدات لتنزيلاتك.",
       "defaultQualityLabel": "الجودة الافتراضية",
-      "qualityCurrent": "الجودة الحالية: {{quality}}",
-      "qualityOptions": {
-        "low": "منخفضة — تعطي أولوية للملفات الصغيرة (360p / صوت ~96 كيلوبت/ث)",
-        "medium": "متوسطة — توازن بين الحجم والجودة (720p / صوت ~160 كيلوبت/ث)",
-        "high": "عالية — أفضل جودة متاحة (1080p+ / صوت ~320 كيلوبت/ث)"
+      "quality": {
+        "low": "منخفضة — ملفات أصغر",
+        "medium": "متوسطة — متوازنة",
+        "high": "مرتفعة — أفضل جودة متاحة"
       },
-      "qualityLabels": {
-        "low": "منخفضة",
-        "medium": "متوسطة",
-        "high": "عالية"
+      "audioDirLabel": "مجلد الصوت الافتراضي",
+      "videoDirLabel": "مجلد الفيديو الافتراضي",
+      "browse": "استعراض…",
+      "open": "فتح المجلد",
+      "create": "إنشاء مجلد",
+      "createConfirmMessage": "إنشاء هذا المجلد؟",
+      "createSuccess": "تم إنشاء المجلد",
+      "createFailed": "تعذر إنشاء المجلد",
+      "checking": "جارٍ التحقق…",
+      "missing": "المجلد غير موجود",
+      "resolvedPath": "المسار المحلول: {{path}}",
+      "errors": {
+        "openFolder": "تعذر فتح هذا المجلد"
+      }
+    },
+    "license": {
+      "title": "الحساب والترخيص",
+      "description": "أدر ترخيصك وحصة الخطة المجانية.",
+      "statusLabel": "حالة الترخيص",
+      "manage": "إدارة الترخيص",
+      "quota": "المتبقي {{remaining}} من أصل {{total}} تنزيلات",
+      "quotaUnlimited": "تنزيلات غير محدودة",
+      "keyLabel": "مفتاح الترخيص",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "تفعيل",
+      "verify": "التحقق من الصلاحية",
+      "working": "جارٍ المعالجة…",
+      "emailLabel": "بريد الحساب الإلكتروني",
+      "emailPlaceholder": "غير متصل",
+      "remove": "إزالة الترخيص",
+      "removeConfirm": "إزالة الترخيص الحالي؟",
+      "plan": {
+        "free": "مجاني",
+        "monthly": "شهري",
+        "lifetime": "مدى الحياة",
+        "unknown": "غير معروف"
+      },
+      "status": {
+        "free": "مجاني",
+        "active": "نشط",
+        "expired": "منتهي الصلاحية"
+      },
+      "messages": {
+        "activated": "تم تفعيل الترخيص",
+        "verified": "تم التحقق من الترخيص",
+        "removed": "تمت إزالة الترخيص"
+      },
+      "errors": {
+        "refresh": "تعذر تحديث الترخيص",
+        "emptyKey": "أدخل مفتاح الترخيص",
+        "activate": "فشل التفعيل",
+        "verify": "فشل التحقق",
+        "remove": "فشلت الإزالة"
       }
     },
     "language": {
       "title": "اللغة",
-      "description": "اختر لغة التطبيق.",
-      "label": "لغة التطبيق"
+      "description": "اختر لغة الواجهة.",
+      "selectLabel": "لغة التطبيق",
+      "autoLabel": "استخدام لغة النظام تلقائيًا",
+      "systemLabel": "لغة النظام: {{language}}"
+    },
+    "system": {
+      "title": "النظام والتشخيص",
+      "description": "تحكم في التحديثات التلقائية والتشخيص.",
+      "autoUpdateLabel": "التحقق من التحديثات تلقائيًا",
+      "checkNow": "التحقق من التحديثات الآن",
+      "checkingNow": "جارٍ فحص بيئة التشغيل…",
+      "updateYtdlp": "تحديث yt-dlp",
+      "updatingYtdlp": "جارٍ تحديث yt-dlp…",
+      "openLogs": "فتح مجلد السجلات",
+      "viewDiagnostics": "عرض التشخيص",
+      "checkedAt": "آخر فحص لبيئة التشغيل: {{value}}",
+      "neverChecked": "أبدًا",
+      "runtimeLoading": "جارٍ جمع حالة تبعيات بيئة التشغيل…",
+      "localVersion": "الإصدار المحلي: {{value}}",
+      "latestVersion": "أحدث إصدار مستقر: {{value}}",
+      "binaryPath": "المسار المحلول: {{value}}",
+      "unknownVersion": "غير معروف",
+      "unknownPath": "غير محلول",
+      "latestFallback": "الأحدث",
+      "updateInstalled": "تم تحديث yt-dlp إلى {{version}}",
+      "updateAvailable": "يوجد تحديث متاح ({{version}})",
+      "upToDate": "أنت تستخدم أحدث إصدار",
+      "updateFailed": "تعذر التحقق من التحديثات",
+      "openLogsFailed": "تعذر فتح مجلد السجلات",
+      "diagnosticsTitle": "التشخيص",
+      "diagnosticsSubtitle": "الإصدارات ومعلومات البيئة.",
+      "diagnosticsLoading": "جارٍ جمع معلومات التشخيص…",
+      "diagnosticsFailed": "تعذر استرجاع معلومات التشخيص",
+      "sources": {
+        "runtime": "نسخة بيئة التشغيل",
+        "bundled": "مضمَّن",
+        "system": "PATH النظام",
+        "missing": "مفقود"
+      },
+      "status": {
+        "ok": "جاهز",
+        "missing": "مفقود",
+        "update_available": "يوجد تحديث متاح",
+        "error": "فشل الفحص"
+      },
+      "errors": {
+        "queueBusy": "أنهِ أو أزل التنزيلات الموجودة في قائمة الانتظار قبل تحديث yt-dlp.",
+        "checksumFailed": "ملف yt-dlp الذي تم تنزيله لا يطابق قيمة التحقق المتوقعة.",
+        "networkFailed": "تعذر الوصول إلى خدمة الإصدارات الرسمية لـ yt-dlp.",
+        "updateFailed": "تعذر تحديث yt-dlp حاليًا."
+      },
+      "startupIssues": {
+        "title": "تبعيات بيئة التشغيل تحتاج إلى انتباه",
+        "ytdlpMissing": "yt-dlp مفقود.",
+        "ytdlpOutdated": "الإصدار {{version}} من yt-dlp متاح.",
+        "ffmpegMissing": "FFmpeg مفقود.",
+        "mpvMissing": "MPV مفقود."
+      },
+      "diagnostics": {
+        "appVersion": "التطبيق: {{value}}",
+        "tauriVersion": "Tauri: {{value}}",
+        "os": "نظام التشغيل: {{value}}",
+        "ytdlp": "yt-dlp: {{value}}",
+        "ffmpeg": "FFmpeg: {{value}}",
+        "mpv": "MPV: {{value}}"
+      }
     }
   },
   "downloads": {
@@ -125,7 +254,11 @@
         "default": "فشلت عملية التحليل. تحقق من الرابط ثم أعد المحاولة.",
         "invalidUrl": "عنوان URL غير صالح. تحقق من الرابط قبل إعادة المحاولة.",
         "ytdlpGeneric": "فشل التحليل: أعاد yt-dlp خطأ.",
-        "ytdlpMessage": "فشل التحليل: {{message}}"
+        "ytdlpMessage": "فشل التحليل: {{message}}",
+        "temporarilyUnavailable": "هذا المحتوى غير متاح مؤقتًا. حاول مرة أخرى بعد قليل.",
+        "privateContent": "هذا المحتوى غير متاح علنًا أو يتطلب تسجيل الدخول.",
+        "unsupported": "لا يمكن تحليل هذا المصدر بشكل صحيح حاليًا.",
+        "geoRestricted": "هذا المحتوى غير متاح في منطقتك."
       }
     },
     "pasteBar": {
@@ -179,7 +312,14 @@
         "canceledFallback": "متوقف",
         "pausedFallback": "موقوف مؤقتًا"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "قائمة الانتظار",
+      "filters": {
+        "all": "الكل",
+        "active": "قيد التنفيذ",
+        "paused": "متوقف مؤقتًا",
+        "completed": "مكتمل"
+      }
     },
     "card": {
       "progress": {
@@ -389,6 +529,9 @@
         "title": "لم يتم اختيار أي عنصر",
         "description": "ألصق رابطًا لتحليل المصدر تلقائيًا أو اختر تنزيلًا موجودًا من القائمة."
       }
+    },
+    "hero": {
+      "analyze": "تحليل"
     }
   },
   "library": {
@@ -401,7 +544,8 @@
         "noSelection": "لم يتم تحديد أي وسائط."
       },
       "labels": {
-        "playlist": "قائمة تشغيل"
+        "playlist": "قائمة تشغيل",
+        "folder": "مجلد"
       },
       "actions": {
         "managePlaylists": "إدارة قوائم التشغيل",
@@ -452,6 +596,10 @@
         "autoPlaySoon": "دعم التشغيل التلقائي قريبًا.",
         "nextInQueue": "العنصر التالي في القائمة",
         "previousInQueue": "العنصر السابق في القائمة"
+      },
+      "context": {
+        "singleSelection": "تم تحديد عنصر واحد",
+        "multiSelection": "تم تحديد {{count}} عناصر"
       }
     },
     "list": {
@@ -477,7 +625,8 @@
       "filters": {
         "formatAll": "الكل",
         "sourceAll": "الكل"
-      }
+      },
+      "playingBadge": "قيد التشغيل"
     },
     "filters": {
       "playlist": {
@@ -491,7 +640,14 @@
         "none": "بدون مجلد",
         "unknown": "مجلد غير معروف",
         "untitled": "مجلد بلا اسم"
-      }
+      },
+      "kind": {
+        "all": "الكل",
+        "audio": "صوت",
+        "video": "فيديو"
+      },
+      "formatPlaceholder": "التنسيق",
+      "sourcePlaceholder": "المصادر"
     },
     "actions": {
       "play": "تشغيل",
@@ -530,7 +686,8 @@
         "generic": "تعذر ربط قائمة التشغيل. حاول مرة أخرى.",
         "nameRequired": "أدخل اسمًا للقائمة.",
         "createFailed": "تعذر إنشاء قائمة التشغيل."
-      }
+      },
+      "descriptionWithItems": "اختر قائمة تشغيل لـ {{count}} عناصر."
     },
     "folderAssociation": {
       "title": "ربط بمجلد",
@@ -562,7 +719,8 @@
         "pathRequired": "أدخل مسارًا للمجلد.",
         "createFailed": "تعذر إنشاء المجلد.",
         "browseFailed": "تعذر اختيار المجلد."
-      }
+      },
+      "descriptionWithItems": "اختر مجلدًا لـ {{count}} عناصر."
     },
     "folderManager": {
       "title": "إدارة المجلدات",
@@ -644,15 +802,19 @@
         "vlcVideo": "تشغيل عبر libVLC"
       },
       "meta": {
-      "noSelectionTitle": "لا يوجد عنصر محدد",
-      "noSelectionSubtitle": "اختر وسيطًا لبدء التشغيل.",
-      "loadingTitle": "جاري التحليل",
-      "readyHint": "جاهز للتشغيل",
-      "defaultArtworkAlt": "صورة الوسائط"
+        "noSelectionTitle": "لا يوجد عنصر محدد",
+        "noSelectionSubtitle": "اختر وسيطًا لبدء التشغيل.",
+        "loadingTitle": "جاري التحليل",
+        "readyHint": "جاهز للتشغيل",
+        "defaultArtworkAlt": "صورة الوسائط"
       },
       "actions": {
         "openExternal": "فتح عبر مشغّل النظام"
       }
+    },
+    "panel": {
+      "upNextTitle": "التالي",
+      "upNextEmpty": "ستظهر المقاطع التالية في قائمة الانتظار هنا."
     }
   },
   "platforms": {
@@ -791,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} كيلوبايت/ث",
         "mbps": "{{value}} ميغابايت/ث"
+      },
+      "status": {
+        "queued": "في قائمة الانتظار",
+        "running": "قيد التشغيل",
+        "paused": "متوقف مؤقتًا",
+        "error": "خطأ",
+        "done": "مكتمل",
+        "canceled": "أُلغي"
+      },
+      "stage": {
+        "encode": "جارٍ الترميز"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "تعذر تغيير وضع النافذة.",
+    "pinToggleFailed": "تعذر تغيير وضع البقاء في المقدمة.",
+    "idleTitle": "المشغل جاهز",
+    "idleSubtitle": "اختر مقطعًا من المكتبة لبدء التشغيل.",
+    "previous": "السابق",
+    "next": "التالي",
+    "unpinWindow": "إلغاء التثبيت",
+    "pinWindow": "الإبقاء في المقدمة",
+    "restoreWindow": "استعادة النافذة",
+    "expandWindow": "الخروج من المشغل المصغر",
+    "shuffle": "تشغيل عشوائي",
+    "repeat": "إعادة",
+    "miniPlayer": "تفعيل المشغل المصغر",
+    "unmute": "إعادة الصوت",
+    "mute": "كتم الصوت"
   }
 }

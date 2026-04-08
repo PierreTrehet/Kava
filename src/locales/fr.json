@@ -65,13 +65,13 @@
   "appShell": {
     "brand": {
       "name": "Kava",
-      "tagline": "Téléchargeur ultime"
+      "tagline": "Kava"
     },
     "nav": {
-  "downloads": {
-    "label": "Downloads",
-    "description": "Analyse & file d'attente"
-  },
+      "downloads": {
+        "label": "Téléchargements",
+        "description": "Analyse & file d'attente"
+      },
       "library": {
         "label": "Bibliothèque",
         "description": "Bibliothèque locale"
@@ -79,20 +79,21 @@
       "settings": {
         "label": "Réglages",
         "description": "Préférences & diagnostics"
-      },
-      "help": {
-        "label": "Aide",
-        "description": "Assistance & FAQ"
       }
     },
     "freemiumNotice": "Freemium : {{count}} téléchargements restants",
     "licenseBadge": "Licence : CC / Standard / Inconnue (information)",
-    "footerDisclaimer": "Kava ne bloque pas les téléchargements selon la licence du contenu. L’utilisateur est responsable de vérifier ses droits d’utilisation."
-  },
-  "help": {
-    "title": "Aide & FAQ",
-    "subtitle": "Conseils pour résoudre les problèmes les plus courants.",
-    "placeholder": "Le contenu d’aide est en cours de préparation."
+    "footerDisclaimer": "Kava ne bloque pas les téléchargements selon la licence du contenu. L’utilisateur est responsable de vérifier ses droits d’utilisation.",
+    "supplement": {
+      "show": "Afficher le panneau de lecture",
+      "hide": "Masquer le panneau de lecture"
+    },
+    "chrome": {
+      "minimize": "Réduire",
+      "maximize": "Agrandir",
+      "restore": "Restaurer",
+      "close": "Fermer"
+    }
   },
   "settings": {
     "title": "Réglages",
@@ -189,8 +190,21 @@
       "description": "Contrôlez les mises à jour automatiques et les diagnostics.",
       "autoUpdateLabel": "Rechercher automatiquement les mises à jour",
       "checkNow": "Rechercher une mise à jour",
+      "checkingNow": "Vérification du runtime…",
+      "updateYtdlp": "Mettre à jour yt-dlp",
+      "updatingYtdlp": "Mise à jour de yt-dlp…",
       "openLogs": "Ouvrir le dossier des logs",
       "viewDiagnostics": "Voir les diagnostics",
+      "checkedAt": "Dernière vérification runtime : {{value}}",
+      "neverChecked": "jamais",
+      "runtimeLoading": "Collecte de l’état des dépendances runtime…",
+      "localVersion": "Version locale : {{value}}",
+      "latestVersion": "Dernière version stable : {{value}}",
+      "binaryPath": "Chemin résolu : {{value}}",
+      "unknownVersion": "inconnue",
+      "unknownPath": "non résolu",
+      "latestFallback": "la plus récente",
+      "updateInstalled": "yt-dlp a été mis à jour vers {{version}}",
       "updateAvailable": "Mise à jour disponible ({{version}})",
       "upToDate": "Déjà à jour",
       "updateFailed": "Impossible de vérifier les mises à jour",
@@ -199,13 +213,38 @@
       "diagnosticsSubtitle": "Versions et informations système.",
       "diagnosticsLoading": "Collecte des diagnostics…",
       "diagnosticsFailed": "Impossible de récupérer les diagnostics",
+      "sources": {
+        "runtime": "Copie runtime",
+        "bundled": "Packagé",
+        "system": "PATH système",
+        "missing": "Absent"
+      },
+      "status": {
+        "ok": "Prêt",
+        "missing": "Absent",
+        "update_available": "Mise à jour disponible",
+        "error": "Vérification échouée"
+      },
+      "errors": {
+        "queueBusy": "Terminez ou retirez les téléchargements en file avant de mettre à jour yt-dlp.",
+        "checksumFailed": "Le fichier yt-dlp téléchargé ne correspond pas au checksum attendu.",
+        "networkFailed": "Impossible de joindre le service officiel de release yt-dlp.",
+        "updateFailed": "Impossible de mettre à jour yt-dlp pour le moment."
+      },
+      "startupIssues": {
+        "title": "Les dépendances runtime demandent une attention",
+        "ytdlpMissing": "yt-dlp est absent.",
+        "ytdlpOutdated": "yt-dlp {{version}} est disponible.",
+        "ffmpegMissing": "FFmpeg est absent.",
+        "mpvMissing": "MPV est absent."
+      },
       "diagnostics": {
         "appVersion": "Application : {{value}}",
         "tauriVersion": "Tauri : {{value}}",
         "os": "Système d’exploitation : {{value}}",
         "ytdlp": "yt-dlp : {{value}}",
         "ffmpeg": "FFmpeg : {{value}}",
-        "vlc": "libVLC : {{value}}"
+        "mpv": "MPV : {{value}}"
       }
     }
   },
@@ -215,7 +254,11 @@
         "default": "Analyse impossible. Vérifiez le lien et réessayez.",
         "invalidUrl": "URL invalide. Vérifiez le lien avant de réessayer.",
         "ytdlpGeneric": "Analyse impossible : yt-dlp a retourné une erreur.",
-        "ytdlpMessage": "Analyse impossible : {{message}}"
+        "ytdlpMessage": "Analyse impossible : {{message}}",
+        "temporarilyUnavailable": "Le contenu n'est pas accessible pour le moment. Réessayez dans quelques instants.",
+        "privateContent": "Ce contenu n'est pas disponible publiquement ou demande une connexion.",
+        "unsupported": "Cette source ne peut pas être analysée correctement pour le moment.",
+        "geoRestricted": "Ce contenu n'est pas disponible dans votre région."
       }
     },
     "pasteBar": {
@@ -269,7 +312,14 @@
         "canceledFallback": "Arrêté",
         "pausedFallback": "En pause"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "File d'attente",
+      "filters": {
+        "all": "Tous",
+        "active": "En cours",
+        "paused": "En pause",
+        "completed": "Terminés"
+      }
     },
     "card": {
       "progress": {
@@ -479,6 +529,9 @@
         "title": "Aucun élément sélectionné",
         "description": "Collez un lien pour analyser automatiquement la source, ou choisissez un téléchargement existant dans la file."
       }
+    },
+    "hero": {
+      "analyze": "Analyser"
     }
   },
   "library": {
@@ -572,7 +625,8 @@
       "filters": {
         "formatAll": "Tous",
         "sourceAll": "Toutes"
-      }
+      },
+      "playingBadge": "Lecture"
     },
     "filters": {
       "playlist": {
@@ -586,7 +640,14 @@
         "none": "Sans dossier",
         "unknown": "Dossier inconnu",
         "untitled": "Dossier sans nom"
-      }
+      },
+      "kind": {
+        "all": "Tous",
+        "audio": "Musiques",
+        "video": "Vidéos"
+      },
+      "formatPlaceholder": "Format",
+      "sourcePlaceholder": "Sources"
     },
     "actions": {
       "play": "Lire",
@@ -740,16 +801,20 @@
         "html5Video": "Vidéo en lecture via lecteur intégré",
         "vlcVideo": "Vidéo en lecture via libVLC"
       },
-    "meta": {
-      "noSelectionTitle": "Aucune sélection",
-      "noSelectionSubtitle": "Sélectionnez un média",
-      "loadingTitle": "Analyse en cours",
-      "readyHint": "Sélection prête à être lue",
-      "defaultArtworkAlt": "Pochette du média"
-    },
+      "meta": {
+        "noSelectionTitle": "Aucune sélection",
+        "noSelectionSubtitle": "Sélectionnez un média",
+        "loadingTitle": "Analyse en cours",
+        "readyHint": "Sélection prête à être lue",
+        "defaultArtworkAlt": "Pochette du média"
+      },
       "actions": {
         "openExternal": "Ouvrir via lecteur système"
       }
+    },
+    "panel": {
+      "upNextTitle": "File d'écoute",
+      "upNextEmpty": "Les prochains morceaux de la file apparaîtront ici."
     }
   },
   "platforms": {
@@ -888,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} Ko/s",
         "mbps": "{{value}} Mo/s"
+      },
+      "status": {
+        "queued": "En file",
+        "running": "En cours",
+        "paused": "En pause",
+        "error": "Erreur",
+        "done": "Terminé",
+        "canceled": "Annulé"
+      },
+      "stage": {
+        "encode": "Encodage"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "Impossible de changer le mode de fenêtre.",
+    "pinToggleFailed": "Impossible de modifier le mode premier plan.",
+    "idleTitle": "Lecteur prêt",
+    "idleSubtitle": "Sélectionne un morceau depuis la bibliothèque pour démarrer la lecture.",
+    "previous": "Précédent",
+    "next": "Suivant",
+    "unpinWindow": "Retirer l'épingle",
+    "pinWindow": "Garder au premier plan",
+    "restoreWindow": "Restaurer la fenêtre",
+    "expandWindow": "Quitter le mini-player",
+    "shuffle": "Lecture aléatoire",
+    "repeat": "Répéter",
+    "miniPlayer": "Activer le mini-player",
+    "unmute": "Réactiver le son",
+    "mute": "Couper le son"
   }
 }

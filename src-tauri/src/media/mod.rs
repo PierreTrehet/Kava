@@ -7,14 +7,17 @@ use std::{
 use anyhow::{anyhow, Context, Result};
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine;
+use directories::ProjectDirs;
 use dirs;
 use id3::{Tag, TagLike};
 use serde::Serialize;
-use serde_json::{Deserializer, Value};
+use serde_json::{Deserializer, Map, Value};
 use tauri::AppHandle;
 use tokio::fs;
-use tracing::debug;
+use tracing::{debug, warn};
 use unicode_normalization::UnicodeNormalization;
+
+pub const YOUTUBE_EXTRACTOR_ARGS: &str = "";
 
 pub fn normalize_source(raw: &str) -> &'static str {
     let lower = raw.to_ascii_lowercase();
@@ -42,7 +45,7 @@ pub enum BinaryKind {
     YtDlp,
     Ffmpeg,
     Ffprobe,
-    LibVlc,
+    Mpv,
 }
 
 impl BinaryKind {
@@ -55,9 +58,9 @@ impl BinaryKind {
             (BinaryKind::Ffmpeg, _) => "ffmpeg",
             (BinaryKind::Ffprobe, "windows") => "ffprobe.exe",
             (BinaryKind::Ffprobe, _) => "ffprobe",
-            (BinaryKind::LibVlc, "windows") => "libvlc.dll",
-            (BinaryKind::LibVlc, "macos") => "libvlc.dylib",
-            (BinaryKind::LibVlc, _) => "libvlc.so",
+            (BinaryKind::Mpv, "windows") => "mpv.exe",
+            (BinaryKind::Mpv, "macos") => "mpv",
+            (BinaryKind::Mpv, _) => "mpv",
         }
     }
 
@@ -66,9 +69,26 @@ impl BinaryKind {
             BinaryKind::YtDlp => Some(&["--version"]),
             BinaryKind::Ffmpeg => Some(&["-version"]),
             BinaryKind::Ffprobe => Some(&["-version"]),
-            BinaryKind::LibVlc => None,
+            BinaryKind::Mpv => Some(&["--version"]),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum BinarySource {
+    Runtime,
+    Bundled,
+    System,
+    Missing,
+}
+
+impl BinarySource {}
+
+#[derive(Debug, Clone)]
+struct ResolvedBinary {
+    path: PathBuf,
+    source: BinarySource,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,163 +96,156 @@ pub struct BinaryStatus {
     pub present: bool,
     pub path: Option<String>,
     pub version: Option<String>,
+    pub source: BinarySource,
 }
 
 pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
-    let resource_path = resolve_binary(app, kind);
-
-    match resource_path {
-        Some(path) => {
-            let exists = path.exists();
-            let version = if exists {
-                extract_version(&path, kind)
-            } else {
-                None
-            };
-
-            BinaryStatus {
-                present: exists,
-                path: Some(path.display().to_string()),
-                version,
-            }
-        }
+    match resolve_binary_candidate(app, kind) {
+        Some(resolved) => BinaryStatus {
+            present: resolved.path.exists(),
+            path: Some(resolved.path.display().to_string()),
+            version: extract_version(&resolved.path, kind),
+            source: resolved.source,
+        },
         None => BinaryStatus {
             present: false,
             path: None,
             version: None,
+            source: BinarySource::Missing,
         },
     }
 }
 
+pub fn runtime_bin_dir() -> PathBuf {
+    let platform_dir = platform_dir_name();
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
+    {
+        return project_dirs.data_dir().join("bin").join(platform_dir);
+    }
+
+    env::current_dir()
+        .unwrap_or_else(|_| PathBuf::from("."))
+        .join(".kava")
+        .join("bin")
+        .join(platform_dir)
+}
+
 fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
+    resolve_binary_candidate(app, kind).map(|resolved| resolved.path)
+}
+
+fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<ResolvedBinary> {
     let filenames = candidate_filenames(kind);
+    let runtime_root = runtime_bin_dir();
+
+    if let Some(path) = find_in_roots(&[runtime_root], &filenames) {
+        debug!(
+            target = "kava",
+            path = %path.display(),
+            "selected runtime binary"
+        );
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::Runtime,
+        });
+    }
 
     if let Some(resource_root) = app.path_resolver().resource_dir() {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             root = %resource_root.display(),
             "resource root"
         );
-        for relative in candidate_relatives(kind) {
-            for filename in &filenames {
-                let path = resource_root.join(&relative).join(filename);
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "trying resource path"
-                );
-                if path.exists() {
-                    debug!(
-                        target = "ultimate_downloader",
-                        path = %path.display(),
-                        "selected resource binary"
-                    );
-                    return Some(path);
-                }
-            }
-        }
-    }
-
-    let dev_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources");
-    for relative in candidate_relatives(kind) {
-        for filename in &filenames {
-            let path = dev_root.join(&relative).join(filename);
+        let resource_roots = candidate_search_roots(&resource_root, kind);
+        if let Some(path) = find_in_roots(&resource_roots, &filenames) {
             debug!(
-                target = "ultimate_downloader",
+                target = "kava",
                 path = %path.display(),
-                "trying dev path"
+                "selected bundled binary"
             );
-            if path.exists() {
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "selected dev binary"
-                );
-                return Some(path);
-            }
+            return Some(ResolvedBinary {
+                path,
+                source: BinarySource::Bundled,
+            });
         }
     }
 
-    if matches!(kind, BinaryKind::LibVlc) {
-        for dir in libvlc_candidate_dirs() {
-            if dir.is_file() {
-                let path = dir;
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "selected libVLC from explicit file path"
-                );
-                return Some(path);
-            }
-
-            for filename in &filenames {
-                let path = dir.join(filename);
-                debug!(
-                    target = "ultimate_downloader",
-                    path = %path.display(),
-                    "trying libVLC system path"
-                );
-                if path.exists() {
-                    debug!(
-                        target = "ultimate_downloader",
-                        path = %path.display(),
-                        "selected libVLC system binary"
-                    );
-                    return Some(path);
-                }
-            }
-        }
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let dev_roots = candidate_search_roots(&manifest_dir, kind);
+    if let Some(path) = find_in_roots(&dev_roots, &filenames) {
+        debug!(
+            target = "kava",
+            path = %path.display(),
+            "selected dev binary"
+        );
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::Bundled,
+        });
     }
 
     if let Some(path) = find_in_path(&filenames) {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             path = %path.display(),
             "using system binary"
         );
-        return Some(path);
+        return Some(ResolvedBinary {
+            path,
+            source: BinarySource::System,
+        });
     }
 
     None
 }
 
-fn candidate_relatives(kind: BinaryKind) -> Vec<PathBuf> {
+fn platform_dir_name() -> &'static str {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("windows", "x86_64") | ("windows", "amd64") => "win-x64",
+        ("windows", "aarch64") | ("windows", "arm64") => "win-arm64",
+        ("windows", other) if other.starts_with("x86") => "win-x86",
+        ("linux", "x86_64") => "linux-x64",
+        ("linux", "aarch64") | ("linux", "arm64") => "linux-arm64",
+        ("macos", "aarch64") | ("macos", "arm64") => "macos-arm64",
+        ("macos", "x86_64") => "macos-x64",
+        _ => "generic",
+    }
+}
+
+fn platform_suffixes() -> Vec<&'static str> {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("windows", "x86_64") | ("windows", "amd64") => vec!["win-x64"],
+        ("windows", "aarch64") | ("windows", "arm64") => vec!["win-arm64"],
+        ("windows", other) if other.starts_with("x86") => vec!["win-x86"],
+        ("linux", "x86_64") => vec!["linux-x64"],
+        ("linux", "aarch64") | ("linux", "arm64") => vec!["linux-arm64"],
+        ("macos", "aarch64") | ("macos", "arm64") => vec!["macos-arm64"],
+        ("macos", "x86_64") => vec!["macos-x64"],
+        _ => Vec::new(),
+    }
+}
+
+fn candidate_search_roots(base: &Path, kind: BinaryKind) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     let base_dirs = [PathBuf::from("bin"), PathBuf::from("resources/bin")];
-    for base in &base_dirs {
-        push_relative(&mut dirs, base.clone());
+    for base_dir in &base_dirs {
+        push_unique_path(&mut dirs, base.join(base_dir));
     }
 
-    let os = std::env::consts::OS;
-    let arch = std::env::consts::ARCH;
-    let mut platform_suffixes: Vec<&'static str> = Vec::new();
-
-    match (os, arch) {
-        ("windows", "x86_64") | ("windows", "amd64") => platform_suffixes.extend(["win-x64"]),
-        ("windows", "aarch64") | ("windows", "arm64") => platform_suffixes.push("win-arm64"),
-        ("windows", other) if other.starts_with("x86") => platform_suffixes.push("win-x86"),
-        ("linux", "x86_64") => platform_suffixes.push("linux-x64"),
-        ("linux", "aarch64") | ("linux", "arm64") => platform_suffixes.push("linux-arm64"),
-        ("macos", "aarch64") | ("macos", "arm64") => platform_suffixes.push("macos-arm64"),
-        ("macos", "x86_64") => platform_suffixes.push("macos-x64"),
-        _ => {}
-    }
-
-    for suffix in &platform_suffixes {
-        for base in &base_dirs {
-            push_relative(&mut dirs, base.join(suffix));
+    for suffix in platform_suffixes() {
+        for base_dir in &base_dirs {
+            push_unique_path(&mut dirs, base.join(base_dir).join(suffix));
         }
     }
 
-    if matches!(kind, BinaryKind::LibVlc) {
-        let lib_candidates = ["libvlc", "vlc", "vlc/bin"];
-        for sub in &lib_candidates {
-            for base in &base_dirs {
-                push_relative(&mut dirs, base.join(sub));
+    if matches!(kind, BinaryKind::Mpv) {
+        for sub in ["mpv", "mpv-player"] {
+            for base_dir in &base_dirs {
+                push_unique_path(&mut dirs, base.join(base_dir).join(sub));
             }
-            for suffix in &platform_suffixes {
-                for base in &base_dirs {
-                    push_relative(&mut dirs, base.join(suffix).join(sub));
+            for suffix in platform_suffixes() {
+                for base_dir in &base_dirs {
+                    push_unique_path(&mut dirs, base.join(base_dir).join(suffix).join(sub));
                 }
             }
         }
@@ -259,10 +272,10 @@ fn candidate_filenames(kind: BinaryKind) -> Vec<String> {
             push_unique(&mut names, "ffprobe");
             push_unique(&mut names, "ffprobe.exe");
         }
-        BinaryKind::LibVlc => {
-            push_unique(&mut names, "libvlc.dll");
-            push_unique(&mut names, "libvlc.so");
-            push_unique(&mut names, "libvlc.dylib");
+        BinaryKind::Mpv => {
+            push_unique(&mut names, "mpv.exe");
+            push_unique(&mut names, "mpv.com");
+            push_unique(&mut names, "mpv");
         }
     }
 
@@ -275,10 +288,23 @@ fn push_unique(names: &mut Vec<String>, candidate: &str) {
     }
 }
 
-fn push_relative(target: &mut Vec<PathBuf>, candidate: PathBuf) {
+fn push_unique_path(target: &mut Vec<PathBuf>, candidate: PathBuf) {
     if !target.iter().any(|existing| existing == &candidate) {
         target.push(candidate);
     }
+}
+
+fn find_in_roots(roots: &[PathBuf], filenames: &[String]) -> Option<PathBuf> {
+    for root in roots {
+        for name in filenames {
+            let candidate = root.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
 }
 
 fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
@@ -296,7 +322,7 @@ fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
     None
 }
 
-fn extract_version(path: &PathBuf, kind: BinaryKind) -> Option<String> {
+fn extract_version(path: &Path, kind: BinaryKind) -> Option<String> {
     let args = kind.version_args()?;
     let output = Command::new(path).args(args).output().ok()?;
 
@@ -309,6 +335,34 @@ fn extract_version(path: &PathBuf, kind: BinaryKind) -> Option<String> {
     None
 }
 
+async fn spawn_analyze_command(
+    binary_path: &PathBuf,
+    url: &str,
+    extra_args: &[&str],
+) -> Result<std::process::Output> {
+    let binary_clone = binary_path.clone();
+    let url_owned = url.to_string();
+    let args_vec = extra_args
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect::<Vec<_>>();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut command = Command::new(binary_clone);
+        for arg in &args_vec {
+            command.arg(arg);
+        }
+        if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
+            command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
+        }
+        command.arg(&url_owned);
+        command.output()
+    })
+    .await
+    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))?
+    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))
+}
+
 pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
     let path =
         resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
@@ -319,19 +373,42 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
     let binary_path = path.clone();
     let url_owned = url.to_string();
 
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(binary_path)
-            .arg("--dump-json")
-            .arg("--no-playlist")
-            .arg("--playlist-items")
-            .arg("1")
-            .arg("--no-warnings")
-            .arg("--ignore-config")
-            .arg(&url_owned)
-            .output()
-    })
-    .await
-    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))??;
+    let base_args = [
+        "--dump-json",
+        "--no-playlist",
+        "--skip-download",
+        "--no-warnings",
+        "--ignore-config",
+        "--no-check-formats",
+        "--ignore-no-formats-error",
+    ];
+
+    let mut output = spawn_analyze_command(&binary_path, &url_owned, &base_args).await?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = stderr.trim();
+        if stderr.contains("Requested format is not available") {
+            warn!(
+                target = "kava",
+                url = %url_owned,
+                "yt-dlp returned unavailable format during analysis, retrying with fallback selector"
+            );
+            let fallback_args = [
+                "--dump-json",
+                "--no-playlist",
+                "--skip-download",
+                "--no-warnings",
+                "--ignore-config",
+                "--no-check-formats",
+                "--ignore-no-formats-error",
+                "--allow-unplayable-formats",
+                "--format",
+                "best",
+            ];
+            output = spawn_analyze_command(&binary_path, &url_owned, &fallback_args).await?;
+        }
+    }
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -359,145 +436,6 @@ pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
     resolve_binary(app, kind)
 }
 
-fn libvlc_candidate_dirs() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    for path in libvlc_dirs_from_env() {
-        push_unique_dir(&mut dirs, path);
-    }
-    for path in libvlc_dirs_from_os() {
-        push_unique_dir(&mut dirs, path);
-    }
-
-    dirs
-}
-
-fn libvlc_dirs_from_env() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    if let Ok(value) = env::var("VLC_PATH") {
-        dirs.extend(split_paths(value));
-    }
-    if let Ok(value) = env::var("LIBVLC_PATH") {
-        dirs.extend(split_paths(value));
-    }
-    if let Ok(value) = env::var("VLC_PLUGIN_PATH") {
-        for plugin_dir in split_paths(value) {
-            if let Some(parent) = plugin_dir.parent() {
-                let parent = parent.to_path_buf();
-                if parent.exists() {
-                    dirs.push(parent);
-                }
-            }
-        }
-    }
-    if let Ok(value) = env::var("VLC_SDK_PATH") {
-        let base = PathBuf::from(value);
-        let mut candidates = vec![base.clone()];
-        candidates.push(base.join("lib"));
-        candidates.push(base.join("sdk").join("lib"));
-        for candidate in candidates {
-            if candidate.exists() {
-                dirs.push(candidate);
-            }
-        }
-    }
-
-    dirs
-}
-
-#[cfg(target_os = "windows")]
-fn libvlc_dirs_from_os() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-
-    if let Some(program_files) = env::var_os("ProgramFiles") {
-        dirs.push(PathBuf::from(program_files).join("VideoLAN").join("VLC"));
-    }
-    if let Some(program_files_x86) = env::var_os("ProgramFiles(x86)") {
-        dirs.push(
-            PathBuf::from(program_files_x86)
-                .join("VideoLAN")
-                .join("VLC"),
-        );
-    }
-    if let Some(local_app_data) = env::var_os("LOCALAPPDATA") {
-        dirs.push(
-            PathBuf::from(local_app_data)
-                .join("Programs")
-                .join("VideoLAN")
-                .join("VLC"),
-        );
-    }
-
-    dirs
-}
-
-#[cfg(all(target_os = "linux", not(target_os = "windows")))]
-fn libvlc_dirs_from_os() -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    let arch_dir = match env::var("VLC_LIB_ARCH_DIR") {
-        Ok(value) if !value.trim().is_empty() => Some(PathBuf::from(value)),
-        _ => None,
-    };
-    if let Some(dir) = arch_dir {
-        dirs.push(dir);
-    }
-
-    let candidates = [
-        PathBuf::from("/usr/lib/x86_64-linux-gnu"),
-        PathBuf::from("/usr/lib64"),
-        PathBuf::from("/usr/lib"),
-        PathBuf::from("/usr/local/lib"),
-    ];
-    for candidate in candidates {
-        if candidate.exists() {
-            dirs.push(candidate);
-        }
-    }
-
-    let plugin_candidates = [
-        PathBuf::from("/usr/lib/x86_64-linux-gnu/vlc"),
-        PathBuf::from("/usr/lib64/vlc"),
-        PathBuf::from("/usr/lib/vlc"),
-        PathBuf::from("/usr/local/lib/vlc"),
-    ];
-    for plugin_dir in plugin_candidates {
-        if plugin_dir.exists() {
-            dirs.push(plugin_dir);
-        }
-    }
-
-    dirs
-}
-
-#[cfg(all(not(target_os = "windows"), not(target_os = "linux")))]
-fn libvlc_dirs_from_os() -> Vec<PathBuf> {
-    Vec::new()
-}
-
-fn push_unique_dir(target: &mut Vec<PathBuf>, candidate: PathBuf) {
-    if !candidate.exists() {
-        return;
-    }
-
-    let canonical = if candidate.is_file() {
-        candidate
-    } else {
-        candidate
-    };
-
-    if !target.iter().any(|existing| existing == &canonical) {
-        target.push(canonical);
-    }
-}
-
-fn split_paths(value: String) -> Vec<PathBuf> {
-    let os_value = std::ffi::OsString::from(value);
-    env::split_paths(&os_value)
-        .filter(|path| !path.as_os_str().is_empty())
-        .collect()
-}
-
 pub fn default_output_dir(target: &str) -> PathBuf {
     let candidate = if target.eq_ignore_ascii_case("audio") {
         dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
@@ -505,7 +443,7 @@ pub fn default_output_dir(target: &str) -> PathBuf {
         dirs::video_dir().or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
     };
 
-    candidate.unwrap_or_else(|| std::env::temp_dir().join("UltimateDownloader"))
+    candidate.unwrap_or_else(|| std::env::temp_dir().join("Kava"))
 }
 
 pub async fn discover_downloaded_file(
@@ -513,14 +451,68 @@ pub async fn discover_downloaded_file(
     job_id: &str,
 ) -> Result<Option<PathBuf>> {
     let mut entries = fs::read_dir(output_dir).await?;
+    let mut best_path: Option<PathBuf> = None;
+    let mut best_priority: u8 = u8::MAX;
+    let mut best_fragment = true;
+    let mut best_size: u64 = 0;
+    let prefix = format!("{}__", job_id);
+
     while let Some(entry) = entries.next_entry().await? {
-        let file_name = entry.file_name();
-        let file_name = file_name.to_string_lossy();
-        if file_name.starts_with(job_id) && !file_name.ends_with(".part") {
-            return Ok(Some(entry.path()));
+        let file_name_os = entry.file_name();
+        let file_name = file_name_os.to_string_lossy();
+        if !file_name.starts_with(&prefix) || file_name.ends_with(".part") {
+            continue;
+        }
+
+        if file_name.ends_with(".info.json")
+            || file_name.ends_with(".description")
+            || file_name.ends_with(".annotations.xml")
+        {
+            continue;
+        }
+
+        let extension = entry
+            .path()
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase());
+
+        let extension = match extension {
+            Some(ext) => ext,
+            None => continue,
+        };
+
+        if matches!(
+            extension.as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
+        ) {
+            continue;
+        }
+
+        let priority = match extension.as_str() {
+            "mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi" | "wmv" | "flv" => 0,
+            "mp3" | "m4a" | "aac" | "flac" | "wav" | "ogg" | "opus" | "mka" => 1,
+            "json" | "ytdl" => 4,
+            _ => 3,
+        };
+
+        let is_fragment = file_name.contains(".f") || file_name.contains(".fragment");
+        let size = entry.metadata().await.map(|meta| meta.len()).unwrap_or(0);
+
+        let should_update = best_path.is_none()
+            || priority < best_priority
+            || (priority == best_priority && !is_fragment && best_fragment)
+            || (priority == best_priority && is_fragment == best_fragment && size > best_size);
+
+        if should_update {
+            best_priority = priority;
+            best_fragment = is_fragment;
+            best_size = size;
+            best_path = Some(entry.path());
         }
     }
-    Ok(None)
+
+    Ok(best_path)
 }
 
 #[allow(dead_code)]
@@ -553,6 +545,7 @@ pub struct MediaTagSummary {
     pub duration_sec: Option<u64>,
     pub container: Option<String>,
     pub cover_data_url: Option<String>,
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -590,6 +583,46 @@ fn normalize_tag_value(value: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.nfc().collect::<String>())
+}
+
+fn normalize_source_url_tag(value: &str) -> Option<String> {
+    let normalized = normalize_tag_value(value)?;
+    let lower = normalized.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(normalized);
+    }
+    None
+}
+
+fn extract_source_url_from_tags(tags: &Map<String, Value>) -> Option<String> {
+    for key in [
+        "purl",
+        "webpage_url",
+        "webpageurl",
+        "url",
+        "website",
+        "comment",
+    ] {
+        let value = tags
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(normalize_source_url_tag);
+        if value.is_some() {
+            return value;
+        }
+    }
+
+    tags.iter().find_map(|(key, value)| {
+        let normalized_key = key.to_ascii_lowercase();
+        if normalized_key.contains("url")
+            || normalized_key.contains("website")
+            || normalized_key.contains("comment")
+        {
+            value.as_str().and_then(normalize_source_url_tag)
+        } else {
+            None
+        }
+    })
 }
 
 fn picture_to_data_url(picture: &id3::frame::Picture) -> Option<String> {
@@ -643,6 +676,7 @@ pub async fn extract_media_tag_summary(app: &AppHandle, path: &Path) -> Result<M
         duration_sec: meta.duration_sec,
         container: meta.container,
         cover_data_url,
+        source_url: meta.source_url,
     })
 }
 
@@ -670,6 +704,7 @@ pub struct ProbeMeta {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
+    pub source_url: Option<String>,
     pub streams: Vec<ProbeStream>,
 }
 
@@ -774,6 +809,7 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
         .and_then(|tags| tags.get("album"))
         .and_then(Value::as_str)
         .map(|s| s.to_string());
+    let source_url = tags.and_then(extract_source_url_from_tags);
 
     let streams_value = value
         .get("streams")
@@ -866,8 +902,82 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
         title,
         artist,
         album,
+        source_url,
         streams,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{extract_source_url_from_tags, find_in_roots};
+    use serde_json::{json, Map, Value};
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn extract_source_url_prefers_explicit_url_tags() {
+        let mut tags = Map::<String, Value>::new();
+        tags.insert(
+            "purl".into(),
+            json!("https://soundcloud.com/example/track-name"),
+        );
+        tags.insert("comment".into(), json!("not a url"));
+
+        assert_eq!(
+            extract_source_url_from_tags(&tags),
+            Some("https://soundcloud.com/example/track-name".into())
+        );
+    }
+
+    #[test]
+    fn extract_source_url_falls_back_to_url_like_comment() {
+        let mut tags = Map::<String, Value>::new();
+        tags.insert(
+            "comment".into(),
+            json!("https://www.youtube.com/watch?v=abc123"),
+        );
+
+        assert_eq!(
+            extract_source_url_from_tags(&tags),
+            Some("https://www.youtube.com/watch?v=abc123".into())
+        );
+    }
+
+    #[test]
+    fn find_in_roots_prefers_earlier_roots() {
+        let base = unique_temp_dir("media-roots");
+        let runtime_root = base.join("runtime");
+        let bundled_root = base.join("bundled");
+        let dev_root = base.join("dev");
+        let system_root = base.join("system");
+        fs::create_dir_all(&runtime_root).expect("runtime root");
+        fs::create_dir_all(&bundled_root).expect("bundled root");
+        fs::create_dir_all(&dev_root).expect("dev root");
+        fs::create_dir_all(&system_root).expect("system root");
+
+        fs::write(runtime_root.join("yt-dlp.exe"), b"runtime").expect("write runtime binary");
+        fs::write(bundled_root.join("yt-dlp.exe"), b"bundled").expect("write bundled binary");
+        fs::write(dev_root.join("yt-dlp.exe"), b"dev").expect("write dev binary");
+        fs::write(system_root.join("yt-dlp.exe"), b"system").expect("write system binary");
+
+        let selected = find_in_roots(
+            &[runtime_root.clone(), bundled_root, dev_root, system_root],
+            &[String::from("yt-dlp.exe")],
+        )
+        .expect("binary should be found");
+
+        assert_eq!(selected, runtime_root.join("yt-dlp.exe"));
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system time before unix epoch");
+        std::env::temp_dir().join(format!("{prefix}-{}", now.as_nanos()))
+    }
 }
 
 fn build_conversion_suggestions(meta: &ProbeMeta) -> Vec<ConversionSuggestion> {
@@ -1023,6 +1133,9 @@ async fn dump_playlist_json(
             .arg("--dump-single-json")
             .arg("--no-warnings")
             .arg("--ignore-config");
+        if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
+            command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
+        }
         if use_flat {
             command.arg("--flat-playlist");
         }

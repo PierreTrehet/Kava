@@ -37,15 +37,48 @@ const formatAnalyzeErrorMessage = (reason?: string) => {
   const errorCodePrefix = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)\s*(?:un )?(?:code d'?erreur|error code)\s*:\s*/i;
   const generalIntro = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)/i;
   const cleaned = withoutPrefix.replace(errorCodePrefix, "").trim();
-  if (cleaned !== withoutPrefix) {
-    return cleaned.length > 0
-      ? translate("downloads.analysis.errors.ytdlpMessage", { message: cleaned })
-      : translate("downloads.analysis.errors.ytdlpGeneric");
+  const normalized = (cleaned.length > 0 ? cleaned : withoutPrefix).toLowerCase();
+
+  if (
+    normalized.includes("http error") ||
+    normalized.includes("internal server error") ||
+    normalized.includes("unable to download json metadata") ||
+    normalized.includes("unable to download webpage") ||
+    normalized.includes("unable to extract") ||
+    normalized.includes("extractor error") ||
+    normalized.includes("temporarily unavailable")
+  ) {
+    return translate("downloads.analysis.errors.temporarilyUnavailable");
   }
-  if (generalIntro.test(withoutPrefix)) {
+  if (
+    normalized.includes("private") ||
+    normalized.includes("members only") ||
+    normalized.includes("sign in") ||
+    normalized.includes("login required") ||
+    normalized.includes("account required") ||
+    normalized.includes("premium")
+  ) {
+    return translate("downloads.analysis.errors.privateContent");
+  }
+  if (
+    normalized.includes("unsupported url") ||
+    normalized.includes("unsupported") ||
+    normalized.includes("no suitable extractor")
+  ) {
+    return translate("downloads.analysis.errors.unsupported");
+  }
+  if (
+    normalized.includes("geo") ||
+    normalized.includes("country") ||
+    normalized.includes("region") ||
+    normalized.includes("not available in your country")
+  ) {
+    return translate("downloads.analysis.errors.geoRestricted");
+  }
+  if (cleaned !== withoutPrefix || generalIntro.test(withoutPrefix)) {
     return translate("downloads.analysis.errors.ytdlpGeneric");
   }
-  return withoutPrefix;
+  return translate("downloads.analysis.errors.default");
 };
 
 export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
