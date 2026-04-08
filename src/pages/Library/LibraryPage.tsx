@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as R
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/cn";
 import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
 import { FolderFilterButton } from "@/components/library/FolderFilterButton";
+import { NowPlayingPanel } from "@/components/player/NowPlayingPanel";
 import { LibraryList } from "./LibraryList";
-import { LibraryPlayerPane } from "./LibraryPlayerPane";
 import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
 import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAssociationDialog";
 import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
@@ -39,8 +40,8 @@ import {
 } from "@/lib/ipc";
 import type { DownloadJob } from "@/lib/ipc";
 import { playerLoad, playerPlay, playerPause } from "./player-ipc";
-import { FolderPlus, ListMusic, Loader2, Trash2 } from "lucide-react";
-import { resolveSourceLabel } from "@/lib/sourceLabels";
+import { FolderPlus, ListMusic, Loader2, Search, Trash2 } from "lucide-react";
+import { resolveSourceLabel as resolveSourceDisplay } from "@/lib/sourceLabels";
 import { useQueueStore } from "@/store/queueStore";
 
 const SUPPORTED_SOURCES = new Set<LibraryEntry["source"]>([
@@ -87,7 +88,7 @@ const resolveRecordWithQueue = (
   const durationSec = item.durationSec ?? queueJob?.duration_sec ?? undefined;
   const sizeBytes = item.sizeBytes ?? queueJob?.size_bytes ?? undefined;
   const artworkPath = item.artworkPath ?? queueJob?.thumb_url ?? undefined;
-  const sourceLabel = item.sourceLabel ?? resolveSourceLabel(source, webpageUrl);
+  const sourceLabel = item.sourceLabel ?? resolveSourceDisplay(source, webpageUrl);
 
   return {
     normalized: {
@@ -123,7 +124,7 @@ const mergeEntryWithJob = (entry: LibraryEntry, job: DownloadJob): LibraryEntry 
   const mergedDuration = entry.durationSec ?? job.duration_sec ?? undefined;
   const mergedSize = entry.sizeBytes ?? job.size_bytes ?? undefined;
   const mergedArtwork = entry.artworkPath ?? job.thumb_url ?? undefined;
-  const mergedSourceLabel = resolveSourceLabel(mergedSource, mergedWebpage ?? null);
+  const mergedSourceLabel = resolveSourceDisplay(mergedSource, mergedWebpage ?? null);
 
   const unchanged =
     mergedSource === entry.source &&
@@ -162,9 +163,63 @@ const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO): Playlist => ({
 
 type LibraryPageProps = {
   onRightPaneChange?: (node: ReactNode | null) => void;
+  onPrimarySelectionChange?: (id: string | null) => void;
 };
 
-export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
+type CompactFilterSelectProps = {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  allLabel: string;
+  options: Array<{ value: string; label: string }>;
+};
+
+function CompactFilterSelect({
+  value,
+  onChange,
+  placeholder,
+  allLabel,
+  options
+}: CompactFilterSelectProps) {
+  return (
+    <div className="relative">
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className={cn(
+          "h-10 min-w-[118px] rounded-full border border-emerald/15 bg-white/85 px-4 pr-9 text-sm text-ink outline-none transition focus:border-emerald/35 focus:ring-2 focus:ring-emerald/15",
+          value === "all" && "text-transparent [text-shadow:0_0_0_transparent]"
+        )}
+      >
+        <option
+          value="all"
+          style={{ color: "rgb(33 61 54)", backgroundColor: "#ffffff" }}
+        >
+          {allLabel}
+        </option>
+        {options.map((option) => (
+          <option
+            key={option.value}
+            value={option.value}
+            style={{ color: "rgb(33 61 54)", backgroundColor: "#ffffff" }}
+          >
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {value === "all" ? (
+        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm text-ink/58">
+          {placeholder}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function LibraryPage({
+  onRightPaneChange,
+  onPrimarySelectionChange
+}: LibraryPageProps) {
   const { t } = useTranslation();
   const {
     items,
@@ -233,6 +288,7 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   const [showFolderDialog, setShowFolderDialog] = useState(false);
   const [formatFilter, setFormatFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<string>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | "audio" | "video">("all");
 
   const [playlistDialogSelection, setPlaylistDialogSelection] = useState<string[] | null>(null);
   const [folderDialogSelection, setFolderDialogSelection] = useState<string[] | null>(null);
@@ -422,16 +478,23 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
     [filteredByFolder, formatFilter, sourceFilter, deriveFormat]
   );
 
+  const filteredByKind = useMemo(() => {
+    if (kindFilter === "all") {
+      return filteredByCriteria;
+    }
+    return filteredByCriteria.filter((entry) => entry.kind === kindFilter);
+  }, [filteredByCriteria, kindFilter]);
+
   const visibleItems = useMemo(() => {
     const term = search.trim().toLowerCase();
     if (!term) {
-      return filteredByCriteria;
+      return filteredByKind;
     }
-    return filteredByCriteria.filter((entry) => {
+    return filteredByKind.filter((entry) => {
       const haystack = `${entry.title} ${entry.uploader}`.toLowerCase();
       return haystack.includes(term);
     });
-  }, [filteredByCriteria, search]);
+  }, [filteredByKind, search]);
 
   const audioQueueIds = useMemo(
     () => visibleItems.filter((entry) => entry.kind === "audio").map((entry) => entry.id),
@@ -1013,11 +1076,20 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
       return;
     }
     const pane = (
-      <LibraryPlayerPane items={visibleItems} selectedId={primarySelectedId} onRequestPlay={handlePlay} />
+      <NowPlayingPanel
+        items={items}
+        selectedId={primarySelectedId}
+        onRequestPlay={handlePlay}
+        onPause={handlePause}
+      />
     );
     onRightPaneChange(pane);
     return () => onRightPaneChange(null);
-  }, [handlePlay, onRightPaneChange, primarySelectedId, visibleItems]);
+  }, [handlePause, handlePlay, items, onRightPaneChange, primarySelectedId]);
+
+  useEffect(() => {
+    onPrimarySelectionChange?.(primarySelectedId);
+  }, [onPrimarySelectionChange, primarySelectedId]);
 
   const selectionCount = selectedIds.length;
   const contextMenuNode =
@@ -1106,49 +1178,111 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-1 min-h-0 flex-col pb-0">
-        <header className="sticky top-0 z-10 shrink-0 space-y-4 rounded-3xl bg-white/70 p-6 shadow-soft backdrop-blur supports-[backdrop-filter]:bg-white/60">
-          <div className="flex flex-col gap-4">
-            <div className="space-y-1">
-              <h2 className="text-3xl font-semibold text-ink">{t("library.page.title")}</h2>
-              <p className="text-sm text-ink/60">{t("library.page.subtitle")}</p>
-            </div>
-            <div className="flex w-full flex-wrap items-center gap-3">
-              <PlaylistFilterButton playlists={playlists} activePlaylistId={activePlaylistId} onChange={setActivePlaylistId} />
-              <FolderFilterButton folders={folders} activeFolderId={activeFolderId} onChange={setActiveFolderId} />
-              <button
-                type="button"
-                onClick={() => setShowPlaylistDialog(true)}
-                className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              >
-                {t("library.page.actions.managePlaylists")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowFolderDialog(true)}
-                className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              >
-                {t("library.page.actions.manageFolders")}
-              </button>
-              {activeConversions.length > 0 ? (
+        <header className="sticky top-0 z-10 shrink-0 space-y-3 rounded-[26px] border border-white/40 bg-[linear-gradient(180deg,rgba(255,255,255,0.88),rgba(248,243,231,0.75))] p-4 shadow-card backdrop-blur-xl">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              {([
+                ["all", t("library.filters.kind.all", { defaultValue: "Tous" })],
+                ["audio", t("library.filters.kind.audio", { defaultValue: "Musiques" })],
+                ["video", t("library.filters.kind.video", { defaultValue: "Vidéos" })]
+              ] as Array<[typeof kindFilter, string]>).map(([value, label]) => (
                 <button
+                  key={value}
                   type="button"
-                  onClick={() => setShowConversionProgress(true)}
-                  className="inline-flex h-10 shrink-0 min-w-[168px] items-center justify-center gap-2 rounded-full border border-emerald/40 bg-mint/30 px-3 text-xs font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/50"
+                  onClick={() => setKindFilter(value)}
+                  className={cn(
+                    "rounded-full border px-4 py-2 text-sm font-semibold transition",
+                    kindFilter === value
+                      ? "border-emerald bg-emerald text-white"
+                      : "border-emerald/15 bg-white/85 text-emerald hover:border-emerald/30 hover:bg-mint/25"
+                  )}
                 >
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
-                  {t("library.page.actions.activeConversions")}
-                  <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {activeConversions.length}
-                  </span>
+                  {label}
                 </button>
-              ) : null}
+              ))}
             </div>
+            <div className="flex min-w-[240px] flex-1 items-center gap-3 rounded-[22px] border border-emerald/15 bg-white/85 px-4 py-2.5 sm:max-w-[360px]">
+              <Search className="h-4 w-4 shrink-0 text-emerald/55" strokeWidth={2.2} />
+              <input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                type="search"
+                placeholder={t("library.list.search.placeholder")}
+                className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink/35"
+                aria-label={t("library.list.search.ariaLabel")}
+              />
+            </div>
+
+            {activeConversions.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setShowConversionProgress(true)}
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-emerald/30 bg-mint/40 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-emerald transition hover:border-emerald/50 hover:bg-mint/55"
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
+                {t("library.page.actions.activeConversions")}
+                <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  {activeConversions.length}
+                </span>
+              </button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <PlaylistFilterButton
+              playlists={playlists}
+              activePlaylistId={activePlaylistId}
+              onChange={setActivePlaylistId}
+            />
+            <FolderFilterButton
+              folders={folders}
+              activeFolderId={activeFolderId}
+              onChange={setActiveFolderId}
+            />
+            <CompactFilterSelect
+              value={formatFilter}
+              onChange={setFormatFilter}
+              placeholder={t("library.filters.formatPlaceholder", {
+                defaultValue: "Format"
+              })}
+              allLabel={t("library.list.filters.formatAll")}
+              options={formatOptions.map((option) => ({
+                value: option,
+                label: option.toUpperCase()
+              }))}
+            />
+            <CompactFilterSelect
+              value={sourceFilter}
+              onChange={setSourceFilter}
+              placeholder={t("library.filters.sourcePlaceholder", {
+                defaultValue: "Sources"
+              })}
+              allLabel={t("library.list.filters.sourceAll")}
+              options={sourceOptions.map((option) => ({
+                value: option,
+                label: resolveSourceDisplay(option as LibraryEntry["source"], null)
+              }))}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPlaylistDialog(true)}
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/20 bg-white/85 px-4 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
+            >
+              {t("library.page.actions.managePlaylists")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFolderDialog(true)}
+              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/20 bg-white/85 px-4 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
+            >
+              {t("library.page.actions.manageFolders")}
+            </button>
           </div>
         </header>
 
         <div className="mt-4 flex flex-1 min-h-0 flex-col space-y-4">
           {error ? (
-            <div className="shrink-0 rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
+            <div className="shrink-0 rounded-[24px] border border-coral/30 bg-coral/10 px-4 py-3 text-sm text-coral">
               {error}
             </div>
           ) : null}
@@ -1160,14 +1294,6 @@ export function LibraryPage({ onRightPaneChange }: LibraryPageProps) {
               primarySelectedId={primarySelectedId}
               activeId={activeId}
               isPlaying={isPlaying}
-              formatFilter={formatFilter}
-              formatOptions={formatOptions}
-              sourceFilter={sourceFilter}
-              sourceOptions={sourceOptions}
-              search={search}
-              onFormatFilterChange={(value) => setFormatFilter(value)}
-              onSourceFilterChange={(value) => setSourceFilter(value)}
-              onSearchChange={setSearch}
               onItemClick={(entry, event) => {
                 event.preventDefault();
                 handleSelect(entry, event);

@@ -1,35 +1,56 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { AppShell } from '@/components/layout/AppShell';
+import { PlaybackBar } from '@/components/player/PlaybackBar';
 import { useShortcut } from '@/hooks/useShortcut';
 import type { AppView } from '@/types/app';
 import { DownloadsPage } from '@/pages/Downloads/DownloadsPage';
-import { DetailPane } from '@/pages/Downloads/DetailPane';
 import { LibraryPage } from '@/pages/Library/LibraryPage';
 import { SettingsPage } from '@/pages/Settings/SettingsPage';
-import type {
-  QueueItem,
-  AnalyzeMeta,
-  AnalysisStatus
-} from '@/pages/Downloads/types';
+import type { QueueItem } from '@/pages/Downloads/types';
 import { usePreferencesStore } from '@/store/preferencesStore';
+import { usePlayerStore } from '@/store/playerStore';
 import { useRuntimeHealthStore } from '@/store/runtimeHealthStore';
 import { i18n } from '@/lib/i18n';
+import { isTauriApp, setMiniPlayerWindow, setWindowAlwaysOnTop } from '@/lib/tauri';
+
+const resolveBrowserView = (hash: string): AppView => {
+  switch (hash.replace(/^#/, '').trim()) {
+    case 'library':
+      return 'library';
+    case 'settings':
+      return 'settings';
+    case 'downloads':
+    default:
+      return 'downloads';
+  }
+};
 
 function App() {
-  const [activeView, setActiveView] = useState<AppView>('downloads');
+  const getViewport = () => ({
+    width: typeof window === 'undefined' ? 1280 : window.innerWidth,
+    height: typeof window === 'undefined' ? 800 : window.innerHeight
+  });
+
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    isTauriApp()
+      ? 'downloads'
+      : resolveBrowserView(window.location.hash)
+  );
+  const [supplementCollapsed, setSupplementCollapsed] = useState(false);
+  const [miniPlayerPinned, setMiniPlayerPinned] = useState(false);
+  const [miniPlayerAlwaysOnTop, setMiniPlayerAlwaysOnTop] = useState(false);
+  const [viewport, setViewport] = useState(getViewport);
+  const appliedMiniModeRef = useRef(false);
   const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(
     null
   );
-  const [analysisPreview, setAnalysisPreview] = useState<{
-    status: AnalysisStatus;
-    meta: AnalyzeMeta | null;
-    error?: string | null;
-    url: string;
-  }>({ status: 'idle', meta: null, error: null, url: '' });
-  const [libraryRightPane, setLibraryRightPane] = useState<ReactNode | null>(
+  const [librarySupplementPane, setLibrarySupplementPane] = useState<ReactNode | null>(
     null
   );
+  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(null);
+  const currentPlaybackId = usePlayerStore((state) => state.currentId);
+  const playbackQueueLength = usePlayerStore((state) => state.queue.length);
   const language = usePreferencesStore((state) => state.language);
   const updatesAuto = usePreferencesStore((state) => state.updatesAuto);
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
@@ -45,23 +66,11 @@ function App() {
   const resetStartupToast = useRuntimeHealthStore(
     (state) => state.resetStartupToast
   );
-
-  const handleAnalysisMetaChange = useCallback(
-    (payload: {
-      status: AnalysisStatus;
-      meta: AnalyzeMeta | null;
-      error?: string | null;
-      url: string;
-    }) => {
-      setAnalysisPreview({
-        status: payload.status,
-        meta: payload.meta,
-        error: payload.error ?? null,
-        url: payload.url
-      });
-    },
-    []
-  );
+  const hasPlaybackContext = Boolean(currentPlaybackId) || playbackQueueLength > 0;
+  const autoMiniPlayer =
+    hasPlaybackContext && (viewport.width < 980 || viewport.height < 580);
+  const miniPlayerMode = miniPlayerPinned || autoMiniPlayer;
+  const miniPlayerCompact = miniPlayerMode && viewport.width < 430;
 
   useShortcut('ctrl+j', () => setActiveView('downloads'));
   useShortcut('ctrl+l', () => setActiveView('library'));
@@ -74,38 +83,38 @@ function App() {
     }
   };
 
-  let mainContent: JSX.Element = <div />;
-  let rightPane: ReactNode | undefined;
+  let content: JSX.Element = <div />;
+  let supplement: ReactNode | undefined;
 
   switch (activeView) {
     case 'downloads':
-      mainContent = (
+      content = (
         <DownloadsPage
           selectedItem={selectedQueueItem}
           onSelectItem={setSelectedQueueItem}
-          onAnalysisMetaChange={handleAnalysisMetaChange}
         />
-      );
-      rightPane = (
-        <DetailPane item={selectedQueueItem} analysis={analysisPreview} />
       );
       break;
     case 'library':
-      mainContent = <LibraryPage onRightPaneChange={setLibraryRightPane} />;
-      rightPane = libraryRightPane ?? undefined;
+      content = (
+        <LibraryPage
+          onRightPaneChange={setLibrarySupplementPane}
+          onPrimarySelectionChange={setLibrarySelectedId}
+        />
+      );
+      supplement = librarySupplementPane ?? undefined;
       break;
     case 'settings':
-      mainContent = <SettingsPage />;
-      rightPane = undefined;
+      content = <SettingsPage />;
+      supplement = undefined;
       break;
     default:
-      mainContent = (
+      content = (
         <DownloadsPage
           selectedItem={selectedQueueItem}
           onSelectItem={setSelectedQueueItem}
         />
       );
-      rightPane = <DetailPane item={selectedQueueItem} />;
   }
 
   useEffect(() => {
@@ -113,6 +122,59 @@ function App() {
       void i18n.changeLanguage(language);
     }
   }, [language]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport(getViewport());
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('kava-mini-player', miniPlayerMode);
+    document.body.classList.toggle('kava-mini-player', miniPlayerMode);
+
+    return () => {
+      document.documentElement.classList.remove('kava-mini-player');
+      document.body.classList.remove('kava-mini-player');
+    };
+  }, [miniPlayerMode]);
+
+  useEffect(() => {
+    if (isTauriApp()) {
+      return undefined;
+    }
+
+    const handleHashChange = () => {
+      setActiveView(resolveBrowserView(window.location.hash));
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isTauriApp()) {
+      return;
+    }
+
+    const nextHash = `#${activeView}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
+    }
+  }, [activeView]);
+
+  useEffect(() => {
+    if (activeView !== 'library') {
+      setSupplementCollapsed(false);
+    }
+  }, [activeView]);
 
   useEffect(() => {
     if (!preferencesHydrated) {
@@ -168,13 +230,103 @@ function App() {
     markStartupToastShown();
   }, [markStartupToastShown, runtimeSnapshot, startupToastShown, updatesAuto]);
 
+  const handleToggleMiniPlayer = async () => {
+    const nextMiniState = !miniPlayerMode;
+    const success = await setMiniPlayerWindow(nextMiniState);
+    if (!success) {
+      toast.error(i18n.t('playbackBar.windowToggleFailed', {
+        defaultValue: 'Impossible de changer le mode de fenêtre.'
+      }));
+      return;
+    }
+    appliedMiniModeRef.current = nextMiniState;
+    setMiniPlayerPinned(nextMiniState);
+  };
+
+  const handleToggleMiniPlayerAlwaysOnTop = async () => {
+    const nextValue = !miniPlayerAlwaysOnTop;
+    const success = await setWindowAlwaysOnTop(nextValue);
+    if (!success) {
+      toast.error(i18n.t('playbackBar.pinToggleFailed', {
+        defaultValue: 'Impossible de modifier le mode premier plan.'
+      }));
+      return;
+    }
+    setMiniPlayerAlwaysOnTop(nextValue);
+  };
+
+  useEffect(() => {
+    if (!isTauriApp()) {
+      return;
+    }
+    if (appliedMiniModeRef.current === miniPlayerMode) {
+      return;
+    }
+
+    let cancelled = false;
+    const syncMiniPlayerWindow = async () => {
+      const success = await setMiniPlayerWindow(miniPlayerMode);
+      if (!success) {
+        toast.error(i18n.t('playbackBar.windowToggleFailed', {
+          defaultValue: 'Impossible de changer le mode de fenêtre.'
+        }));
+        return;
+      }
+      if (!cancelled) {
+        appliedMiniModeRef.current = miniPlayerMode;
+      }
+    };
+
+    void syncMiniPlayerWindow();
+    return () => {
+      cancelled = true;
+    };
+  }, [miniPlayerMode]);
+
+  useEffect(() => {
+    if (!isTauriApp()) {
+      return;
+    }
+    void setWindowAlwaysOnTop(miniPlayerMode && miniPlayerAlwaysOnTop);
+  }, [miniPlayerAlwaysOnTop, miniPlayerMode]);
+
+  if (miniPlayerMode) {
+    return (
+      <div className="flex h-dvh min-h-dvh flex-col overflow-hidden bg-transparent">
+        <PlaybackBar
+          miniMode
+          miniCompact={miniPlayerCompact}
+          miniModeForced={miniPlayerPinned}
+          onToggleMiniMode={handleToggleMiniPlayer}
+          miniPlayerAlwaysOnTop={miniPlayerAlwaysOnTop}
+          onToggleMiniPlayerAlwaysOnTop={handleToggleMiniPlayerAlwaysOnTop}
+          preferredEntryId={activeView === 'library' ? librarySelectedId : null}
+        />
+      </div>
+    );
+  }
+
   return (
     <AppShell
       activeView={activeView}
       onNavigate={handleNavigate}
-      main={mainContent}
-      right={rightPane}
-      mainBare={activeView === 'settings'}
+      content={content}
+      supplement={supplement}
+      footerPlayer={
+        <PlaybackBar
+          miniMode={false}
+          miniCompact={false}
+          miniModeForced={miniPlayerPinned}
+          onToggleMiniMode={handleToggleMiniPlayer}
+          miniPlayerAlwaysOnTop={miniPlayerAlwaysOnTop}
+          onToggleMiniPlayerAlwaysOnTop={handleToggleMiniPlayerAlwaysOnTop}
+          preferredEntryId={activeView === 'library' ? librarySelectedId : null}
+        />
+      }
+      contentBare={activeView === 'settings'}
+      sidebarCollapsed
+      supplementCollapsed={supplementCollapsed}
+      onToggleSupplement={() => setSupplementCollapsed((value) => !value)}
     />
   );
 }

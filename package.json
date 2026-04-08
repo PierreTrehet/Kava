@@ -1,5 +1,5 @@
 {
-  "name": "ultimate-downloader",
+  "name": "kava",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -13,6 +13,7 @@
     "setup:wsl": "bash scripts/setup-wsl.sh"
   },
   "dependencies": {
+    "@fontsource/manrope": "^5.2.8",
     "@radix-ui/react-dialog": "^1.0.5",
     "@radix-ui/react-scroll-area": "^1.0.5",
     "@radix-ui/react-tabs": "^1.0.5",
@@ -45,6 +46,7 @@
     "eslint": "^8.56.0",
     "eslint-config-prettier": "^9.1.0",
     "eslint-plugin-react-hooks": "^4.6.0",
+    "playwright": "^1.59.1",
     "postcss": "^8.4.32",
     "prettier": "^3.2.5",
     "tailwindcss": "^3.4.1",

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { cn } from "@/lib/cn";
 import { useTranslation } from "react-i18next";
 import { PasteBar } from "./PasteBar";
-import { QueueList } from "./QueueList";
+import { QueueList, type QueueFilter } from "./QueueList";
 import { enqueueDownloadRequest, useDownloadsState } from "./state";
 import type { QueueItem, AnalyzeMeta, AnalysisStatus, PlaylistEntrySummary } from "./types";
 import { analyzeMedia } from "./ipc";
@@ -206,6 +206,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [manualAnalyzeFeedback, setManualAnalyzeFeedback] = useState(false);
+  const [analysisRefreshToken, setAnalysisRefreshToken] = useState(0);
+  const [queueFilter, setQueueFilter] = useState<QueueFilter>("all");
   const [pendingSelection, setPendingSelection] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
@@ -236,7 +239,53 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
   const isStandardMode = downloadMode === "standard";
   const isPlaylist = analysisMeta?.kind === "playlist";
 
-  const allItems = useMemo(() => [...queueItems, ...activeItems], [queueItems, activeItems]);
+  const allItems = useMemo(
+    () => [...queueItems, ...activeItems, ...completedItems],
+    [activeItems, completedItems, queueItems]
+  );
+  const timelineItems = useMemo(
+    () => [...allItems].sort((a, b) => b.createdAt - a.createdAt),
+    [allItems]
+  );
+  const queueCounts = useMemo(
+    () => ({
+      all: timelineItems.length,
+      active: timelineItems.filter((item) =>
+        ["queued", "analyzing", "ready", "downloading", "postprocessing"].includes(item.state)
+      ).length,
+      paused: timelineItems.filter((item) => item.state === "paused").length,
+      completed: timelineItems.filter((item) =>
+        ["completed", "canceled", "error"].includes(item.state)
+      ).length
+    }),
+    [timelineItems]
+  );
+  const queueFilters = useMemo(
+    () =>
+      [
+        {
+          id: "all",
+          label: t("downloads.queue.filters.all", { defaultValue: "Tous" }),
+          count: queueCounts.all
+        },
+        {
+          id: "active",
+          label: t("downloads.queue.filters.active", { defaultValue: "En cours" }),
+          count: queueCounts.active
+        },
+        {
+          id: "paused",
+          label: t("downloads.queue.filters.paused", { defaultValue: "En pause" }),
+          count: queueCounts.paused
+        },
+        {
+          id: "completed",
+          label: t("downloads.queue.filters.completed", { defaultValue: "Terminés" }),
+          count: queueCounts.completed
+        }
+      ] satisfies Array<{ id: QueueFilter; label: string; count: number }>,
+    [queueCounts, t]
+  );
 
   const notifyAnalysis = useCallback(
     (payload: { status: AnalysisStatus; meta: AnalyzeMeta | null; error?: string | null; url: string }) => {
@@ -403,7 +452,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         setAudioChoices({});
         notifyAnalysis({ status: "error", meta: null, error: message, url: normalizedUrl });
       });
-  }, [draftUrl, notifyAnalysis, pendingSelection]);
+  }, [analysisRefreshToken, draftUrl, notifyAnalysis, pendingSelection]);
 
   useEffect(() => {
     if (downloadMode !== "expert" && showFormatModal) {
@@ -497,6 +546,26 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       setExpertSelection({});
     }
   }, [showFormatModal]);
+
+  useEffect(() => {
+    if (!manualAnalyzeFeedback || analysisStatus === "loading") {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      setManualAnalyzeFeedback(false);
+    }, 650);
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [analysisStatus, manualAnalyzeFeedback]);
+
+  const handleAnalyze = useCallback(() => {
+    if (!draftUrl.trim()) {
+      return;
+    }
+    setManualAnalyzeFeedback(true);
+    setAnalysisRefreshToken((value) => value + 1);
+  }, [draftUrl]);
 
   const expertFormatPlans = useMemo(() => {
     const map: Record<string, DownloadPlan | null> = {};
@@ -1398,119 +1467,187 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     }
   }, [analysisStatus, analysisMeta, downloadMode, hasExpertFormats, isPlaylist, qualityKey]);
 
+  const showDownloadsSupplement =
+    Boolean(selectedItem) ||
+    analysisStatus === "success" ||
+    analysisStatus === "error";
+
   return (
-    <div className="flex h-full flex-col gap-6">
-      <header className="space-y-2">
-        <p className="text-xs uppercase tracking-[0.3em] text-emerald/60">{t("downloads.page.badge")}</p>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-3xl font-semibold text-ink">{t("downloads.page.title")}</h2>
+    <div className="flex h-full min-h-0 flex-col gap-3 overflow-hidden pr-1">
+      <section className="shrink-0 flex flex-col gap-3 rounded-[24px] border border-white/45 bg-[linear-gradient(180deg,rgba(255,255,255,0.85),rgba(248,243,231,0.72))] p-3.5 shadow-card">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center overflow-hidden rounded-full border border-emerald/15 bg-white/85 p-1">
+                <button
+                  type="button"
+                  onClick={() => setDownloadMode("standard")}
+                  className={cn(
+                    "rounded-full px-4 py-2 text-sm font-semibold transition",
+                    isStandardMode
+                      ? "bg-emerald text-white"
+                      : "text-emerald hover:bg-mint/40"
+                  )}
+                >
+                  {t("downloads.page.mode.standard")}
+                </button>
+                {!isPlaylist ? (
+                  <button
+                    type="button"
+                    onClick={() => setDownloadMode("expert")}
+                    className={cn(
+                      "rounded-full px-4 py-2 text-sm font-semibold transition",
+                      !isStandardMode
+                        ? "bg-emerald text-white"
+                        : "text-emerald hover:bg-mint/40"
+                    )}
+                  >
+                    {t("downloads.page.mode.expert")}
+                    </button>
+                  ) : null}
+          </div>
           <button
             type="button"
             onClick={() => setShowSupportModal(true)}
-            className="rounded-full border border-emerald/20 px-3 py-2 text-xs font-semibold text-emerald transition hover:border-emerald/40 hover:bg-mint/20"
+            className="inline-flex items-center justify-center rounded-full border border-emerald/18 bg-white/80 px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
           >
             {t("downloads.page.supportButton")}
           </button>
         </div>
-      </header>
 
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-emerald/20 bg-white/70 px-4 py-3 shadow-soft">
-        <div>
-          <p className="text-xs uppercase tracking-[0.2em] text-emerald/70">{t("downloads.page.mode.badge")}</p>
-          <p className="text-sm text-ink/70">
-            {isPlaylist
-              ? t("downloads.page.mode.playlistHint")
-              : t("downloads.page.mode.description")}
-          </p>
-        </div>
-        <div className="flex items-center overflow-hidden rounded-full border border-emerald/20 bg-white">
-          <button
-            type="button"
-            onClick={() => setDownloadMode("standard")}
-            className={cn(
-              "px-4 py-2 text-sm font-semibold transition",
-              isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
-            )}
-          >
-            {t("downloads.page.mode.standard")}
-          </button>
-          {!isPlaylist ? (
-            <button
-              type="button"
-              onClick={() => setDownloadMode("expert")}
-              className={cn(
-                "px-4 py-2 text-sm font-semibold transition",
-                !isStandardMode ? "bg-emerald text-white" : "text-emerald hover:bg-mint/40"
-              )}
-            >
-              {t("downloads.page.mode.expert")}
-            </button>
-          ) : null}
-        </div>
+        <PasteBar
+          value={draftUrl}
+          analyzing={analysisStatus === "loading" || manualAnalyzeFeedback}
+          downloadBusy={downloadBusy}
+          onValueChange={setDraftUrl}
+          onAnalyze={handleAnalyze}
+          showStandardControls={allowStandardControls}
+          standardChoices={standardChoiceOptions}
+          selectedStandardChoice={selectedStandardChoice}
+          onSelectStandardChoice={(id) => setSelectedStandardChoice(id)}
+          onStandardDownload={handleStandardDownload}
+          standardDisabled={downloadBusy || !selectedStandardPlan}
+          showExpertButton={!isPlaylist && downloadMode === "expert" && analysisStatus === "success"}
+          expertDisabled={expertModalDisabled}
+          onExpertClick={() => setShowFormatModal(true)}
+          showPlaylistButton={isPlaylist && analysisStatus === "success"}
+          onOpenPlaylist={() => setShowPlaylistModal(true)}
+        />
+
+        {isPlaylist ? (
+          <div className="flex items-center gap-2 rounded-[22px] border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 shadow-innerSoft">
+            <AlertTriangle className="h-4 w-4 text-amber-500" />
+            <span>{t("downloads.playlist.banner")}</span>
+          </div>
+        ) : null}
+
+        {analysisStatus === "error" && analysisError ? (
+          <div className="rounded-[22px] border border-coral/30 bg-coral/10 px-4 py-3 text-sm text-coral">
+            {analysisError}
+          </div>
+        ) : null}
+
+        {error ? (
+          <div className="rounded-[22px] border border-coral/30 bg-coral/10 px-4 py-3 text-sm text-coral">
+            {error}
+          </div>
+        ) : null}
       </section>
 
-      <PasteBar
-        value={draftUrl}
-        analyzing={analysisStatus === "loading"}
-        downloadBusy={downloadBusy}
-        onValueChange={setDraftUrl}
-        showStandardControls={allowStandardControls}
-        standardChoices={standardChoiceOptions}
-        selectedStandardChoice={selectedStandardChoice}
-        onSelectStandardChoice={(id) => setSelectedStandardChoice(id)}
-        onStandardDownload={handleStandardDownload}
-        standardDisabled={downloadBusy || !selectedStandardPlan}
-        showExpertButton={!isPlaylist && downloadMode === "expert" && analysisStatus === "success"}
-        expertDisabled={expertModalDisabled}
-        onExpertClick={() => setShowFormatModal(true)}
-        showPlaylistButton={isPlaylist && analysisStatus === "success"}
-        onOpenPlaylist={() => setShowPlaylistModal(true)}
-      />
-      {isPlaylist ? (
-        <div className="flex items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 shadow-innerSoft">
-          <AlertTriangle className="h-4 w-4 text-amber-500" />
-          <span>{t("downloads.playlist.banner")}</span>
+      <div
+        className={cn(
+          "grid min-h-0 flex-1 gap-4 overflow-hidden",
+          showDownloadsSupplement
+            ? "xl:grid-cols-[minmax(0,1fr)_320px]"
+            : "grid-cols-1"
+        )}
+      >
+        <section className="flex h-[calc(100dvh-18rem)] min-h-[360px] flex-col overflow-hidden rounded-[24px] border border-white/45 bg-[var(--surface-1)] p-4 shadow-card">
+          <div className="flex flex-col gap-3 border-b border-emerald/10 pb-3 lg:flex-row lg:items-center lg:justify-between">
+            <h3 className="text-xl font-semibold text-ink">
+              {t("downloads.queue.title", {
+                defaultValue: "File d'attente"
+              })}
+            </h3>
+
+            <div className="flex flex-wrap gap-2">
+              {queueFilters.map((filter) => (
+                <button
+                  key={filter.id}
+                  type="button"
+                  onClick={() => setQueueFilter(filter.id)}
+                  className={cn(
+                    "inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition",
+                    queueFilter === filter.id
+                      ? "border-emerald bg-emerald text-white"
+                      : "border-emerald/15 bg-white/80 text-emerald hover:border-emerald/35 hover:bg-mint/25"
+                  )}
+                >
+                  <span>{filter.label}</span>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[11px] font-bold",
+                      queueFilter === filter.id
+                        ? "bg-white/18 text-white"
+                        : "bg-emerald/10 text-emerald"
+                    )}
+                  >
+                    {filter.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-4 min-h-0 flex-1 overflow-hidden">
+            <QueueList
+              items={timelineItems}
+              activeFilter={queueFilter}
+              loading={loading}
+              selectedId={selectedItem?.id ?? null}
+              onSelect={handleSelectQueueItem}
+              onPause={actions.pause}
+              onResume={actions.resume}
+              onCancel={actions.cancel}
+              onClean={(id) => actions.remove(id)}
+              onCleanAll={async () => {
+                await Promise.all(completedItems.map((item) => actions.remove(item.id)));
+                actions.refresh().catch((err) => {
+                  console.error("downloads: refresh after clean all failed", err);
+                });
+              }}
+              onRequestPlaylist={openPlaylistDialog}
+              onRequestFolder={openFolderDialog}
+            />
+          </div>
+        </section>
+
+        {showDownloadsSupplement ? (
+          <div className="hidden min-h-0 xl:block">
+          <DetailPane
+            item={selectedItem}
+            analysis={{
+              status: analysisStatus,
+              meta: analysisMeta,
+              error: analysisError,
+              url: draftUrl.trim()
+            }}
+          />
         </div>
-      ) : null}
+        ) : null}
+      </div>
 
-      {analysisStatus === "error" && analysisError ? (
-        <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
-          {analysisError}
-        </div>
-      ) : null}
-
-      {error ? (
-        <div className="rounded-2xl border border-coral/40 bg-coral/10 px-4 py-3 text-sm text-coral">
-          {error}
-        </div>
-      ) : null}
-
-      <QueueList
-        downloadingItems={[...queueItems, ...activeItems]}
-        completedItems={completedItems}
-        loading={loading}
-        selectedId={selectedItem?.id ?? null}
-        onSelect={handleSelectQueueItem}
-        onPause={actions.pause}
-        onResume={actions.resume}
-        onCancel={actions.cancel}
-        onClean={(id) => actions.remove(id)}
-        onCleanAll={async () => {
-          await Promise.all(completedItems.map((item) => actions.remove(item.id)));
-          actions.refresh().catch((err) => {
-            console.error("downloads: refresh after clean all failed", err);
-          });
-        }}
-        onRequestPlaylist={openPlaylistDialog}
-        onRequestFolder={openFolderDialog}
-      />
-
-      <div className="xl:hidden">
+      {showDownloadsSupplement ? (
+        <div className="xl:hidden">
         <DetailPane
           item={selectedItem}
-          analysis={{ status: analysisStatus, meta: analysisMeta, error: analysisError, url: draftUrl.trim() }}
+          analysis={{
+            status: analysisStatus,
+            meta: analysisMeta,
+            error: analysisError,
+            url: draftUrl.trim()
+          }}
         />
-      </div>
+        </div>
+      ) : null}
 
       <PlatformSupportModal open={showSupportModal} onOpenChange={setShowSupportModal} />
 

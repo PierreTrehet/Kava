@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import { isTauriApp } from "@/lib/tauri";
 import {
   convertControl,
   convertList,
@@ -36,7 +37,7 @@ type ConversionStore = {
 let conversionListener: Promise<UnlistenFn> | null = null;
 
 export const useConversionStore = create<ConversionStore>((set) => {
-  if (typeof window !== "undefined" && !conversionListener) {
+  if (isTauriApp() && !conversionListener) {
     const listener = listen<ConversionEventPayload>(CONVERSION_EVENT, (event) => {
       const { job, removed } = event.payload;
       set((state) => {

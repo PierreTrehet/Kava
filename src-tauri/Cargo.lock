@@ -1753,6 +1753,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "kava"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.21.7",
+ "chrono",
+ "directories",
+ "dirs",
+ "id3",
+ "libloading",
+ "once_cell",
+ "parking_lot",
+ "reqwest",
+ "rusqlite",
+ "sanitize-filename",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-normalization",
+ "url",
+ "uuid",
+ "walkdir",
+ "windows-sys 0.52.0",
+]
+
+[[package]]
 name = "kuchikiki"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3943,38 +3975,6 @@ name = "typenum"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "562d481066bde0658276a35467c4af00bdc6ee726305698a55b86e61d7ad82bb"
-
-[[package]]
-name = "ultimate-downloader"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.21.7",
- "chrono",
- "directories",
- "dirs",
- "id3",
- "libloading",
- "once_cell",
- "parking_lot",
- "reqwest",
- "rusqlite",
- "sanitize-filename",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "url",
- "uuid",
- "walkdir",
- "windows-sys 0.52.0",
-]
 
 [[package]]
 name = "unicode-ident"

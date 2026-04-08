@@ -6,8 +6,8 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["Inter", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"],
-        display: ["Inter", "system-ui", "-apple-system", "BlinkMacSystemFont", "Segoe UI", "sans-serif"]
+        sans: ["Manrope", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        display: ["Manrope", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"]
       },
       colors: {
         background: "hsl(var(--background))",
@@ -22,24 +22,31 @@ const config: Config = {
           DEFAULT: "hsl(var(--secondary))",
           foreground: "hsl(var(--secondary-foreground))"
         },
-        cream: "#F5F1E9",
-        mint: "#E9F3EE",
-        sage: "#BFD9CD",
-        emerald: "#1F6D58",
-        coral: "#F06F4A",
-        sand: "#EAD9BF",
-        ink: "#5B6E67"
+        cream: "#F8F3E7",
+        mint: "#E7F3EC",
+        sage: "#A9D2B3",
+        emerald: "#1D6B4F",
+        coral: "#D98238",
+        sand: "#E9D8A6",
+        ink: "#17352A",
+        deep: "#0F241E",
+        lagoon: "#2A7B62",
+        mist: "#F3F8F4",
+        sun: "#E6B34A"
       },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
         sm: "calc(var(--radius) - 4px)",
         xl: "1.25rem",
-        "2xl": "2rem"
+        "2xl": "2rem",
+        "3xl": "2.25rem"
       },
       boxShadow: {
-        soft: "0 6px 16px rgba(23, 60, 52, 0.08)",
-        innerSoft: "inset 0 1px 0 rgba(255, 255, 255, 0.6)"
+        soft: "0 18px 40px rgba(15, 36, 30, 0.10)",
+        innerSoft: "inset 0 1px 0 rgba(255, 255, 255, 0.75)",
+        shell: "0 32px 80px rgba(8, 27, 21, 0.16)",
+        card: "0 14px 30px rgba(15, 36, 30, 0.08)"
       },
       transitionTimingFunction: {
         "decelerate.120": "cubic-bezier(0.2, 0, 0, 1)",

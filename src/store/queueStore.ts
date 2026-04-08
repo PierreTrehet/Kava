@@ -1,5 +1,6 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { create } from "zustand";
+import { isTauriApp } from "@/lib/tauri";
 
 import {
   cancelJob,
@@ -43,7 +44,7 @@ type QueueStore = {
 let queueEventListener: Promise<UnlistenFn> | null = null;
 
 export const useQueueStore = create<QueueStore>((set) => {
-  if (typeof window !== "undefined" && !queueEventListener) {
+  if (isTauriApp() && !queueEventListener) {
     const listenerPromise = listen<QueueEventPayload>(QUEUE_EVENT, (event) => {
       const { job, removed } = event.payload;
       set((state) => {

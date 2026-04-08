@@ -209,7 +209,7 @@ impl Database {
     pub fn new() -> Result<Self> {
         let base_dir = resolve_data_dir()?;
         std::fs::create_dir_all(&base_dir).context("unable to create data directory")?;
-        let db_path = base_dir.join("ultimate_downloader.db");
+        let db_path = base_dir.join("kava.db");
         let conn = Connection::open(db_path).context("failed to open sqlite connection")?;
         let db = Self {
             conn: Mutex::new(conn),
@@ -1374,14 +1374,14 @@ impl Database {
 }
 
 fn resolve_data_dir() -> Result<PathBuf> {
-    if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
     {
         return Ok(project_dirs.data_dir().to_path_buf());
     }
 
     let fallback = std::env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".ultimate_downloader");
+        .join(".kava");
     Ok(fallback)
 }
 

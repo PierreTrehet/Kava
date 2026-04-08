@@ -1,4 +1,4 @@
-# Ultimate Downloader (Windows)
+# Kava (Windows)
 
 Application desktop Windows basee sur Tauri + React conforme au cahier des charges defini dans `AGENTS.md`.
 

@@ -33,7 +33,7 @@ impl Default for AppState {
             Ok(jobs) => jobs,
             Err(err) => {
                 tracing::warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     %err,
                     "failed to restore download queue from database"
                 );
@@ -73,7 +73,7 @@ impl Default for AppState {
 impl AppState {
     pub fn enqueue_job(&self, mut job: DownloadJob) -> Result<()> {
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job.id,
             "queueing job"
         );
@@ -90,7 +90,7 @@ impl AppState {
             .context("failed to persist download")?;
 
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job.id,
             "job persisted"
         );

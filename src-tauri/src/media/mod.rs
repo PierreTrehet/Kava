@@ -118,14 +118,14 @@ pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
 
 pub fn runtime_bin_dir() -> PathBuf {
     let platform_dir = platform_dir_name();
-    if let Some(project_dirs) = ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
     {
         return project_dirs.data_dir().join("bin").join(platform_dir);
     }
 
     env::current_dir()
         .unwrap_or_else(|_| PathBuf::from("."))
-        .join(".ultimate_downloader")
+        .join(".kava")
         .join("bin")
         .join(platform_dir)
 }
@@ -140,7 +140,7 @@ fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<Resolve
 
     if let Some(path) = find_in_roots(&[runtime_root], &filenames) {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             path = %path.display(),
             "selected runtime binary"
         );
@@ -152,14 +152,14 @@ fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<Resolve
 
     if let Some(resource_root) = app.path_resolver().resource_dir() {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             root = %resource_root.display(),
             "resource root"
         );
         let resource_roots = candidate_search_roots(&resource_root, kind);
         if let Some(path) = find_in_roots(&resource_roots, &filenames) {
             debug!(
-                target = "ultimate_downloader",
+                target = "kava",
                 path = %path.display(),
                 "selected bundled binary"
             );
@@ -174,7 +174,7 @@ fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<Resolve
     let dev_roots = candidate_search_roots(&manifest_dir, kind);
     if let Some(path) = find_in_roots(&dev_roots, &filenames) {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             path = %path.display(),
             "selected dev binary"
         );
@@ -186,7 +186,7 @@ fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<Resolve
 
     if let Some(path) = find_in_path(&filenames) {
         debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             path = %path.display(),
             "using system binary"
         );
@@ -390,7 +390,7 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
         let stderr = stderr.trim();
         if stderr.contains("Requested format is not available") {
             warn!(
-                target = "ultimate_downloader",
+                target = "kava",
                 url = %url_owned,
                 "yt-dlp returned unavailable format during analysis, retrying with fallback selector"
             );
@@ -443,7 +443,7 @@ pub fn default_output_dir(target: &str) -> PathBuf {
         dirs::video_dir().or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
     };
 
-    candidate.unwrap_or_else(|| std::env::temp_dir().join("UltimateDownloader"))
+    candidate.unwrap_or_else(|| std::env::temp_dir().join("Kava"))
 }
 
 pub async fn discover_downloaded_file(

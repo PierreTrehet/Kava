@@ -142,6 +142,52 @@ fn infer_kind_from_path(path: &Path) -> Option<TargetKind> {
     None
 }
 
+fn resolve_sidecar_artwork_path(media_path: &Path) -> Option<String> {
+    let parent = media_path.parent()?;
+    let stem = media_path.file_stem()?.to_str()?.trim();
+    if stem.is_empty() {
+        return None;
+    }
+
+    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
+    let entries = fs::read_dir(parent).ok()?;
+
+    for entry in entries.flatten() {
+        let candidate = entry.path();
+        if !candidate.is_file() {
+            continue;
+        }
+        if candidate == media_path {
+            continue;
+        }
+        let candidate_stem = match candidate.file_stem().and_then(|value| value.to_str()) {
+            Some(value) if value.eq_ignore_ascii_case(stem) => value,
+            _ => continue,
+        };
+        if candidate_stem.is_empty() {
+            continue;
+        }
+        let extension = match candidate.extension().and_then(|ext| ext.to_str()) {
+            Some(ext) => ext.to_ascii_lowercase(),
+            None => continue,
+        };
+        let priority = match extension.as_str() {
+            "png" => 0,
+            "jpg" | "jpeg" => 1,
+            "webp" => 2,
+            "bmp" => 3,
+            "gif" => 4,
+            _ => continue,
+        };
+        candidates.push((priority, candidate));
+    }
+
+    candidates
+        .into_iter()
+        .min_by_key(|(priority, _)| *priority)
+        .map(|(_, path)| normalize_path(&path))
+}
+
 fn relocate_media_file(source_path: &Path, destination_dir: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(destination_dir).map_err(|err| format!("MOVE_FAILED: {}", err))?;
 
@@ -279,7 +325,7 @@ pub struct PlaylistEntryInfo {
 #[tauri::command]
 pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeUrlResponse {
     tracing::info!(
-        target = "ultimate_downloader",
+        target = "kava",
         url = %payload.url,
         "analyze_url invoked"
     );
@@ -295,7 +341,7 @@ pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeU
         };
     } else if let Err(error) = playlist_result.as_ref() {
         tracing::debug!(
-            target = "ultimate_downloader",
+            target = "kava",
             url = %payload.url,
             %error,
             "playlist inspection failed; attempting single-item analysis"
@@ -319,7 +365,7 @@ pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeU
         },
         Err(error) => {
             tracing::warn!(
-                target = "ultimate_downloader",
+                target = "kava",
                 url = %payload.url,
                 %error,
                 "analyze via yt-dlp failed"
@@ -446,7 +492,7 @@ pub async fn enqueue_download(
     });
 
     tracing::info!(
-        target = "ultimate_downloader",
+        target = "kava",
         url = %url,
         target_kind = %target.as_str(),
         playlist_entries = playlist_entries,
@@ -520,7 +566,7 @@ pub async fn enqueue_download(
 
     if let Err(err) = state.sync_download_meta_from_job(&job_clone) {
         warn!(
-            target = "ultimate_downloader",
+            target = "kava",
             job_id = %job_clone.id,
             %err,
             "failed to persist initial download metadata"
@@ -528,7 +574,7 @@ pub async fn enqueue_download(
     }
 
     tracing::info!(
-        target = "ultimate_downloader",
+        target = "kava",
         job_id = %id,
         url = %url,
         target = %target.as_str(),
@@ -874,7 +920,7 @@ async fn discover_files(
                 Ok(summary) => Some(summary),
                 Err(error) => {
                     tracing::debug!(
-                        target = "ultimate_downloader",
+                        target = "kava",
                         path = %path.display(),
                         %error,
                         "unable to extract metadata while scanning library"
@@ -950,7 +996,8 @@ async fn discover_files(
                     path: display_path.clone(),
                     artwork_path: summary
                         .as_ref()
-                        .and_then(|meta| meta.cover_data_url.clone()),
+                        .and_then(|meta| meta.cover_data_url.clone())
+                        .or_else(|| resolve_sidecar_artwork_path(path)),
                     webpage_url: source_url,
                     duration_sec: summary.as_ref().and_then(|meta| meta.duration_sec),
                     size_bytes,
@@ -1284,7 +1331,7 @@ pub async fn library_get_items(
             };
             if let Err(error) = state.upsert_download_metadata(meta_record) {
                 warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     item_id = %record.id,
                     %error,
                     "library_get_items: failed to create metadata snapshot"
@@ -1525,7 +1572,7 @@ pub async fn library_get_items(
         if record.path.as_deref() != Some(repaired_item.path.as_str()) {
             if let Err(error) = state.update_download_path(&record.id, Some(&repaired_item.path)) {
                 warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     item_id = %record.id,
                     path = %repaired_item.path,
                     %error,
@@ -2008,13 +2055,13 @@ pub async fn system_update_ytdlp(
 #[tauri::command]
 pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
     let mut base_dir = if let Some(project_dirs) =
-        ProjectDirs::from("com", "UltimateDownloader", "UltimateDownloader")
+        ProjectDirs::from("com", "Kava", "Kava")
     {
         project_dirs.data_dir().to_path_buf()
     } else {
         env::current_dir()
             .map_err(|err| err.to_string())?
-            .join(".ultimate_downloader")
+            .join(".kava")
     };
     base_dir.push("logs");
 
@@ -2952,7 +2999,7 @@ pub async fn shell_open_path(app: AppHandle, path: String) -> Result<CommandStat
     let target_str = target.to_string_lossy().to_string();
     if let Err(err) = shell::open(&app.shell_scope(), &target_str, None) {
         tracing::warn!(
-            target = "ultimate_downloader",
+            target = "kava",
             path = %target_str,
             error = %err,
             "shell::open failed, attempting OS-specific fallback"
@@ -3054,7 +3101,7 @@ pub async fn library_remove_items(
                 .map_err(|err| err.to_string())?;
         } else {
             warn!(
-                target = "ultimate_downloader",
+                target = "kava",
                 library_id = %id,
                 "library_remove_items: record not found, attempting filesystem fallback"
             );
@@ -3195,7 +3242,7 @@ pub async fn player_load(
 ) -> Result<PlayerSnapshot, String> {
     let path = normalize_path_str(&payload.path).into_owned();
     info!(
-        target = "ultimate_downloader",
+        target = "kava",
         path = %path,
         kind = %payload.kind,
         "player_load requested"
@@ -3205,7 +3252,7 @@ pub async fn player_load(
     match controller.load(&app, &path, kind) {
         Ok(snapshot) => {
             info!(
-                target = "ultimate_downloader",
+                target = "kava",
                 path = %snapshot.path,
                 "player_load succeeded"
             );
@@ -3213,7 +3260,7 @@ pub async fn player_load(
         }
         Err(err) => {
             error!(
-                target = "ultimate_downloader",
+                target = "kava",
                 path = %path,
                 %err,
                 "player_load failed"

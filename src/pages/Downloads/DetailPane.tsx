@@ -63,9 +63,14 @@ export function DetailPane({ item, analysis }: DetailPaneProps) {
   return (
     <div className="flex h-full flex-col gap-6 overflow-y-auto pr-1">
       <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
-        <div className="aspect-square w-full overflow-hidden rounded-2xl bg-mint/40">
+        <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-mint/25 p-3">
           {meta?.thumbUrl ? (
-            <img src={meta.thumbUrl} alt={meta.title} className="h-full w-full object-cover" loading="lazy" />
+            <img
+              src={meta.thumbUrl}
+              alt={meta.title}
+              className="h-full w-full rounded-xl object-contain"
+              loading="lazy"
+            />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-4xl font-semibold text-emerald/80">
               {meta?.title?.slice(0, 1).toUpperCase() ?? "?"}
@@ -105,6 +110,15 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
   if (status === "loading") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-emerald/70 shadow-innerSoft">
+        <div className="flex items-end gap-1.5">
+          {[0, 150, 300].map((delay) => (
+            <span
+              key={delay}
+              className="h-4 w-1 rounded-full bg-emerald/80 animate-[kava-eq_1s_ease-in-out_infinite]"
+              style={{ animationDelay: `${delay}ms` }}
+            />
+          ))}
+        </div>
         <p className="text-sm font-medium text-emerald">{t("downloads.detail.preview.loading.title")}</p>
         <p className="text-xs text-emerald/60 break-all">
           {t("downloads.detail.preview.loading.subtitle", {
@@ -132,9 +146,14 @@ function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
     return (
       <div className="flex h-full flex-col gap-6">
         <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
-          <div className="aspect-square w-full overflow-hidden rounded-2xl bg-mint/40">
+          <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-mint/25 p-3">
             {displayThumb ? (
-              <img src={displayThumb} alt={meta.title} className="h-full w-full object-cover" loading="lazy" />
+              <img
+                src={displayThumb}
+                alt={meta.title}
+                className="h-full w-full rounded-xl object-contain"
+                loading="lazy"
+              />
             ) : (
               <div className="flex h-full w-full items-center justify-center text-4xl font-semibold text-emerald/80">
                 {meta.title.slice(0, 1).toUpperCase()}

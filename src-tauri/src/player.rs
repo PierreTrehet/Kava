@@ -163,7 +163,7 @@ impl PlayerController {
             }
             Err(error) => {
                 warn!(
-                    target = "ultimate_downloader",
+                    target = "kava",
                     %error,
                     path = %path,
                     "unable to load media with mpv, falling back to HTML media element"

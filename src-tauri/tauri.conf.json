@@ -16,10 +16,12 @@
         "label": "main",
         "title": "Kava",
         "fullscreen": false,
+        "transparent": true,
+        "decorations": true,
         "width": 1280,
         "height": 800,
-        "minWidth": 1024,
-        "minHeight": 720,
+        "minWidth": 420,
+        "minHeight": 180,
         "resizable": true
       }
     ],
@@ -33,7 +35,7 @@
         "resources/bin/**/*",
         "resources/lib/**/*"
       ],
-      "identifier": "com.example.ultimatedownloader",
+      "identifier": "com.kava.desktop",
       "icon": [
         "icons/icon.ico",
         "icons/icon.png"
@@ -49,6 +51,9 @@
       "csp": null
     },
     "allowlist": {
+      "window": {
+        "all": true
+      },
       "fs": {
         "all": true
       },

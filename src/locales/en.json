@@ -65,7 +65,7 @@
   "appShell": {
     "brand": {
       "name": "Kava",
-      "tagline": "Ultimate Downloader"
+      "tagline": "Kava"
     },
     "nav": {
       "downloads": {
@@ -244,7 +244,11 @@
         "default": "Analysis failed. Check the link and try again.",
         "invalidUrl": "Invalid URL. Check the link before retrying.",
         "ytdlpGeneric": "Analysis failed: yt-dlp returned an error.",
-        "ytdlpMessage": "Analysis failed: {{message}}"
+        "ytdlpMessage": "Analysis failed: {{message}}",
+        "temporarilyUnavailable": "This content is temporarily unavailable. Please try again shortly.",
+        "privateContent": "This content is not publicly available or requires a sign-in.",
+        "unsupported": "This source cannot be analyzed correctly right now.",
+        "geoRestricted": "This content is not available in your region."
       }
     },
     "pasteBar": {

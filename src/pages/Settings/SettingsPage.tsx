@@ -17,6 +17,7 @@ import {
   type RuntimeHealthSnapshot,
   type RuntimeYtDlpHealth
 } from '@/lib/ipc';
+import { isTauriApp } from '@/lib/tauri';
 import { LANGUAGE_DEFINITIONS, type SupportedLanguage } from '@/data/languages';
 import {
   usePreferencesStore,
@@ -330,6 +331,9 @@ export function SettingsPage() {
       if (!trimmed) {
         return { resolved: '', exists: false, loading: false };
       }
+      if (!isTauriApp()) {
+        return { resolved: trimmed, exists: true, loading: false };
+      }
       let resolved = trimmed;
       try {
         if (trimmed.startsWith('~')) {
@@ -437,6 +441,9 @@ export function SettingsPage() {
   }, [draft, savedSnapshot, persistDraft]);
 
   const handleBrowse = useCallback(async (field: 'audioDir' | 'videoDir') => {
+    if (!isTauriApp()) {
+      return;
+    }
     const result = await openDialog({ directory: true });
     if (!result) {
       return;
@@ -466,6 +473,11 @@ export function SettingsPage() {
   const handleCreateFolder = useCallback(
     async (meta: PathStatus, field: 'audioDir' | 'videoDir') => {
       if (!meta.resolved) {
+        return;
+      }
+      if (!isTauriApp()) {
+        setDraft((prev) => (prev ? { ...prev, [field]: meta.resolved } : prev));
+        toast.success(t('settings.downloads.createSuccess'));
         return;
       }
       const confirmed = window.confirm(
@@ -615,43 +627,43 @@ export function SettingsPage() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-8">
-        <div className="mx-auto w-full max-w-3xl space-y-12 pb-12">
-          <header className="flex flex-col gap-4">
-            <div>
-              <h1 className="text-3xl font-semibold text-ink">
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
+        <div className="mx-auto w-full max-w-5xl space-y-6 pb-28">
+          <header className="sticky top-0 z-10 rounded-[28px] border border-white/45 bg-[linear-gradient(180deg,rgba(255,255,255,0.92),rgba(248,243,231,0.8))] p-5 shadow-card backdrop-blur-xl">
+            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+              <h1 className="text-3xl font-semibold tracking-tight text-ink">
                 {t('settings.title')}
               </h1>
-              <p className="text-sm text-ink/70">{t('settings.subtitle')}</p>
+              <nav
+                className="flex flex-wrap items-center gap-3"
+                aria-label={t('settings.sections.navigation')}
+              >
+                <a className={anchorClass} href="#downloads">
+                  {t('settings.sections.downloads')}
+                </a>
+                <a className={anchorClass} href="#language">
+                  {t('settings.sections.language')}
+                </a>
+                <a className={anchorClass} href="#system">
+                  {t('settings.sections.system')}
+                </a>
+              </nav>
             </div>
-            <nav
-              className="flex flex-wrap items-center gap-4"
-              aria-label={t('settings.sections.navigation')}
-            >
-              <a className={anchorClass} href="#downloads">
-                {t('settings.sections.downloads')}
-              </a>
-              <a className={anchorClass} href="#language">
-                {t('settings.sections.language')}
-              </a>
-              <a className={anchorClass} href="#system">
-                {t('settings.sections.system')}
-              </a>
-            </nav>
           </header>
 
-          <section id="downloads" className="flex flex-col gap-6">
+          <section id="downloads" className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-xl font-semibold text-ink">
+              <h2 className="text-2xl font-semibold text-ink">
                 {t('settings.downloads.title')}
               </h2>
               <p className="text-sm text-ink/60">
                 {t('settings.downloads.description')}
               </p>
             </header>
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
+
+            <div className="grid gap-4 xl:grid-cols-3">
+              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
                 <label
                   className="text-sm font-semibold text-ink"
                   htmlFor="download-quality"
@@ -666,31 +678,30 @@ export function SettingsPage() {
                       prev
                         ? {
                             ...prev,
-                            downloadQuality: event.target
-                              .value as DownloadQuality
+                            downloadQuality: event.target.value as DownloadQuality
                           }
                         : prev
                     )
                   }
-                  className="w-full rounded-xl border border-emerald/30 bg-white px-4 py-2 text-sm text-ink transition focus:border-emerald/50 focus:outline-none focus:ring-2 focus:ring-emerald/20"
+                  className="mt-3 w-full rounded-[20px] border border-emerald/18 bg-white px-4 py-3 pr-10 text-[13px] text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
                 >
                   {QUALITY_OPTIONS.map((option) => (
-                    <option key={option} value={option}>
+                    <option key={option} value={option} className="bg-white text-ink">
                       {t(`settings.downloads.quality.${option}`)}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
                 <label
                   className="text-sm font-semibold text-ink"
                   htmlFor="audio-dir"
                 >
                   {t('settings.downloads.audioDirLabel')}
                 </label>
-                <div className="flex flex-col gap-2 rounded-xl border border-emerald/30 bg-white/80 p-4">
-                  <div className="flex gap-2">
+                <div className="mt-3 flex flex-col gap-3">
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       id="audio-dir"
                       value={draft.audioDir}
@@ -701,12 +712,12 @@ export function SettingsPage() {
                             : prev
                         )
                       }
-                      className="flex-1 rounded-lg border border-emerald/20 bg-white px-3 py-2 text-sm text-ink transition focus:border-emerald/50 focus:outline-none focus:ring-2 focus:ring-emerald/20"
+                      className="min-w-0 flex-1 rounded-[18px] border border-emerald/18 bg-white px-3 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
                     />
                     <button
                       type="button"
                       onClick={() => handleBrowse('audioDir')}
-                      className="rounded-lg border border-emerald/40 px-3 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                      className="shrink-0 rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
                     >
                       {t('settings.downloads.browse')}
                     </button>
@@ -724,26 +735,22 @@ export function SettingsPage() {
                         <button
                           type="button"
                           onClick={() => handleOpenFolder(audioPath.resolved)}
-                          className="rounded-full border border-emerald/40 px-2 py-1 font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                          className="rounded-full border border-emerald/30 px-3 py-1 font-semibold text-emerald transition hover:border-emerald/45 hover:bg-mint/25"
                         >
                           {t('settings.downloads.open')}
                         </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={() =>
-                            handleCreateFolder(audioPath, 'audioDir')
-                          }
-                          className="rounded-full border border-coral/60 px-2 py-1 font-semibold text-coral transition hover:border-coral/80 hover:bg-coral/10"
+                          onClick={() => handleCreateFolder(audioPath, 'audioDir')}
+                          className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
                         >
                           {t('settings.downloads.create')}
                         </button>
                       )}
                     </div>
                   ) : null}
-                  {!audioPath.loading &&
-                  !audioPath.exists &&
-                  audioPath.resolved ? (
+                  {!audioPath.loading && !audioPath.exists && audioPath.resolved ? (
                     <p className="text-xs text-coral">
                       {t('settings.downloads.missing')}
                     </p>
@@ -751,15 +758,15 @@ export function SettingsPage() {
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
+              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
                 <label
                   className="text-sm font-semibold text-ink"
                   htmlFor="video-dir"
                 >
                   {t('settings.downloads.videoDirLabel')}
                 </label>
-                <div className="flex flex-col gap-2 rounded-xl border border-emerald/30 bg-white/80 p-4">
-                  <div className="flex gap-2">
+                <div className="mt-3 flex flex-col gap-3">
+                  <div className="flex flex-col gap-2 sm:flex-row">
                     <input
                       id="video-dir"
                       value={draft.videoDir}
@@ -770,12 +777,12 @@ export function SettingsPage() {
                             : prev
                         )
                       }
-                      className="flex-1 rounded-lg border border-emerald/20 bg-white px-3 py-2 text-sm text-ink transition focus:border-emerald/50 focus:outline-none focus:ring-2 focus:ring-emerald/20"
+                      className="min-w-0 flex-1 rounded-[18px] border border-emerald/18 bg-white px-3 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
                     />
                     <button
                       type="button"
                       onClick={() => handleBrowse('videoDir')}
-                      className="rounded-lg border border-emerald/40 px-3 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                      className="shrink-0 rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
                     >
                       {t('settings.downloads.browse')}
                     </button>
@@ -793,26 +800,22 @@ export function SettingsPage() {
                         <button
                           type="button"
                           onClick={() => handleOpenFolder(videoPath.resolved)}
-                          className="rounded-full border border-emerald/40 px-2 py-1 font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
+                          className="rounded-full border border-emerald/30 px-3 py-1 font-semibold text-emerald transition hover:border-emerald/45 hover:bg-mint/25"
                         >
                           {t('settings.downloads.open')}
                         </button>
                       ) : (
                         <button
                           type="button"
-                          onClick={() =>
-                            handleCreateFolder(videoPath, 'videoDir')
-                          }
-                          className="rounded-full border border-coral/60 px-2 py-1 font-semibold text-coral transition hover:border-coral/80 hover:bg-coral/10"
+                          onClick={() => handleCreateFolder(videoPath, 'videoDir')}
+                          className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
                         >
                           {t('settings.downloads.create')}
                         </button>
                       )}
                     </div>
                   ) : null}
-                  {!videoPath.loading &&
-                  !videoPath.exists &&
-                  videoPath.resolved ? (
+                  {!videoPath.loading && !videoPath.exists && videoPath.resolved ? (
                     <p className="text-xs text-coral">
                       {t('settings.downloads.missing')}
                     </p>
@@ -822,81 +825,84 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <section id="language" className="flex flex-col gap-6">
+          <section id="language" className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-xl font-semibold text-ink">
+              <h2 className="text-2xl font-semibold text-ink">
                 {t('settings.language.title')}
               </h2>
               <p className="text-sm text-ink/60">
                 {t('settings.language.description')}
               </p>
             </header>
-            <div className="flex flex-col gap-4 rounded-2xl border border-emerald/20 bg-white/80 p-6">
-              <div className="flex flex-col gap-2">
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor="language-select"
-                >
-                  {t('settings.language.selectLabel')}
-                </label>
-                <select
-                  id="language-select"
-                  value={draft.language}
-                  disabled={draft.languageAuto}
-                  onChange={(event) =>
-                    setDraft((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            language: event.target.value as SupportedLanguage
-                          }
-                        : prev
-                    )
-                  }
-                  className="w-full rounded-xl border border-emerald/30 bg-white px-4 py-2 text-sm text-ink transition focus:border-emerald/50 focus:outline-none focus:ring-2 focus:ring-emerald/20 disabled:cursor-not-allowed disabled:bg-emerald/5 disabled:text-ink/40"
-                >
-                  {LANGUAGE_DEFINITIONS.map((definition) => (
-                    <option key={definition.code} value={definition.code}>
-                      {t(definition.labelKey)}
-                    </option>
-                  ))}
-                </select>
-              </div>
 
-              <div className="flex flex-col gap-1">
-                <label className="flex items-center gap-3 text-sm font-semibold text-ink">
-                  <input
-                    type="checkbox"
-                    checked={draft.languageAuto}
+            <div className="rounded-[28px] border border-emerald/12 bg-white/82 p-6 shadow-card">
+              <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_280px]">
+                <div className="flex flex-col gap-2">
+                  <label
+                    className="text-sm font-semibold text-ink"
+                    htmlFor="language-select"
+                  >
+                    {t('settings.language.selectLabel')}
+                  </label>
+                  <select
+                    id="language-select"
+                    value={draft.language}
+                    disabled={draft.languageAuto}
                     onChange={(event) =>
                       setDraft((prev) =>
                         prev
                           ? {
                               ...prev,
-                              languageAuto: event.target.checked,
-                              language: event.target.checked
-                                ? systemLanguage
-                                : prev.language
+                              language: event.target.value as SupportedLanguage
                             }
                           : prev
                       )
                     }
-                    className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
-                  />
-                  {t('settings.language.autoLabel')}
-                </label>
-                <p className="text-xs text-ink/60">
-                  {t('settings.language.systemLabel', {
-                    language: systemLanguageLabel
-                  })}
-                </p>
+                    className="w-full rounded-[20px] border border-emerald/18 bg-white px-4 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15 disabled:cursor-not-allowed disabled:bg-emerald/5 disabled:text-ink/40"
+                  >
+                    {LANGUAGE_DEFINITIONS.map((definition) => (
+                      <option key={definition.code} value={definition.code}>
+                        {t(definition.labelKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="rounded-[22px] border border-emerald/10 bg-mint/15 p-4">
+                  <label className="flex items-center gap-3 text-sm font-semibold text-ink">
+                    <input
+                      type="checkbox"
+                      checked={draft.languageAuto}
+                      onChange={(event) =>
+                        setDraft((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                languageAuto: event.target.checked,
+                                language: event.target.checked
+                                  ? systemLanguage
+                                  : prev.language
+                              }
+                            : prev
+                        )
+                      }
+                      className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
+                    />
+                    {t('settings.language.autoLabel')}
+                  </label>
+                  <p className="mt-2 text-xs text-ink/60">
+                    {t('settings.language.systemLabel', {
+                      language: systemLanguageLabel
+                    })}
+                  </p>
+                </div>
               </div>
             </div>
           </section>
 
-          <section id="system" className="flex flex-col gap-6">
+          <section id="system" className="space-y-5">
             <header className="space-y-1">
-              <h2 className="text-xl font-semibold text-ink">
+              <h2 className="text-2xl font-semibold text-ink">
                 {t('settings.system.title')}
               </h2>
               <p className="text-sm text-ink/60">
@@ -904,66 +910,68 @@ export function SettingsPage() {
               </p>
             </header>
 
-            <div className="flex flex-col gap-4 rounded-2xl border border-emerald/20 bg-white/80 p-6">
-              <div className="flex flex-col gap-1">
-                <label className="flex items-center gap-3 text-sm font-semibold text-ink">
-                  <input
-                    type="checkbox"
-                    checked={draft.updatesAuto}
-                    onChange={(event) =>
-                      setDraft((prev) =>
-                        prev
-                          ? { ...prev, updatesAuto: event.target.checked }
-                          : prev
-                      )
-                    }
-                    className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
-                  />
-                  {t('settings.system.autoUpdateLabel')}
-                </label>
-                <p className="text-xs text-ink/60">
-                  {t('settings.system.checkedAt', {
-                    value: runtimeSnapshot
-                      ? new Date(runtimeSnapshot.checkedAt).toLocaleString(
-                          i18n.language
+            <div className="space-y-4 rounded-[28px] border border-emerald/12 bg-white/82 p-6 shadow-card">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="flex flex-col gap-1">
+                  <label className="flex items-center gap-3 text-sm font-semibold text-ink">
+                    <input
+                      type="checkbox"
+                      checked={draft.updatesAuto}
+                      onChange={(event) =>
+                        setDraft((prev) =>
+                          prev
+                            ? { ...prev, updatesAuto: event.target.checked }
+                            : prev
                         )
-                      : t('settings.system.neverChecked')
-                  })}
-                </p>
-              </div>
+                      }
+                      className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
+                    />
+                    {t('settings.system.autoUpdateLabel')}
+                  </label>
+                  <p className="text-xs text-ink/60">
+                    {t('settings.system.checkedAt', {
+                      value: runtimeSnapshot
+                        ? new Date(runtimeSnapshot.checkedAt).toLocaleString(
+                            i18n.language
+                          )
+                        : t('settings.system.neverChecked')
+                    })}
+                  </p>
+                </div>
 
-              <div className="flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  onClick={() => void handleCheckRuntimeNow()}
-                  disabled={runtimeChecking || runtimeUpdating}
-                  className="rounded-lg border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20 disabled:cursor-not-allowed disabled:border-emerald/20 disabled:text-ink/40"
-                >
-                  {runtimeChecking
-                    ? t('settings.system.checkingNow')
-                    : t('settings.system.checkNow')}
-                </button>
-                {runtimeSnapshot &&
-                (!runtimeSnapshot.ytDlp.present ||
-                  runtimeSnapshot.ytDlp.updateAvailable) ? (
+                <div className="flex flex-wrap gap-3">
                   <button
                     type="button"
-                    onClick={() => void handleUpdateYtDlp()}
-                    disabled={runtimeUpdating || runtimeChecking}
-                    className="rounded-lg border border-coral/60 px-4 py-2 text-sm font-semibold text-coral transition hover:border-coral/80 hover:bg-coral/10 disabled:cursor-not-allowed disabled:border-coral/20 disabled:text-ink/40"
+                    onClick={() => void handleCheckRuntimeNow()}
+                    disabled={runtimeChecking || runtimeUpdating}
+                    className="rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25 disabled:cursor-not-allowed disabled:border-emerald/10 disabled:text-ink/35"
                   >
-                    {runtimeUpdating
-                      ? t('settings.system.updatingYtdlp')
-                      : t('settings.system.updateYtdlp')}
+                    {runtimeChecking
+                      ? t('settings.system.checkingNow')
+                      : t('settings.system.checkNow')}
                   </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => void handleOpenLogs()}
-                  className="rounded-lg border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
-                >
-                  {t('settings.system.openLogs')}
-                </button>
+                  {runtimeSnapshot &&
+                  (!runtimeSnapshot.ytDlp.present ||
+                    runtimeSnapshot.ytDlp.updateAvailable) ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleUpdateYtDlp()}
+                      disabled={runtimeUpdating || runtimeChecking}
+                      className="rounded-[18px] border border-coral/30 bg-white px-4 py-3 text-sm font-semibold text-coral transition hover:border-coral/50 hover:bg-coral/10 disabled:cursor-not-allowed disabled:border-coral/10 disabled:text-ink/35"
+                    >
+                      {runtimeUpdating
+                        ? t('settings.system.updatingYtdlp')
+                        : t('settings.system.updateYtdlp')}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenLogs()}
+                    className="rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
+                  >
+                    {t('settings.system.openLogs')}
+                  </button>
+                </div>
               </div>
 
               {runtimeSnapshot?.remoteError ? (
@@ -972,24 +980,22 @@ export function SettingsPage() {
                 </p>
               ) : null}
 
-              <div className="grid gap-3">
+              <div className="grid gap-3 md:grid-cols-3">
                 {dependencyRows.length > 0 ? (
                   dependencyRows.map((dependency) => (
                     <div
                       key={dependency.key}
-                      className="rounded-xl border border-emerald/15 bg-white p-4"
+                      className="rounded-[24px] border border-emerald/12 bg-white p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">
-                            {dependency.label}
-                          </span>
-                          <span className="rounded-full bg-mint/30 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald">
-                            {describeDependencyStatus(dependency.value.status)}
-                          </span>
-                        </div>
+                        <span className="text-sm font-semibold text-ink">
+                          {dependency.label}
+                        </span>
+                        <span className="rounded-full bg-mint/30 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald">
+                          {describeDependencyStatus(dependency.value.status)}
+                        </span>
                       </div>
-                      <div className="mt-2 flex flex-col gap-1 text-xs text-ink/65">
+                      <div className="mt-3 flex flex-col gap-1 text-xs text-ink/65">
                         <span>
                           {t('settings.system.localVersion', {
                             value:
@@ -1013,13 +1019,13 @@ export function SettingsPage() {
                     </div>
                   ))
                 ) : (
-                  <div className="rounded-xl border border-emerald/15 bg-white p-4 text-sm text-ink/60">
+                  <div className="rounded-[24px] border border-emerald/12 bg-white p-4 text-sm text-ink/60 md:col-span-3">
                     {t('settings.system.runtimeLoading')}
                   </div>
                 )}
               </div>
 
-              <div className="rounded-xl border border-emerald/15 bg-white p-4">
+              <div className="rounded-[24px] border border-emerald/12 bg-white p-5">
                 <div className="flex flex-col gap-1">
                   <h3 className="text-sm font-semibold text-ink">
                     {t('settings.system.diagnosticsTitle')}
@@ -1028,7 +1034,7 @@ export function SettingsPage() {
                     {t('settings.system.diagnosticsSubtitle')}
                   </p>
                 </div>
-                <div className="mt-3 flex flex-col gap-1 text-xs text-ink/65">
+                <div className="mt-4 grid gap-2 text-xs text-ink/65 md:grid-cols-3">
                   {diagnosticsLoading ? (
                     <span>{t('settings.system.diagnosticsLoading')}</span>
                   ) : null}
@@ -1061,7 +1067,7 @@ export function SettingsPage() {
             </div>
           </section>
 
-          <footer className="flex items-center justify-between gap-3 border-t border-emerald/10 pt-6 text-xs text-ink/60">
+          <footer className="flex items-center justify-between gap-3 border-t border-emerald/10 pt-4 text-xs text-ink/60">
             <div className="flex items-center gap-2">
               {saving ? (
                 <span>{t('settings.feedback.saving')}</span>

@@ -1,4 +1,11 @@
 import { invoke } from "@tauri-apps/api/tauri";
+import {
+  getBrowserCommandStatus,
+  getBrowserLibraryItems,
+  getBrowserLibraryPlaylists,
+  saveBrowserLibraryPlaylists
+} from "@/lib/browserMocks";
+import { isTauriApp } from "@/lib/tauri";
 
 export type LibraryItemDTO = {
   id: string;
@@ -31,8 +38,24 @@ export type LibraryPlaylistDTO = {
   updatedAt: string;
 };
 
+const invokeCommand = async <T>(
+  command: string,
+  args?: Record<string, unknown>,
+  browserFallback?: () => T | Promise<T>
+) => {
+  if (isTauriApp()) {
+    return invoke<T>(command, args);
+  }
+  if (browserFallback) {
+    return browserFallback();
+  }
+  throw new Error(`TAURI_UNAVAILABLE:${command}`);
+};
+
 export async function fetchLibraryItems(): Promise<LibraryItemDTO[]> {
-  return invoke<LibraryItemDTO[]>("library_get_items");
+  return invokeCommand<LibraryItemDTO[]>("library_get_items", undefined, () =>
+    getBrowserLibraryItems()
+  );
 }
 
 export async function removeLibraryItems(
@@ -49,13 +72,24 @@ export async function removeLibraryItems(
       paths[entry.id] = entry.path;
     }
   }
-  await invoke("library_remove_items", { payload: { ids, paths, deleteFiles } });
+  await invokeCommand(
+    "library_remove_items",
+    { payload: { ids, paths, deleteFiles } },
+    () => getBrowserCommandStatus()
+  );
 }
 
 export async function fetchLibraryPlaylists(): Promise<LibraryPlaylistDTO[]> {
-  return invoke<LibraryPlaylistDTO[]>("library_get_playlists");
+  return invokeCommand<LibraryPlaylistDTO[]>(
+    "library_get_playlists",
+    undefined,
+    () => getBrowserLibraryPlaylists()
+  );
 }
 
 export async function saveLibraryPlaylists(playlists: LibraryPlaylistDTO[]): Promise<void> {
-  await invoke("library_save_playlists", { payload: { playlists } });
+  await invokeCommand("library_save_playlists", { payload: { playlists } }, () => {
+    saveBrowserLibraryPlaylists(playlists);
+    return getBrowserCommandStatus();
+  });
 }

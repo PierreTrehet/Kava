@@ -1,9 +1,9 @@
 # Distribution Windows (notes)
 
 - **Chemins** :
-  - Application : `%LocalAppData%\Programs\UltimateDownloader\`
-  - Donnees : `%AppData%\UltimateDownloader\` (SQLite, preferences, diagnostics, caches).
-  - Logs : `%LocalAppData%\UltimateDownloader\Logs\`
+  - Application : `%LocalAppData%\Programs\Kava\`
+  - Donnees : `%AppData%\Kava\` (SQLite, preferences, diagnostics, caches).
+  - Logs : `%LocalAppData%\Kava\Logs\`
   - Sortie utilisateur : `%UserProfile%\Music` (audio) / `%UserProfile%\Videos` (video).
 - **Installateurs cibles** : `NSIS` et `MSI` (cf. `tauri.conf.json`). Inno Setup reste envisageable selon besoin marketing.
 - **Signature** : Authenticode (idealement certificat EV) sur les executables et l'installeur. Timestamp `http://timestamp.digicert.com` configure.

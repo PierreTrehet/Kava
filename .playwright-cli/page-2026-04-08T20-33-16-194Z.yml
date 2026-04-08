@@ -1,0 +1,179 @@
+- generic [ref=e2]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - complementary [ref=e5]:
+        - img "Kava" [ref=e7]
+        - navigation [ref=e8]:
+          - button "Downloads" [ref=e9] [cursor=pointer]:
+            - img [ref=e10]
+          - button "Bibliothèque" [ref=e14] [cursor=pointer]:
+            - img [ref=e15]
+          - button "Réglages" [ref=e20] [cursor=pointer]:
+            - img [ref=e21]
+      - main [ref=e25]:
+        - generic [ref=e27]:
+          - generic [ref=e28]:
+            - generic [ref=e29]:
+              - generic [ref=e30]:
+                - button "Mode standard" [ref=e31] [cursor=pointer]
+                - button "Mode expert" [ref=e32] [cursor=pointer]
+              - button "Plateformes prises en charge" [ref=e33] [cursor=pointer]
+            - generic [ref=e35]:
+              - textbox "https://" [ref=e36]
+              - button "Analyser" [disabled] [ref=e37]
+          - generic [ref=e38]:
+            - generic [ref=e39]:
+              - generic [ref=e40]:
+                - heading "Téléchargements" [level=3] [ref=e41]
+                - generic [ref=e42]:
+                  - button "Tous 4" [ref=e43] [cursor=pointer]:
+                    - generic [ref=e44]: Tous
+                    - generic [ref=e45]: "4"
+                  - button "En cours 1" [ref=e46] [cursor=pointer]:
+                    - generic [ref=e47]: En cours
+                    - generic [ref=e48]: "1"
+                  - button "En pause 1" [ref=e49] [cursor=pointer]:
+                    - generic [ref=e50]: En pause
+                    - generic [ref=e51]: "1"
+                  - button "Terminés 2" [ref=e52] [cursor=pointer]:
+                    - generic [ref=e53]: Terminés
+                    - generic [ref=e54]: "2"
+              - generic [ref=e57]:
+                - article [ref=e58] [cursor=pointer]:
+                  - generic [ref=e59]:
+                    - generic [ref=e60]:
+                      - img "Best of Tropical House Music 2026" [ref=e62]
+                      - generic [ref=e63]:
+                        - generic [ref=e64]:
+                          - generic [ref=e65]: En cours
+                          - generic [ref=e66]: "Source : youtube"
+                          - generic [ref=e67]: MP3
+                        - heading "Best of Tropical House Music 2026" [level=3] [ref=e68]
+                        - paragraph [ref=e69]: Kava Sessions
+                        - generic [ref=e73]:
+                          - generic [ref=e74]: 68%
+                          - generic [ref=e75]: 4100 kB/s • 14s
+                          - generic [ref=e76]: il y a environ 6 heures
+                    - generic [ref=e77]:
+                      - generic [ref=e78]:
+                        - img [ref=e79]
+                        - text: En cours
+                      - generic [ref=e82]:
+                        - button "Pause" [ref=e83]
+                        - button "Annuler" [ref=e84]
+                - article [ref=e85] [cursor=pointer]:
+                  - generic [ref=e86]:
+                    - generic [ref=e87]:
+                      - img "Sea Mirror" [ref=e89]
+                      - generic [ref=e90]:
+                        - generic [ref=e91]:
+                          - generic [ref=e92]: En pause
+                          - generic [ref=e93]: "Source : soundcloud"
+                          - generic [ref=e94]: M4A
+                        - heading "Sea Mirror" [level=3] [ref=e95]
+                        - paragraph [ref=e96]: Ambient Coast
+                        - generic [ref=e100]:
+                          - generic [ref=e101]: 29%
+                          - generic [ref=e102]: "-- • 42s"
+                          - generic [ref=e103]: il y a environ 7 heures
+                    - generic [ref=e104]:
+                      - generic [ref=e105]:
+                        - img [ref=e106]
+                        - text: En pause
+                      - generic [ref=e110]:
+                        - button "Reprendre" [ref=e111]
+                        - button "Annuler" [ref=e112]
+                - article [ref=e113] [cursor=pointer]:
+                  - generic [ref=e114]:
+                    - generic [ref=e115]:
+                      - img "Deep Focus Cut" [ref=e117]
+                      - generic [ref=e118]:
+                        - generic [ref=e119]:
+                          - generic [ref=e120]: Erreur
+                          - generic [ref=e121]: "Source : youtube"
+                          - generic [ref=e122]: MP4
+                        - heading "Deep Focus Cut" [level=3] [ref=e123]
+                        - paragraph [ref=e124]: Kava Sessions
+                        - generic [ref=e128]:
+                          - generic [ref=e129]: NETWORK_ERROR
+                          - generic [ref=e130]: "--"
+                          - generic [ref=e131]: il y a environ 9 heures
+                    - generic [ref=e132]:
+                      - generic [ref=e133]:
+                        - img [ref=e134]
+                        - text: Erreur
+                      - generic [ref=e138]:
+                        - button "Réessayer" [ref=e139]
+                        - button "Annuler" [ref=e140]
+                - article [ref=e141] [cursor=pointer]:
+                  - generic [ref=e142]:
+                    - generic [ref=e143]:
+                      - img "Paradise Sunset" [ref=e145]
+                      - generic [ref=e146]:
+                        - generic [ref=e147]:
+                          - generic [ref=e148]: Terminé
+                          - generic [ref=e149]: "Source : youtube"
+                          - generic [ref=e150]: MP3
+                          - generic [ref=e151]: "Playlist : Tropical Escape"
+                          - generic [ref=e152]: "Dossier : Tropical"
+                        - heading "Paradise Sunset" [level=3] [ref=e153]
+                        - paragraph [ref=e154]: Tropic Wave
+                        - generic [ref=e158]:
+                          - generic [ref=e159]: 100%
+                          - generic [ref=e160]: "--"
+                          - generic [ref=e161]: il y a 1 jour
+                    - generic [ref=e162]:
+                      - generic [ref=e163]:
+                        - img [ref=e164]
+                        - text: Terminé
+                      - generic [ref=e167]:
+                        - button "Associer à une playlist" [ref=e168]:
+                          - img [ref=e169]
+                        - button "Associer à un dossier" [ref=e175]:
+                          - img [ref=e176]
+                        - button "Retirer" [ref=e180]
+                - button "Nettoyer les terminés" [ref=e182] [cursor=pointer]
+            - generic [ref=e185]:
+              - img "Sea Mirror" [ref=e187]
+              - heading "Sea Mirror" [level=3] [ref=e188]
+              - paragraph [ref=e189]: Ambient Coast
+              - generic [ref=e190]:
+                - generic [ref=e191]:
+                  - term [ref=e192]: État
+                  - definition [ref=e193]: En pause
+                - generic [ref=e194]:
+                  - term [ref=e195]: Format
+                  - definition [ref=e196]: M4A
+                - generic [ref=e197]:
+                  - term [ref=e198]: Durée
+                  - definition [ref=e199]: 3:16
+    - generic [ref=e202]:
+      - generic [ref=e203]:
+        - generic [ref=e205]: L
+        - generic [ref=e206]:
+          - generic [ref=e209]: Lecteur prêt
+          - paragraph [ref=e210]: Sélectionne un morceau depuis la bibliothèque pour démarrer la lecture.
+      - generic [ref=e211]:
+        - generic [ref=e212]:
+          - button "Lecture aléatoire" [ref=e213] [cursor=pointer]:
+            - img [ref=e214]
+          - button "Précédent" [disabled] [ref=e220]:
+            - img [ref=e221]
+          - button "Lire" [disabled] [ref=e224]:
+            - img [ref=e225]
+          - button "Suivant" [disabled] [ref=e227]:
+            - img [ref=e228]
+          - button "Répéter" [ref=e231] [cursor=pointer]:
+            - img [ref=e232]
+        - generic [ref=e237]:
+          - slider [disabled] [ref=e238] [cursor=pointer]: "0"
+          - generic [ref=e239]:
+            - generic [ref=e240]: 0:00
+            - generic [ref=e241]: 0:00
+      - generic [ref=e242]:
+        - button "Activer le mini-player" [ref=e243] [cursor=pointer]:
+          - img [ref=e244]
+        - button "Couper le son" [ref=e249] [cursor=pointer]:
+          - img [ref=e250]
+        - slider [ref=e254] [cursor=pointer]: "0.8"
+  - region "Notifications alt+T"
