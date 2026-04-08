@@ -234,9 +234,7 @@ function App() {
     const nextMiniState = !miniPlayerMode;
     const success = await setMiniPlayerWindow(nextMiniState);
     if (!success) {
-      toast.error(i18n.t('playbackBar.windowToggleFailed', {
-        defaultValue: 'Impossible de changer le mode de fenêtre.'
-      }));
+      toast.error(i18n.t('playbackBar.windowToggleFailed'));
       return;
     }
     appliedMiniModeRef.current = nextMiniState;
@@ -247,9 +245,7 @@ function App() {
     const nextValue = !miniPlayerAlwaysOnTop;
     const success = await setWindowAlwaysOnTop(nextValue);
     if (!success) {
-      toast.error(i18n.t('playbackBar.pinToggleFailed', {
-        defaultValue: 'Impossible de modifier le mode premier plan.'
-      }));
+      toast.error(i18n.t('playbackBar.pinToggleFailed'));
       return;
     }
     setMiniPlayerAlwaysOnTop(nextValue);
@@ -267,9 +263,7 @@ function App() {
     const syncMiniPlayerWindow = async () => {
       const success = await setMiniPlayerWindow(miniPlayerMode);
       if (!success) {
-        toast.error(i18n.t('playbackBar.windowToggleFailed', {
-          defaultValue: 'Impossible de changer le mode de fenêtre.'
-        }));
+        toast.error(i18n.t('playbackBar.windowToggleFailed'));
         return;
       }
       if (!cancelled) {

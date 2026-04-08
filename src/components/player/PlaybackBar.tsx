@@ -699,13 +699,8 @@ export function PlaybackBar({
   const labels = previewEntry
     ? deriveMediaLabels(previewEntry)
     : {
-        title: t("playbackBar.idleTitle", {
-          defaultValue: "Lecteur prêt"
-        }),
-        subtitle: t("playbackBar.idleSubtitle", {
-          defaultValue:
-            "Sélectionne un morceau depuis la bibliothèque pour démarrer la lecture."
-        })
+        title: t("playbackBar.idleTitle"),
+        subtitle: t("playbackBar.idleSubtitle")
       };
   const effectiveDuration = currentEntry
     ? Math.max(durationSec, currentEntry.durationSec ?? 0)
@@ -786,9 +781,7 @@ export function PlaybackBar({
 
           <div className={cn("flex items-center gap-2", miniCompact && "justify-center")}>
             <ControlButton
-              label={t("playbackBar.previous", {
-                defaultValue: "Précédent"
-              })}
+              label={t("playbackBar.previous")}
               onClick={handlePrevious}
               disabled={disabledNavigation || !previewEntry}
             >
@@ -812,9 +805,7 @@ export function PlaybackBar({
               )}
             </button>
             <ControlButton
-              label={t("playbackBar.next", {
-                defaultValue: "Suivant"
-              })}
+              label={t("playbackBar.next")}
               onClick={handleNext}
               disabled={disabledNavigation || !previewEntry}
             >
@@ -824,12 +815,8 @@ export function PlaybackBar({
               <ControlButton
                 label={
                   miniPlayerAlwaysOnTop
-                    ? t("playbackBar.unpinWindow", {
-                        defaultValue: "Retirer l'épingle"
-                      })
-                    : t("playbackBar.pinWindow", {
-                        defaultValue: "Garder au premier plan"
-                      })
+                    ? t("playbackBar.unpinWindow")
+                    : t("playbackBar.pinWindow")
                 }
                 active={miniPlayerAlwaysOnTop}
                 onClick={onToggleMiniPlayerAlwaysOnTop}
@@ -841,12 +828,8 @@ export function PlaybackBar({
               <ControlButton
                 label={
                   miniModeForced
-                    ? t("playbackBar.restoreWindow", {
-                        defaultValue: "Restaurer la fenêtre"
-                      })
-                    : t("playbackBar.expandWindow", {
-                        defaultValue: "Quitter le mini-player"
-                      })
+                    ? t("playbackBar.restoreWindow")
+                    : t("playbackBar.expandWindow")
                 }
                 onClick={onToggleMiniMode}
               >
@@ -905,18 +888,14 @@ export function PlaybackBar({
         <div className="space-y-2">
           <div className="flex items-center justify-center gap-1.5">
             <ControlButton
-              label={t("playbackBar.shuffle", {
-                defaultValue: "Lecture aléatoire"
-              })}
+              label={t("playbackBar.shuffle")}
               active={shuffle}
               onClick={toggleShuffle}
             >
               <Shuffle className="h-4 w-4" strokeWidth={2.1} />
             </ControlButton>
             <ControlButton
-              label={t("playbackBar.previous", {
-                defaultValue: "Précédent"
-              })}
+              label={t("playbackBar.previous")}
               onClick={handlePrevious}
               disabled={disabledNavigation}
             >
@@ -940,18 +919,14 @@ export function PlaybackBar({
               )}
             </button>
             <ControlButton
-              label={t("playbackBar.next", {
-                defaultValue: "Suivant"
-              })}
+              label={t("playbackBar.next")}
               onClick={handleNext}
               disabled={disabledNavigation}
             >
               <SkipForward className="h-5 w-5" strokeWidth={2.2} />
             </ControlButton>
             <ControlButton
-              label={t("playbackBar.repeat", {
-                defaultValue: "Répéter"
-              })}
+              label={t("playbackBar.repeat")}
               active={repeat !== "off"}
               onClick={cycleRepeat}
             >
@@ -985,12 +960,8 @@ export function PlaybackBar({
               className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white transition hover:bg-white/15"
               aria-label={
                 miniModeForced
-                  ? t("playbackBar.restoreWindow", {
-                      defaultValue: "Restaurer la fenêtre"
-                    })
-                  : t("playbackBar.miniPlayer", {
-                      defaultValue: "Activer le mini-player"
-                    })
+                  ? t("playbackBar.restoreWindow")
+                  : t("playbackBar.miniPlayer")
               }
             >
               {miniModeForced ? (
@@ -1006,8 +977,8 @@ export function PlaybackBar({
             className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white transition hover:bg-white/15"
             aria-label={
               isMuted
-                ? t("playbackBar.unmute", { defaultValue: "Réactiver le son" })
-                : t("playbackBar.mute", { defaultValue: "Couper le son" })
+                ? t("playbackBar.unmute")
+                : t("playbackBar.mute")
             }
           >
             {isMuted ? (

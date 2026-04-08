@@ -83,31 +83,169 @@
     },
     "freemiumNotice": "Freemium: {{count}} downloads restantes",
     "licenseBadge": "Licença: CC / Padrão / Desconhecida (informações)",
-    "footerDisclaimer": "Kava não bloqueia downloads com base na licença do conteúdo. Você é responsável por verificar seus direitos de uso."
+    "footerDisclaimer": "Kava não bloqueia downloads com base na licença do conteúdo. Você é responsável por verificar seus direitos de uso.",
+    "supplement": {
+      "show": "Mostrar painel de reprodução",
+      "hide": "Ocultar painel de reprodução"
+    },
+    "chrome": {
+      "minimize": "Minimizar",
+      "maximize": "Maximizar",
+      "restore": "Restaurar",
+      "close": "Fechar"
+    }
   },
   "settings": {
     "title": "Configurações",
     "subtitle": "Ajuste suas preferências e diagnósticos.",
+    "loading": "Carregando preferências…",
+    "sections": {
+      "navigation": "Seções das configurações",
+      "downloads": "Downloads",
+      "license": "Conta e licença",
+      "language": "Idioma",
+      "system": "Sistema e diagnósticos"
+    },
+    "feedback": {
+      "saved": "Configurações salvas",
+      "saveFailed": "Não foi possível salvar as preferências",
+      "saving": "Salvando…",
+      "savedAt": "Configurações salvas • {{time}}",
+      "refreshLicense": "Atualizar licença",
+      "loadFailed": "Não foi possível carregar as preferências"
+    },
     "downloads": {
       "title": "Downloads",
-      "description": "Escolha a qualidade padrão usada no modo padrão ao baixar.",
+      "description": "Escolha a qualidade padrão e as pastas para seus downloads.",
       "defaultQualityLabel": "Qualidade padrão",
-      "qualityCurrent": "Qualidade atual: {{quality}}",
-      "qualityOptions": {
-        "low": "Baixa — prioriza arquivos menores (360p / áudio ~96 kbps)",
-        "medium": "Média — equilíbrio entre tamanho e qualidade (720p / áudio ~160 kbps)",
-        "high": "Alta — melhor qualidade disponível (1080p+ / áudio ~320 kbps)"
+      "quality": {
+        "low": "Baixa — arquivos menores",
+        "medium": "Média — equilibrada",
+        "high": "Alta — melhor qualidade disponível"
       },
-      "qualityLabels": {
-        "low": "Baixa",
-        "medium": "Média",
-        "high": "Alta"
+      "audioDirLabel": "Pasta padrão de áudio",
+      "videoDirLabel": "Pasta padrão de vídeo",
+      "browse": "Procurar…",
+      "open": "Abrir pasta",
+      "create": "Criar pasta",
+      "createConfirmMessage": "Criar esta pasta?",
+      "createSuccess": "Pasta criada",
+      "createFailed": "Não foi possível criar a pasta",
+      "checking": "Verificando…",
+      "missing": "Pasta não encontrada",
+      "resolvedPath": "Caminho resolvido: {{path}}",
+      "errors": {
+        "openFolder": "Não foi possível abrir esta pasta"
+      }
+    },
+    "license": {
+      "title": "Conta e licença",
+      "description": "Gerencie sua licença e a cota freemium.",
+      "statusLabel": "Status da licença",
+      "manage": "Gerenciar licença",
+      "quota": "{{remaining}} de {{total}} downloads restantes",
+      "quotaUnlimited": "Downloads ilimitados",
+      "keyLabel": "Chave da licença",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "Ativar",
+      "verify": "Verificar validade",
+      "working": "Processando…",
+      "emailLabel": "E-mail da conta",
+      "emailPlaceholder": "Não conectado",
+      "remove": "Remover licença",
+      "removeConfirm": "Remover a licença atual?",
+      "plan": {
+        "free": "Gratuito",
+        "monthly": "Mensal",
+        "lifetime": "Vitalício",
+        "unknown": "Desconhecido"
+      },
+      "status": {
+        "free": "Gratuita",
+        "active": "Ativa",
+        "expired": "Expirada"
+      },
+      "messages": {
+        "activated": "Licença ativada",
+        "verified": "Licença verificada",
+        "removed": "Licença removida"
+      },
+      "errors": {
+        "refresh": "Não foi possível atualizar a licença",
+        "emptyKey": "Digite uma chave de licença",
+        "activate": "Falha na ativação",
+        "verify": "Falha na verificação",
+        "remove": "Falha ao remover a licença"
       }
     },
     "language": {
       "title": "Idioma",
-      "description": "Escolha o idioma do aplicativo.",
-      "label": "Idioma do aplicativo"
+      "description": "Escolha o idioma da interface.",
+      "selectLabel": "Idioma do aplicativo",
+      "autoLabel": "Usar automaticamente o idioma do sistema",
+      "systemLabel": "Idioma do sistema: {{language}}"
+    },
+    "system": {
+      "title": "Sistema e diagnósticos",
+      "description": "Controle as atualizações automáticas e os diagnósticos.",
+      "autoUpdateLabel": "Verificar atualizações automaticamente",
+      "checkNow": "Verificar atualizações agora",
+      "checkingNow": "Verificando o runtime…",
+      "updateYtdlp": "Atualizar yt-dlp",
+      "updatingYtdlp": "Atualizando yt-dlp…",
+      "openLogs": "Abrir pasta de logs",
+      "viewDiagnostics": "Ver diagnósticos",
+      "checkedAt": "Última verificação do runtime: {{value}}",
+      "neverChecked": "nunca",
+      "runtimeLoading": "Coletando o estado das dependências do runtime…",
+      "localVersion": "Versão local: {{value}}",
+      "latestVersion": "Última versão estável: {{value}}",
+      "binaryPath": "Caminho resolvido: {{value}}",
+      "unknownVersion": "desconhecida",
+      "unknownPath": "não resolvido",
+      "latestFallback": "mais recente",
+      "updateInstalled": "yt-dlp atualizado para {{version}}",
+      "updateAvailable": "Atualização disponível ({{version}})",
+      "upToDate": "Já está atualizado",
+      "updateFailed": "Não foi possível verificar atualizações",
+      "openLogsFailed": "Não foi possível abrir a pasta de logs",
+      "diagnosticsTitle": "Diagnósticos",
+      "diagnosticsSubtitle": "Versões e informações do ambiente.",
+      "diagnosticsLoading": "Coletando diagnósticos…",
+      "diagnosticsFailed": "Não foi possível obter os diagnósticos",
+      "sources": {
+        "runtime": "Cópia de runtime",
+        "bundled": "Incluído",
+        "system": "PATH do sistema",
+        "missing": "Ausente"
+      },
+      "status": {
+        "ok": "Pronto",
+        "missing": "Ausente",
+        "update_available": "Atualização disponível",
+        "error": "Verificação falhou"
+      },
+      "errors": {
+        "queueBusy": "Conclua ou remova os downloads enfileirados antes de atualizar o yt-dlp.",
+        "checksumFailed": "O yt-dlp baixado não corresponde ao checksum esperado.",
+        "networkFailed": "Não foi possível acessar o serviço oficial de releases do yt-dlp.",
+        "updateFailed": "Não foi possível atualizar o yt-dlp agora."
+      },
+      "startupIssues": {
+        "title": "As dependências do runtime precisam de atenção",
+        "ytdlpMissing": "yt-dlp está ausente.",
+        "ytdlpOutdated": "yt-dlp {{version}} está disponível.",
+        "ffmpegMissing": "FFmpeg está ausente.",
+        "mpvMissing": "MPV está ausente."
+      },
+      "diagnostics": {
+        "appVersion": "Aplicativo: {{value}}",
+        "tauriVersion": "Tauri: {{value}}",
+        "os": "Sistema operacional: {{value}}",
+        "ytdlp": "yt-dlp: {{value}}",
+        "ffmpeg": "FFmpeg: {{value}}",
+        "mpv": "MPV: {{value}}"
+      }
     }
   },
   "downloads": {
@@ -116,7 +254,11 @@
         "default": "Não foi possível analisar. Verifique o link e tente novamente.",
         "invalidUrl": "URL inválida. Verifique o link antes de tentar novamente.",
         "ytdlpGeneric": "Não foi possível analisar: o yt-dlp retornou um erro.",
-        "ytdlpMessage": "Não foi possível analisar: {{message}}"
+        "ytdlpMessage": "Não foi possível analisar: {{message}}",
+        "temporarilyUnavailable": "Este conteúdo está temporariamente indisponível. Tente novamente em instantes.",
+        "privateContent": "Este conteúdo não está disponível publicamente ou exige login.",
+        "unsupported": "Esta fonte não pode ser analisada corretamente agora.",
+        "geoRestricted": "Este conteúdo não está disponível na sua região."
       }
     },
     "pasteBar": {
@@ -170,7 +312,14 @@
         "canceledFallback": "Interrompido",
         "pausedFallback": "Em pausa"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "Fila",
+      "filters": {
+        "all": "Todos",
+        "active": "Ativos",
+        "paused": "Pausados",
+        "completed": "Concluídos"
+      }
     },
     "card": {
       "progress": {
@@ -380,6 +529,9 @@
         "title": "Nenhum item selecionado",
         "description": "Cole um link para analisar automaticamente a fonte ou escolha um download existente na fila."
       }
+    },
+    "hero": {
+      "analyze": "Analisar"
     }
   },
   "library": {
@@ -392,7 +544,8 @@
         "noSelection": "Nenhuma mídia selecionada."
       },
       "labels": {
-        "playlist": "Playlist"
+        "playlist": "Playlist",
+        "folder": "Pasta"
       },
       "actions": {
         "managePlaylists": "Gerenciar playlists",
@@ -443,6 +596,10 @@
         "autoPlaySoon": "Reprodução automática disponível em breve.",
         "nextInQueue": "Próximo item na fila",
         "previousInQueue": "Item anterior na fila"
+      },
+      "context": {
+        "singleSelection": "1 item selecionado",
+        "multiSelection": "{{count}} itens selecionados"
       }
     },
     "list": {
@@ -468,7 +625,8 @@
       "filters": {
         "formatAll": "Todos",
         "sourceAll": "Todas"
-      }
+      },
+      "playingBadge": "Tocando"
     },
     "filters": {
       "playlist": {
@@ -482,7 +640,14 @@
         "none": "Sem pasta",
         "unknown": "Pasta desconhecida",
         "untitled": "Pasta sem nome"
-      }
+      },
+      "kind": {
+        "all": "Todos",
+        "audio": "Áudio",
+        "video": "Vídeo"
+      },
+      "formatPlaceholder": "Formato",
+      "sourcePlaceholder": "Fontes"
     },
     "actions": {
       "play": "Reproduzir",
@@ -521,7 +686,8 @@
         "generic": "Não foi possível vincular a playlist. Tente novamente.",
         "nameRequired": "Informe um nome para a playlist.",
         "createFailed": "Não foi possível criar a playlist."
-      }
+      },
+      "descriptionWithItems": "Escolha uma playlist para {{count}} itens."
     },
     "folderAssociation": {
       "title": "Vincular a uma pasta",
@@ -553,7 +719,8 @@
         "pathRequired": "Informe um caminho de pasta.",
         "createFailed": "Não foi possível criar a pasta.",
         "browseFailed": "Não foi possível selecionar a pasta."
-      }
+      },
+      "descriptionWithItems": "Escolha uma pasta para {{count}} itens."
     },
     "folderManager": {
       "title": "Gerenciar pastas",
@@ -635,15 +802,19 @@
         "vlcVideo": "Reprodução pelo libVLC"
       },
       "meta": {
-      "noSelectionTitle": "Nenhuma seleção",
-      "noSelectionSubtitle": "Escolha um conteúdo para reproduzir.",
-      "loadingTitle": "Análise em andamento",
-      "readyHint": "Pronto para reprodução",
-      "defaultArtworkAlt": "Miniatura da mídia"
+        "noSelectionTitle": "Nenhuma seleção",
+        "noSelectionSubtitle": "Escolha um conteúdo para reproduzir.",
+        "loadingTitle": "Análise em andamento",
+        "readyHint": "Pronto para reprodução",
+        "defaultArtworkAlt": "Miniatura da mídia"
       },
       "actions": {
         "openExternal": "Abrir com o player do sistema"
       }
+    },
+    "panel": {
+      "upNextTitle": "A seguir",
+      "upNextEmpty": "As próximas faixas da fila aparecerão aqui."
     }
   },
   "platforms": {
@@ -782,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} KB/s",
         "mbps": "{{value}} MB/s"
+      },
+      "status": {
+        "queued": "Na fila",
+        "running": "Em andamento",
+        "paused": "Pausado",
+        "error": "Erro",
+        "done": "Concluído",
+        "canceled": "Cancelado"
+      },
+      "stage": {
+        "encode": "Codificando"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "Não foi possível mudar o modo da janela.",
+    "pinToggleFailed": "Não foi possível mudar o modo sempre visível.",
+    "idleTitle": "Player pronto",
+    "idleSubtitle": "Escolha uma faixa da biblioteca para iniciar a reprodução.",
+    "previous": "Anterior",
+    "next": "Próxima",
+    "unpinWindow": "Remover fixação",
+    "pinWindow": "Manter no topo",
+    "restoreWindow": "Restaurar janela",
+    "expandWindow": "Sair do mini player",
+    "shuffle": "Reprodução aleatória",
+    "repeat": "Repetir",
+    "miniPlayer": "Ativar mini player",
+    "unmute": "Ativar som",
+    "mute": "Silenciar"
   }
 }

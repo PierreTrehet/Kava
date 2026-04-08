@@ -83,31 +83,169 @@
     },
     "freemiumNotice": "免费版：剩余 {{count}} 次下载",
     "licenseBadge": "许可：CC / 标准 / 未知（信息）",
-    "footerDisclaimer": "Kava 不会根据内容许可阻止下载。您需自行确认使用权限。"
+    "footerDisclaimer": "Kava 不会根据内容许可阻止下载。您需自行确认使用权限。",
+    "supplement": {
+      "show": "显示播放面板",
+      "hide": "隐藏播放面板"
+    },
+    "chrome": {
+      "minimize": "最小化",
+      "maximize": "最大化",
+      "restore": "还原",
+      "close": "关闭"
+    }
   },
   "settings": {
     "title": "设置",
-    "subtitle": "调整您的偏好和诊断。",
+    "subtitle": "调整你的偏好和诊断信息。",
+    "loading": "正在加载偏好设置…",
+    "sections": {
+      "navigation": "设置分区",
+      "downloads": "下载",
+      "license": "账户与许可证",
+      "language": "语言",
+      "system": "系统与诊断"
+    },
+    "feedback": {
+      "saved": "设置已保存",
+      "saveFailed": "无法保存偏好设置",
+      "saving": "正在保存…",
+      "savedAt": "设置已保存 • {{time}}",
+      "refreshLicense": "刷新许可证",
+      "loadFailed": "无法加载偏好设置"
+    },
     "downloads": {
       "title": "下载",
-      "description": "选择标准模式下载时使用的默认质量。",
+      "description": "选择下载时使用的默认质量和文件夹。",
       "defaultQualityLabel": "默认质量",
-      "qualityCurrent": "当前质量：{{quality}}",
-      "qualityOptions": {
-        "low": "低 — 优先较小文件（360p / 音频约96 kbps）",
-        "medium": "中 — 在大小与质量之间取得平衡（720p / 音频约160 kbps）",
-        "high": "高 — 最佳可用质量（1080p+ / 音频约320 kbps）"
+      "quality": {
+        "low": "低 — 文件更小",
+        "medium": "中 — 平衡",
+        "high": "高 — 最佳可用质量"
       },
-      "qualityLabels": {
-        "low": "低",
-        "medium": "中",
-        "high": "高"
+      "audioDirLabel": "默认音频文件夹",
+      "videoDirLabel": "默认视频文件夹",
+      "browse": "浏览…",
+      "open": "打开文件夹",
+      "create": "创建文件夹",
+      "createConfirmMessage": "要创建此文件夹吗？",
+      "createSuccess": "文件夹已创建",
+      "createFailed": "无法创建文件夹",
+      "checking": "正在检查…",
+      "missing": "未找到文件夹",
+      "resolvedPath": "解析后的路径：{{path}}",
+      "errors": {
+        "openFolder": "无法打开此文件夹"
+      }
+    },
+    "license": {
+      "title": "账户与许可证",
+      "description": "管理你的许可证和免费额度。",
+      "statusLabel": "许可证状态",
+      "manage": "管理许可证",
+      "quota": "剩余 {{remaining}} / {{total}} 次下载",
+      "quotaUnlimited": "无限下载",
+      "keyLabel": "许可证密钥",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "激活",
+      "verify": "检查有效性",
+      "working": "处理中…",
+      "emailLabel": "账户邮箱",
+      "emailPlaceholder": "未连接",
+      "remove": "移除许可证",
+      "removeConfirm": "移除当前许可证？",
+      "plan": {
+        "free": "免费",
+        "monthly": "月付",
+        "lifetime": "终身",
+        "unknown": "未知"
+      },
+      "status": {
+        "free": "免费",
+        "active": "已激活",
+        "expired": "已过期"
+      },
+      "messages": {
+        "activated": "许可证已激活",
+        "verified": "许可证已验证",
+        "removed": "许可证已移除"
+      },
+      "errors": {
+        "refresh": "无法刷新许可证",
+        "emptyKey": "请输入许可证密钥",
+        "activate": "激活失败",
+        "verify": "验证失败",
+        "remove": "移除失败"
       }
     },
     "language": {
       "title": "语言",
-      "description": "选择应用程序的语言。",
-      "label": "应用语言"
+      "description": "选择界面语言。",
+      "selectLabel": "应用语言",
+      "autoLabel": "自动使用系统语言",
+      "systemLabel": "系统语言：{{language}}"
+    },
+    "system": {
+      "title": "系统与诊断",
+      "description": "控制自动更新和诊断。",
+      "autoUpdateLabel": "自动检查更新",
+      "checkNow": "立即检查更新",
+      "checkingNow": "正在检查运行环境…",
+      "updateYtdlp": "更新 yt-dlp",
+      "updatingYtdlp": "正在更新 yt-dlp…",
+      "openLogs": "打开日志文件夹",
+      "viewDiagnostics": "查看诊断",
+      "checkedAt": "上次运行环境检查：{{value}}",
+      "neverChecked": "从未",
+      "runtimeLoading": "正在收集运行时依赖状态…",
+      "localVersion": "本地版本：{{value}}",
+      "latestVersion": "最新稳定版本：{{value}}",
+      "binaryPath": "解析后的路径：{{value}}",
+      "unknownVersion": "未知",
+      "unknownPath": "未解析",
+      "latestFallback": "最新",
+      "updateInstalled": "yt-dlp 已更新到 {{version}}",
+      "updateAvailable": "有可用更新（{{version}}）",
+      "upToDate": "已经是最新版本",
+      "updateFailed": "无法检查更新",
+      "openLogsFailed": "无法打开日志文件夹",
+      "diagnosticsTitle": "诊断",
+      "diagnosticsSubtitle": "版本和环境信息。",
+      "diagnosticsLoading": "正在收集诊断信息…",
+      "diagnosticsFailed": "无法获取诊断信息",
+      "sources": {
+        "runtime": "运行时副本",
+        "bundled": "随应用打包",
+        "system": "系统 PATH",
+        "missing": "缺失"
+      },
+      "status": {
+        "ok": "就绪",
+        "missing": "缺失",
+        "update_available": "有可用更新",
+        "error": "检查失败"
+      },
+      "errors": {
+        "queueBusy": "请先完成或移除队列中的下载，再更新 yt-dlp。",
+        "checksumFailed": "下载的 yt-dlp 与预期校验和不匹配。",
+        "networkFailed": "无法连接到 yt-dlp 官方发布服务。",
+        "updateFailed": "当前无法更新 yt-dlp。"
+      },
+      "startupIssues": {
+        "title": "运行时依赖需要处理",
+        "ytdlpMissing": "缺少 yt-dlp。",
+        "ytdlpOutdated": "可用的 yt-dlp 版本为 {{version}}。",
+        "ffmpegMissing": "缺少 FFmpeg。",
+        "mpvMissing": "缺少 MPV。"
+      },
+      "diagnostics": {
+        "appVersion": "应用：{{value}}",
+        "tauriVersion": "Tauri：{{value}}",
+        "os": "操作系统：{{value}}",
+        "ytdlp": "yt-dlp：{{value}}",
+        "ffmpeg": "FFmpeg：{{value}}",
+        "mpv": "MPV：{{value}}"
+      }
     }
   },
   "downloads": {
@@ -116,7 +254,11 @@
         "default": "分析失败。请检查链接后重试。",
         "invalidUrl": "无效的链接。重试前请确认链接。",
         "ytdlpGeneric": "分析失败：yt-dlp 返回错误。",
-        "ytdlpMessage": "分析失败：{{message}}"
+        "ytdlpMessage": "分析失败：{{message}}",
+        "temporarilyUnavailable": "此内容暂时不可用，请稍后再试。",
+        "privateContent": "此内容不可公开访问或需要登录。",
+        "unsupported": "当前无法正确分析此来源。",
+        "geoRestricted": "此内容在你的地区不可用。"
       }
     },
     "pasteBar": {
@@ -170,7 +312,14 @@
         "canceledFallback": "已停止",
         "pausedFallback": "已暂停"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "队列",
+      "filters": {
+        "all": "全部",
+        "active": "进行中",
+        "paused": "已暂停",
+        "completed": "已完成"
+      }
     },
     "card": {
       "progress": {
@@ -380,6 +529,9 @@
         "title": "尚未选择条目",
         "description": "粘贴链接以自动分析来源，或在队列中选择现有的下载项。"
       }
+    },
+    "hero": {
+      "analyze": "分析"
     }
   },
   "library": {
@@ -392,7 +544,8 @@
         "noSelection": "尚未选中任何媒体。"
       },
       "labels": {
-        "playlist": "播放列表"
+        "playlist": "播放列表",
+        "folder": "文件夹"
       },
       "actions": {
         "managePlaylists": "管理播放列表",
@@ -443,6 +596,10 @@
         "autoPlaySoon": "自动播放功能即将上线。",
         "nextInQueue": "队列中的下一个项目",
         "previousInQueue": "队列中的上一个项目"
+      },
+      "context": {
+        "singleSelection": "已选择 1 项",
+        "multiSelection": "已选择 {{count}} 项"
       }
     },
     "list": {
@@ -468,7 +625,8 @@
       "filters": {
         "formatAll": "全部",
         "sourceAll": "全部"
-      }
+      },
+      "playingBadge": "播放中"
     },
     "filters": {
       "playlist": {
@@ -482,7 +640,14 @@
         "none": "无文件夹",
         "unknown": "未知文件夹",
         "untitled": "未命名文件夹"
-      }
+      },
+      "kind": {
+        "all": "全部",
+        "audio": "音频",
+        "video": "视频"
+      },
+      "formatPlaceholder": "格式",
+      "sourcePlaceholder": "来源"
     },
     "actions": {
       "play": "播放",
@@ -521,7 +686,8 @@
         "generic": "无法关联到播放列表，请重试。",
         "nameRequired": "请输入播放列表名称。",
         "createFailed": "无法创建播放列表。"
-      }
+      },
+      "descriptionWithItems": "为 {{count}} 个项目选择一个播放列表。"
     },
     "folderAssociation": {
       "title": "关联到文件夹",
@@ -553,7 +719,8 @@
         "pathRequired": "请输入文件夹路径。",
         "createFailed": "无法创建文件夹。",
         "browseFailed": "无法选择文件夹。"
-      }
+      },
+      "descriptionWithItems": "为 {{count}} 个项目选择一个文件夹。"
     },
     "folderManager": {
       "title": "管理文件夹",
@@ -635,15 +802,19 @@
         "vlcVideo": "通过 libVLC 播放"
       },
       "meta": {
-      "noSelectionTitle": "未选择内容",
-      "noSelectionSubtitle": "请选择要播放的媒体。",
-      "loadingTitle": "正在分析",
-      "readyHint": "准备播放",
-      "defaultArtworkAlt": "媒体封面"
+        "noSelectionTitle": "未选择内容",
+        "noSelectionSubtitle": "请选择要播放的媒体。",
+        "loadingTitle": "正在分析",
+        "readyHint": "准备播放",
+        "defaultArtworkAlt": "媒体封面"
       },
       "actions": {
         "openExternal": "使用系统播放器打开"
       }
+    },
+    "panel": {
+      "upNextTitle": "接下来",
+      "upNextEmpty": "队列中的下一首曲目会显示在这里。"
     }
   },
   "platforms": {
@@ -782,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} KB/s",
         "mbps": "{{value}} MB/s"
+      },
+      "status": {
+        "queued": "排队中",
+        "running": "进行中",
+        "paused": "已暂停",
+        "error": "错误",
+        "done": "已完成",
+        "canceled": "已取消"
+      },
+      "stage": {
+        "encode": "编码中"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "无法切换窗口模式。",
+    "pinToggleFailed": "无法切换窗口置顶模式。",
+    "idleTitle": "播放器就绪",
+    "idleSubtitle": "从资料库中选择一首曲目开始播放。",
+    "previous": "上一首",
+    "next": "下一首",
+    "unpinWindow": "取消置顶",
+    "pinWindow": "保持置顶",
+    "restoreWindow": "还原窗口",
+    "expandWindow": "退出迷你播放器",
+    "shuffle": "随机播放",
+    "repeat": "重复播放",
+    "miniPlayer": "启用迷你播放器",
+    "unmute": "恢复声音",
+    "mute": "静音"
   }
 }

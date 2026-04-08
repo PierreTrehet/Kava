@@ -83,31 +83,169 @@
     },
     "freemiumNotice": "Freemium: {{count}} indirme kaldı",
     "licenseBadge": "Lisans: CC / Standart / Bilinmiyor (bilgi)",
-    "footerDisclaimer": "Kava içerik lisansına göre indirmeleri engellemez. Kullanım haklarınızı doğrulamak sizin sorumluluğunuzdadır."
+    "footerDisclaimer": "Kava içerik lisansına göre indirmeleri engellemez. Kullanım haklarınızı doğrulamak sizin sorumluluğunuzdadır.",
+    "supplement": {
+      "show": "Oynatma panelini göster",
+      "hide": "Oynatma panelini gizle"
+    },
+    "chrome": {
+      "minimize": "Küçült",
+      "maximize": "Büyüt",
+      "restore": "Geri yükle",
+      "close": "Kapat"
+    }
   },
   "settings": {
     "title": "Ayarlar",
-    "subtitle": "Tercihlerinizi ve teşhisleri ayarlayın.",
+    "subtitle": "Tercihlerini ve tanılama bilgilerini ayarla.",
+    "loading": "Tercihler yükleniyor…",
+    "sections": {
+      "navigation": "Ayar bölümleri",
+      "downloads": "İndirmeler",
+      "license": "Hesap ve lisans",
+      "language": "Dil",
+      "system": "Sistem ve tanılama"
+    },
+    "feedback": {
+      "saved": "Ayarlar kaydedildi",
+      "saveFailed": "Tercihler kaydedilemedi",
+      "saving": "Kaydediliyor…",
+      "savedAt": "Ayarlar kaydedildi • {{time}}",
+      "refreshLicense": "Lisansı yenile",
+      "loadFailed": "Tercihler yüklenemedi"
+    },
     "downloads": {
       "title": "İndirmeler",
-      "description": "Standart modda indirirken kullanılacak varsayılan kaliteyi seçin.",
+      "description": "İndirmelerin için varsayılan kaliteyi ve klasörleri seç.",
       "defaultQualityLabel": "Varsayılan kalite",
-      "qualityCurrent": "Mevcut kalite: {{quality}}",
-      "qualityOptions": {
-        "low": "Düşük — Daha küçük dosyaları önceliklendirir (360p / ~96 kbps ses)",
-        "medium": "Orta — Boyut ve kalite arasında denge (720p / ~160 kbps ses)",
-        "high": "Yüksek — Mevcut en iyi kalite (1080p+ / ~320 kbps ses)"
+      "quality": {
+        "low": "Düşük — daha küçük dosyalar",
+        "medium": "Orta — dengeli",
+        "high": "Yüksek — mevcut en iyi kalite"
       },
-      "qualityLabels": {
-        "low": "Düşük",
-        "medium": "Orta",
-        "high": "Yüksek"
+      "audioDirLabel": "Varsayılan ses klasörü",
+      "videoDirLabel": "Varsayılan video klasörü",
+      "browse": "Gözat…",
+      "open": "Klasörü aç",
+      "create": "Klasör oluştur",
+      "createConfirmMessage": "Bu klasör oluşturulsun mu?",
+      "createSuccess": "Klasör oluşturuldu",
+      "createFailed": "Klasör oluşturulamadı",
+      "checking": "Denetleniyor…",
+      "missing": "Klasör bulunamadı",
+      "resolvedPath": "Çözümlenen yol: {{path}}",
+      "errors": {
+        "openFolder": "Bu klasör açılamadı"
+      }
+    },
+    "license": {
+      "title": "Hesap ve lisans",
+      "description": "Lisansını ve freemium kotanı yönet.",
+      "statusLabel": "Lisans durumu",
+      "manage": "Lisansı yönet",
+      "quota": "{{total}} indirmenin {{remaining}} adedi kaldı",
+      "quotaUnlimited": "Sınırsız indirme",
+      "keyLabel": "Lisans anahtarı",
+      "keyPlaceholder": "XXXX-XXXX-XXXX",
+      "activate": "Etkinleştir",
+      "verify": "Geçerliliği kontrol et",
+      "working": "İşleniyor…",
+      "emailLabel": "Hesap e-postası",
+      "emailPlaceholder": "Bağlı değil",
+      "remove": "Lisansı kaldır",
+      "removeConfirm": "Geçerli lisans kaldırılsın mı?",
+      "plan": {
+        "free": "Ücretsiz",
+        "monthly": "Aylık",
+        "lifetime": "Ömür boyu",
+        "unknown": "Bilinmiyor"
+      },
+      "status": {
+        "free": "Ücretsiz",
+        "active": "Aktif",
+        "expired": "Süresi dolmuş"
+      },
+      "messages": {
+        "activated": "Lisans etkinleştirildi",
+        "verified": "Lisans doğrulandı",
+        "removed": "Lisans kaldırıldı"
+      },
+      "errors": {
+        "refresh": "Lisans yenilenemedi",
+        "emptyKey": "Bir lisans anahtarı gir",
+        "activate": "Etkinleştirme başarısız oldu",
+        "verify": "Doğrulama başarısız oldu",
+        "remove": "Kaldırma başarısız oldu"
       }
     },
     "language": {
       "title": "Dil",
-      "description": "Uygulamanın dilini seçin.",
-      "label": "Uygulama dili"
+      "description": "Arayüz dilini seç.",
+      "selectLabel": "Uygulama dili",
+      "autoLabel": "Sistem dilini otomatik kullan",
+      "systemLabel": "Sistem dili: {{language}}"
+    },
+    "system": {
+      "title": "Sistem ve tanılama",
+      "description": "Otomatik güncellemeleri ve tanılamayı kontrol et.",
+      "autoUpdateLabel": "Güncellemeleri otomatik denetle",
+      "checkNow": "Şimdi güncellemeleri denetle",
+      "checkingNow": "Çalışma zamanı denetleniyor…",
+      "updateYtdlp": "yt-dlp'yi güncelle",
+      "updatingYtdlp": "yt-dlp güncelleniyor…",
+      "openLogs": "Günlük klasörünü aç",
+      "viewDiagnostics": "Tanılamayı görüntüle",
+      "checkedAt": "Son çalışma zamanı denetimi: {{value}}",
+      "neverChecked": "hiç",
+      "runtimeLoading": "Çalışma zamanı bağımlılık durumu toplanıyor…",
+      "localVersion": "Yerel sürüm: {{value}}",
+      "latestVersion": "En son kararlı sürüm: {{value}}",
+      "binaryPath": "Çözümlenen yol: {{value}}",
+      "unknownVersion": "bilinmiyor",
+      "unknownPath": "çözümlenmedi",
+      "latestFallback": "en son",
+      "updateInstalled": "yt-dlp {{version}} sürümüne güncellendi",
+      "updateAvailable": "Güncelleme mevcut ({{version}})",
+      "upToDate": "Zaten güncel",
+      "updateFailed": "Güncellemeler denetlenemedi",
+      "openLogsFailed": "Günlük klasörü açılamadı",
+      "diagnosticsTitle": "Tanılama",
+      "diagnosticsSubtitle": "Sürüm ve ortam bilgileri.",
+      "diagnosticsLoading": "Tanılama toplanıyor…",
+      "diagnosticsFailed": "Tanılama alınamadı",
+      "sources": {
+        "runtime": "Çalışma zamanı kopyası",
+        "bundled": "Paketlenmiş",
+        "system": "Sistem PATH'i",
+        "missing": "Eksik"
+      },
+      "status": {
+        "ok": "Hazır",
+        "missing": "Eksik",
+        "update_available": "Güncelleme mevcut",
+        "error": "Denetim başarısız"
+      },
+      "errors": {
+        "queueBusy": "yt-dlp'yi güncellemeden önce kuyruktaki indirmeleri tamamla veya kaldır.",
+        "checksumFailed": "İndirilen yt-dlp beklenen sağlama toplamıyla eşleşmedi.",
+        "networkFailed": "Resmi yt-dlp sürüm hizmetine ulaşılamadı.",
+        "updateFailed": "yt-dlp şu anda güncellenemiyor."
+      },
+      "startupIssues": {
+        "title": "Çalışma zamanı bağımlılıkları dikkat gerektiriyor",
+        "ytdlpMissing": "yt-dlp eksik.",
+        "ytdlpOutdated": "yt-dlp {{version}} kullanılabilir.",
+        "ffmpegMissing": "FFmpeg eksik.",
+        "mpvMissing": "MPV eksik."
+      },
+      "diagnostics": {
+        "appVersion": "Uygulama: {{value}}",
+        "tauriVersion": "Tauri: {{value}}",
+        "os": "İşletim sistemi: {{value}}",
+        "ytdlp": "yt-dlp: {{value}}",
+        "ffmpeg": "FFmpeg: {{value}}",
+        "mpv": "MPV: {{value}}"
+      }
     }
   },
   "downloads": {
@@ -116,7 +254,11 @@
         "default": "Analiz başarısız oldu. Bağlantıyı kontrol edip tekrar deneyin.",
         "invalidUrl": "Geçersiz URL. Tekrar denemeden önce bağlantıyı kontrol edin.",
         "ytdlpGeneric": "Analiz başarısız: yt-dlp bir hata döndürdü.",
-        "ytdlpMessage": "Analiz başarısız: {{message}}"
+        "ytdlpMessage": "Analiz başarısız: {{message}}",
+        "temporarilyUnavailable": "Bu içerik geçici olarak kullanılamıyor. Kısa süre sonra yeniden deneyin.",
+        "privateContent": "Bu içerik herkese açık değil veya oturum açma gerektiriyor.",
+        "unsupported": "Bu kaynak şu anda doğru şekilde analiz edilemiyor.",
+        "geoRestricted": "Bu içerik bölgenizde kullanılamıyor."
       }
     },
     "pasteBar": {
@@ -170,7 +312,14 @@
         "canceledFallback": "Durduruldu",
         "pausedFallback": "Duraklatıldı"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "Kuyruk",
+      "filters": {
+        "all": "Tümü",
+        "active": "Aktif",
+        "paused": "Duraklatılan",
+        "completed": "Tamamlanan"
+      }
     },
     "card": {
       "progress": {
@@ -380,6 +529,9 @@
         "title": "Herhangi bir öğe seçilmedi",
         "description": "Kaynağı otomatik analiz etmek için bir bağlantı yapıştırın veya kuyruktan mevcut bir indirmeyi seçin."
       }
+    },
+    "hero": {
+      "analyze": "Analiz et"
     }
   },
   "library": {
@@ -392,7 +544,8 @@
         "noSelection": "Herhangi bir medya seçilmedi."
       },
       "labels": {
-        "playlist": "Çalma listesi"
+        "playlist": "Çalma listesi",
+        "folder": "Klasör"
       },
       "actions": {
         "managePlaylists": "Playlistleri yönet",
@@ -443,6 +596,10 @@
         "autoPlaySoon": "Otomatik oynatma yakında eklenecek.",
         "nextInQueue": "Kuyruktaki sonraki öğe",
         "previousInQueue": "Kuyruktaki önceki öğe"
+      },
+      "context": {
+        "singleSelection": "1 öğe seçildi",
+        "multiSelection": "{{count}} öğe seçildi"
       }
     },
     "list": {
@@ -468,7 +625,8 @@
       "filters": {
         "formatAll": "Tümü",
         "sourceAll": "Tümü"
-      }
+      },
+      "playingBadge": "Çalıyor"
     },
     "filters": {
       "playlist": {
@@ -482,7 +640,14 @@
         "none": "Klasör yok",
         "unknown": "Bilinmeyen klasör",
         "untitled": "Adsız klasör"
-      }
+      },
+      "kind": {
+        "all": "Tümü",
+        "audio": "Ses",
+        "video": "Video"
+      },
+      "formatPlaceholder": "Biçim",
+      "sourcePlaceholder": "Kaynaklar"
     },
     "actions": {
       "play": "Oynat",
@@ -521,7 +686,8 @@
         "generic": "Playlist bağlanamadı. Lütfen tekrar deneyin.",
         "nameRequired": "Lütfen bir playlist adı girin.",
         "createFailed": "Playlist oluşturulamadı."
-      }
+      },
+      "descriptionWithItems": "{{count}} öğe için bir çalma listesi seçin."
     },
     "folderAssociation": {
       "title": "Bir klasöre bağla",
@@ -553,7 +719,8 @@
         "pathRequired": "Lütfen bir klasör yolu girin.",
         "createFailed": "Klasör oluşturulamadı.",
         "browseFailed": "Klasör seçilemedi."
-      }
+      },
+      "descriptionWithItems": "{{count}} öğe için bir klasör seçin."
     },
     "folderManager": {
       "title": "Klasörleri yönet",
@@ -635,15 +802,19 @@
         "vlcVideo": "libVLC üzerinden oynatılıyor"
       },
       "meta": {
-      "noSelectionTitle": "Seçim yok",
-      "noSelectionSubtitle": "Oynatmak için bir medya seçin.",
-      "loadingTitle": "Analiz sürüyor",
-      "readyHint": "Oynatmaya hazır",
-      "defaultArtworkAlt": "Medya görseli"
+        "noSelectionTitle": "Seçim yok",
+        "noSelectionSubtitle": "Oynatmak için bir medya seçin.",
+        "loadingTitle": "Analiz sürüyor",
+        "readyHint": "Oynatmaya hazır",
+        "defaultArtworkAlt": "Medya görseli"
       },
       "actions": {
         "openExternal": "Sistem oynatıcısıyla aç"
       }
+    },
+    "panel": {
+      "upNextTitle": "Sıradaki",
+      "upNextEmpty": "Kuyruktaki sonraki parçalar burada görünecek."
     }
   },
   "platforms": {
@@ -782,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} KB/sn",
         "mbps": "{{value}} MB/sn"
+      },
+      "status": {
+        "queued": "Sırada",
+        "running": "Çalışıyor",
+        "paused": "Duraklatıldı",
+        "error": "Hata",
+        "done": "Tamamlandı",
+        "canceled": "İptal edildi"
+      },
+      "stage": {
+        "encode": "Kodlanıyor"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "Pencere modu değiştirilemedi.",
+    "pinToggleFailed": "Her zaman üstte modu değiştirilemedi.",
+    "idleTitle": "Oynatıcı hazır",
+    "idleSubtitle": "Çalmayı başlatmak için kitaplıktan bir parça seç.",
+    "previous": "Önceki",
+    "next": "Sonraki",
+    "unpinWindow": "Sabitlemeyi kaldır",
+    "pinWindow": "Her zaman üstte tut",
+    "restoreWindow": "Pencereyi geri yükle",
+    "expandWindow": "Mini oynatıcıdan çık",
+    "shuffle": "Karışık çal",
+    "repeat": "Tekrar",
+    "miniPlayer": "Mini oynatıcıyı etkinleştir",
+    "unmute": "Sesi aç",
+    "mute": "Sesi kapat"
   }
 }

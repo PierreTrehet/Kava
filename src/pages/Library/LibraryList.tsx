@@ -277,7 +277,7 @@ export function LibraryList({
                         />
                       ))}
                       <span className="ml-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald/70">
-                        Lecture
+                        {t("library.list.playingBadge")}
                       </span>
                     </div>
                   </div>

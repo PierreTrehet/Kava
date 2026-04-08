@@ -157,7 +157,13 @@ export function PlaylistManagerDialog({
                         {previewItems.map((entry) => (
                           <li key={entry.id} className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
                             <span className="truncate">{entry.title}</span>
-                            <span className="text-xs uppercase tracking-wide text-emerald/50">{entry.kind}</span>
+                            <span className="text-xs uppercase tracking-wide text-emerald/50">
+                              {t(
+                                entry.kind === "audio"
+                                  ? "common.labels.audio"
+                                  : "common.labels.video"
+                              )}
+                            </span>
                           </li>
                         ))}
                         {totalCount > previewItems.length ? (

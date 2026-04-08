@@ -65,6 +65,13 @@ export function NowPlayingPanel({
       };
   const isCurrentEntry = displayEntry?.id === currentEntry?.id;
   const isPlaying = isCurrentEntry && status === "playing";
+  const kindLabel = displayEntry?.kind
+    ? t(
+        displayEntry.kind === "audio"
+          ? "common.labels.audio"
+          : "common.labels.video"
+      )
+    : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
@@ -123,7 +130,7 @@ export function NowPlayingPanel({
             ) : null}
             {displayEntry?.kind ? (
               <span className="rounded-full border border-emerald/10 bg-emerald/10 px-3 py-1 font-semibold uppercase tracking-wide text-ink/60">
-                {displayEntry.kind}
+                {kindLabel}
               </span>
             ) : null}
             {displayEntry?.durationSec ? (
@@ -138,9 +145,7 @@ export function NowPlayingPanel({
       <div className="flex min-h-0 flex-1 flex-col rounded-[26px] border border-emerald/10 bg-white/72 p-4 shadow-card">
         <div className="flex items-center justify-between gap-3">
           <h4 className="text-lg font-semibold text-ink">
-            {t("library.panel.upNextTitle", {
-              defaultValue: "File d'écoute"
-            })}
+            {t("library.panel.upNextTitle")}
           </h4>
           <span className="rounded-full border border-emerald/10 bg-mint/50 px-3 py-1 text-xs font-semibold text-emerald/80">
             {upcomingEntries.length}
@@ -149,10 +154,7 @@ export function NowPlayingPanel({
 
         {upcomingEntries.length === 0 ? (
           <div className="mt-4 rounded-[22px] border border-dashed border-emerald/18 bg-mint/20 px-4 py-6 text-sm text-ink/60">
-            {t("library.panel.upNextEmpty", {
-              defaultValue:
-                "Les prochains morceaux de la file apparaîtront ici."
-            })}
+            {t("library.panel.upNextEmpty")}
           </div>
         ) : (
           <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">

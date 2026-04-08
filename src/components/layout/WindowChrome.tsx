@@ -118,17 +118,17 @@ export function WindowChrome({
 
       <div className="flex items-center gap-2">
         <WindowButton
-          label={t("appShell.chrome.minimize", {
-            defaultValue: "Réduire"
-          })}
+          label={t("appShell.chrome.minimize")}
           onClick={handleMinimize}
         >
           <Minus className="h-4 w-4" strokeWidth={2.1} />
         </WindowButton>
         <WindowButton
-          label={t("appShell.chrome.maximize", {
-            defaultValue: isMaximized ? "Restaurer" : "Agrandir"
-          })}
+          label={t(
+            isMaximized
+              ? "appShell.chrome.restore"
+              : "appShell.chrome.maximize"
+          )}
           onClick={handleToggleMaximize}
         >
           {isMaximized ? (
@@ -138,7 +138,7 @@ export function WindowChrome({
           )}
         </WindowButton>
         <WindowButton
-          label={t("appShell.chrome.close", { defaultValue: "Fermer" })}
+          label={t("appShell.chrome.close")}
           onClick={handleClose}
           destructive
         >

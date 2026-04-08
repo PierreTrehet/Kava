@@ -83,7 +83,17 @@
     },
     "freemiumNotice": "Freemium: {{count}} downloads remaining",
     "licenseBadge": "License: CC / Standard / Unknown (information)",
-    "footerDisclaimer": "Kava does not block downloads based on content licenses. You are responsible for verifying your usage rights."
+    "footerDisclaimer": "Kava does not block downloads based on content licenses. You are responsible for verifying your usage rights.",
+    "supplement": {
+      "show": "Show playback panel",
+      "hide": "Hide playback panel"
+    },
+    "chrome": {
+      "minimize": "Minimize",
+      "maximize": "Maximize",
+      "restore": "Restore",
+      "close": "Close"
+    }
   },
   "settings": {
     "title": "Settings",
@@ -302,7 +312,14 @@
         "canceledFallback": "Stopped",
         "pausedFallback": "Paused"
       },
-      "noActions": "—"
+      "noActions": "—",
+      "heading": "Queue",
+      "filters": {
+        "all": "All",
+        "active": "Active",
+        "paused": "Paused",
+        "completed": "Completed"
+      }
     },
     "card": {
       "progress": {
@@ -512,6 +529,9 @@
         "title": "No item selected",
         "description": "Paste a link to analyze a source automatically, or pick an existing download in the queue."
       }
+    },
+    "hero": {
+      "analyze": "Analyze"
     }
   },
   "library": {
@@ -605,7 +625,8 @@
       "filters": {
         "formatAll": "All",
         "sourceAll": "All"
-      }
+      },
+      "playingBadge": "Playing"
     },
     "filters": {
       "playlist": {
@@ -619,7 +640,14 @@
         "none": "No folder",
         "unknown": "Unknown folder",
         "untitled": "Untitled folder"
-      }
+      },
+      "kind": {
+        "all": "All",
+        "audio": "Audio",
+        "video": "Video"
+      },
+      "formatPlaceholder": "Format",
+      "sourcePlaceholder": "Sources"
     },
     "actions": {
       "play": "Play",
@@ -783,6 +811,10 @@
       "actions": {
         "openExternal": "Open with system player"
       }
+    },
+    "panel": {
+      "upNextTitle": "Up next",
+      "upNextEmpty": "Upcoming tracks in the queue will appear here."
     }
   },
   "platforms": {
@@ -921,7 +953,35 @@
       "rate": {
         "kbps": "{{value}} KB/s",
         "mbps": "{{value}} MB/s"
+      },
+      "status": {
+        "queued": "Queued",
+        "running": "Running",
+        "paused": "Paused",
+        "error": "Error",
+        "done": "Done",
+        "canceled": "Canceled"
+      },
+      "stage": {
+        "encode": "Encoding"
       }
     }
+  },
+  "playbackBar": {
+    "windowToggleFailed": "Unable to change window mode.",
+    "pinToggleFailed": "Unable to change always-on-top mode.",
+    "idleTitle": "Player ready",
+    "idleSubtitle": "Choose a track from the library to start playback.",
+    "previous": "Previous",
+    "next": "Next",
+    "unpinWindow": "Unpin window",
+    "pinWindow": "Keep on top",
+    "restoreWindow": "Restore window",
+    "expandWindow": "Exit mini-player",
+    "shuffle": "Shuffle",
+    "repeat": "Repeat",
+    "miniPlayer": "Enable mini-player",
+    "unmute": "Unmute",
+    "mute": "Mute"
   }
 }

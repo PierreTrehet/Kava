@@ -1,5 +1,6 @@
 import { ReactNode } from "react";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/cn";
 import type { AppView } from "@/types/app";
 import { SidebarNav } from "./SidebarNav";
@@ -27,6 +28,7 @@ export function AppShell({
   supplementCollapsed = false,
   onToggleSupplement
 }: AppShellProps) {
+  const { t } = useTranslation();
   const hasSupplement = Boolean(supplement);
 
   return (
@@ -74,7 +76,7 @@ export function AppShell({
                   type="button"
                   onClick={onToggleSupplement}
                   className="mt-2 flex h-10 w-10 items-center justify-center rounded-full border border-emerald/15 bg-white/85 text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                  aria-label="Afficher le panneau de lecture"
+                  aria-label={t("appShell.supplement.show")}
                 >
                   <PanelRightOpen className="h-4 w-4" strokeWidth={2.2} />
                 </button>
@@ -86,7 +88,7 @@ export function AppShell({
                     type="button"
                     onClick={onToggleSupplement}
                     className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-emerald/15 bg-white/85 text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                    aria-label="Masquer le panneau de lecture"
+                    aria-label={t("appShell.supplement.hide")}
                   >
                     <PanelRightClose className="h-4 w-4" strokeWidth={2.2} />
                   </button>

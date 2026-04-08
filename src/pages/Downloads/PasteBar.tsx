@@ -203,12 +203,10 @@ export function PasteBar({
           {showAnalyzingIndicator ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2.3} />
-              {t("downloads.pasteBar.analyzing", {
-                defaultValue: "Analyse en cours"
-              })}
+              {t("downloads.pasteBar.analyzing")}
             </>
           ) : (
-            t("downloads.hero.analyze", { defaultValue: "Analyser" })
+            t("downloads.hero.analyze")
           )}
         </button>
       </div>

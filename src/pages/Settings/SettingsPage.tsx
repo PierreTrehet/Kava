@@ -14,7 +14,6 @@ import {
   type PreferencesSnapshot,
   type PreferencesUpdatePayload,
   type RuntimeBinaryHealth,
-  type RuntimeHealthSnapshot,
   type RuntimeYtDlpHealth
 } from '@/lib/ipc';
 import { isTauriApp } from '@/lib/tauri';

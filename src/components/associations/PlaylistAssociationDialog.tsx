@@ -56,8 +56,7 @@ export function PlaylistAssociationDialog({
   const dialogDescription = useMemo(() => {
     if (itemCount && itemCount > 1) {
       return t("library.playlistAssociation.descriptionWithItems", {
-        count: itemCount,
-        defaultValue: "Choose a playlist for {{count}} items."
+        count: itemCount
       });
     }
     if (itemTitle) {

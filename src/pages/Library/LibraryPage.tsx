@@ -855,7 +855,7 @@ export function LibraryPage({
         const label = playlistId
           ? playlists.find((playlist) => playlist.id === playlistId)?.name ??
             playlistDialogEntries[0]?.playlistName ??
-            t("library.page.labels.playlist", { defaultValue: "Playlist" })
+            t("library.page.labels.playlist")
           : null;
         toast.success(
           playlistId
@@ -975,7 +975,7 @@ export function LibraryPage({
         toast.success(
           folderId
             ? t("library.page.toasts.folderAssociationSuccess", {
-                name: lastSuccessName ?? t("library.page.labels.folder", { defaultValue: "Folder" })
+                name: lastSuccessName ?? t("library.page.labels.folder")
               })
             : t("library.page.toasts.folderDetached")
         );
@@ -1112,12 +1112,9 @@ export function LibraryPage({
           }
           const selectionLabel =
             selectionCount === 1
-              ? t("library.page.context.singleSelection", {
-                  defaultValue: "1 item selected"
-                })
+              ? t("library.page.context.singleSelection")
               : t("library.page.context.multiSelection", {
-                  count: selectionCount,
-                  defaultValue: "{{count}} items selected"
+                  count: selectionCount
                 });
           return createPortal(
             <div
@@ -1182,9 +1179,9 @@ export function LibraryPage({
           <div className="flex flex-wrap items-center gap-2.5">
             <div className="flex flex-wrap items-center gap-2">
               {([
-                ["all", t("library.filters.kind.all", { defaultValue: "Tous" })],
-                ["audio", t("library.filters.kind.audio", { defaultValue: "Musiques" })],
-                ["video", t("library.filters.kind.video", { defaultValue: "Vidéos" })]
+                ["all", t("library.filters.kind.all")],
+                ["audio", t("library.filters.kind.audio")],
+                ["video", t("library.filters.kind.video")]
               ] as Array<[typeof kindFilter, string]>).map(([value, label]) => (
                 <button
                   key={value}
@@ -1242,9 +1239,7 @@ export function LibraryPage({
             <CompactFilterSelect
               value={formatFilter}
               onChange={setFormatFilter}
-              placeholder={t("library.filters.formatPlaceholder", {
-                defaultValue: "Format"
-              })}
+              placeholder={t("library.filters.formatPlaceholder")}
               allLabel={t("library.list.filters.formatAll")}
               options={formatOptions.map((option) => ({
                 value: option,
@@ -1254,9 +1249,7 @@ export function LibraryPage({
             <CompactFilterSelect
               value={sourceFilter}
               onChange={setSourceFilter}
-              placeholder={t("library.filters.sourcePlaceholder", {
-                defaultValue: "Sources"
-              })}
+              placeholder={t("library.filters.sourcePlaceholder")}
               allLabel={t("library.list.filters.sourceAll")}
               options={sourceOptions.map((option) => ({
                 value: option,

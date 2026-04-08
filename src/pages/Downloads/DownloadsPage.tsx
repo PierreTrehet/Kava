@@ -265,22 +265,22 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
       [
         {
           id: "all",
-          label: t("downloads.queue.filters.all", { defaultValue: "Tous" }),
+          label: t("downloads.queue.filters.all"),
           count: queueCounts.all
         },
         {
           id: "active",
-          label: t("downloads.queue.filters.active", { defaultValue: "En cours" }),
+          label: t("downloads.queue.filters.active"),
           count: queueCounts.active
         },
         {
           id: "paused",
-          label: t("downloads.queue.filters.paused", { defaultValue: "En pause" }),
+          label: t("downloads.queue.filters.paused"),
           count: queueCounts.paused
         },
         {
           id: "completed",
-          label: t("downloads.queue.filters.completed", { defaultValue: "Terminés" }),
+          label: t("downloads.queue.filters.completed"),
           count: queueCounts.completed
         }
       ] satisfies Array<{ id: QueueFilter; label: string; count: number }>,
@@ -1563,9 +1563,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         <section className="flex h-[calc(100dvh-18rem)] min-h-[360px] flex-col overflow-hidden rounded-[24px] border border-white/45 bg-[var(--surface-1)] p-4 shadow-card">
           <div className="flex flex-col gap-3 border-b border-emerald/10 pb-3 lg:flex-row lg:items-center lg:justify-between">
             <h3 className="text-xl font-semibold text-ink">
-              {t("downloads.queue.title", {
-                defaultValue: "File d'attente"
-              })}
+              {t("downloads.queue.heading")}
             </h3>
 
             <div className="flex flex-wrap gap-2">
