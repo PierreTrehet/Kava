@@ -20,3 +20,6 @@ package-lock.json
 /npm.cmd
 /tauri*.log
 /vite*.log
+
+# Generated Windows installers published through Releases
+/Kava_*_x64-setup.exe
