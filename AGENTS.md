@@ -1,83 +1,83 @@
-# AGENTS.md — Kava (miroir du dépôt actuel)
+# AGENTS.md - Kava (mirror of the current repository state)
 
-Ce document décrit l'état réel du projet tel qu'il existe aujourd'hui dans le dépôt. Il remplace une ancienne version orientée vision produit / roadmap et doit être lu comme une photographie du code en place, pas comme une liste d'objectifs futurs.
+This document describes the real state of the project as it exists today in the repository. It replaces an older vision / roadmap-oriented version and should be read as a snapshot of the code that is actually present, not as a list of future goals.
 
-Date de référence: 2026-04-09
-Racine analysée: `<repo-root>`
+Reference date: 2026-04-09
+Analyzed root: `<repo-root>`
 
-## 0) Objectif du document
+## 0) Document goal
 
-But:
+Goals:
 
-- donner aux agents et aux développeurs une vue fidèle de ce qui est réellement implémenté;
-- distinguer clairement le code actif du code prototype, du code legacy et des intentions non développées;
-- éviter de supposer l'existence de briques qui ne sont pas encore branchées dans l'application.
+- give agents and developers a faithful view of what is really implemented;
+- clearly distinguish active code from prototype code, legacy code, and undeveloped intentions;
+- avoid assuming that subsystems exist when they are not yet wired into the application.
 
-Règle de lecture:
+Reading rules:
 
-- la source de vérité est le code;
-- si ce document diverge du code, le code a priorité;
-- plusieurs docs du dépôt (`README.md`, `docs/architecture.md`, `docs/windows-packaging.md`, ancienne version de ce fichier) restent partiellement orientées roadmap et ne reflètent pas toujours l'app réellement branchée.
+- the source of truth is the code;
+- if this document diverges from the code, the code wins;
+- several repository docs (`README.md`, `docs/architecture.md`, `docs/windows-packaging.md`, and the older version of this file) still partially reflect roadmap thinking and do not always match the app that is actually wired up.
 
-## 1) Snapshot rapide
+## 1) Quick snapshot
 
-Le projet est une application desktop Windows basée sur Tauri + React/Vite/TypeScript avec backend Rust local.
+The project is a Windows desktop app based on Tauri + React/Vite/TypeScript with a local Rust backend.
 
-Ce qui fonctionne réellement aujourd'hui:
+What really works today:
 
-- analyse d'URL via `yt-dlp`;
-- téléchargement audio et vidéo avec vraie file d'attente backend;
-- support des playlists avec sélection partielle;
-- bibliothèque locale avec recherche, filtres, playlists et dossiers personnalisés;
-- chargement Library "snapshot d'abord, rescan ensuite" avec cache SQLite persistant;
-- liste Library virtualisée avec `react-virtuoso`;
-- conversion média via `ffmpeg`;
-- lecture audio intégrée, backend player basé sur `mpv`;
-- mini-player réduit avec drag de fenêtre et redimensionnement horizontal;
-- persistance SQLite locale;
-- paramètres de base;
-- fenêtre principale Windows ouverte maximisée par défaut;
-- build Windows release sans console visible pour l'utilisateur;
-- diagnostics, licence locale mockée et vérification d'update stub côté backend.
+- URL analysis through `yt-dlp`;
+- audio and video downloads with a real backend queue;
+- playlist support with partial selection;
+- local library with search, filters, playlists, and custom folders;
+- Library loading with "snapshot first, rescan later" using a persistent SQLite cache;
+- virtualized Library list with `react-virtuoso`;
+- media conversion through `ffmpeg`;
+- integrated audio playback, with a backend player built on `mpv`;
+- compact mini-player with window dragging and horizontal resizing;
+- local SQLite persistence;
+- basic settings;
+- main Windows window opening maximized by default;
+- Windows release build without a visible console for the user;
+- diagnostics, mocked local licensing, and a stubbed backend update check.
 
-Ce qui n'est pas réellement implémenté ou pas branché de bout en bout:
+What is not really implemented yet or not wired end-to-end:
 
-- backend de paiement réel;
-- vérification de licence JWT/ED25519;
-- auto-update réel;
-- enforcement du quota free au moment du téléchargement;
-- import cookies réellement branché vers `yt-dlp`;
-- player `libVLC` réellement utilisé;
-- surface UI complète pour diagnostics / licence / update;
-- suite de tests automatisés versionnée dans le repo.
+- a real payment backend;
+- JWT / ED25519 license verification;
+- a real auto-update flow;
+- free-tier quota enforcement at download time;
+- cookie import actually wired into `yt-dlp`;
+- `libVLC` actually used by the player;
+- a full UI surface for diagnostics / license / update;
+- a versioned automated test suite in the repository.
 
-## 2) Nommage et incohérences actuelles
+## 2) Naming and current inconsistencies
 
-Le dépôt mélange encore plusieurs noms:
+The repository still mixes several names:
 
-- produit affiché: `Kava` dans `src-tauri/tauri.conf.json`;
-- nom npm: `ultimate-downloader` dans `package.json`;
-- nom crate Rust: `ultimate-downloader` dans `src-tauri/Cargo.toml`;
-- certains chemins de données/logs utilisent encore `UltimateDownloader`;
-- la base SQLite s'appelle `ultimate_downloader.db`.
+- displayed product name: `Kava` in `src-tauri/tauri.conf.json`;
+- npm package name: `ultimate-downloader` in `package.json`;
+- Rust crate name: `ultimate-downloader` in `src-tauri/Cargo.toml`;
+- some data / log paths still use `UltimateDownloader`;
+- the SQLite database is named `ultimate_downloader.db`.
 
-Conséquence:
+Consequence:
 
-- toute description de l'app doit tenir compte de ce renommage inachevé;
-- si un agent touche packaging, stockage local ou identité produit, il doit vérifier chaque couche séparément.
+- any app description must account for this incomplete rename;
+- if an agent touches packaging, local storage, or product identity, every layer must be checked separately.
 
-## 3) Arborescence réellement active
+## 3) Actually active tree
 
-Entrées principales actives:
+Main active entry points:
 
 - frontend:
   - `src/main.tsx`
   - `src/App.tsx`
-- pages montées:
+- mounted pages:
   - `src/pages/Downloads/DownloadsPage.tsx`
   - `src/pages/Library/LibraryPage.tsx`
   - `src/pages/Settings/SettingsPage.tsx`
-- backend Tauri:
+- Tauri backend:
   - `src-tauri/src/main.rs`
   - `src-tauri/src/commands/mod.rs`
   - `src-tauri/src/worker.rs`
@@ -86,23 +86,23 @@ Entrées principales actives:
   - `src-tauri/src/db.rs`
   - `src-tauri/src/state.rs`
 
-Code présent mais non central / partiellement legacy:
+Code that exists but is not central / partly legacy:
 
-- `src/features/*`: contient des briques UI et stores plus anciennes; la plupart ne sont pas montées par `src/App.tsx`;
-- `src/features/analysis/format-utils.tsx`: encore importé par la page Downloads actuelle;
-- `recovered_local_work/`: archive de travail récupéré, non branchée dans l'application active;
-- plusieurs composants UI existent mais ne sont pas utilisés dans le flux monté courant.
+- `src/features/*`: contains older UI building blocks and stores; most of it is not mounted by `src/App.tsx`;
+- `src/features/analysis/format-utils.tsx`: still imported by the current Downloads page;
+- `recovered_local_work/`: recovered work archive, not wired into the active application;
+- several UI components exist but are not used in the currently mounted flow.
 
-Implication pour les agents:
+Implication for agents:
 
-- ne pas supposer qu'un dossier `features` reflète l'app réellement affichée;
-- toujours partir des pages montées et des commandes Tauri enregistrées.
+- do not assume a `features` directory reflects the app that is actually shown;
+- always start from the mounted pages and the registered Tauri commands.
 
-## 4) Stack réelle et packages
+## 4) Real stack and packages
 
 ### Frontend
 
-Technos réellement utilisées:
+Technologies actually used:
 
 - React 18
 - TypeScript
@@ -118,7 +118,7 @@ Technos réellement utilisées:
 - react-virtuoso
 - sonner
 
-Packages visibles dans `package.json`:
+Packages visible in `package.json`:
 
 - `@radix-ui/react-dialog`
 - `@radix-ui/react-scroll-area`
@@ -140,7 +140,7 @@ Packages visibles dans `package.json`:
 - `tailwind-merge`
 - `zustand`
 
-Outillage dev frontend:
+Frontend dev tooling:
 
 - `vite`
 - `typescript`
@@ -150,9 +150,9 @@ Outillage dev frontend:
 - `autoprefixer`
 - `@tauri-apps/cli`
 
-### Backend Rust / Tauri
+### Rust backend / Tauri
 
-Technos et crates réellement importantes:
+Technologies and crates that materially matter:
 
 - `tauri`
 - `tokio`
@@ -166,7 +166,7 @@ Technos et crates réellement importantes:
 - `chrono`
 - `parking_lot`
 - `once_cell`
-- `rusqlite` avec SQLite embarqué (`bundled`)
+- `rusqlite` with bundled SQLite
 - `walkdir`
 - `dirs`
 - `directories`
@@ -178,9 +178,9 @@ Technos et crates réellement importantes:
 - `libloading`
 - `windows-sys`
 
-### Outils binaires packagés
+### Packaged binary tools
 
-Présents dans le dépôt / resources:
+Present in the repository / resources:
 
 - `yt-dlp.exe`
 - `ffmpeg.exe`
@@ -188,17 +188,17 @@ Présents dans le dépôt / resources:
 - `ffplay.exe`
 - `mpv.exe`
 - `mpv.com`
-- scripts d'update Windows (`updater.bat`, `installer/updater.ps1`)
-- ressources `libVLC` packagées côté build
+- Windows update scripts (`updater.bat`, `installer/updater.ps1`)
+- `libVLC` resources packaged on the build side
 
 Important:
 
-- le dépôt versionne surtout les binaires Windows `win-x64`;
-- il n'y a pas de bundle ARM64 complet commité dans l'état actuel du repo.
+- the repository mainly versions Windows `win-x64` binaries;
+- there is no fully committed ARM64 bundle in the current repository state.
 
-## 5) Produit réellement livré aujourd'hui
+## 5) Product actually delivered today
 
-L'application actuelle est centrée sur trois onglets/pages:
+The current app is centered around three tabs / pages:
 
 - `Downloads`
 - `Library`
@@ -206,69 +206,69 @@ L'application actuelle est centrée sur trois onglets/pages:
 
 ### Downloads
 
-La page de téléchargement actuelle permet:
+The current download page allows users to:
 
-- coller une URL et lancer une analyse automatique;
-- détecter média simple ou playlist;
-- choisir un téléchargement audio ou vidéo;
-- choisir une qualité simple (`low`, `medium`, `high`) en mode standard;
-- ouvrir un mode expert avec sélection de formats détaillés;
-- sélectionner finement les éléments d'une playlist;
-- suivre la progression des jobs via la file backend;
-- associer un téléchargement terminé à une playlist ou à un dossier personnalisé.
+- paste a URL and trigger automatic analysis;
+- detect a single media item or a playlist;
+- choose audio or video download mode;
+- choose a simple quality (`low`, `medium`, `high`) in standard mode;
+- open an expert mode with detailed format selection;
+- select playlist items finely;
+- follow job progress through the backend queue;
+- associate a completed download with a playlist or a custom folder.
 
-Remarque importante:
+Important note:
 
-- l'analyse est déclenchée automatiquement à la saisie d'URL dans l'UI active; le produit actuel n'est pas structuré autour d'un bouton "Analyser" obligatoire.
+- analysis is automatically triggered from URL entry in the active UI; the current product is not structured around a mandatory "Analyze" button.
 
 ### Library
 
-La bibliothèque actuelle gère réellement:
+The current Library really handles:
 
-- chargement rapide depuis l'état persistant;
-- agrégation entre `downloads` et cache SQLite `library_cache`;
-- rescan de fond séparé du chargement initial;
-- scan de dossiers personnalisés;
-- recherche texte;
-- filtres par source, format, playlist, dossier;
-- multisélection (`Ctrl/Cmd`, `Shift`);
-- menus contextuels;
-- suppression d'entrées;
-- association / dissociation à des playlists;
-- association / dissociation à des dossiers;
-- déplacement physique de fichiers vers un dossier personnalisé selon le flux choisi;
-- ouverture du lecteur audio intégré;
-- ouverture externe de vidéos.
+- fast loading from persisted state;
+- aggregation between `downloads` and SQLite `library_cache`;
+- background rescan separated from initial load;
+- scanning of custom folders;
+- text search;
+- filters by source, format, playlist, and folder;
+- multi-selection (`Ctrl/Cmd`, `Shift`);
+- context menus;
+- entry deletion;
+- association / dissociation with playlists;
+- association / dissociation with folders;
+- physical file moves into a custom folder depending on the chosen flow;
+- opening the integrated audio player;
+- external opening for videos.
 
-Détails importants sur l'implémentation actuelle:
+Important implementation details:
 
-- `library_get_items` ne doit plus être compris comme un rescan disque complet; il lit le snapshot persistant;
-- le rescan lourd passe par la commande dédiée `library_rescan_items`;
-- le front hydrate la Library dès le démarrage de l'app, puis relance un rescan de fond;
-- après la première visite, `LibraryPage` reste montée même quand l'utilisateur navigue vers `Downloads`, afin de préserver scroll, sélection et état UI;
-- la liste visible est virtualisée via `react-virtuoso`;
-- les rows de la liste utilisent une image statique d'artwork ou un fallback texte, pas de preview `<video>` embarquée dans la liste scrollable;
-- la suppression d'items côté Library est maintenant optimiste côté UI, avec nettoyage immédiat local puis rescan asynchrone;
-- quand la Library paraît vide après un changement de liste virtualisée, vérifier en premier la hauteur effective du conteneur / viewport Virtuoso avant de conclure à un problème backend;
-- le spinner `Sync` peut apparaître pendant le rescan de fond; il ne doit pas être interprété comme une obligation de recharger toute la page.
+- `library_get_items` should no longer be understood as a full disk rescan; it reads the persisted snapshot;
+- the heavy rescan goes through the dedicated `library_rescan_items` command;
+- the frontend hydrates the Library as soon as the app starts, then launches a background rescan;
+- after the first visit, `LibraryPage` stays mounted even when the user navigates back to `Downloads`, in order to preserve scroll position, selection, and UI state;
+- the visible list is virtualized with `react-virtuoso`;
+- list rows use static artwork images or a text fallback, not embedded `<video>` previews inside the scrolling list;
+- Library deletion is now optimistic in the UI, with immediate local cleanup followed by an async rescan;
+- if the Library looks empty after a virtualized list change, first check the effective height of the Virtuoso container / viewport before assuming a backend issue;
+- the `Sync` spinner can appear during background rescan; it should not be interpreted as a need to reload the whole page.
 
 ### Settings
 
-La page paramètres réellement montée expose surtout:
+The mounted settings page currently exposes mainly:
 
-- qualité de téléchargement par défaut;
-- dossier audio;
-- dossier vidéo;
-- langue;
-- option "utiliser la langue système".
+- default download quality;
+- audio folder;
+- video folder;
+- language;
+- "use system language" option.
 
-Elle ne reflète pas encore toute la surface de préférences stockée côté backend.
+It still does not expose the full preferences surface stored on the backend side.
 
-## 6) Analyse URL et téléchargement
+## 6) URL analysis and downloading
 
-### Commandes réelles
+### Actual commands
 
-Les principales commandes Tauri exposées autour du téléchargement sont:
+The main Tauri commands exposed around downloading are:
 
 - `analyze_url`
 - `enqueue_download`
@@ -279,19 +279,19 @@ Les principales commandes Tauri exposées autour du téléchargement sont:
 - `get_queue_state`
 - `get_queue_history`
 
-### Analyse
+### Analysis
 
-Implémentation réelle:
+Actual implementation:
 
-- la commande `analyze_url` tente d'abord une inspection playlist;
-- sinon elle lance une analyse `yt-dlp` standard.
+- `analyze_url` first tries playlist inspection;
+- otherwise it runs a standard `yt-dlp` analysis.
 
-Appels `yt-dlp` réellement utilisés:
+`yt-dlp` calls actually used:
 
-- playlist: `--dump-single-json` avec mode flat selon le contexte;
-- média simple: `--dump-json --no-playlist --skip-download --no-warnings --ignore-config`.
+- playlist: `--dump-single-json` with flat mode depending on context;
+- single media: `--dump-json --no-playlist --skip-download --no-warnings --ignore-config`.
 
-Sources normalisées réellement reconnues dans le backend:
+Normalized sources actually recognized by the backend:
 
 - `youtube`
 - `soundcloud`
@@ -304,21 +304,21 @@ Sources normalisées réellement reconnues dans le backend:
 
 Important:
 
-- le payload contient bien `cookiesProfile`, mais ce champ n'est pas branché jusqu'aux commandes `yt-dlp`;
-- le payload contient aussi `outTemplate`, mais ce paramètre n'est pas réellement utilisé par le handler Rust actuel.
+- the payload does include `cookiesProfile`, but that field is not wired all the way to the `yt-dlp` commands;
+- the payload also includes `outTemplate`, but that parameter is not actually used by the current Rust handler.
 
-### Téléchargement réel
+### Actual downloading
 
-Le worker de téléchargement est réel et actif dans `src-tauri/src/worker.rs`.
+The download worker is real and active in `src-tauri/src/worker.rs`.
 
-Ce n'est pas une simple simulation:
+It is not just a simulation:
 
-- il pilote `yt-dlp` en process enfant;
-- il parse la progression;
-- il gère pause, reprise et annulation par changement d'état + kill/restart du process;
-- un mode simulation existe seulement en fallback via la variable d'environnement `UD_DOWNLOAD_SIMULATION=1`.
+- it drives `yt-dlp` as a child process;
+- it parses progress;
+- it handles pause, resume, and cancellation through state changes plus process kill / restart;
+- a simulation mode exists only as a fallback through `UD_DOWNLOAD_SIMULATION=1`.
 
-Arguments `yt-dlp` visibles dans le flux réel:
+`yt-dlp` arguments visible in the real flow:
 
 - `--newline`
 - `--ignore-config`
@@ -329,31 +329,31 @@ Arguments `yt-dlp` visibles dans le flux réel:
 - `--continue`
 - `--force-overwrites`
 
-En mode audio:
+In audio mode:
 
 - `-x`
 - `--audio-format`
 - `--audio-quality 0`
-- ajout des métadonnées
-- embed de miniature quand le format le permet
+- metadata injection
+- thumbnail embedding when the format supports it
 
-En mode vidéo:
+In video mode:
 
-- sélection de format explicite ou fallback `bv*+ba/b`
+- explicit format selection or fallback `bv*+ba/b`
 - `--merge-output-format`
-- ajout de métadonnées
-- écriture / embed de miniature selon le flux
+- metadata injection
+- thumbnail writing / embedding depending on the flow
 
-Fonctionnalités réellement présentes dans le worker:
+Features actually present in the worker:
 
-- sous-sélection de playlists via `--playlist-items`;
-- normalisation d'état et émission d'événements;
-- extraction de métadonnées finales;
-- renommage du fichier final;
-- nettoyage de sidecars résiduels;
-- capture de thumbnail vidéo via `ffmpeg` si besoin.
+- playlist sub-selection through `--playlist-items`;
+- state normalization and event emission;
+- final metadata extraction;
+- final file renaming;
+- residual sidecar cleanup;
+- video thumbnail capture through `ffmpeg` when needed.
 
-État de file réellement manipulé:
+Queue state values actually manipulated:
 
 - `queued`
 - `probing`
@@ -363,19 +363,19 @@ Fonctionnalités réellement présentes dans le worker:
 - `error`
 - `paused`
 
-Canal d'événements réel:
+Actual event channel:
 
 - `queue://job`
 
-Limitation importante:
+Important limitation:
 
-- `remove_job` accepte `deleteFile`, mais la suppression physique de fichier n'est pas complètement implémentée dans ce flux précis; le code contient encore un `TODO`.
+- `remove_job` accepts `deleteFile`, but physical file deletion is not fully implemented in that exact flow yet; the code still contains a `TODO`.
 
-## 7) Plateformes réellement couvertes
+## 7) Platforms actually covered
 
-Le backend d'analyse/téléchargement repose principalement sur ce que `yt-dlp` expose réellement aujourd'hui dans le code branché.
+The analysis / download backend mainly relies on what `yt-dlp` actually exposes today in the wired code.
 
-Plateformes explicitement normalisées par le backend:
+Platforms explicitly normalized by the backend:
 
 - YouTube
 - SoundCloud
@@ -383,9 +383,9 @@ Plateformes explicitement normalisées par le backend:
 - Twitch
 - Instagram
 - Twitter/X
-- Podcasts RSS
+- Podcast RSS feeds
 
-Le front contient aussi un catalogue plus large dans `src/data/platforms.ts` pour la modale d'exploration des plateformes, avec par exemple:
+The frontend also contains a broader catalog in `src/data/platforms.ts` for the platform exploration modal, for example:
 
 - YouTube
 - Twitch
@@ -395,29 +395,29 @@ Le front contient aussi un catalogue plus large dans `src/data/platforms.ts` pou
 - Facebook
 - LinkedIn
 - Vimeo
-- Podcasts RSS
+- Podcast RSS feeds
 
 Important:
 
-- la modale de plateformes côté UI ne signifie pas que chaque source de cette liste bénéficie d'un flux complet spécifiquement développé;
-- la source de vérité pour le support réel reste le couple `yt-dlp` + normalisation backend.
+- the platform modal in the UI does not mean every listed source has a specifically developed end-to-end flow;
+- the source of truth for real support remains the combination of `yt-dlp` plus backend normalization.
 
-## 8) Bibliothèque, playlists et dossiers
+## 8) Library, playlists, and folders
 
-La bibliothèque actuelle va plus loin qu'un simple listing de téléchargements.
+The current Library goes beyond a simple downloads listing.
 
-Capacités réellement implémentées:
+Capabilities actually implemented:
 
-- fusion entre données persistées et scan filesystem;
-- récupération des métadonnées de téléchargement depuis SQLite;
-- gestion de playlists locales;
-- gestion de dossiers personnalisés;
-- association d'un item à une playlist;
-- association d'un item à un dossier avec mouvement de fichier;
-- dissociation avec retour possible vers le dossier par défaut;
-- suppression d'items de bibliothèque et nettoyage des références playlist.
+- merge between persisted data and filesystem scan;
+- recovery of download metadata from SQLite;
+- local playlist management;
+- custom folder management;
+- associating an item with a playlist;
+- associating an item with a folder and moving the file;
+- dissociation with possible move back to the default folder;
+- deleting Library items and cleaning playlist references.
 
-Tables backend concernées:
+Relevant backend tables:
 
 - `downloads`
 - `download_meta`
@@ -427,13 +427,13 @@ Tables backend concernées:
 
 Important:
 
-- l'ancienne description du projet ne reflétait pas du tout cette partie "library organization", qui est aujourd'hui bien plus développée que ce que la spec historique laissait entendre.
+- the older project description did not reflect this "library organization" area at all, even though it is now much more developed than the historical spec suggested.
 
-## 9) Conversion FFmpeg
+## 9) FFmpeg conversion
 
-Le projet contient un vrai sous-système de conversion indépendant du téléchargement.
+The project contains a real conversion subsystem independent from downloading.
 
-Commandes Tauri réelles:
+Actual Tauri commands:
 
 - `convert_prepare`
 - `convert_enqueue`
@@ -441,24 +441,24 @@ Commandes Tauri réelles:
 - `convert_remove`
 - `convert_list`
 
-Canal d'événements:
+Event channel:
 
 - `conversion://job`
 
-Implémentation:
+Implementation:
 
-- inspection initiale avec `ffprobe`;
-- suggestions de conversion générées côté Rust;
-- exécution de jobs de conversion;
-- UI dédiée avec dialogues de préparation et de progression.
+- initial inspection with `ffprobe`;
+- conversion suggestions generated in Rust;
+- execution of conversion jobs;
+- dedicated UI with preparation and progress dialogs.
 
-Suggestions actuellement codées en dur:
+Suggestions currently hard-coded:
 
-- vidéo:
+- video:
   - MP4 H264/AAC
   - MKV H265/AAC
   - WebM VP9/Opus
-  - remux vers conteneur source
+  - remux to source container
 - audio:
   - MP3
   - AAC/M4A
@@ -466,22 +466,22 @@ Suggestions actuellement codées en dur:
   - FLAC
   - WAV
 
-Limitation backend actuelle:
+Current backend limitation:
 
-- seule l'action `cancel` est réellement supportée par `convert_control`;
-- `pause` et `resume` renvoient actuellement une commande non prise en charge.
+- only `cancel` is actually supported by `convert_control`;
+- `pause` and `resume` currently return an unsupported command response.
 
-## 10) Player réel
+## 10) Actual player
 
-Point critique: le lecteur réellement branché n'est pas `libVLC`.
+Critical point: the player that is actually wired is not `libVLC`.
 
-Backend actuel:
+Current backend:
 
-- implémenté dans `src-tauri/src/player.rs`;
-- basé sur `mpv`;
-- expose un fallback `mediaElement` / HTML.
+- implemented in `src-tauri/src/player.rs`;
+- based on `mpv`;
+- exposes a `mediaElement` / HTML fallback.
 
-Commandes Tauri réelles:
+Actual Tauri commands:
 
 - `player_load`
 - `player_play`
@@ -491,48 +491,48 @@ Commandes Tauri réelles:
 - `player_set_volume`
 - `player_state`
 
-UI active:
+Active UI:
 
 - `src/pages/Library/LibraryPlayerPane.tsx`
 
-Comportement réel:
+Actual behavior:
 
-- lecture audio intégrée dans l'application;
-- polling périodique de l'état player depuis le frontend;
-- fallback `<audio>` côté front quand le backend utilisé est `mediaElement`;
-- pour les vidéos dans la bibliothèque active, l'UI ouvre le fichier à l'extérieur via `openPath(...)` au lieu de lire la vidéo dans un player embarqué complet.
+- integrated audio playback inside the application;
+- periodic polling of player state from the frontend;
+- frontend `<audio>` fallback when the backend in use is `mediaElement`;
+- for videos in the active Library UI, the app opens the file externally through `openPath(...)` instead of playing it inside a complete embedded video player.
 
-Présence de `libVLC` dans le repo:
+Presence of `libVLC` in the repository:
 
-- des DLL/plugins `libVLC` sont toujours packagés;
-- `build.rs` vérifie et prépare encore cette partie;
-- mais le code player branché aujourd'hui n'utilise pas `libVLC` comme moteur principal.
+- `libVLC` DLLs / plugins are still packaged;
+- `build.rs` still checks and prepares that part;
+- but the player code wired today does not use `libVLC` as its primary engine.
 
-Conséquence:
+Consequence:
 
-- toute documentation agent doit parler d'un player `mpv` avec traces résiduelles `libVLC`, pas d'un player `libVLC` réellement opérationnel.
+- any agent-facing documentation must describe an `mpv` player with residual `libVLC` traces, not a truly operational `libVLC` player.
 
-### Mini-player réduit et comportement fenêtre
+### Compact mini-player and window behavior
 
-Le mini-player réduit est un point sensible distinct de la barre de lecture du bas en mode normal.
+The compact mini-player is a sensitive area distinct from the standard bottom playback bar.
 
-Comportement réel attendu aujourd'hui:
+Actual behavior expected today:
 
-- le mini-player réduit est une mutation de la fenêtre Tauri existante, pas une seconde fenêtre ou un player séparé;
-- son fond externe doit être entièrement vert, sans coins blancs visibles;
-- on doit pouvoir déplacer la fenêtre en glissant depuis la zone centrale non interactive;
-- on doit pouvoir redimensionner horizontalement la fenêtre par ses bords;
-- le code évite volontairement de démarrer un drag si la souris part près d'un bord, pour ne pas casser le resize;
-- en revenant du mini-player à la fenêtre standard, les contrôles natifs Windows doivent être restaurés correctement: minimize, maximize/restore, thick frame;
-- si un retour utilisateur mentionne des "bords blancs du player", vérifier d'abord s'il parle bien du mini-player réduit et non de la barre de lecture normale en bas.
+- the compact mini-player is a mutation of the existing Tauri window, not a second window or separate player;
+- its outer background must be fully green, with no visible white corners;
+- the window must be draggable from the non-interactive center area;
+- the window must be horizontally resizable from its edges;
+- the code intentionally avoids starting a drag if the pointer starts near an edge, so resize is not broken;
+- when switching back from mini-player to the standard window, native Windows controls must be restored correctly: minimize, maximize / restore, thick frame;
+- if a user reports "white player borders", first check whether they mean the compact mini-player and not the normal bottom playback bar.
 
-## 11) Paramètres, licence, quota, diagnostics, update
+## 11) Settings, license, quota, diagnostics, update
 
-### Préférences
+### Preferences
 
-Le backend persiste plus de champs que ceux exposés dans la page Settings actuelle.
+The backend persists more fields than the currently mounted Settings page exposes.
 
-Préférences réellement stockées:
+Preferences actually stored:
 
 - `audioDefault`
 - `videoDefault`
@@ -541,82 +541,82 @@ Préférences réellement stockées:
 - `filenameTemplate`
 - `normLoudness`
 - `telemetry`
-- répertoires audio/vidéo
-- langue / langue système
+- audio / video directories
+- language / system language
 
-Mais la page Settings montée n'expose aujourd'hui que la partie basique.
+But the mounted Settings page currently exposes only the basic subset.
 
-### Licence
+### License
 
-Un sous-système licence existe, mais il s'agit d'une implémentation locale mockée, pas d'une architecture serveur complète.
+A licensing subsystem exists, but it is a mocked local implementation, not a complete server-backed architecture.
 
-Commandes réelles:
+Actual commands:
 
 - `license_status`
 - `license_activate`
 - `license_verify`
 - `license_remove`
 
-Comportement réel:
+Actual behavior:
 
-- activation basée sur préfixes de clé;
-- `LIFE-*` => plan lifetime;
-- `MONTH-*` => plan mensuel;
-- `FREE-*` => plan free.
+- activation is based on key prefixes;
+- `LIFE-*` => lifetime plan;
+- `MONTH-*` => monthly plan;
+- `FREE-*` => free plan.
 
-Ce n'est pas:
+It is not:
 
-- une vérification JWT signée;
-- une activation réseau complète;
-- un vrai device binding robuste.
+- a signed JWT verification flow;
+- a complete network activation flow;
+- a robust device binding implementation.
 
-### Quota free
+### Free quota
 
-Le quota free existe comme calcul informatif backend:
+The free quota exists as an informative backend calculation:
 
-- quota actuel: 10 téléchargements;
-- calcul basé sur le nombre de téléchargements terminés.
+- current quota: 10 downloads;
+- computed from the number of completed downloads.
 
-Limitation importante:
+Important limitation:
 
-- le quota n'est pas réellement bloquant dans le flux `enqueue_download`;
-- il n'y a donc pas aujourd'hui de paywall pleinement enforced par le code actif.
+- the quota is not actually blocking in the `enqueue_download` flow;
+- there is therefore no fully enforced paywall in the active code today.
 
 ### Diagnostics
 
-Un endpoint diagnostics existe côté backend et renvoie notamment:
+A diagnostics endpoint exists on the backend and returns, among other things:
 
-- version app;
-- version Tauri;
+- app version;
+- Tauri version;
 - OS / architecture;
-- état / version `yt-dlp`;
-- état / version `ffmpeg`;
-- état / version `mpv`.
+- `yt-dlp` status / version;
+- `ffmpeg` status / version;
+- `mpv` status / version.
 
-Commande réelle:
+Actual command:
 
 - `diagnostics_get`
 
-Fonction complémentaire:
+Related function:
 
-- `system_open_logs` ouvre le dossier local des logs.
+- `system_open_logs` opens the local logs folder.
 
 ### Update
 
-Le backend expose une vérification d'update, mais elle est stub.
+The backend exposes an update check, but it is stubbed.
 
-Commande réelle:
+Actual command:
 
 - `system_check_update`
 
-État actuel:
+Current state:
 
-- renvoie essentiellement "up_to_date";
-- pas de vrai flux auto-update complet branché dans le produit courant.
+- it essentially returns "up_to_date";
+- there is no real end-to-end auto-update flow wired into the current product.
 
-## 12) Base SQLite réelle
+## 12) Actual SQLite database
 
-La base locale réelle gérée par `src-tauri/src/db.rs` contient au minimum:
+The real local database managed by `src-tauri/src/db.rs` contains at least:
 
 - `downloads`
 - `thumbnails`
@@ -628,23 +628,23 @@ La base locale réelle gérée par `src-tauri/src/db.rs` contient au minimum:
 - `library_folders`
 - `conversions`
 
-### Table `downloads`
+### `downloads` table
 
-La table `downloads` est plus riche que dans l'ancienne spec. Elle inclut notamment:
+The `downloads` table is richer than in the older spec. It notably includes:
 
-- identifiants de job et vidéo;
+- job and video identifiers;
 - `source`, `kind`, `status`;
 - `url`;
-- format audio / vidéo;
-- progression, débit, ETA;
-- titre, uploader, licence, miniature, URL de page;
-- informations playlist et dossier;
-- chemin, durée, taille, erreur;
+- audio / video format;
+- progress, speed, ETA;
+- title, uploader, license, thumbnail, webpage URL;
+- playlist and folder information;
+- path, duration, size, error;
 - timestamps.
 
-### Tables additionnelles importantes
+### Additional important tables
 
-Tables absentes de l'ancienne version documentaire mais réellement présentes:
+Tables absent from the older documentation but actually present:
 
 - `download_meta`
 - `library_playlists`
@@ -653,74 +653,74 @@ Tables absentes de l'ancienne version documentaire mais réellement présentes:
 
 Implication:
 
-- toute description sérieuse du projet doit désormais inclure l'organisation de bibliothèque et la conversion, pas seulement les téléchargements.
+- any serious project description must now include library organization and conversion, not only downloads.
 
-## 13) Ressources Windows et packaging réels
+## 13) Actual Windows resources and packaging
 
-Le projet est bien orienté Windows desktop avec Tauri.
+The project is clearly focused on Windows desktop delivery through Tauri.
 
-Éléments visibles dans la config:
+Items visible in configuration:
 
 - `productName`: `Kava`
 - `version`: `0.1.0`
 - `identifier`: `com.example.ultimatedownloader`
-- bundles configurés: `nsis`, `msi`
-- resources packagées:
+- configured bundles: `nsis`, `msi`
+- packaged resources:
   - `resources/bin/**/*`
   - `resources/lib/**/*`
 
-Allowlist shell Tauri:
+Tauri shell allowlist:
 
-- limitée aux binaires `yt-dlp` et `ffmpeg`.
+- limited to the `yt-dlp` and `ffmpeg` binaries.
 
-Présence concrète de ressources natives:
+Concrete native resources present:
 
 - `yt-dlp`
 - `ffmpeg`
 - `ffprobe`
 - `ffplay`
 - `mpv`
-- restes `libVLC`
+- residual `libVLC`
 
-État réel du packaging:
+Actual packaging state:
 
-- le dépôt contient des scripts et artefacts Windows utiles;
-- mais il ne faut pas documenter aujourd'hui un pipeline release totalement finalisé/signé comme si c'était déjà verrouillé de bout en bout.
+- the repository contains useful Windows scripts and artifacts;
+- but current documentation must not describe a fully finalized / signed release pipeline as if it were already production-locked end to end.
 
-Correctifs Windows réellement branchés dans le code actuel:
+Windows fixes actually wired in the current code:
 
-- le binaire Tauri release Windows utilise `windows_subsystem = "windows"` pour éviter l'ouverture d'une console visible au lancement;
-- en build Windows release, `tracing` est redirigé vers un fichier local de logs au lieu de stdout/stderr;
-- les lancements de process non interactifs passent par un helper commun qui applique `CREATE_NO_WINDOW` sur Windows;
-- la fenêtre principale est configurée pour démarrer maximized;
-- les problèmes de frame/chrome du mini-player ne doivent plus être traités comme des bugs CSS uniquement: une partie de la logique est native côté `window_set_mini_player_chrome`.
+- the Windows Tauri release binary uses `windows_subsystem = "windows"` to prevent a visible console from opening at launch;
+- in Windows release builds, `tracing` is redirected to a local log file instead of stdout / stderr;
+- non-interactive child process launches go through a shared helper that applies `CREATE_NO_WINDOW` on Windows;
+- the main window is configured to open maximized;
+- mini-player frame / chrome issues should no longer be treated as CSS-only bugs: part of the logic is native in `window_set_mini_player_chrome`.
 
-## 14) Écarts majeurs entre l'ancienne spec et le code actuel
+## 14) Major gaps between the old spec and the current code
 
-Les écarts les plus importants sont les suivants:
+The biggest gaps are:
 
-- le player réel est `mpv`, pas `libVLC`;
-- la bibliothèque locale et la conversion sont bien plus avancées que ce que l'ancienne spec disait;
-- le système licence/paiement est aujourd'hui un mock local, pas un backend complet avec JWT;
-- le quota free est calculé mais pas réellement enforced;
-- l'update est stub, pas un auto-update complet prêt production;
-- la page Settings actuelle n'expose qu'une partie des préférences disponibles;
-- les cookies sont prévus dans les payloads mais pas réellement branchés vers `yt-dlp`;
-- certaines docs décrivent Windows x64 + ARM64, mais seul l'écosystème `win-x64` est vraiment visible dans les ressources du repo;
-- il n'y a pas de suite de tests versionnée dans l'état actuel du dépôt;
-- des pans entiers de `src/features` et `recovered_local_work` ne représentent pas le flux monté actuel.
+- the real player is `mpv`, not `libVLC`;
+- the local library and conversion systems are far more advanced than what the older spec described;
+- the license / payment system is currently a local mock, not a full JWT-backed backend;
+- the free quota is computed but not really enforced;
+- update is stubbed, not a production-ready auto-update flow;
+- the current Settings page exposes only part of the available preferences;
+- cookies are planned in payloads but not actually wired into `yt-dlp`;
+- some docs describe Windows x64 + ARM64, but only the `win-x64` ecosystem is really visible in repository resources;
+- there is no versioned automated test suite in the current repository state;
+- large parts of `src/features` and `recovered_local_work` do not represent the current mounted flow.
 
-## 15) Outils et modules qu'un agent doit connaître
+## 15) Tools and modules an agent must know
 
-Outils runtime réellement structurants:
+Runtime tools that are structurally important:
 
-- `yt-dlp` pour l'analyse et le téléchargement;
-- `ffmpeg` / `ffprobe` pour post-traitement, thumbnails et conversion;
-- `mpv` pour la lecture;
-- SQLite via `rusqlite`;
-- Tauri IPC pour la liaison front/back.
+- `yt-dlp` for analysis and downloading;
+- `ffmpeg` / `ffprobe` for post-processing, thumbnails, and conversion;
+- `mpv` for playback;
+- SQLite through `rusqlite`;
+- Tauri IPC for the frontend / backend bridge.
 
-Modules backend structurants:
+Structurally important backend modules:
 
 - `src-tauri/src/commands/mod.rs`
 - `src-tauri/src/worker.rs`
@@ -730,7 +730,7 @@ Modules backend structurants:
 - `src-tauri/src/state.rs`
 - `src-tauri/src/diagnostics.rs`
 
-Modules frontend structurants:
+Structurally important frontend modules:
 
 - `src/App.tsx`
 - `src/pages/Downloads/*`
@@ -740,101 +740,101 @@ Modules frontend structurants:
 - `src/data/platforms.ts`
 - `src/data/languages.ts`
 
-## 16) Consignes pour les futurs agents
+## 16) Guidance for future agents
 
-Quand vous travaillez sur ce dépôt:
+When working on this repository:
 
-- partez toujours de `src/App.tsx` pour identifier le flux réellement monté;
-- vérifiez si un composant ou store est effectivement utilisé avant d'en déduire une feature produit;
-- considérez `mpv` comme le moteur de lecture réel aujourd'hui;
-- considérez licence/update/paiement comme zones partielles ou mockées tant que le code ne montre pas mieux;
-- ne décrivez pas ARM64, libVLC, paywall bloquant, backend de paiement ou auto-update complet comme des fonctionnalités acquises sans vérification explicite dans le code;
-- après un changement, privilégiez une validation réelle de l'application en live via Tauri sur Windows plutôt qu'une validation purement théorique;
-- utilisez Playwright pour rejouer les parcours affectés, vérifier les régressions et confirmer visuellement que l'UI se comporte correctement;
-- quand une modification touche l'interface, la validation attendue inclut l'état visuel, les interactions clés et l'absence de dysfonctionnement évident dans l'application en cours d'exécution;
-- si vous documentez les capacités du produit, distinguez toujours "présent dans le code", "présent mais non branché", et "prévu seulement dans la docs".
+- always start from `src/App.tsx` to identify the actually mounted flow;
+- check whether a component or store is really used before inferring a product feature from it;
+- treat `mpv` as the real playback engine today;
+- treat license / update / payment as partial or mocked areas unless the code proves otherwise;
+- do not describe ARM64, `libVLC`, a blocking paywall, a payment backend, or a complete auto-update flow as existing features without explicit verification in the code;
+- after a change, prefer real live validation through native Tauri on Windows rather than purely theoretical validation;
+- use Playwright to replay affected flows, check regressions, and visually confirm the UI behavior;
+- when a change touches the interface, the expected validation includes visual state, key interactions, and the absence of obvious malfunction in the running app;
+- if you document product capabilities, always distinguish between "present in code", "present but not wired", and "only planned in docs".
 
-### Correctifs récents à connaître avant de repartir en investigation
+### Recent fixes to know before starting another investigation
 
-Les séries de changements récentes ont porté principalement sur:
+The recent change series mainly affected:
 
-- `src-tauri/src/main.rs` et `src-tauri/src/process.rs`: suppression de la console Windows visible en release et alignement des sous-processus en mode sans fenêtre;
-- `src-tauri/src/db.rs`, `src-tauri/src/state.rs`, `src-tauri/src/commands/mod.rs`: séparation snapshot/rescan pour la Library, ajout de `library_cache`, nouveau `library_rescan_items`, suppression immédiate du cache sur delete;
-- `src/store/libraryStore.ts`, `src/App.tsx`, `src/pages/Library/LibraryPage.tsx`, `src/pages/Library/LibraryList.tsx`: hydratation au démarrage, rescan de fond, page Library conservée montée, virtualisation de la liste, suppression optimiste;
-- `src/lib/tauri.ts`, `src-tauri/src/commands/mod.rs`, `src/components/player/PlaybackBar.tsx`, `src/components/layout/WindowChrome.tsx`, `src-tauri/tauri.conf.json`: ouverture maximized, restauration correcte du mini-player, resize horizontal, drag, suppression des coins blancs et restauration des boutons natifs Windows.
+- `src-tauri/src/main.rs` and `src-tauri/src/process.rs`: removal of the visible Windows console in release and alignment of child processes to run windowless;
+- `src-tauri/src/db.rs`, `src-tauri/src/state.rs`, `src-tauri/src/commands/mod.rs`: snapshot / rescan split for the Library, addition of `library_cache`, new `library_rescan_items`, immediate cache cleanup on delete;
+- `src/store/libraryStore.ts`, `src/App.tsx`, `src/pages/Library/LibraryPage.tsx`, `src/pages/Library/LibraryList.tsx`: startup hydration, background rescan, Library page kept mounted, list virtualization, optimistic deletion;
+- `src/lib/tauri.ts`, `src-tauri/src/commands/mod.rs`, `src/components/player/PlaybackBar.tsx`, `src/components/layout/WindowChrome.tsx`, `src-tauri/tauri.conf.json`: maximized opening, proper mini-player restoration, horizontal resize, drag, white-corner removal, and restoration of native Windows buttons.
 
-Ces points ne doivent pas être réinvestigués comme si rien n'avait été fait. Avant de proposer une nouvelle hypothèse, lire d'abord ces fichiers.
+These areas should not be re-investigated as if nothing had been done. Before proposing a new hypothesis, read those files first.
 
-### Checklist de validation ciblée attendue
+### Expected targeted validation checklist
 
-Quand une modification touche le fenêtrage Windows, le mini-player ou les performances Library, la validation minimale attendue est:
+When a change touches Windows windowing, the mini-player, or Library performance, the minimum expected validation is:
 
-- lancement Tauri Windows natif et vérification que la fenêtre principale s'ouvre maximized;
-- vérification du premier passage fenêtre standard -> plein écran / maximized juste après ouverture, car c'est une zone historiquement sensible;
-- vérification du mini-player réduit: pas de coins blancs, drag possible au centre, resize possible par les bords, retour correct vers la fenêtre standard;
-- vérification qu'après retour depuis le mini-player, les boutons Windows minimize / maximize ne sont pas grisés;
-- vérification Library à froid: les items existants doivent apparaître rapidement depuis le snapshot, puis éventuellement se resynchroniser en fond;
-- vérification de la navigation `Downloads -> Library -> Downloads -> Library` sans remount destructif ni page vide;
-- vérification du scroll rapide dans la Library, en gardant en tête que les artworks sont des images et non plus des vidéos live;
-- vérification Playwright des parcours web affectés, mais sans considérer Playwright comme substitut à la validation native Tauri pour les bugs de chrome/fenêtrage.
+- launch native Tauri on Windows and verify that the main window opens maximized;
+- verify the first standard-window -> fullscreen / maximized transition immediately after opening, because that has historically been sensitive;
+- verify the compact mini-player: no white corners, draggable center, resizable edges, proper return to the standard window;
+- verify that after returning from the mini-player, Windows minimize / maximize buttons are not grayed out;
+- verify cold Library load: existing items should appear quickly from the snapshot, then optionally resynchronize in the background;
+- verify `Downloads -> Library -> Downloads -> Library` navigation without destructive remount or empty-page glitches;
+- verify fast scrolling in the Library, keeping in mind that artworks are images rather than live video previews now;
+- verify affected web flows with Playwright, but do not treat Playwright as a substitute for native Tauri validation on chrome / windowing bugs.
 
-### Points de vigilance pour les prochains tours
+### Watch points for future turns
 
-- si l'utilisateur parle d'un freeze au resize/maximize, vérifier s'il s'agit du tout premier maximize après lancement ou d'un problème reproductible à chaque fois;
-- si l'utilisateur parle du "player", lever immédiatement l'ambiguïté entre barre du bas normale et mini-player réduit;
-- si la Library semble vide alors que les données existent encore sur disque, vérifier d'abord le viewport de la liste virtualisée, puis le snapshot `library_get_items`, puis seulement le rescan lourd;
-- si une suppression d'item refait freezer l'app, inspecter en priorité les rescans ou mutations synchrones encore déclenchés après delete, pas seulement la suppression de fichier elle-même.
+- if the user talks about a freeze during resize / maximize, check whether it only concerns the very first maximize after startup or is reproducible every time;
+- if the user says "the player", immediately disambiguate between the normal bottom playback bar and the compact mini-player;
+- if the Library appears empty while data still exists on disk, first check the virtualized list viewport, then the `library_get_items` snapshot, then the heavy rescan;
+- if deleting an item freezes the app again, inspect rescans or synchronous mutations still triggered after delete before focusing on file deletion itself.
 
-### Procédure pratique pour lancer Tauri Windows depuis WSL
+### Practical procedure to launch Tauri Windows from WSL
 
-Quand un agent doit lancer l'application Windows depuis WSL, utiliser en priorité une procédure générique et portable:
+When an agent needs to launch the Windows application from WSL, prefer a generic and portable procedure:
 
-- travailler sur un checkout Windows du dépôt en parallèle du checkout WSL;
-- vérifier que les dépendances Node ont bien été installées côté Windows, car un `node_modules` installé uniquement sous Linux ne contient pas les binaires natifs Windows requis par Tauri et Rollup;
-- lancer Tauri depuis le checkout Windows avec `npx tauri dev` ou `npm run tauri -- dev`;
-- commande de référence:
+- work against a Windows checkout of the repository in parallel with the WSL checkout;
+- verify that Node dependencies are installed on the Windows side, because a `node_modules` installed only on Linux does not contain the native Windows binaries required by Tauri and Rollup;
+- launch Tauri from the Windows checkout with `npx tauri dev` or `npm run tauri -- dev`;
+- reference command:
 
 ```bash
 cmd.exe /C "cd /d <windows-repo-root> && npx tauri dev"
 ```
 
-- cette commande doit démarrer Vite sur `http://localhost:1420`, puis compiler Rust et ouvrir la fenêtre native `Kava`;
-- si l'agent veut juste vérifier que l'app est bien lancée, contrôler ensuite `Get-Process ultimate-downloader,Kava` et `Get-Process msedgewebview2` côté Windows.
+- this command should start Vite on `http://localhost:1420`, then compile Rust and open the native `Kava` window;
+- if the agent only wants to verify that the app launched, inspect `Get-Process ultimate-downloader,Kava` and `Get-Process msedgewebview2` on Windows afterwards.
 
-Fallback utile si le shell Windows lancé depuis WSL ne résout pas correctement `npm` ou `tauri`:
+Useful fallback if the Windows shell started from WSL does not resolve `npm` or `tauri` correctly:
 
-- vérifier d'abord si un ancien process Vite écoute déjà sur `1420`, sinon `beforeDevCommand` échouera avec `Port 1420 is already in use`;
-- pour identifier le process fautif:
+- first check whether an old Vite process is already listening on `1420`, otherwise `beforeDevCommand` will fail with `Port 1420 is already in use`;
+- to identify the offending process:
 
 ```bash
 powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort 1420 -State Listen | Select-Object OwningProcess"
 ```
 
-- pour le tuer si besoin:
+- to kill it if needed:
 
 ```bash
 cmd.exe /C "taskkill /PID <PID> /F"
 ```
 
-- si `npx` ou `npm` n'est pas reconnu, vérifier d'abord que Node.js est bien installé et présent dans le `PATH` Windows;
-- si le wrapper `tauri` n'est pas reconnu, appeler le CLI JS packagé directement depuis le checkout Windows:
+- if `npx` or `npm` is not recognized, first verify that Node.js is installed and available in the Windows `PATH`;
+- if the `tauri` wrapper is not recognized, call the packaged JS CLI directly from the Windows checkout:
 
 ```bash
 cmd.exe /C "cd /d <windows-repo-root> && node node_modules\\@tauri-apps\\cli\\tauri.js dev"
 ```
 
-Pièges déjà rencontrés:
+Known pitfalls:
 
-- `Could not determine Node.js install directory`: vérifier que `node`, `npm` et `npx` sont accessibles côté Windows;
-- `'npm' n'est pas reconnu` dans `beforeDevCommand`: le shell Windows lancé n'a pas le bon `PATH`;
-- `'tauri' n'est pas reconnu` via `npm run tauri -- dev`: préférer `npx tauri dev` ou l'appel direct au CLI JS packagé;
-- `'node' n'est pas reconnu` via `node_modules\.bin\tauri.cmd`: corriger le `PATH` Windows avant de relancer;
-- `Port 1420 is already in use`: un ancien Vite Windows tourne encore; tuer le PID qui écoute avant de relancer Tauri;
-- `Cannot find module '@tauri-apps/cli-win32-x64-msvc'`: refaire `npm install` côté Windows dans le checkout Windows du dépôt;
-- warning `Missing libVLC runtime`: à ce jour c'est un warning de packaging cohérent avec l'état du dépôt, pas une preuve que le player `libVLC` est réellement branché.
+- `Could not determine Node.js install directory`: verify that `node`, `npm`, and `npx` are reachable on the Windows side;
+- `'npm' is not recognized` in `beforeDevCommand`: the Windows shell does not have the correct `PATH`;
+- `'tauri' is not recognized` via `npm run tauri -- dev`: prefer `npx tauri dev` or the direct JS CLI invocation;
+- `'node' is not recognized` via `node_modules\.bin\tauri.cmd`: fix the Windows `PATH` before retrying;
+- `Port 1420 is already in use`: an old Windows Vite process is still running; kill the listening PID before relaunching;
+- `Cannot find module '@tauri-apps/cli-win32-x64-msvc'`: run `npm install` again on the Windows checkout of the repository;
+- `Missing libVLC runtime` warning: at this stage it is a packaging warning consistent with the repository state, not proof that the `libVLC` player is actually wired.
 
-## 17) Résumé exécutable
+## 17) Executable summary
 
-Description courte fidèle du projet aujourd'hui:
+Short description faithful to the project today:
 
-Kava est une application desktop Windows Tauri + React permettant d'analyser des URLs média via `yt-dlp`, de télécharger audio/vidéo, de gérer une vraie file d'attente, d'organiser une bibliothèque locale avec playlists et dossiers personnalisés, de convertir des fichiers via `ffmpeg`, et de lire l'audio via un player backend `mpv`. La Library se charge désormais d'abord depuis un snapshot persistant puis se resynchronise en arrière-plan, la fenêtre principale Windows s'ouvre maximized, et le mini-player réduit reste une zone sensible qui implique à la fois du code frontend et du code natif Tauri. Le backend persiste l'état en SQLite et expose aussi des briques de licence locale mockée, diagnostics et update stub. Le dépôt contient encore plusieurs traces de l'ancien nom `ultimate-downloader`, du legacy UI et des ressources `libVLC`, mais ces éléments ne doivent pas être confondus avec les fonctionnalités réellement branchées dans l'application active.
+Kava is a Windows desktop application built with Tauri + React that can analyze media URLs through `yt-dlp`, download audio / video, manage a real queue, organize a local library with playlists and custom folders, convert files through `ffmpeg`, and play audio through an `mpv` backend player. The Library now loads from a persisted snapshot first and resynchronizes in the background, the main Windows window opens maximized, and the compact mini-player remains a sensitive area involving both frontend code and native Tauri code. The backend persists state in SQLite and also exposes mocked local licensing, diagnostics, and a stubbed update path. The repository still contains traces of the older `ultimate-downloader` name, legacy UI, and `libVLC` resources, but those elements must not be confused with the features that are actually wired in the active application.
