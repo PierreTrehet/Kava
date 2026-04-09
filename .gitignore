@@ -14,3 +14,9 @@ package-lock.json
 /src-tauri/bin/
 !/src-tauri/resources/bin/.gitkeep
 !/src-tauri/bin/.gitkeep
+
+# Local development artifacts
+/.playwright-cli/
+/npm.cmd
+/tauri*.log
+/vite*.log

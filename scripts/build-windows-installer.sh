@@ -6,7 +6,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 windows_repo_root="$(wslpath -w "$repo_root")"
 bundle_dir="$repo_root/src-tauri/target/release/bundle/nsis"
 
-cmd.exe /C "cd /d ${windows_repo_root} && set PATH=D:\;C:\Users\pierr\.cargo\bin;%PATH% && D:\npx.cmd tauri build"
+cmd.exe /C "cd /d ${windows_repo_root} && npx tauri build"
 
 installer_path="$(
   find "$bundle_dir" -maxdepth 1 -type f -name '*.exe' -printf '%T@ %p\n' \

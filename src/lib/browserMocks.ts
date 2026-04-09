@@ -39,8 +39,8 @@ const createArtwork = (title: string, accent: string, glow: string) =>
   `)}`;
 
 const defaultPaths: DefaultDownloadPaths = {
-  audio: "C:\\Users\\pierr\\Music\\Kava",
-  video: "C:\\Users\\pierr\\Videos\\Kava"
+  audio: "C:\\Users\\Public\\Music\\Kava",
+  video: "C:\\Users\\Public\\Videos\\Kava"
 };
 
 const folderState: LibraryFolder[] = [
@@ -48,7 +48,7 @@ const folderState: LibraryFolder[] = [
     id: "folder-audio-tropical",
     name: "Tropical",
     kind: "audio",
-    path: "C:\\Users\\pierr\\Music\\Kava\\Tropical",
+    path: "C:\\Users\\Public\\Music\\Kava\\Tropical",
     createdAt: "2026-04-02T10:00:00.000Z",
     updatedAt: "2026-04-07T09:10:00.000Z"
   },
@@ -56,7 +56,7 @@ const folderState: LibraryFolder[] = [
     id: "folder-video-live",
     name: "Live Sets",
     kind: "video",
-    path: "C:\\Users\\pierr\\Videos\\Kava\\Live Sets",
+    path: "C:\\Users\\Public\\Videos\\Kava\\Live Sets",
     createdAt: "2026-04-01T08:45:00.000Z",
     updatedAt: "2026-04-06T16:20:00.000Z"
   }
@@ -89,7 +89,7 @@ const libraryItems: LibraryItemDTO[] = [
     title: "Paradise Sunset",
     uploader: "Tropic Wave",
     licenseLabel: "Standard",
-    path: "C:\\Users\\pierr\\Music\\Kava\\Tropical\\Paradise Sunset.mp3",
+    path: "C:\\Users\\Public\\Music\\Kava\\Tropical\\Paradise Sunset.mp3",
     artworkPath: createArtwork("Sunset", "#f0a33c", "#1f7f5e"),
     webpageUrl: "https://www.youtube.com/watch?v=paradise-sunset",
     durationSec: 178,
@@ -99,7 +99,7 @@ const libraryItems: LibraryItemDTO[] = [
     playlistName: "Tropical Escape",
     folderId: "folder-audio-tropical",
     folderName: "Tropical",
-    folderPath: "C:\\Users\\pierr\\Music\\Kava\\Tropical",
+    folderPath: "C:\\Users\\Public\\Music\\Kava\\Tropical",
     folderKind: "audio"
   },
   {
@@ -111,7 +111,7 @@ const libraryItems: LibraryItemDTO[] = [
     title: "Ocean Breeze",
     uploader: "Sunny Beats",
     licenseLabel: "Creative Commons",
-    path: "C:\\Users\\pierr\\Music\\Kava\\Tropical\\Ocean Breeze.mp3",
+    path: "C:\\Users\\Public\\Music\\Kava\\Tropical\\Ocean Breeze.mp3",
     artworkPath: createArtwork("Breeze", "#7ecfd2", "#1a5d59"),
     webpageUrl: "https://www.youtube.com/watch?v=ocean-breeze",
     durationSec: 250,
@@ -121,7 +121,7 @@ const libraryItems: LibraryItemDTO[] = [
     playlistName: "Tropical Escape",
     folderId: "folder-audio-tropical",
     folderName: "Tropical",
-    folderPath: "C:\\Users\\pierr\\Music\\Kava\\Tropical",
+    folderPath: "C:\\Users\\Public\\Music\\Kava\\Tropical",
     folderKind: "audio"
   },
   {
@@ -133,7 +133,7 @@ const libraryItems: LibraryItemDTO[] = [
     title: "Night Drive Notes",
     uploader: "Neon Harbor",
     licenseLabel: "Standard",
-    path: "C:\\Users\\pierr\\Music\\Kava\\Night Drive Notes.m4a",
+    path: "C:\\Users\\Public\\Music\\Kava\\Night Drive Notes.m4a",
     artworkPath: createArtwork("Drive", "#334e96", "#111b2f"),
     webpageUrl: "https://soundcloud.com/neon-harbor/night-drive-notes",
     durationSec: 221,
@@ -151,7 +151,7 @@ const libraryItems: LibraryItemDTO[] = [
     title: "Tropical House Live Set",
     uploader: "Kava Sessions",
     licenseLabel: "Standard",
-    path: "C:\\Users\\pierr\\Videos\\Kava\\Live Sets\\Tropical House Live Set.mp4",
+    path: "C:\\Users\\Public\\Videos\\Kava\\Live Sets\\Tropical House Live Set.mp4",
     artworkPath: createArtwork("Live", "#efc35d", "#295b49"),
     webpageUrl: "https://www.youtube.com/watch?v=tropical-live-set",
     durationSec: 3725,
@@ -159,7 +159,7 @@ const libraryItems: LibraryItemDTO[] = [
     createdAt: "2026-04-03T19:18:00.000Z",
     folderId: "folder-video-live",
     folderName: "Live Sets",
-    folderPath: "C:\\Users\\pierr\\Videos\\Kava\\Live Sets",
+    folderPath: "C:\\Users\\Public\\Videos\\Kava\\Live Sets",
     folderKind: "video"
   }
 ];
@@ -290,7 +290,7 @@ const queueJobs: DownloadJob[] = [
     thumb_url: createArtwork("Sunset", "#f0a33c", "#1f7f5e"),
     webpage_url: "https://www.youtube.com/watch?v=paradise-sunset",
     fmt: "mp3",
-    path: "C:\\Users\\pierr\\Music\\Kava\\Tropical\\Paradise Sunset.mp3",
+    path: "C:\\Users\\Public\\Music\\Kava\\Tropical\\Paradise Sunset.mp3",
     duration_sec: 178,
     size_bytes: 9120000,
     created_at: "2026-04-07T16:12:00.000Z",
@@ -301,7 +301,7 @@ const queueJobs: DownloadJob[] = [
     playlist_name: "Tropical Escape",
     folder_id: "folder-audio-tropical",
     folder_name: "Tropical",
-    folder_path: "C:\\Users\\pierr\\Music\\Kava\\Tropical",
+    folder_path: "C:\\Users\\Public\\Music\\Kava\\Tropical",
     folder_kind: "audio"
   },
   {

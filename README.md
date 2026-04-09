@@ -1,6 +1,6 @@
 # Kava (Windows)
 
-Application desktop Windows basee sur Tauri + React conforme au cahier des charges defini dans `AGENTS.md`.
+Application desktop Windows basee sur Tauri + React pour le telechargement media, l'organisation d'une bibliotheque locale et la lecture audio integree.
 
 ## Architecture
 
@@ -69,7 +69,9 @@ Ajoute `-- --release` à la commande Tauri si tu veux forcer une build release e
 
 
 Pour lancer Tauri en mode dev sur windows :
-Set-Location C:\Users\pierr\Kava
-$libvlcPath = "$PWD\src-tauri\resources\bin\win-x64\libvlc"
-$env:PATH = "$libvlcPath;$env:PATH"
-cargo tauri dev
+
+```powershell
+Set-Location <chemin-du-repo>
+npm install
+npx tauri dev
+```
