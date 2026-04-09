@@ -230,8 +230,8 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     setAll: state.setAll,
     upsert: state.upsert
   }));
-  const rescanLibraryInBackground = useLibraryStore(
-    (state) => state.rescanInBackground
+  const refreshLibrarySnapshot = useLibraryStore(
+    (state) => state.refreshSnapshot
   );
   const [playlistDialogItem, setPlaylistDialogItem] = useState<QueueItem | null>(null);
   const [folderDialogItem, setFolderDialogItem] = useState<QueueItem | null>(null);
@@ -885,7 +885,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         );
         const latest = await fetchLibraryPlaylists();
         setPlaylists(latest.map(mapPlaylistDtoToEntry));
-        void rescanLibraryInBackground({ force: true });
+        void refreshLibrarySnapshot();
       } catch (err) {
         console.error("downloads: association playlist failed", err);
         const fallback = t("downloads.errors.playlistAssociationFailed");
@@ -894,7 +894,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [playlistDialogItem, playlists, rescanLibraryInBackground, setPlaylists, t]
+    [playlistDialogItem, playlists, refreshLibrarySnapshot, setPlaylists, t]
   );
 
   const handleCreateFolder = useCallback(
@@ -945,7 +945,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         } else {
           toast.success(t("downloads.toasts.folderDissociated"));
         }
-        void rescanLibraryInBackground({ force: true });
+        void refreshLibrarySnapshot();
       } catch (err) {
         console.error("downloads: association folder failed", err);
         const fallback = t("downloads.errors.folderAssociationFailed");
@@ -954,7 +954,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [folderDialogItem, rescanLibraryInBackground, t, upsertFolder]
+    [folderDialogItem, refreshLibrarySnapshot, t, upsertFolder]
   );
 
   const handleDownloadFormat = useCallback(

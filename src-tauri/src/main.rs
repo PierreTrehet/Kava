@@ -46,6 +46,7 @@ fn main() {
             commands::remove_job,
             commands::diagnostics_get,
             commands::library_get_items,
+            commands::library_request_rescan,
             commands::library_rescan_items,
             commands::library_get_playlists,
             commands::library_get_folders,

@@ -35,7 +35,7 @@ import {
 } from "@/lib/ipc";
 import type { DownloadJob } from "@/lib/ipc";
 import { playerLoad, playerPlay, playerPause } from "./player-ipc";
-import { FolderPlus, ListMusic, Loader2, Search, Trash2 } from "lucide-react";
+import { FolderPlus, ListMusic, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
 import { resolveSourceLabel as resolveSourceDisplay } from "@/lib/sourceLabels";
 import { useQueueStore } from "@/store/queueStore";
 
@@ -161,8 +161,10 @@ export function LibraryPage({
     defaultPaths,
     loading,
     backgroundRefreshing,
+    needsRescan,
     error,
     applySnapshot: applyLibrarySnapshot,
+    markRescanNeeded,
     rescanInBackground,
     removeMany,
     upsert: upsertEntry,
@@ -172,8 +174,10 @@ export function LibraryPage({
     defaultPaths: state.defaultPaths,
     loading: state.loading,
     backgroundRefreshing: state.backgroundRefreshing,
+    needsRescan: state.needsRescan,
     error: state.error,
     applySnapshot: state.applySnapshot,
+    markRescanNeeded: state.markRescanNeeded,
     rescanInBackground: state.rescanInBackground,
     removeMany: state.removeMany,
     upsert: state.upsert,
@@ -704,10 +708,6 @@ export function LibraryPage({
           path: entriesById[id]?.path ?? null
         }));
         await removeLibraryItems(payload, true);
-
-        window.setTimeout(() => {
-          void rescanInBackground({ force: true });
-        }, 180);
       } catch (err) {
         console.error("library: delete failed", err);
         applyLibrarySnapshot(previousItems, {
@@ -729,7 +729,6 @@ export function LibraryPage({
       primarySelectedId,
       removeItemsFromPlaylists,
       removeMany,
-      rescanInBackground,
       selectedIds,
       setPlaylists,
       t
@@ -1129,10 +1128,10 @@ export function LibraryPage({
               />
             </div>
 
-            {loading || backgroundRefreshing ? (
+            {loading ? (
               <div className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-emerald/25 bg-white/85 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-emerald/80">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
-                {backgroundRefreshing ? "Sync" : "Loading"}
+                Loading
               </div>
             ) : null}
 
@@ -1195,6 +1194,26 @@ export function LibraryPage({
               className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/20 bg-white/85 px-4 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
             >
               {t("library.page.actions.manageFolders")}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                void rescanInBackground({ force: true });
+              }}
+              disabled={backgroundRefreshing}
+              className={cn(
+                "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border px-4 text-sm font-semibold transition",
+                needsRescan
+                  ? "border-emerald/35 bg-mint/45 text-emerald hover:border-emerald/50 hover:bg-mint/60"
+                  : "border-emerald/20 bg-white/85 text-emerald hover:border-emerald/35 hover:bg-mint/25",
+                backgroundRefreshing && "cursor-wait opacity-70"
+              )}
+            >
+              <RefreshCw
+                className={cn("h-4 w-4", backgroundRefreshing && "animate-spin")}
+                strokeWidth={2.2}
+              />
+              Sync
             </button>
           </div>
         </header>
@@ -1260,7 +1279,7 @@ export function LibraryPage({
         }}
         onSuccess={() => {
           refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
-          void rescanInBackground({ force: true });
+          markRescanNeeded();
         }}
       />
 

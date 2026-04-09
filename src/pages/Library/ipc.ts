@@ -38,6 +38,12 @@ export type LibraryPlaylistDTO = {
   updatedAt: string;
 };
 
+export type LibraryRescanEventPayload = {
+  status: "started" | "completed" | "error";
+  items?: LibraryItemDTO[];
+  error?: string | null;
+};
+
 const invokeCommand = async <T>(
   command: string,
   args?: Record<string, unknown>,
@@ -61,6 +67,12 @@ export async function fetchLibraryItems(): Promise<LibraryItemDTO[]> {
 export async function rescanLibraryItems(): Promise<LibraryItemDTO[]> {
   return invokeCommand<LibraryItemDTO[]>("library_rescan_items", undefined, () =>
     getBrowserLibraryItems()
+  );
+}
+
+export async function requestLibraryRescan(): Promise<{ ok: boolean }> {
+  return invokeCommand<{ ok: boolean }>("library_request_rescan", undefined, () =>
+    getBrowserCommandStatus()
   );
 }
 

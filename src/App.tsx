@@ -8,13 +8,15 @@ import { DownloadsPage } from '@/pages/Downloads/DownloadsPage';
 import { LibraryPage } from '@/pages/Library/LibraryPage';
 import { SettingsPage } from '@/pages/Settings/SettingsPage';
 import type { QueueItem } from '@/pages/Downloads/types';
+import type { DownloadJob } from '@/lib/ipc';
 import { useConversionStore } from '@/store/conversionStore';
-import { useLibraryStore } from '@/store/libraryStore';
+import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useQueueStore } from '@/store/queueStore';
 import { useRuntimeHealthStore } from '@/store/runtimeHealthStore';
 import { i18n } from '@/lib/i18n';
+import { resolveSourceLabel as resolveSourceDisplay } from '@/lib/sourceLabels';
 import {
   isTauriApp,
   setMiniPlayerWindow,
@@ -32,6 +34,64 @@ const resolveBrowserView = (hash: string): AppView => {
     default:
       return 'downloads';
   }
+};
+
+const normalizeLibrarySource = (
+  value?: DownloadJob['source']
+): LibraryEntry['source'] => {
+  switch ((value ?? '').toLowerCase().trim()) {
+    case 'youtube':
+    case 'soundcloud':
+    case 'tiktok':
+    case 'twitch':
+    case 'instagram':
+    case 'twitter':
+    case 'rss':
+      return (value ?? '').toLowerCase().trim() as LibraryEntry['source'];
+    default:
+      return 'unknown';
+  }
+};
+
+const fallbackTitleFromPath = (path: string) => {
+  const normalized = path.replace(/\\/g, '/');
+  const filename = normalized.split('/').pop() ?? '';
+  const stem = filename.replace(/\.[^.]+$/, '').trim();
+  return stem || 'Sans titre';
+};
+
+const createLibraryEntryFromDownloadJob = (
+  job: DownloadJob
+): LibraryEntry | null => {
+  if (job.state !== 'done' || !job.path?.trim()) {
+    return null;
+  }
+
+  const source = normalizeLibrarySource(job.source);
+  const webpageUrl = job.webpage_url ?? job.url ?? undefined;
+
+  return {
+    id: job.id,
+    videoId: job.video_id ?? job.id,
+    source,
+    sourceLabel: resolveSourceDisplay(source, webpageUrl ?? null),
+    kind: job.target,
+    title: job.title?.trim() || fallbackTitleFromPath(job.path),
+    uploader: job.uploader?.trim() || 'Inconnu',
+    licenseLabel: job.license_label ?? undefined,
+    path: job.path,
+    artworkPath: job.thumb_url ?? undefined,
+    webpageUrl,
+    durationSec: job.duration_sec ?? undefined,
+    sizeBytes: job.size_bytes ?? undefined,
+    createdAt: job.created_at,
+    playlistId: job.playlist_id ?? undefined,
+    playlistName: job.playlist_name ?? undefined,
+    folderId: job.folder_id ?? undefined,
+    folderName: job.folder_name ?? undefined,
+    folderPath: job.folder_path ?? undefined,
+    folderKind: job.folder_kind ?? undefined
+  };
 };
 
 function App() {
@@ -62,18 +122,17 @@ function App() {
   const currentPlaybackId = usePlayerStore((state) => state.currentId);
   const playbackQueueLength = usePlayerStore((state) => state.queue.length);
   const hydrateLibrary = useLibraryStore((state) => state.hydrate);
-  const rescanLibraryInBackground = useLibraryStore(
-    (state) => state.rescanInBackground
+  const refreshLibrarySnapshot = useLibraryStore((state) => state.refreshSnapshot);
+  const upsertLibraryEntry = useLibraryStore((state) => state.upsert);
+  const markLibraryRescanNeeded = useLibraryStore(
+    (state) => state.markRescanNeeded
   );
-  const libraryHydrated = useLibraryStore((state) => state.hydrated);
   const language = usePreferencesStore((state) => state.language);
   const updatesAuto = usePreferencesStore((state) => state.updatesAuto);
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
   const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
   const queueJobs = useQueueStore((state) => state.jobs);
-  const refreshQueue = useQueueStore((state) => state.refresh);
   const conversionJobs = useConversionStore((state) => state.jobs);
-  const refreshConversions = useConversionStore((state) => state.refresh);
   const runtimeSnapshot = useRuntimeHealthStore((state) => state.snapshot);
   const checkRuntime = useRuntimeHealthStore((state) => state.check);
   const startupToastShown = useRuntimeHealthStore(
@@ -258,31 +317,6 @@ function App() {
   }, [hydrateLibrary]);
 
   useEffect(() => {
-    if (!libraryHydrated || activeView !== 'library') {
-      return;
-    }
-
-    const rescanTimer = window.setTimeout(() => {
-      rescanLibraryInBackground().catch((error) => {
-        console.error('app: failed to rescan library while viewing library', error);
-      });
-    }, 500);
-
-    return () => {
-      window.clearTimeout(rescanTimer);
-    };
-  }, [activeView, libraryHydrated, rescanLibraryInBackground]);
-
-  useEffect(() => {
-    refreshQueue().catch((error) => {
-      console.error('app: failed to refresh queue snapshot', error);
-    });
-    refreshConversions().catch((error) => {
-      console.error('app: failed to refresh conversion snapshot', error);
-    });
-  }, [refreshConversions, refreshQueue]);
-
-  useEffect(() => {
     const completedIds = new Set(
       queueJobs.filter((job) => job.state === 'done').map((job) => job.id)
     );
@@ -291,16 +325,40 @@ function App() {
       return;
     }
 
-    const hasNewCompletion = [...completedIds].some(
-      (id) => !completedDownloadIdsRef.current?.has(id)
+    const previousCompletedIds = completedDownloadIdsRef.current;
+    const newCompletedJobs = queueJobs.filter(
+      (job) => job.state === 'done' && !previousCompletedIds?.has(job.id)
     );
     completedDownloadIdsRef.current = completedIds;
-    if (hasNewCompletion) {
-      rescanLibraryInBackground({ force: true }).catch((error) => {
-        console.error('app: failed to rescan library after download completion', error);
-      });
+    if (newCompletedJobs.length > 0) {
+      let needsSnapshotRefresh = false;
+
+      for (const job of newCompletedJobs) {
+        const entry = createLibraryEntryFromDownloadJob(job);
+        if (!entry) {
+          needsSnapshotRefresh = true;
+          continue;
+        }
+        upsertLibraryEntry(entry);
+        needsSnapshotRefresh = true;
+      }
+
+      if (needsSnapshotRefresh) {
+        refreshLibrarySnapshot().catch((error) => {
+          console.error(
+            'app: failed to refresh library snapshot after download completion',
+            error
+          );
+          markLibraryRescanNeeded();
+        });
+      }
     }
-  }, [queueJobs, rescanLibraryInBackground]);
+  }, [
+    markLibraryRescanNeeded,
+    queueJobs,
+    refreshLibrarySnapshot,
+    upsertLibraryEntry
+  ]);
 
   useEffect(() => {
     const completedIds = new Set(
@@ -318,27 +376,9 @@ function App() {
     );
     completedConversionIdsRef.current = completedIds;
     if (hasNewCompletion) {
-      rescanLibraryInBackground({ force: true }).catch((error) => {
-        console.error('app: failed to rescan library after conversion completion', error);
-      });
+      markLibraryRescanNeeded();
     }
-  }, [conversionJobs, rescanLibraryInBackground]);
-
-  useEffect(() => {
-    const handleFocus = () => {
-      if (document.visibilityState !== 'visible' || activeView !== 'library') {
-        return;
-      }
-      rescanLibraryInBackground().catch((error) => {
-        console.error('app: failed to rescan library on focus', error);
-      });
-    };
-
-    window.addEventListener('focus', handleFocus);
-    return () => {
-      window.removeEventListener('focus', handleFocus);
-    };
-  }, [activeView, rescanLibraryInBackground]);
+  }, [conversionJobs, markLibraryRescanNeeded]);
 
   useEffect(() => {
     if (!preferencesHydrated) {

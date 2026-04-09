@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use anyhow::anyhow;
@@ -55,6 +56,22 @@ use crate::{
 #[cfg(target_os = "windows")]
 static WINDOW_STYLE_CACHE: Lazy<Mutex<HashMap<isize, (isize, isize)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
+
+const LIBRARY_RESCAN_EVENT: &str = "library://rescan";
+static LIBRARY_RESCAN_RUNNING: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Serialize, Clone)]
+pub struct LibraryRescanEventPayload {
+    pub status: String,
+    pub items: Option<Vec<LibraryItem>>,
+    pub error: Option<String>,
+}
+
+fn emit_library_rescan_event(app: &AppHandle, payload: LibraryRescanEventPayload) {
+    if let Err(error) = app.emit_all(LIBRARY_RESCAN_EVENT, payload) {
+        tracing::warn!(target = "kava", %error, "failed to emit library rescan event");
+    }
+}
 
 fn infer_source_from_url(url: &str) -> Option<&'static str> {
     let lower = url.trim().to_ascii_lowercase();
@@ -989,6 +1006,14 @@ fn system_time_to_iso(time: SystemTime) -> String {
     DateTime::<Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
+fn metadata_created_at(metadata: &fs::Metadata) -> String {
+    metadata
+        .created()
+        .or_else(|_| metadata.modified())
+        .map(system_time_to_iso)
+        .unwrap_or_else(|_| Utc::now().to_rfc3339())
+}
+
 fn normalize_match_text(value: &str) -> String {
     value
         .split_whitespace()
@@ -1107,6 +1132,7 @@ async fn discover_files(
     targets: &[(PathBuf, &'static str)],
     folders: &[FolderMeta],
     playlist_assignments: &HashMap<String, (String, String)>,
+    cached_by_token: &HashMap<String, LibraryCacheRecord>,
 ) -> Vec<ScannedLibraryItem> {
     let mut results = Vec::new();
 
@@ -1149,6 +1175,72 @@ async fn discover_files(
             };
             if display_path.is_empty() {
                 continue;
+            }
+
+            let metadata = match std::fs::metadata(path) {
+                Ok(meta) => meta,
+                Err(_) => continue,
+            };
+            let size_bytes = Some(metadata.len());
+            let created_at = metadata_created_at(&metadata);
+
+            let folder_meta = folders
+                .iter()
+                .find(|folder| canonical_path.starts_with(&folder.canonical_path));
+
+            let id_seed = format!("fs:{}", token);
+            let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, id_seed.as_bytes()).to_string();
+            let library_id = format!("fs-{}", id);
+            let playlist_assignment = playlist_assignments.get(&library_id);
+
+            if let Some(cached) = cached_by_token.get(&token) {
+                let cache_still_valid = cached.kind == kind
+                    && cached.size_bytes == size_bytes
+                    && cached.created_at == created_at;
+
+                if cache_still_valid {
+                    results.push(ScannedLibraryItem {
+                        item: LibraryItem {
+                            id: library_id,
+                            video_id: cached.video_id.clone(),
+                            source: cached.source.clone(),
+                            source_label: cached.source_label.clone(),
+                            kind: kind.to_string(),
+                            title: cached.title.clone(),
+                            uploader: cached.uploader.clone(),
+                            license_label: cached.license_label.clone(),
+                            path: display_path.clone(),
+                            artwork_path: cached
+                                .artwork_path
+                                .clone()
+                                .or_else(|| resolve_sidecar_artwork_path(path)),
+                            webpage_url: cached.webpage_url.clone(),
+                            duration_sec: cached.duration_sec,
+                            size_bytes,
+                            created_at: created_at.clone(),
+                            playlist_id: playlist_assignment
+                                .map(|(playlist_id, _)| playlist_id.clone())
+                                .or_else(|| cached.playlist_id.clone()),
+                            playlist_name: playlist_assignment
+                                .map(|(_, playlist_name)| playlist_name.clone())
+                                .or_else(|| cached.playlist_name.clone()),
+                            folder_id: folder_meta
+                                .map(|folder| folder.id.clone())
+                                .or_else(|| cached.folder_id.clone()),
+                            folder_name: folder_meta
+                                .map(|folder| folder.name.clone())
+                                .or_else(|| cached.folder_name.clone()),
+                            folder_path: folder_meta
+                                .map(|folder| folder.path_string.clone())
+                                .or_else(|| cached.folder_path.clone()),
+                            folder_kind: folder_meta
+                                .map(|folder| folder.kind.clone())
+                                .or_else(|| cached.folder_kind.clone()),
+                        },
+                    });
+                    known_paths.insert(token);
+                    continue;
+                }
             }
 
             let summary = match crate::media::extract_media_tag_summary(app, path).await {
@@ -1197,26 +1289,6 @@ async fn discover_files(
                         .and_then(source_display_label)
                         .map(|label| label.to_string())
                 });
-
-            let metadata = match std::fs::metadata(path) {
-                Ok(meta) => meta,
-                Err(_) => continue,
-            };
-            let size_bytes = Some(metadata.len());
-            let created_at = metadata
-                .created()
-                .or_else(|_| metadata.modified())
-                .map(system_time_to_iso)
-                .unwrap_or_else(|_| Utc::now().to_rfc3339());
-
-            let folder_meta = folders
-                .iter()
-                .find(|folder| canonical_path.starts_with(&folder.canonical_path));
-
-            let id_seed = format!("fs:{}", token);
-            let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, id_seed.as_bytes()).to_string();
-            let library_id = format!("fs-{}", id);
-            let playlist_assignment = playlist_assignments.get(&library_id);
 
             results.push(ScannedLibraryItem {
                 item: LibraryItem {
@@ -1357,11 +1429,7 @@ pub async fn library_get_items(
     Ok(items)
 }
 
-#[tauri::command]
-pub async fn library_rescan_items(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Vec<LibraryItem>, String> {
+async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<LibraryItem>, String> {
     let folder_records = state.folders().map_err(|err| err.to_string())?;
     let playlist_records = state.playlists().map_err(|err| err.to_string())?;
     let mut folder_meta: Vec<FolderMeta> = Vec::new();
@@ -1424,6 +1492,13 @@ pub async fn library_rescan_items(
             }
         }
     }
+
+    let cached_by_token = state
+        .cached_library_items()
+        .map_err(|err| err.to_string())?
+        .into_iter()
+        .filter_map(|record| canonical_token(Path::new(&record.path)).map(|token| (token, record)))
+        .collect::<HashMap<_, _>>();
 
     let records = state.library_items().map_err(|err| err.to_string())?;
 
@@ -1675,6 +1750,7 @@ pub async fn library_rescan_items(
         &scan_targets,
         &folder_meta,
         &playlist_assignments,
+        &cached_by_token,
     )
     .await;
 
@@ -1891,6 +1967,60 @@ pub async fn library_rescan_items(
         .map_err(|err| err.to_string())?;
 
     Ok(items)
+}
+
+#[tauri::command]
+pub async fn library_rescan_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<LibraryItem>, String> {
+    run_library_rescan(app, state.inner().clone()).await
+}
+
+#[tauri::command]
+pub async fn library_request_rescan(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CommandStatus, String> {
+    if LIBRARY_RESCAN_RUNNING.swap(true, Ordering::SeqCst) {
+        return Ok(CommandStatus { ok: true });
+    }
+
+    let app_handle = app.clone();
+    let state_handle = state.inner().clone();
+    emit_library_rescan_event(
+        &app,
+        LibraryRescanEventPayload {
+            status: "started".into(),
+            items: None,
+            error: None,
+        },
+    );
+
+    tauri::async_runtime::spawn(async move {
+        let outcome = run_library_rescan(app_handle.clone(), state_handle).await;
+        match outcome {
+            Ok(items) => emit_library_rescan_event(
+                &app_handle,
+                LibraryRescanEventPayload {
+                    status: "completed".into(),
+                    items: Some(items),
+                    error: None,
+                },
+            ),
+            Err(error_message) => emit_library_rescan_event(
+                &app_handle,
+                LibraryRescanEventPayload {
+                    status: "error".into(),
+                    items: None,
+                    error: Some(error_message),
+                },
+            ),
+        }
+        LIBRARY_RESCAN_RUNNING.store(false, Ordering::SeqCst);
+    });
+
+    Ok(CommandStatus { ok: true })
 }
 
 #[cfg(test)]

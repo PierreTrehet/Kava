@@ -53,7 +53,7 @@ export function AppShell({
             hasSupplement
               ? supplementCollapsed
                 ? "lg:grid-cols-[minmax(0,1fr)_48px]"
-                : "lg:grid-cols-[minmax(0,1fr)_280px]"
+                : "lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_344px]"
               : "grid-cols-1"
           )}
         >
