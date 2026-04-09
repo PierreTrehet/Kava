@@ -18,6 +18,7 @@ package-lock.json
 # Local development artifacts
 /.playwright-cli/
 /output/playwright/
+/recovered_local_work/
 /npm.cmd
 /tauri*.log
 /vite*.log

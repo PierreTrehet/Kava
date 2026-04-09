@@ -1,75 +1,109 @@
-# Kava (Windows)
+# Kava
 
-Windows desktop application built with Tauri + React for media downloading, local library organization, and integrated audio playback.
+Kava is a Windows-first desktop application built with Tauri, React, and TypeScript for media downloading, local library organization, file conversion, and integrated audio playback.
 
-## Architecture
+This README describes the repository as it is wired today. It is not a roadmap.
 
-- **Frontend**: React + TypeScript + Tailwind + Radix (to be expanded), organized by feature areas (`analysis`, `downloads`, `library`, `player`, `settings`).
-- **Backend**: Tauri shell (Rust) exposed through IPC. Available commands include `analyze_url`, `enqueue_download`, `pause_job`, `resume_job`, `cancel_job`, `remove_job`, `get_queue_snapshot`, and `diagnostics_get`.
-- **Worker**: `worker.rs` orchestrates the `yt-dlp`/`ffmpeg` pipeline (JSON progress, post-processing, `queue://job` events), with a simulation fallback for development through `UD_DOWNLOAD_SIMULATION=1`.
-- **State**: Zustand stores power the queue and library state, synchronized through IPC and real-time events.
-- **Native dependencies**: `yt-dlp`, FFmpeg, and libVLC resources remain part of the project setup.
+## Current product snapshot
+
+The mounted application currently exposes three pages:
+
+- **Downloads**: paste a URL, let the app analyze it through `yt-dlp`, then enqueue audio or video downloads. The active UI supports single items and playlists, standard quality presets (`low`, `medium`, `high`), and an expert mode with explicit format choices.
+- **Library**: browse downloaded and scanned local media with search, filters, playlists, custom folders, optimistic deletion, and background rescan. Audio can be played inside the app; videos are opened externally from the library flow.
+- **Settings**: configure download quality, audio and video directories, language, "use system language", update preference, and inspect runtime diagnostics.
+
+## What works today
+
+- Real URL analysis through `yt-dlp`
+- Real download queue with pause, resume, cancel, remove, and progress updates
+- Playlist support with partial item selection
+- Local SQLite persistence for downloads, metadata, library cache, preferences, playlists, folders, conversions, and license state
+- Library snapshot-first loading with a background rescan pass
+- Virtualized library list with `react-virtuoso`
+- Local playlist and custom folder management
+- File moves when associating items with custom folders
+- FFmpeg-based conversion jobs with preparation and progress dialogs
+- Integrated audio playback through an `mpv` backend, with HTML media-element fallback
+- Runtime diagnostics for `yt-dlp`, `ffmpeg`, and `mpv`
+- On-demand `yt-dlp` runtime update check and binary update flow
+- Windows window handling for maximized startup and compact mini-player behavior
+
+## Important limitations
+
+These areas exist only partially or remain intentionally simple in the current repository state:
+
+- The app update check is stubbed; `system_check_update` currently reports `up_to_date`
+- Licensing is local and mocked; activation is based on key prefixes such as `LIFE-`, `MONTH-`, and `FREE-`
+- The free plan quota is computed from completed downloads, but it is not enforced in `enqueue_download`
+- `cookiesProfile` exists in payloads but is not fully wired through to `yt-dlp`
+- The active player is `mpv`, not a full `libVLC` integration
+- The mounted settings UI only exposes a subset of the preferences stored on the backend
+- The repository does not currently contain a maintained automated test suite
+
+## Active repository structure
+
+The current product flow is anchored in these files:
+
+- Frontend entry points:
+  - `src/main.tsx`
+  - `src/App.tsx`
+- Mounted pages:
+  - `src/pages/Downloads/DownloadsPage.tsx`
+  - `src/pages/Library/LibraryPage.tsx`
+  - `src/pages/Settings/SettingsPage.tsx`
+- Core Tauri backend modules:
+  - `src-tauri/src/main.rs`
+  - `src-tauri/src/commands/mod.rs`
+  - `src-tauri/src/worker.rs`
+  - `src-tauri/src/conversion.rs`
+  - `src-tauri/src/player.rs`
+  - `src-tauri/src/runtime.rs`
+  - `src-tauri/src/db.rs`
+  - `src-tauri/src/state.rs`
+
+The `src/features/*` tree still contains older or partially reused UI pieces. It should not be treated as the source of truth for the currently mounted product.
+
+## Stack
+
+- Frontend: React 18, TypeScript, Vite, Tailwind CSS, Radix UI, Zustand, Framer Motion, i18next, react-hook-form, react-hotkeys-hook, TanStack Table, react-virtuoso, sonner
+- Backend: Tauri 1.x, Rust, Tokio, Rusqlite, Serde, Tracing
+- Media tooling: `yt-dlp`, `ffmpeg` / `ffprobe`, `mpv`
+- Persistence: SQLite (`kava.db` under the app data directory)
 
 ## Scripts
 
-- `npm run dev`: starts Vite.
-- `npm run build`: creates a production frontend build.
-- `npm run tauri`: proxies to the Tauri CLI (must be installed separately).
-- `npm run lint`: runs the TypeScript/React lint checks.
-- `npm run setup:wsl`: prepares the native environment (Rust, GTK/WebKit dependencies, symlinks) for WSL/Ubuntu.
+- `npm run dev`: start the Vite dev server
+- `npm run build`: build the frontend
+- `npm run preview`: preview the frontend build
+- `npm run lint`: run ESLint on `src`
+- `npm run tauri`: proxy to the Tauri CLI
+- `npm run setup:wsl`: prepare the WSL environment for development helpers
+- `npm run build:windows-installer`: run `npx tauri build` from WSL and copy the latest NSIS installer back to the repo root
 
-## Windows Build Checklist
+## Running locally
 
-> These commands are intended for Windows 10/11 in PowerShell. Do not use Yarn because the repository does not version `yarn.lock`.
+For frontend-only work:
 
-### Prerequisites
-
-- Node.js LTS (`npm >= 8`)
-- Stable Rust with the `x86_64-pc-windows-msvc` toolchain
-- Visual Studio Build Tools (C++/MSVC)
-- Tauri CLI 1.x: `cargo install tauri-cli --version ^1.5 --locked`
-
-### Quick Clean Build
-
-```powershell
-git pull --ff-only
-Remove-Item -Recurse -Force .\dist, .\src-tauri\target -ErrorAction SilentlyContinue
-npm install          # regenerate node_modules + package-lock.json
-npm run build        # build the React frontend
-cargo tauri build --target x86_64-pc-windows-msvc
+```bash
+npm install
+npm run dev
 ```
 
-The signed bundle / installer is generated in `src-tauri\target\x86_64-pc-windows-msvc\release\bundle\`.
-Add `-- --release` to the Tauri command if you want to force an explicit release build.
-
-## Next Steps
-
-1. Harden the Rust worker: partial resume (`--continue`), temp file cleanup, freemium quotas, and better network error handling.
-2. Extend the IPC layer: preferences, library events, and richer real-time updates for the library, player, and diagnostics (`diagnostics_get` is still a stub).
-3. Expand the Tailwind setup, Radix components, and Framer Motion usage.
-4. Implement auto-update, license handling (JWT), freemium quota enforcement, and payment backend support.
-5. Complete the automated test setup (unit + e2e) and the Windows distribution flow (Inno Setup/MSIX) with Authenticode signing.
-
-## Short-Term Technical Roadmap
-
-- Media worker: stabilize the `yt-dlp`/`ffmpeg` pipeline (segmented resume, network backoff) and persist metadata (SQLite, thumbnails).
-- Real-time events: expand support for the player (`player://state`) and library (`library://updated`).
-- Diagnostics: expose binary SHA/version detection and richer UI surfaces in settings.
-- Telemetry / observability: integrate desktop error tracking and structured logs (download success / failure).
-- Performance: add instrumentation (average download time, queue throughput) and freemium quota visibility.
-
-### Media Notes
-
-- The `UD_DOWNLOAD_SIMULATION` environment variable (default `0`) enables the legacy simulated download flow. Set it to `1` to re-enable fake progress.
-
-- `analyze_url` calls `media::analyze_with_ytdlp` and returns an error when `yt-dlp` is missing / not found.
-- The current worker already drives the `yt-dlp` / `ffmpeg` flow with real-time progress. Metadata persistence (SQLite, thumbnails) and library / player event emission still need to be expanded.
-- Pause / resume / cancel behavior should continue to rely on process management (see `docs/architecture.md` for the remaining TODOs).
-
-To run Tauri in development mode on Windows:
+For the full native app on Windows:
 
 ```powershell
 Set-Location <path-to-repo>
 npm install
 npx tauri dev
 ```
+
+If you work from WSL and need to validate the native Windows app, use a Windows checkout of the repository and install dependencies on the Windows side as well. A Linux `node_modules` directory is not sufficient for Windows Tauri binaries.
+
+## Runtime and packaging notes
+
+- The backend probes `yt-dlp`, `ffmpeg`, and `mpv` at runtime and surfaces their health in the UI.
+- The Tauri bundle configuration targets `NSIS` and `MSI`.
+- The repository keeps placeholders under `src-tauri/resources/bin/` and `src-tauri/bin/`; local Windows packaging is expected to supply the actual platform binaries outside Git.
+- Release logging on Windows is written to a local log file instead of stdout/stderr, and non-interactive child processes are launched without a visible console window.
+
+See `docs/architecture.md` for the active code structure and `docs/windows-packaging.md` for the current Windows packaging state.
