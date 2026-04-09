@@ -2,7 +2,7 @@
 
 Ce document décrit l'état réel du projet tel qu'il existe aujourd'hui dans le dépôt. Il remplace une ancienne version orientée vision produit / roadmap et doit être lu comme une photographie du code en place, pas comme une liste d'objectifs futurs.
 
-Date de référence: 2026-04-05
+Date de référence: 2026-04-09
 Racine analysée: `/mnt/e/Kava`
 
 ## 0) Objectif du document
@@ -29,10 +29,15 @@ Ce qui fonctionne réellement aujourd'hui:
 - téléchargement audio et vidéo avec vraie file d'attente backend;
 - support des playlists avec sélection partielle;
 - bibliothèque locale avec recherche, filtres, playlists et dossiers personnalisés;
+- chargement Library "snapshot d'abord, rescan ensuite" avec cache SQLite persistant;
+- liste Library virtualisée avec `react-virtuoso`;
 - conversion média via `ffmpeg`;
 - lecture audio intégrée, backend player basé sur `mpv`;
+- mini-player réduit avec drag de fenêtre et redimensionnement horizontal;
 - persistance SQLite locale;
 - paramètres de base;
+- fenêtre principale Windows ouverte maximisée par défaut;
+- build Windows release sans console visible pour l'utilisateur;
 - diagnostics, licence locale mockée et vérification d'update stub côté backend.
 
 Ce qui n'est pas réellement implémenté ou pas branché de bout en bout:
@@ -220,8 +225,9 @@ Remarque importante:
 
 La bibliothèque actuelle gère réellement:
 
-- scan du contenu téléchargé;
-- agrégation avec la base SQLite;
+- chargement rapide depuis l'état persistant;
+- agrégation entre `downloads` et cache SQLite `library_cache`;
+- rescan de fond séparé du chargement initial;
 - scan de dossiers personnalisés;
 - recherche texte;
 - filtres par source, format, playlist, dossier;
@@ -233,6 +239,18 @@ La bibliothèque actuelle gère réellement:
 - déplacement physique de fichiers vers un dossier personnalisé selon le flux choisi;
 - ouverture du lecteur audio intégré;
 - ouverture externe de vidéos.
+
+Détails importants sur l'implémentation actuelle:
+
+- `library_get_items` ne doit plus être compris comme un rescan disque complet; il lit le snapshot persistant;
+- le rescan lourd passe par la commande dédiée `library_rescan_items`;
+- le front hydrate la Library dès le démarrage de l'app, puis relance un rescan de fond;
+- après la première visite, `LibraryPage` reste montée même quand l'utilisateur navigue vers `Downloads`, afin de préserver scroll, sélection et état UI;
+- la liste visible est virtualisée via `react-virtuoso`;
+- les rows de la liste utilisent une image statique d'artwork ou un fallback texte, pas de preview `<video>` embarquée dans la liste scrollable;
+- la suppression d'items côté Library est maintenant optimiste côté UI, avec nettoyage immédiat local puis rescan asynchrone;
+- quand la Library paraît vide après un changement de liste virtualisée, vérifier en premier la hauteur effective du conteneur / viewport Virtuoso avant de conclure à un problème backend;
+- le spinner `Sync` peut apparaître pendant le rescan de fond; il ne doit pas être interprété comme une obligation de recharger toute la page.
 
 ### Settings
 
@@ -494,6 +512,20 @@ Conséquence:
 
 - toute documentation agent doit parler d'un player `mpv` avec traces résiduelles `libVLC`, pas d'un player `libVLC` réellement opérationnel.
 
+### Mini-player réduit et comportement fenêtre
+
+Le mini-player réduit est un point sensible distinct de la barre de lecture du bas en mode normal.
+
+Comportement réel attendu aujourd'hui:
+
+- le mini-player réduit est une mutation de la fenêtre Tauri existante, pas une seconde fenêtre ou un player séparé;
+- son fond externe doit être entièrement vert, sans coins blancs visibles;
+- on doit pouvoir déplacer la fenêtre en glissant depuis la zone centrale non interactive;
+- on doit pouvoir redimensionner horizontalement la fenêtre par ses bords;
+- le code évite volontairement de démarrer un drag si la souris part près d'un bord, pour ne pas casser le resize;
+- en revenant du mini-player à la fenêtre standard, les contrôles natifs Windows doivent être restaurés correctement: minimize, maximize/restore, thick frame;
+- si un retour utilisateur mentionne des "bords blancs du player", vérifier d'abord s'il parle bien du mini-player réduit et non de la barre de lecture normale en bas.
+
 ## 11) Paramètres, licence, quota, diagnostics, update
 
 ### Préférences
@@ -655,6 +687,14 @@ Présence concrète de ressources natives:
 - le dépôt contient des scripts et artefacts Windows utiles;
 - mais il ne faut pas documenter aujourd'hui un pipeline release totalement finalisé/signé comme si c'était déjà verrouillé de bout en bout.
 
+Correctifs Windows réellement branchés dans le code actuel:
+
+- le binaire Tauri release Windows utilise `windows_subsystem = "windows"` pour éviter l'ouverture d'une console visible au lancement;
+- en build Windows release, `tracing` est redirigé vers un fichier local de logs au lieu de stdout/stderr;
+- les lancements de process non interactifs passent par un helper commun qui applique `CREATE_NO_WINDOW` sur Windows;
+- la fenêtre principale est configurée pour démarrer maximized;
+- les problèmes de frame/chrome du mini-player ne doivent plus être traités comme des bugs CSS uniquement: une partie de la logique est native côté `window_set_mini_player_chrome`.
+
 ## 14) Écarts majeurs entre l'ancienne spec et le code actuel
 
 Les écarts les plus importants sont les suivants:
@@ -713,6 +753,37 @@ Quand vous travaillez sur ce dépôt:
 - utilisez Playwright pour rejouer les parcours affectés, vérifier les régressions et confirmer visuellement que l'UI se comporte correctement;
 - quand une modification touche l'interface, la validation attendue inclut l'état visuel, les interactions clés et l'absence de dysfonctionnement évident dans l'application en cours d'exécution;
 - si vous documentez les capacités du produit, distinguez toujours "présent dans le code", "présent mais non branché", et "prévu seulement dans la docs".
+
+### Correctifs récents à connaître avant de repartir en investigation
+
+Les séries de changements récentes ont porté principalement sur:
+
+- `src-tauri/src/main.rs` et `src-tauri/src/process.rs`: suppression de la console Windows visible en release et alignement des sous-processus en mode sans fenêtre;
+- `src-tauri/src/db.rs`, `src-tauri/src/state.rs`, `src-tauri/src/commands/mod.rs`: séparation snapshot/rescan pour la Library, ajout de `library_cache`, nouveau `library_rescan_items`, suppression immédiate du cache sur delete;
+- `src/store/libraryStore.ts`, `src/App.tsx`, `src/pages/Library/LibraryPage.tsx`, `src/pages/Library/LibraryList.tsx`: hydratation au démarrage, rescan de fond, page Library conservée montée, virtualisation de la liste, suppression optimiste;
+- `src/lib/tauri.ts`, `src-tauri/src/commands/mod.rs`, `src/components/player/PlaybackBar.tsx`, `src/components/layout/WindowChrome.tsx`, `src-tauri/tauri.conf.json`: ouverture maximized, restauration correcte du mini-player, resize horizontal, drag, suppression des coins blancs et restauration des boutons natifs Windows.
+
+Ces points ne doivent pas être réinvestigués comme si rien n'avait été fait. Avant de proposer une nouvelle hypothèse, lire d'abord ces fichiers.
+
+### Checklist de validation ciblée attendue
+
+Quand une modification touche le fenêtrage Windows, le mini-player ou les performances Library, la validation minimale attendue est:
+
+- lancement Tauri Windows natif et vérification que la fenêtre principale s'ouvre maximized;
+- vérification du premier passage fenêtre standard -> plein écran / maximized juste après ouverture, car c'est une zone historiquement sensible;
+- vérification du mini-player réduit: pas de coins blancs, drag possible au centre, resize possible par les bords, retour correct vers la fenêtre standard;
+- vérification qu'après retour depuis le mini-player, les boutons Windows minimize / maximize ne sont pas grisés;
+- vérification Library à froid: les items existants doivent apparaître rapidement depuis le snapshot, puis éventuellement se resynchroniser en fond;
+- vérification de la navigation `Downloads -> Library -> Downloads -> Library` sans remount destructif ni page vide;
+- vérification du scroll rapide dans la Library, en gardant en tête que les artworks sont des images et non plus des vidéos live;
+- vérification Playwright des parcours web affectés, mais sans considérer Playwright comme substitut à la validation native Tauri pour les bugs de chrome/fenêtrage.
+
+### Points de vigilance pour les prochains tours
+
+- si l'utilisateur parle d'un freeze au resize/maximize, vérifier s'il s'agit du tout premier maximize après lancement ou d'un problème reproductible à chaque fois;
+- si l'utilisateur parle du "player", lever immédiatement l'ambiguïté entre barre du bas normale et mini-player réduit;
+- si la Library semble vide alors que les données existent encore sur disque, vérifier d'abord le viewport de la liste virtualisée, puis le snapshot `library_get_items`, puis seulement le rescan lourd;
+- si une suppression d'item refait freezer l'app, inspecter en priorité les rescans ou mutations synchrones encore déclenchés après delete, pas seulement la suppression de fichier elle-même.
 
 ### Procédure pratique pour lancer Tauri Windows depuis WSL
 
@@ -779,4 +850,4 @@ Pièges déjà rencontrés:
 
 Description courte fidèle du projet aujourd'hui:
 
-Kava est une application desktop Windows Tauri + React permettant d'analyser des URLs média via `yt-dlp`, de télécharger audio/vidéo, de gérer une vraie file d'attente, d'organiser une bibliothèque locale avec playlists et dossiers personnalisés, de convertir des fichiers via `ffmpeg`, et de lire l'audio via un player backend `mpv`. Le backend persiste l'état en SQLite et expose aussi des briques de licence locale mockée, diagnostics et update stub. Le dépôt contient encore plusieurs traces de l'ancien nom `ultimate-downloader`, du legacy UI et des ressources `libVLC`, mais ces éléments ne doivent pas être confondus avec les fonctionnalités réellement branchées dans l'application active.
+Kava est une application desktop Windows Tauri + React permettant d'analyser des URLs média via `yt-dlp`, de télécharger audio/vidéo, de gérer une vraie file d'attente, d'organiser une bibliothèque locale avec playlists et dossiers personnalisés, de convertir des fichiers via `ffmpeg`, et de lire l'audio via un player backend `mpv`. La Library se charge désormais d'abord depuis un snapshot persistant puis se resynchronise en arrière-plan, la fenêtre principale Windows s'ouvre maximized, et le mini-player réduit reste une zone sensible qui implique à la fois du code frontend et du code natif Tauri. Le backend persiste l'état en SQLite et expose aussi des briques de licence locale mockée, diagnostics et update stub. Le dépôt contient encore plusieurs traces de l'ancien nom `ultimate-downloader`, du legacy UI et des ressources `libVLC`, mais ces éléments ne doivent pas être confondus avec les fonctionnalités réellement branchées dans l'application active.
