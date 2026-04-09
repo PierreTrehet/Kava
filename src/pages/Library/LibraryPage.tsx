@@ -908,11 +908,21 @@ export function LibraryPage({
 
   const handleOpenPlaylistDialog = useCallback(
     (entry: LibraryEntry) => {
-      setSelectedIds((prev) => (prev.includes(entry.id) ? prev : [entry.id]));
-      setPrimarySelectedId((prev) => prev ?? entry.id);
-      setPlaylistDialogSelection([entry.id]);
+      const nextSelection =
+        selectedIds.includes(entry.id) && selectedIds.length > 1
+          ? Array.from(new Set(selectedIds))
+          : [entry.id];
+      const nextPrimary =
+        primarySelectedId && nextSelection.includes(primarySelectedId)
+          ? primarySelectedId
+          : entry.id;
+
+      setSelectedIds(nextSelection);
+      setPrimarySelectedId(nextPrimary);
+      setPlaylistDialogSelection(nextSelection);
+      setContextMenu(null);
     },
-    []
+    [primarySelectedId, selectedIds]
   );
 
   const handleOpenPlaylistDialogForSelection = useCallback(() => {
@@ -926,11 +936,21 @@ export function LibraryPage({
 
   const handleOpenFolderDialog = useCallback(
     (entry: LibraryEntry) => {
-      setSelectedIds((prev) => (prev.includes(entry.id) ? prev : [entry.id]));
-      setPrimarySelectedId((prev) => prev ?? entry.id);
-      setFolderDialogSelection([entry.id]);
+      const nextSelection =
+        selectedIds.includes(entry.id) && selectedIds.length > 1
+          ? Array.from(new Set(selectedIds))
+          : [entry.id];
+      const nextPrimary =
+        primarySelectedId && nextSelection.includes(primarySelectedId)
+          ? primarySelectedId
+          : entry.id;
+
+      setSelectedIds(nextSelection);
+      setPrimarySelectedId(nextPrimary);
+      setFolderDialogSelection(nextSelection);
+      setContextMenu(null);
     },
-    []
+    [primarySelectedId, selectedIds]
   );
 
   const handleOpenFolderDialogForSelection = useCallback(() => {
@@ -1252,7 +1272,6 @@ export function LibraryPage({
         open={showPlaylistDialog}
         onOpenChange={setShowPlaylistDialog}
         playlists={playlists}
-        entriesById={entriesById}
         onCreate={handleCreatePlaylist}
         onRename={handleRenamePlaylist}
         onDelete={handleDeletePlaylist}

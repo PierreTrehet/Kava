@@ -1,7 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useState } from "react";
 import { Check, Edit3, Plus, X } from "lucide-react";
-import type { LibraryEntry } from "@/store/libraryStore";
 import type { Playlist } from "@/store/playlistStore";
 import { useTranslation } from "react-i18next";
 
@@ -9,7 +8,6 @@ type PlaylistManagerDialogProps = {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   playlists: Playlist[];
-  entriesById: Record<string, LibraryEntry>;
   onCreate: (name: string) => void;
   onRename: (id: string, name: string) => void;
   onDelete: (id: string) => void;
@@ -19,7 +17,6 @@ export function PlaylistManagerDialog({
   open,
   onOpenChange,
   playlists,
-  entriesById,
   onCreate,
   onRename,
   onDelete
@@ -98,11 +95,7 @@ export function PlaylistManagerDialog({
             ) : (
               playlists.map((playlist) => {
                 const isEditing = editingId === playlist.id;
-                const resolvedEntries = playlist.itemIds
-                  .map((id) => entriesById[id])
-                  .filter((entry): entry is LibraryEntry => Boolean(entry));
-                const previewItems = resolvedEntries.slice(0, 4);
-                const totalCount = resolvedEntries.length;
+                const totalCount = playlist.itemIds.length;
 
                 return (
                   <div key={playlist.id} className="rounded-2xl border border-emerald/15 bg-white p-4 shadow-soft">
@@ -152,33 +145,6 @@ export function PlaylistManagerDialog({
                         </button>
                       </div>
                     </div>
-                    {previewItems.length > 0 ? (
-                      <ul className="mt-3 space-y-2 text-sm text-ink/70">
-                        {previewItems.map((entry) => (
-                          <li key={entry.id} className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-                            <span className="truncate">{entry.title}</span>
-                            <span className="text-xs uppercase tracking-wide text-emerald/50">
-                              {t(
-                                entry.kind === "audio"
-                                  ? "common.labels.audio"
-                                  : "common.labels.video"
-                              )}
-                            </span>
-                          </li>
-                        ))}
-                        {totalCount > previewItems.length ? (
-                          <li className="rounded-xl bg-mint/10 px-3 py-2 text-xs text-emerald/60">
-                            {t("library.playlistManager.moreItems", {
-                              count: totalCount - previewItems.length
-                            })}
-                          </li>
-                        ) : null}
-                      </ul>
-                    ) : (
-                      <p className="mt-3 rounded-xl bg-mint/10 px-3 py-2 text-xs text-emerald/60">
-                        {t("library.playlistManager.addHint")}
-                      </p>
-                    )}
                   </div>
                 );
               })
