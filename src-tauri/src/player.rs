@@ -1,9 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::io::AsRawHandle;
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 use std::{
     io::{BufRead, BufReader, Write},
@@ -27,17 +25,21 @@ use windows_sys::Win32::System::JobObjects::{
 #[cfg(target_os = "windows")]
 const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: JOBOBJECTINFOCLASS = 9;
 
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde::Serialize;
 #[cfg(target_os = "windows")]
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
-use tracing::{debug, warn};
+use tracing::warn;
 #[cfg(target_os = "windows")]
 use uuid::Uuid;
 
+#[cfg(target_os = "windows")]
 use crate::media;
+#[cfg(target_os = "windows")]
 use crate::media::BinaryKind;
+#[cfg(target_os = "windows")]
+use crate::process::configure_background_command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MediaKind {
@@ -478,6 +480,7 @@ impl MpvContext {
         let pipe_name = format!(r"\\.\pipe\kava-mpv-{}", Uuid::new_v4());
 
         let mut command = Command::new(mpv_path);
+        configure_background_command(&mut command);
         command
             .arg("--no-terminal")
             .arg("--no-config")
@@ -492,11 +495,6 @@ impl MpvContext {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(target_os = "windows")]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            command.creation_flags(CREATE_NO_WINDOW);
-        }
 
         let job = JobHandle::new_kill_on_close()?;
         let mut process = command.spawn().map_err(|err| anyhow!(err))?;

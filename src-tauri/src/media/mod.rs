@@ -17,6 +17,8 @@ use tokio::fs;
 use tracing::{debug, warn};
 use unicode_normalization::UnicodeNormalization;
 
+use crate::process::configure_background_command;
+
 pub const YOUTUBE_EXTRACTOR_ARGS: &str = "";
 
 pub fn normalize_source(raw: &str) -> &'static str {
@@ -324,7 +326,9 @@ fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
 
 fn extract_version(path: &Path, kind: BinaryKind) -> Option<String> {
     let args = kind.version_args()?;
-    let output = Command::new(path).args(args).output().ok()?;
+    let mut command = Command::new(path);
+    configure_background_command(&mut command);
+    let output = command.args(args).output().ok()?;
 
     if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -349,6 +353,7 @@ async fn spawn_analyze_command(
 
     tauri::async_runtime::spawn_blocking(move || {
         let mut command = Command::new(binary_clone);
+        configure_background_command(&mut command);
         for arg in &args_vec {
             command.arg(arg);
         }
@@ -438,9 +443,13 @@ pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
 
 pub fn default_output_dir(target: &str) -> PathBuf {
     let candidate = if target.eq_ignore_ascii_case("audio") {
-        dirs::audio_dir().or_else(|| dirs::home_dir().map(|home| home.join("Music")))
+        dirs::audio_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join("Music")))
+            .map(|dir| dir.join("Kava"))
     } else {
-        dirs::video_dir().or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
+        dirs::video_dir()
+            .or_else(|| dirs::home_dir().map(|home| home.join("Videos")))
+            .map(|dir| dir.join("Kava"))
     };
 
     candidate.unwrap_or_else(|| std::env::temp_dir().join("Kava"))
@@ -736,7 +745,9 @@ pub async fn prepare_conversion(app: &AppHandle, path: &Path) -> Result<Conversi
     let binary_path = ffprobe_path.clone();
 
     let output = tauri::async_runtime::spawn_blocking(move || {
-        Command::new(binary_path)
+        let mut command = Command::new(binary_path);
+        configure_background_command(&mut command);
+        command
             .arg("-v")
             .arg("error")
             .arg("-show_streams")
@@ -1129,6 +1140,7 @@ async fn dump_playlist_json(
 
     let output = tauri::async_runtime::spawn_blocking(move || {
         let mut command = Command::new(binary_path);
+        configure_background_command(&mut command);
         command
             .arg("--dump-single-json")
             .arg("--no-warnings")

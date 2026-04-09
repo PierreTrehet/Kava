@@ -737,7 +737,7 @@ export function PlaybackBar({
   if (miniMode) {
     return (
       <div
-        className="flex h-full w-full items-center overflow-hidden rounded-[28px] bg-[#194f3d] text-white"
+        className="flex h-full min-h-0 w-full min-w-0 items-center overflow-hidden bg-[#194f3d] text-white"
         onMouseDown={handleMiniPlayerMouseDown}
       >
         <audio ref={audioRef} preload="metadata" className="hidden" aria-hidden="true" />

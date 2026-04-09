@@ -4,6 +4,9 @@ import { convertFileSrc } from "@tauri-apps/api/tauri";
 const isDirectAssetUrl = (value: string) =>
   /^(https?:)?\/\//i.test(value) || value.startsWith("data:") || value.startsWith("blob:");
 
+const fileAssetUrlCache = new Map<string, string>();
+const dataUrlArtworkCache = new Map<string, string>();
+
 export const resolveMediaAssetUrl = (path?: string | null) => {
   if (!path) {
     return null;
@@ -11,8 +14,14 @@ export const resolveMediaAssetUrl = (path?: string | null) => {
   if (isDirectAssetUrl(path)) {
     return path;
   }
+  const cached = fileAssetUrlCache.get(path);
+  if (cached) {
+    return cached;
+  }
   try {
-    return convertFileSrc(path);
+    const converted = convertFileSrc(path);
+    fileAssetUrlCache.set(path, converted);
+    return converted;
   } catch (error) {
     console.warn("media-assets: unable to convert file path", error);
     return path;
@@ -21,12 +30,15 @@ export const resolveMediaAssetUrl = (path?: string | null) => {
 
 export const useArtworkSource = (path?: string | null) => {
   const resolvedPath = resolveMediaAssetUrl(path);
+  const cachedDataUrl =
+    resolvedPath && resolvedPath.startsWith("data:")
+      ? dataUrlArtworkCache.get(resolvedPath) ?? null
+      : null;
   const [artworkSource, setArtworkSource] = useState<string | null>(
-    resolvedPath && !resolvedPath.startsWith("data:") ? resolvedPath : null
+    cachedDataUrl ?? (resolvedPath && !resolvedPath.startsWith("data:") ? resolvedPath : null)
   );
 
   useEffect(() => {
-    let revokedObjectUrl: string | null = null;
     let isActive = true;
 
     if (!resolvedPath) {
@@ -39,13 +51,20 @@ export const useArtworkSource = (path?: string | null) => {
       return undefined;
     }
 
+    const cached = dataUrlArtworkCache.get(resolvedPath);
+    if (cached) {
+      setArtworkSource(cached);
+      return undefined;
+    }
+
     const hydrateDataUrl = async () => {
       try {
         const response = await fetch(resolvedPath);
         const blob = await response.blob();
-        revokedObjectUrl = URL.createObjectURL(blob);
+        const objectUrl = URL.createObjectURL(blob);
+        dataUrlArtworkCache.set(resolvedPath, objectUrl);
         if (isActive) {
-          setArtworkSource(revokedObjectUrl);
+          setArtworkSource(objectUrl);
         }
       } catch (error) {
         console.warn("media-assets: unable to hydrate data-url artwork", error);
@@ -59,9 +78,6 @@ export const useArtworkSource = (path?: string | null) => {
 
     return () => {
       isActive = false;
-      if (revokedObjectUrl) {
-        URL.revokeObjectURL(revokedObjectUrl);
-      }
     };
   }, [resolvedPath]);
 

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(not(debug_assertions), target_os = "windows"),
+    windows_subsystem = "windows"
+)]
+
 mod commands;
 mod conversion;
 mod conversion_plan;
@@ -6,11 +11,21 @@ mod diagnostics;
 mod media;
 mod path_utils;
 mod player;
+mod process;
 mod runtime;
 mod state;
 mod worker;
 
 use tracing_subscriber::EnvFilter;
+#[cfg(all(not(debug_assertions), target_os = "windows"))]
+use std::path::PathBuf;
+#[cfg(all(not(debug_assertions), target_os = "windows"))]
+use once_cell::sync::OnceCell;
+#[cfg(all(not(debug_assertions), target_os = "windows"))]
+use tracing_appender::non_blocking::WorkerGuard;
+
+#[cfg(all(not(debug_assertions), target_os = "windows"))]
+static TRACING_GUARD: OnceCell<WorkerGuard> = OnceCell::new();
 
 fn main() {
     setup_tracing();
@@ -31,6 +46,7 @@ fn main() {
             commands::remove_job,
             commands::diagnostics_get,
             commands::library_get_items,
+            commands::library_rescan_items,
             commands::library_get_playlists,
             commands::library_get_folders,
             commands::library_create_folder,
@@ -47,6 +63,8 @@ fn main() {
             commands::system_check_runtime,
             commands::system_update_ytdlp,
             commands::system_open_logs,
+            commands::window_set_mini_player_chrome,
+            commands::window_set_transitions_disabled,
             commands::convert_prepare,
             commands::convert_enqueue,
             commands::convert_control,
@@ -73,5 +91,23 @@ fn setup_tracing() {
     let base = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let filter = base.add_directive("kava=debug".parse().unwrap());
 
+    #[cfg(all(not(debug_assertions), target_os = "windows"))]
+    {
+        let log_dir = crate::db::resolve_data_dir()
+            .unwrap_or_else(|_| PathBuf::from(".").join(".kava"))
+            .join("logs");
+        let _ = std::fs::create_dir_all(&log_dir);
+        let file_appender = tracing_appender::rolling::never(log_dir, "kava.log");
+        let (writer, guard) = tracing_appender::non_blocking(file_appender);
+        let _ = TRACING_GUARD.set(guard);
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(filter)
+            .with_ansi(false)
+            .with_writer(writer)
+            .try_init();
+        return;
+    }
+
+    #[cfg(any(debug_assertions, not(target_os = "windows")))]
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }

@@ -58,6 +58,12 @@ export async function fetchLibraryItems(): Promise<LibraryItemDTO[]> {
   );
 }
 
+export async function rescanLibraryItems(): Promise<LibraryItemDTO[]> {
+  return invokeCommand<LibraryItemDTO[]>("library_rescan_items", undefined, () =>
+    getBrowserLibraryItems()
+  );
+}
+
 export async function removeLibraryItems(
   entries: { id: string; path?: string | null }[],
   deleteFiles = true

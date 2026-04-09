@@ -9,20 +9,36 @@ use std::time::SystemTime;
 use anyhow::anyhow;
 use chrono::{DateTime, Duration, Utc};
 use directories::ProjectDirs;
+#[cfg(target_os = "windows")]
+use once_cell::sync::Lazy;
+#[cfg(target_os = "windows")]
+use parking_lot::Mutex;
 use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::api::{os, shell};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Window};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 use walkdir::WalkDir;
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
+    DWMWCP_ROUND,
+};
+#[cfg(target_os = "windows")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
+    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_THICKFRAME,
+};
 
 use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_conversion_worker};
 use crate::conversion_plan::ConversionPlan;
 use crate::db::{
-    utc_now_string, DownloadMetaRecord, FolderRecord, LibraryRecord, LicenseRecord, PlaylistRecord,
-    PreferencesRecord,
+    utc_now_string, DownloadMetaRecord, FolderRecord, LibraryCacheRecord, LibraryRecord,
+    LicenseRecord, PlaylistRecord, PreferencesRecord,
 };
 use crate::runtime::{self, RuntimeHealthSnapshot};
 use crate::state::{
@@ -35,6 +51,10 @@ use crate::{
     path_utils::{normalize_path, normalize_path_str},
     player::{MediaKind, PlayerSnapshot},
 };
+
+#[cfg(target_os = "windows")]
+static WINDOW_STYLE_CACHE: Lazy<Mutex<HashMap<isize, (isize, isize)>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
 
 fn infer_source_from_url(url: &str) -> Option<&'static str> {
     let lower = url.trim().to_ascii_lowercase();
@@ -732,6 +752,211 @@ struct ScannedLibraryItem {
     item: LibraryItem,
 }
 
+fn allow_local_path(app: &AppHandle, raw_path: &str) {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+
+    let path = Path::new(trimmed);
+    if path.is_dir() {
+        let _ = app.fs_scope().allow_directory(path, true);
+    } else {
+        let _ = app.fs_scope().allow_file(path);
+    }
+}
+
+fn allow_library_item_assets(app: &AppHandle, item: &LibraryItem) {
+    allow_local_path(app, &item.path);
+
+    if let Some(artwork_path) = item.artwork_path.as_deref() {
+        let trimmed = artwork_path.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("data:")
+            || trimmed.starts_with("http://")
+            || trimmed.starts_with("https://")
+        {
+            return;
+        }
+        allow_local_path(app, trimmed);
+    }
+}
+
+fn cache_record_to_library_item(record: LibraryCacheRecord) -> LibraryItem {
+    LibraryItem {
+        id: record.id,
+        video_id: record.video_id,
+        source: record.source,
+        source_label: record.source_label,
+        kind: record.kind,
+        title: record.title,
+        uploader: record.uploader,
+        license_label: record.license_label,
+        path: record.path,
+        artwork_path: record.artwork_path,
+        webpage_url: record.webpage_url,
+        duration_sec: record.duration_sec,
+        size_bytes: record.size_bytes,
+        created_at: record.created_at,
+        playlist_id: record.playlist_id,
+        playlist_name: record.playlist_name,
+        folder_id: record.folder_id,
+        folder_name: record.folder_name,
+        folder_path: record.folder_path,
+        folder_kind: record.folder_kind,
+    }
+}
+
+fn library_item_to_cache_record(item: &LibraryItem) -> LibraryCacheRecord {
+    LibraryCacheRecord {
+        id: item.id.clone(),
+        video_id: item.video_id.clone(),
+        source: item.source.clone(),
+        source_label: item.source_label.clone(),
+        kind: item.kind.clone(),
+        title: item.title.clone(),
+        uploader: item.uploader.clone(),
+        license_label: item.license_label.clone(),
+        path: item.path.clone(),
+        artwork_path: item.artwork_path.clone(),
+        webpage_url: item.webpage_url.clone(),
+        duration_sec: item.duration_sec,
+        size_bytes: item.size_bytes,
+        created_at: item.created_at.clone(),
+        playlist_id: item.playlist_id.clone(),
+        playlist_name: item.playlist_name.clone(),
+        folder_id: item.folder_id.clone(),
+        folder_name: item.folder_name.clone(),
+        folder_path: item.folder_path.clone(),
+        folder_kind: item.folder_kind.clone(),
+        updated_at: utc_now_string(),
+    }
+}
+
+fn build_download_library_item(
+    app: &AppHandle,
+    state: &AppState,
+    record: LibraryRecord,
+) -> Result<Option<LibraryItem>, String> {
+    let path = record
+        .path
+        .as_ref()
+        .map(|value| normalize_path_str(value).into_owned())
+        .unwrap_or_default();
+
+    if path.trim().is_empty() {
+        return Ok(None);
+    }
+
+    let path_ref = Path::new(&path);
+    if path_ref.exists() {
+        let _ = app.fs_scope().allow_file(path_ref);
+    }
+
+    let meta = state
+        .get_download_metadata(&record.id)
+        .map_err(|err| err.to_string())?;
+
+    let fallback_title = path_ref
+        .file_stem()
+        .and_then(|os| os.to_str())
+        .unwrap_or("Sans titre")
+        .to_string();
+
+    let title = record
+        .title
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.title.clone())
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or(fallback_title);
+
+    let uploader = record
+        .uploader
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.uploader.clone())
+                .filter(|value| !value.trim().is_empty())
+        })
+        .unwrap_or_else(|| "Inconnu".to_string());
+
+    let webpage_url = meta
+        .as_ref()
+        .and_then(|snapshot| snapshot.webpage_url.clone())
+        .or_else(|| record.webpage_url.clone());
+
+    let mut source = meta
+        .as_ref()
+        .and_then(|snapshot| {
+            let trimmed = snapshot.source.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+        .unwrap_or_else(|| record.source.as_str().to_string());
+
+    if source == "unknown" {
+        if let Some(ref url) = webpage_url {
+            if let Some(detected) = infer_source_from_url(url) {
+                source = detected.to_string();
+            }
+        }
+    }
+
+    let source_label = source_display_label(&source)
+        .map(|label| label.to_string())
+        .or_else(|| {
+            webpage_url
+                .as_ref()
+                .and_then(|url| infer_source_from_url(url))
+                .and_then(source_display_label)
+                .map(|label| label.to_string())
+        });
+
+    let item = LibraryItem {
+        id: record.id,
+        video_id: record
+            .video_id
+            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.video_id.clone())),
+        source,
+        source_label,
+        kind: record.target.as_str().to_string(),
+        title,
+        uploader,
+        license_label: record
+            .license_label
+            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.license_label.clone())),
+        path,
+        artwork_path: record
+            .thumb_url
+            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.thumb_url.clone())),
+        webpage_url,
+        duration_sec: record
+            .duration_sec
+            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.duration_sec)),
+        size_bytes: record
+            .size_bytes
+            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.size_bytes)),
+        created_at: record.created_at,
+        playlist_id: record.playlist_id,
+        playlist_name: record.playlist_name,
+        folder_id: record.folder_id,
+        folder_name: record.folder_name,
+        folder_path: record.folder_path,
+        folder_kind: record.folder_kind,
+    };
+
+    allow_library_item_assets(app, &item);
+    Ok(Some(item))
+}
+
 fn classify_extension(extension: Option<&OsStr>, fallback: &'static str) -> Option<&'static str> {
     let ext = extension
         .and_then(|value| value.to_str())
@@ -829,7 +1054,27 @@ fn score_scanned_match(
     None
 }
 
-fn directories_to_scan(custom: &[(PathBuf, &'static str)]) -> Vec<(PathBuf, &'static str)> {
+fn configured_scan_dirs(state: &AppState) -> Vec<(PathBuf, &'static str)> {
+    let prefs = state.preferences().ok().flatten().unwrap_or_default();
+    let audio_fallback = media::default_output_dir("audio")
+        .to_string_lossy()
+        .to_string();
+    let video_fallback = media::default_output_dir("video")
+        .to_string_lossy()
+        .to_string();
+    let (audio_dir, _) = resolve_path_pref(&prefs.audio_dir, &audio_fallback);
+    let (video_dir, _) = resolve_path_pref(&prefs.video_dir, &video_fallback);
+
+    vec![
+        (PathBuf::from(audio_dir), "audio"),
+        (PathBuf::from(video_dir), "video"),
+    ]
+}
+
+fn directories_to_scan(
+    state: &AppState,
+    custom: &[(PathBuf, &'static str)],
+) -> Vec<(PathBuf, &'static str)> {
     let mut targets = Vec::new();
     let mut seen = HashSet::new();
 
@@ -844,18 +1089,8 @@ fn directories_to_scan(custom: &[(PathBuf, &'static str)]) -> Vec<(PathBuf, &'st
         }
     };
 
-    let audio_default = crate::media::default_output_dir("audio");
-    if audio_default.exists() {
-        push_target(audio_default, "audio");
-    } else if let Some(audio_dir) = dirs::audio_dir() {
-        push_target(audio_dir, "audio");
-    }
-
-    let video_default = crate::media::default_output_dir("video");
-    if video_default.exists() {
-        push_target(video_default, "video");
-    } else if let Some(video_dir) = dirs::video_dir() {
-        push_target(video_dir, "video");
+    for (path, kind) in configured_scan_dirs(state) {
+        push_target(path, kind);
     }
 
     for (path, kind) in custom {
@@ -1072,6 +1307,58 @@ pub async fn cancel_job(
 
 #[tauri::command]
 pub async fn library_get_items(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<LibraryItem>, String> {
+    let records = state.library_items().map_err(|err| err.to_string())?;
+    let mut items = Vec::new();
+    let mut known_ids = HashSet::new();
+    let mut known_paths = HashSet::new();
+
+    for record in records {
+        let Some(item) = build_download_library_item(&app, &state, record)? else {
+            continue;
+        };
+
+        known_ids.insert(item.id.clone());
+        if let Some(token) = canonical_token(Path::new(&item.path)) {
+            known_paths.insert(token);
+        }
+        items.push(item);
+    }
+
+    let cached_items = state
+        .cached_library_items()
+        .map_err(|err| err.to_string())?;
+
+    for cached in cached_items {
+        if known_ids.contains(&cached.id) {
+            continue;
+        }
+
+        let token = canonical_token(Path::new(&cached.path));
+        if token
+            .as_ref()
+            .map(|value| known_paths.contains(value))
+            .unwrap_or(false)
+        {
+            continue;
+        }
+
+        let item = cache_record_to_library_item(cached);
+        allow_library_item_assets(&app, &item);
+        if let Some(token) = token {
+            known_paths.insert(token);
+        }
+        items.push(item);
+    }
+
+    items.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn library_rescan_items(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<LibraryItem>, String> {
@@ -1376,7 +1663,7 @@ pub async fn library_get_items(
         }
     }
 
-    let scan_targets = directories_to_scan(&custom_targets);
+    let scan_targets = directories_to_scan(&state, &custom_targets);
     for (dir, _) in &scan_targets {
         let _ = app.fs_scope().allow_directory(dir, true);
     }
@@ -1590,6 +1877,18 @@ pub async fn library_get_items(
         }
         items.push(scanned.item);
     }
+
+    items.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+
+    let cache_records = items
+        .iter()
+        .filter(|item| item.id.starts_with("fs-"))
+        .map(library_item_to_cache_record)
+        .collect::<Vec<_>>();
+
+    state
+        .replace_library_cache(&cache_records)
+        .map_err(|err| err.to_string())?;
 
     Ok(items)
 }
@@ -2071,6 +2370,137 @@ pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
     shell::open(&app.shell_scope(), &target, None).map_err(|err| err.to_string())?;
 
     Ok(CommandStatus { ok: true })
+}
+
+#[tauri::command]
+pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        fn set_dwm_attribute<T>(hwnd: isize, attribute: u32, value: &T) -> Result<(), String> {
+            let status = unsafe {
+                DwmSetWindowAttribute(
+                    hwnd,
+                    attribute,
+                    value as *const T as *const _,
+                    std::mem::size_of::<T>() as u32,
+                )
+            };
+
+            if status < 0 {
+                return Err(format!(
+                    "failed to set DWM window attribute {attribute} (HRESULT {status})"
+                ));
+            }
+
+            Ok(())
+        }
+
+        fn apply_borderless_resize_frame(hwnd: isize, enabled: bool) -> Result<(), String> {
+            let mut cache = WINDOW_STYLE_CACHE.lock();
+
+            if enabled {
+                let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+                let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+                cache.entry(hwnd).or_insert((style, ex_style));
+
+                let next_style = style
+                    & !(WS_THICKFRAME as isize)
+                    & !(WS_MAXIMIZEBOX as isize)
+                    & !(WS_MINIMIZEBOX as isize)
+                    & !(WS_CAPTION as isize);
+                let next_ex_style = ex_style
+                    & !(WS_EX_WINDOWEDGE as isize)
+                    & !(WS_EX_DLGMODALFRAME as isize)
+                    & !(WS_EX_CLIENTEDGE as isize)
+                    & !(WS_EX_STATICEDGE as isize);
+
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex_style);
+                }
+            } else if let Some((style, ex_style)) = cache.remove(&hwnd) {
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
+                }
+            }
+
+            let updated = unsafe {
+                SetWindowPos(
+                    hwnd,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+                )
+            };
+
+            if updated == 0 {
+                return Err("failed to refresh mini player window frame".to_string());
+            }
+
+            Ok(())
+        }
+
+        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+        let border_color = if enabled {
+            DWMWA_COLOR_NONE
+        } else {
+            DWMWA_COLOR_DEFAULT
+        };
+        let corner_preference = if enabled {
+            DWMWCP_ROUND
+        } else {
+            DWMWCP_DEFAULT
+        };
+
+        set_dwm_attribute(raw_hwnd, DWMWA_BORDER_COLOR as u32, &border_color)?;
+        set_dwm_attribute(
+            raw_hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner_preference,
+        )?;
+        apply_borderless_resize_frame(raw_hwnd, enabled)?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, enabled);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn window_set_transitions_disabled(window: Window, disabled: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+        let disabled_flag: i32 = if disabled { 1 } else { 0 };
+        let status = unsafe {
+            DwmSetWindowAttribute(
+                raw_hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+                &disabled_flag as *const i32 as *const _,
+                std::mem::size_of::<i32>() as u32,
+            )
+        };
+
+        if status < 0 {
+            return Err(format!(
+                "failed to set window transition policy (HRESULT {status})"
+            ));
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, disabled);
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Serialize)]

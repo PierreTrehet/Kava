@@ -74,6 +74,31 @@ pub struct FolderRecord {
 }
 
 #[derive(Debug, Clone)]
+pub struct LibraryCacheRecord {
+    pub id: String,
+    pub video_id: Option<String>,
+    pub source: String,
+    pub source_label: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub uploader: String,
+    pub license_label: Option<String>,
+    pub path: String,
+    pub artwork_path: Option<String>,
+    pub webpage_url: Option<String>,
+    pub duration_sec: Option<u64>,
+    pub size_bytes: Option<u64>,
+    pub created_at: String,
+    pub playlist_id: Option<String>,
+    pub playlist_name: Option<String>,
+    pub folder_id: Option<String>,
+    pub folder_name: Option<String>,
+    pub folder_path: Option<String>,
+    pub folder_kind: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct PreferencesRecord {
     pub out_dir: Option<String>,
     pub audio_dir: Option<String>,
@@ -324,6 +349,29 @@ impl Database {
                 kind TEXT CHECK(kind IN ('audio','video','mixed')) NOT NULL,
                 path TEXT UNIQUE NOT NULL,
                 created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_cache (
+                id TEXT PRIMARY KEY,
+                video_id TEXT,
+                source TEXT NOT NULL,
+                source_label TEXT,
+                kind TEXT CHECK(kind IN ('audio','video')) NOT NULL,
+                title TEXT NOT NULL,
+                uploader TEXT NOT NULL,
+                license_label TEXT,
+                path TEXT NOT NULL UNIQUE,
+                artwork_path TEXT,
+                webpage_url TEXT,
+                duration_sec INTEGER,
+                size_bytes INTEGER,
+                created_at TEXT NOT NULL,
+                playlist_id TEXT,
+                playlist_name TEXT,
+                folder_id TEXT,
+                folder_name TEXT,
+                folder_path TEXT,
+                folder_kind TEXT,
                 updated_at TEXT NOT NULL
             );"#,
             r#"CREATE TABLE IF NOT EXISTS conversions (
@@ -963,6 +1011,147 @@ impl Database {
         Ok(records)
     }
 
+    pub fn list_library_cache(&self) -> Result<Vec<LibraryCacheRecord>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            r#"
+            SELECT
+                id,
+                video_id,
+                source,
+                source_label,
+                kind,
+                title,
+                uploader,
+                license_label,
+                path,
+                artwork_path,
+                webpage_url,
+                duration_sec,
+                size_bytes,
+                created_at,
+                playlist_id,
+                playlist_name,
+                folder_id,
+                folder_name,
+                folder_path,
+                folder_kind,
+                updated_at
+            FROM library_cache
+            ORDER BY datetime(created_at) DESC, datetime(updated_at) DESC
+            "#,
+        )?;
+
+        let rows = stmt.query_map([], |row| {
+            let duration_opt: Option<i64> = row.get(11)?;
+            let size_opt: Option<i64> = row.get(12)?;
+            Ok(LibraryCacheRecord {
+                id: row.get(0)?,
+                video_id: row.get(1)?,
+                source: row.get(2)?,
+                source_label: row.get(3)?,
+                kind: row.get(4)?,
+                title: row.get(5)?,
+                uploader: row.get(6)?,
+                license_label: row.get(7)?,
+                path: row.get(8)?,
+                artwork_path: row.get(9)?,
+                webpage_url: row.get(10)?,
+                duration_sec: duration_opt.map(|value| value.max(0) as u64),
+                size_bytes: size_opt.map(|value| value.max(0) as u64),
+                created_at: row.get(13)?,
+                playlist_id: row.get(14)?,
+                playlist_name: row.get(15)?,
+                folder_id: row.get(16)?,
+                folder_name: row.get(17)?,
+                folder_path: row.get(18)?,
+                folder_kind: row.get(19)?,
+                updated_at: row.get(20)?,
+            })
+        })?;
+
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row?);
+        }
+
+        Ok(records)
+    }
+
+    pub fn replace_library_cache(&self, items: &[LibraryCacheRecord]) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction()
+            .context("failed to open library cache transaction")?;
+
+        tx.execute("DELETE FROM library_cache", [])
+            .context("failed to clear library cache")?;
+
+        {
+            let mut stmt = tx
+                .prepare(
+                    r#"INSERT INTO library_cache (
+                        id,
+                        video_id,
+                        source,
+                        source_label,
+                        kind,
+                        title,
+                        uploader,
+                        license_label,
+                        path,
+                        artwork_path,
+                        webpage_url,
+                        duration_sec,
+                        size_bytes,
+                        created_at,
+                        playlist_id,
+                        playlist_name,
+                        folder_id,
+                        folder_name,
+                        folder_path,
+                        folder_kind,
+                        updated_at
+                    ) VALUES (
+                        ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                        ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
+                    )"#,
+                )
+                .context("failed to prepare library cache insert")?;
+
+            for item in items {
+                stmt.execute(params![
+                    &item.id,
+                    item.video_id.as_deref(),
+                    &item.source,
+                    item.source_label.as_deref(),
+                    &item.kind,
+                    &item.title,
+                    &item.uploader,
+                    item.license_label.as_deref(),
+                    &item.path,
+                    item.artwork_path.as_deref(),
+                    item.webpage_url.as_deref(),
+                    item.duration_sec.map(|value| value as i64),
+                    item.size_bytes.map(|value| value as i64),
+                    &item.created_at,
+                    item.playlist_id.as_deref(),
+                    item.playlist_name.as_deref(),
+                    item.folder_id.as_deref(),
+                    item.folder_name.as_deref(),
+                    item.folder_path.as_deref(),
+                    item.folder_kind.as_deref(),
+                    &item.updated_at,
+                ])
+                .context("failed to insert library cache row")?;
+            }
+        }
+
+        tx.commit()
+            .context("failed to commit library cache transaction")?;
+        Ok(())
+    }
+
     pub fn list_playlists(&self) -> Result<Vec<PlaylistRecord>> {
         let conn = self.conn.lock();
         let mut stmt = conn
@@ -1373,7 +1562,7 @@ impl Database {
     }
 }
 
-fn resolve_data_dir() -> Result<PathBuf> {
+pub fn resolve_data_dir() -> Result<PathBuf> {
     if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
     {
         return Ok(project_dirs.data_dir().to_path_buf());

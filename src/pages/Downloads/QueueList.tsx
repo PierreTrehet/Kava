@@ -315,7 +315,7 @@ export function QueueList({
   );
 
   return (
-    <div className="h-full min-h-0 max-h-[calc(100dvh-20rem)] overflow-y-auto pr-1">
+    <div className="h-full min-h-0 overflow-y-auto pr-1">
       {loading && visibleItems.length === 0 ? (
         <div className="rounded-[26px] border border-dashed border-emerald/18 bg-mint/20 px-4 py-10 text-center text-sm text-emerald/70">
           {t("common.states.loading")}

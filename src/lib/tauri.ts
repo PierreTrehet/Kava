@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/tauri";
+
 export const isTauriApp = () =>
   typeof window !== "undefined" &&
   typeof (window as typeof window & { __TAURI_IPC__?: unknown }).__TAURI_IPC__ ===
@@ -61,6 +63,34 @@ const runWindowMutation = async (
   }
 };
 
+const syncMiniPlayerChrome = async (enabled: boolean) => {
+  if (!isTauriApp()) {
+    return true;
+  }
+
+  try {
+    await invoke("window_set_mini_player_chrome", { enabled });
+    return true;
+  } catch (error) {
+    console.error("tauri: mini player chrome sync failed", error);
+    return false;
+  }
+};
+
+export async function setWindowTransitionsDisabled(disabled: boolean) {
+  if (!isTauriApp()) {
+    return true;
+  }
+
+  try {
+    await invoke("window_set_transitions_disabled", { disabled });
+    return true;
+  } catch (error) {
+    console.error("tauri: window transition policy sync failed", error);
+    return false;
+  }
+}
+
 export async function setMiniPlayerWindow(enabled: boolean) {
   if (!isTauriApp()) {
     return true;
@@ -103,19 +133,19 @@ export async function setMiniPlayerWindow(enabled: boolean) {
           currentWindow.setDecorations(false)
         )) && success;
       success =
-        (await runWindowMutation("enable mini player resizing", () =>
-          currentWindow.setResizable(true)
+        (await runWindowMutation("disable mini player resizing", () =>
+          currentWindow.setResizable(false)
         )) && success;
       success =
         (await runWindowMutation("apply mini player minimum size", () =>
           currentWindow.setMinSize(
-            new LogicalSize(MINI_PLAYER_MIN_SIZE.width, MINI_PLAYER_MIN_SIZE.height)
+            new LogicalSize(MINI_PLAYER_SIZE.width, MINI_PLAYER_SIZE.height)
           )
         )) && success;
       success =
         (await runWindowMutation("apply mini player maximum size", () =>
           currentWindow.setMaxSize(
-            new LogicalSize(MINI_PLAYER_MAX_SIZE.width, MINI_PLAYER_MAX_SIZE.height)
+            new LogicalSize(MINI_PLAYER_SIZE.width, MINI_PLAYER_SIZE.height)
           )
         )) && success;
       success =
@@ -132,6 +162,7 @@ export async function setMiniPlayerWindow(enabled: boolean) {
         (await runWindowMutation("focus the mini player", () =>
           currentWindow.setFocus()
         )) && success;
+      success = (await syncMiniPlayerChrome(true)) && success;
       return success;
     }
 
@@ -166,6 +197,7 @@ export async function setMiniPlayerWindow(enabled: boolean) {
       (await runWindowMutation("focus the desktop window", () =>
         currentWindow.setFocus()
       )) && success;
+    success = (await syncMiniPlayerChrome(false)) && success;
     return success;
   } catch (error) {
     console.error("tauri: mini player window toggle failed", error);

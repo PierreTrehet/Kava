@@ -15,6 +15,7 @@ use tokio::time::sleep;
 use crate::conversion_plan::ConversionPlan;
 use crate::media;
 use crate::media::BinaryKind;
+use crate::process::configure_background_tokio_command;
 use crate::state::{AppState, ConversionJob, ConversionStatus};
 
 pub const CONVERSION_EVENT: &str = "conversion://job";
@@ -115,6 +116,7 @@ async fn run_conversion_job(app: &AppHandle, state: &AppState, job_id: &str) -> 
     let ffmpeg_path =
         media::binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| anyhow!("ffmpeg introuvable"))?;
     let mut command = TokioCommand::new(ffmpeg_path);
+    configure_background_tokio_command(&mut command);
     if plan.out.overwrite {
         command.arg("-y");
     } else {

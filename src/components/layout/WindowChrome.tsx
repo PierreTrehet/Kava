@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { appWindow } from "@tauri-apps/api/window";
 import { Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -21,6 +21,7 @@ export function WindowChrome({
 }: WindowChromeProps) {
   const { t } = useTranslation();
   const [isMaximized, setIsMaximized] = useState(false);
+  const resizeSyncTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!isTauriWindow()) {
@@ -41,10 +42,21 @@ export function WindowChrome({
       }
     };
 
+    const scheduleSyncMaximized = () => {
+      if (resizeSyncTimerRef.current !== null) {
+        window.clearTimeout(resizeSyncTimerRef.current);
+      }
+
+      resizeSyncTimerRef.current = window.setTimeout(() => {
+        resizeSyncTimerRef.current = null;
+        void syncMaximized();
+      }, 90);
+    };
+
     syncMaximized();
     appWindow
       .onResized(() => {
-        void syncMaximized();
+        scheduleSyncMaximized();
       })
       .then((dispose) => {
         unlisten = dispose;
@@ -55,6 +67,9 @@ export function WindowChrome({
 
     return () => {
       mounted = false;
+      if (resizeSyncTimerRef.current !== null) {
+        window.clearTimeout(resizeSyncTimerRef.current);
+      }
       unlisten?.();
     };
   }, []);

@@ -15,6 +15,7 @@ use tokio::time::sleep;
 
 use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest, YOUTUBE_EXTRACTOR_ARGS};
 use crate::path_utils::normalize_path;
+use crate::process::configure_background_tokio_command;
 use crate::state::{AppState, DownloadJob, JobError, JobState, Source, TargetKind};
 use unicode_normalization::UnicodeNormalization;
 
@@ -637,6 +638,7 @@ async fn capture_video_thumbnail(
     let capture_path = output_dir.join(format!("{}__frame.jpg", job_id));
 
     let mut command = TokioCommand::new(ffmpeg_path);
+    configure_background_tokio_command(&mut command);
     command
         .arg("-hide_banner")
         .arg("-loglevel")
@@ -831,6 +833,7 @@ async fn run_download(
     const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
 
     let mut command = TokioCommand::new(&yt_dlp_path);
+    configure_background_tokio_command(&mut command);
     command
         .arg("--newline")
         .arg("--ignore-config")

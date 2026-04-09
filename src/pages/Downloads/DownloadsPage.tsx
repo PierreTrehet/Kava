@@ -29,6 +29,7 @@ import {
 import { fetchLibraryPlaylists, saveLibraryPlaylists, type LibraryPlaylistDTO } from "../Library/ipc";
 import { usePlaylistStore } from "@/store/playlistStore";
 import { useFolderStore } from "@/store/folderStore";
+import { useLibraryStore } from "@/store/libraryStore";
 import type { TFunction } from "i18next";
 
 type DownloadsPageProps = {
@@ -229,6 +230,9 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
     setAll: state.setAll,
     upsert: state.upsert
   }));
+  const rescanLibraryInBackground = useLibraryStore(
+    (state) => state.rescanInBackground
+  );
   const [playlistDialogItem, setPlaylistDialogItem] = useState<QueueItem | null>(null);
   const [folderDialogItem, setFolderDialogItem] = useState<QueueItem | null>(null);
   const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
@@ -881,6 +885,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         );
         const latest = await fetchLibraryPlaylists();
         setPlaylists(latest.map(mapPlaylistDtoToEntry));
+        void rescanLibraryInBackground({ force: true });
       } catch (err) {
         console.error("downloads: association playlist failed", err);
         const fallback = t("downloads.errors.playlistAssociationFailed");
@@ -889,7 +894,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [playlistDialogItem, playlists, setPlaylists, t]
+    [playlistDialogItem, playlists, rescanLibraryInBackground, setPlaylists, t]
   );
 
   const handleCreateFolder = useCallback(
@@ -940,6 +945,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         } else {
           toast.success(t("downloads.toasts.folderDissociated"));
         }
+        void rescanLibraryInBackground({ force: true });
       } catch (err) {
         console.error("downloads: association folder failed", err);
         const fallback = t("downloads.errors.folderAssociationFailed");
@@ -948,7 +954,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [folderDialogItem, t, upsertFolder]
+    [folderDialogItem, rescanLibraryInBackground, t, upsertFolder]
   );
 
   const handleDownloadFormat = useCallback(
@@ -1560,7 +1566,7 @@ export function DownloadsPage({ selectedItem, onSelectItem, onAnalysisMetaChange
             : "grid-cols-1"
         )}
       >
-        <section className="flex h-[calc(100dvh-18rem)] min-h-[360px] flex-col overflow-hidden rounded-[24px] border border-white/45 bg-[var(--surface-1)] p-4 shadow-card">
+        <section className="flex h-full min-h-[360px] flex-col overflow-hidden rounded-[24px] border border-white/45 bg-[var(--surface-1)] p-4 shadow-card">
           <div className="flex flex-col gap-3 border-b border-emerald/10 pb-3 lg:flex-row lg:items-center lg:justify-between">
             <h3 className="text-xl font-semibold text-ink">
               {t("downloads.queue.heading")}

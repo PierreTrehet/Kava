@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     db::{
         utc_now_string, ConversionRecord, Database, DownloadMetaRecord, FolderRecord,
-        LibraryRecord, LicenseRecord, PlaylistRecord, PreferencesRecord,
+        LibraryCacheRecord, LibraryRecord, LicenseRecord, PlaylistRecord, PreferencesRecord,
     },
     player::PlayerController,
 };
@@ -299,6 +299,14 @@ impl AppState {
 
     pub fn library_items(&self) -> Result<Vec<LibraryRecord>> {
         self.inner.db.list_library_items()
+    }
+
+    pub fn cached_library_items(&self) -> Result<Vec<LibraryCacheRecord>> {
+        self.inner.db.list_library_cache()
+    }
+
+    pub fn replace_library_cache(&self, items: &[LibraryCacheRecord]) -> Result<()> {
+        self.inner.db.replace_library_cache(items)
     }
 
     pub fn playlists(&self) -> Result<Vec<PlaylistRecord>> {

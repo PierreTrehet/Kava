@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
@@ -14,11 +14,9 @@ import { FolderManagerDialog } from "@/components/associations/FolderManagerDial
 import { ConversionDialog } from "@/components/conversion/ConversionDialog";
 import { ConversionProgressDialog } from "@/components/conversion/ConversionProgressDialog";
 import {
-  fetchLibraryItems,
   fetchLibraryPlaylists,
   removeLibraryItems,
   saveLibraryPlaylists,
-  type LibraryItemDTO,
   type LibraryPlaylistDTO
 } from "./ipc";
 import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
@@ -29,13 +27,10 @@ import { useConversionStore } from "@/store/conversionStore";
 import {
   createLibraryFolder,
   deleteLibraryFolder,
-  fetchLibraryFolders,
-  getDefaultDownloadPaths,
   openPath,
   setDownloadFolder,
   setDownloadPlaylist,
   updateLibraryFolder,
-  type DefaultDownloadPaths,
   type LibraryFolder
 } from "@/lib/ipc";
 import type { DownloadJob } from "@/lib/ipc";
@@ -44,77 +39,19 @@ import { FolderPlus, ListMusic, Loader2, Search, Trash2 } from "lucide-react";
 import { resolveSourceLabel as resolveSourceDisplay } from "@/lib/sourceLabels";
 import { useQueueStore } from "@/store/queueStore";
 
-const SUPPORTED_SOURCES = new Set<LibraryEntry["source"]>([
-  "youtube",
-  "soundcloud",
-  "tiktok",
-  "twitch",
-  "instagram",
-  "twitter",
-  "rss",
-  "unknown"
-]);
-
 const normalizeSource = (value?: string | null): LibraryEntry["source"] => {
-  if (!value) {
-    return "unknown";
+  switch ((value ?? "").toLowerCase().trim()) {
+    case "youtube":
+    case "soundcloud":
+    case "tiktok":
+    case "twitch":
+    case "instagram":
+    case "twitter":
+    case "rss":
+      return (value ?? "").toLowerCase().trim() as LibraryEntry["source"];
+    default:
+      return "unknown";
   }
-  const normalized = value.toLowerCase().trim();
-  if (SUPPORTED_SOURCES.has(normalized as LibraryEntry["source"])) {
-    return normalized as LibraryEntry["source"];
-  }
-  return "unknown";
-};
-
-const resolveRecordWithQueue = (
-  item: LibraryItemDTO
-): {
-  normalized: LibraryEntry;
-  queueJob?: DownloadJob;
-} => {
-  const { jobs } = useQueueStore.getState();
-  const queueJob = jobs.find((job) => job.id === item.id);
-
-  const source = (() => {
-    const fromItem = normalizeSource(item.source);
-    if (fromItem !== "unknown") {
-      return fromItem;
-    }
-    return normalizeSource(queueJob?.source);
-  })();
-
-  const webpageUrl = item.webpageUrl ?? queueJob?.webpage_url ?? queueJob?.url ?? null;
-  const licenseLabel = item.licenseLabel ?? queueJob?.license_label ?? undefined;
-  const durationSec = item.durationSec ?? queueJob?.duration_sec ?? undefined;
-  const sizeBytes = item.sizeBytes ?? queueJob?.size_bytes ?? undefined;
-  const artworkPath = item.artworkPath ?? queueJob?.thumb_url ?? undefined;
-  const sourceLabel = item.sourceLabel ?? resolveSourceDisplay(source, webpageUrl);
-
-  return {
-    normalized: {
-      id: item.id,
-      videoId: item.videoId ?? item.id,
-      source,
-      sourceLabel,
-      kind: item.kind,
-      title: item.title,
-      uploader: item.uploader,
-      licenseLabel,
-      path: item.path,
-      artworkPath,
-      webpageUrl: webpageUrl ?? undefined,
-      durationSec,
-      sizeBytes,
-      createdAt: item.createdAt,
-      playlistId: item.playlistId ?? undefined,
-      playlistName: item.playlistName ?? undefined,
-      folderId: item.folderId ?? undefined,
-      folderName: item.folderName ?? undefined,
-      folderPath: item.folderPath ?? undefined,
-      folderKind: item.folderKind ?? undefined
-    },
-    queueJob
-  };
 };
 
 const mergeEntryWithJob = (entry: LibraryEntry, job: DownloadJob): LibraryEntry => {
@@ -150,8 +87,6 @@ const mergeEntryWithJob = (entry: LibraryEntry, job: DownloadJob): LibraryEntry 
     sourceLabel: mergedSourceLabel
   };
 };
-
-const mapDtoToEntry = (item: LibraryItemDTO): LibraryEntry => resolveRecordWithQueue(item).normalized;
 
 const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO): Playlist => ({
   id: playlist.id,
@@ -223,13 +158,21 @@ export function LibraryPage({
   const { t } = useTranslation();
   const {
     items,
-    setItems,
+    defaultPaths,
+    loading,
+    backgroundRefreshing,
+    error,
+    rescanInBackground,
     removeMany,
     upsert: upsertEntry,
     clearFolder: clearFolderAssociations
   } = useLibraryStore((state) => ({
     items: state.items,
-    setItems: state.setItems,
+    defaultPaths: state.defaultPaths,
+    loading: state.loading,
+    backgroundRefreshing: state.backgroundRefreshing,
+    error: state.error,
+    rescanInBackground: state.rescanInBackground,
     removeMany: state.removeMany,
     upsert: state.upsert,
     clearFolder: state.clearFolder
@@ -253,9 +196,8 @@ export function LibraryPage({
     removeItems: state.removeItems
   }));
 
-  const { folders, setAll: setFolders, upsert: upsertFolder, remove: removeFolder } = useFolderStore((state) => ({
+  const { folders, upsert: upsertFolder, remove: removeFolder } = useFolderStore((state) => ({
     folders: state.folders,
-    setAll: state.setAll,
     upsert: state.upsert,
     remove: state.remove
   }));
@@ -277,7 +219,6 @@ export function LibraryPage({
     applySnapshot: state.applySnapshot
   }));
 
-  const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
   const [activeFolderId, setActiveFolderId] = useState<string>("all");
@@ -293,24 +234,7 @@ export function LibraryPage({
   const [playlistDialogSelection, setPlaylistDialogSelection] = useState<string[] | null>(null);
   const [folderDialogSelection, setFolderDialogSelection] = useState<string[] | null>(null);
   const [convertDialogEntry, setConvertDialogEntry] = useState<LibraryEntry | null>(null);
-  const [defaultPaths, setDefaultPaths] = useState<DefaultDownloadPaths | null>(null);
   const [showConversionProgress, setShowConversionProgress] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getDefaultDownloadPaths()
-      .then((paths) => {
-        if (!cancelled) {
-          setDefaultPaths(paths);
-        }
-      })
-      .catch((err) => {
-        console.error("library: unable to determine default paths", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     if (!playlistDialogSelection) {
@@ -351,27 +275,6 @@ export function LibraryPage({
     return entry.kind === "video" ? "mp4" : "mp3";
   }, []);
 
-  const refreshLibraryData = useCallback(async () => {
-    try {
-      const [records, playlistRecords, folderRecords] = await Promise.all([
-        fetchLibraryItems(),
-        fetchLibraryPlaylists(),
-        fetchLibraryFolders()
-      ]);
-      setItems(records.map(mapDtoToEntry));
-      setPlaylists(playlistRecords.map(mapPlaylistDtoToEntry));
-      setFolders(folderRecords);
-      setError(null);
-    } catch (err) {
-      console.error("library: failed to refresh", err);
-      setError(t("library.page.errors.loadFailed"));
-    }
-  }, [setError, setFolders, setItems, setPlaylists, t]);
-
-  useEffect(() => {
-    void refreshLibraryData();
-  }, [refreshLibraryData]);
-
   useEffect(() => {
     refreshQueue().catch((err) => {
       console.error("library: unable to refresh queue snapshot", err);
@@ -394,22 +297,6 @@ export function LibraryPage({
       }
     });
   }, [items, queueJobs, upsertEntry]);
-
-  const modalRefreshReady = useRef(false);
-  useEffect(() => {
-    if (!modalRefreshReady.current) {
-      modalRefreshReady.current = true;
-      return;
-    }
-    void refreshLibraryData();
-  }, [
-    showPlaylistDialog,
-    showFolderDialog,
-    playlistDialogSelection,
-    folderDialogSelection,
-    convertDialogEntry,
-    refreshLibraryData
-  ]);
 
   const filteredByPlaylist = useMemo(() => {
     if (!activePlaylistId) {
@@ -467,6 +354,8 @@ export function LibraryPage({
     });
   }, [refreshConversions]);
 
+  const deferredSearch = useDeferredValue(search.trim().toLowerCase());
+
   const filteredByCriteria = useMemo(
     () =>
       filteredByFolder.filter((entry) => {
@@ -486,15 +375,14 @@ export function LibraryPage({
   }, [filteredByCriteria, kindFilter]);
 
   const visibleItems = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    if (!term) {
+    if (!deferredSearch) {
       return filteredByKind;
     }
     return filteredByKind.filter((entry) => {
       const haystack = `${entry.title} ${entry.uploader}`.toLowerCase();
-      return haystack.includes(term);
+      return haystack.includes(deferredSearch);
     });
-  }, [filteredByKind, search]);
+  }, [deferredSearch, filteredByKind]);
 
   const audioQueueIds = useMemo(
     () => visibleItems.filter((entry) => entry.kind === "audio").map((entry) => entry.id),
@@ -556,12 +444,11 @@ export function LibraryPage({
   const syncPlaylists = useCallback(async () => {
     try {
       await persistPlaylists();
-      await refreshLibraryData();
     } catch (error) {
       console.error("library: persist playlists failed", error);
       toast.error(t("library.page.toasts.playlistSaveFailed"));
     }
-  }, [persistPlaylists, refreshLibraryData, t]);
+  }, [persistPlaylists, t]);
 
 
   const handleSelect = useCallback(
@@ -809,12 +696,21 @@ export function LibraryPage({
         if (primarySelectedId && ids.includes(primarySelectedId)) {
           setPrimarySelectedId(null);
         }
+        void rescanInBackground({ force: true });
       } catch (err) {
         console.error("library: delete failed", err);
         toast.error(t("library.page.toasts.deleteFailed"));
       }
     },
-    [entriesById, primarySelectedId, removeItemsFromPlaylists, removeMany, syncPlaylists, t]
+    [
+      entriesById,
+      primarySelectedId,
+      removeItemsFromPlaylists,
+      removeMany,
+      rescanInBackground,
+      syncPlaylists,
+      t
+    ]
   );
 
   const handleQuickCreatePlaylist = useCallback(
@@ -1068,7 +964,7 @@ export function LibraryPage({
     [deletePlaylist, syncPlaylists]
   );
 
-  const hasAnyItems = items.length > 0;
+  const hasAnyItems = items.length > 0 || loading;
   const activeId = currentId ?? null;
 
   useEffect(() => {
@@ -1173,7 +1069,7 @@ export function LibraryPage({
       : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="flex flex-1 min-h-0 flex-col pb-0">
         <header className="sticky top-0 z-10 shrink-0 space-y-3 rounded-[26px] border border-white/40 bg-[linear-gradient(180deg,rgba(255,255,255,0.88),rgba(248,243,231,0.75))] p-4 shadow-card backdrop-blur-xl">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -1209,6 +1105,13 @@ export function LibraryPage({
                 aria-label={t("library.list.search.ariaLabel")}
               />
             </div>
+
+            {loading || backgroundRefreshing ? (
+              <div className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-emerald/25 bg-white/85 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-emerald/80">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
+                {backgroundRefreshing ? "Sync" : "Loading"}
+              </div>
+            ) : null}
 
             {activeConversions.length > 0 ? (
               <button
@@ -1276,7 +1179,7 @@ export function LibraryPage({
         <div className="mt-4 flex flex-1 min-h-0 flex-col space-y-4">
           {error ? (
             <div className="shrink-0 rounded-[24px] border border-coral/30 bg-coral/10 px-4 py-3 text-sm text-coral">
-              {error}
+              {t("library.page.errors.loadFailed")}
             </div>
           ) : null}
           <div className="flex-1 min-h-0 overflow-hidden">
@@ -1334,7 +1237,7 @@ export function LibraryPage({
         }}
         onSuccess={() => {
           refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
-          void refreshLibraryData();
+          void rescanInBackground({ force: true });
         }}
       />
 

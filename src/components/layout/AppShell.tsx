@@ -32,7 +32,7 @@ export function AppShell({
   const hasSupplement = Boolean(supplement);
 
   return (
-    <div className="flex h-dvh min-h-dvh flex-col overflow-hidden px-2.5 py-2.5 sm:px-3">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-2.5 py-2.5 sm:px-3">
       <div
         className={cn(
           "grid min-h-0 flex-1 gap-2.5",
