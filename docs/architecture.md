@@ -1,61 +1,61 @@
-# Architecture initiale
+# Initial architecture
 
-## Vue d'ensemble
+## Overview
 
-- **Client** : React + Vite (TypeScript), Tailwind, Zustand, integration future de Radix UI, shadcn/ui et Framer Motion.
-- **Shell** : Tauri (Rust). Les commandes IPC seront definies dans `src-tauri/src/commands.rs` (a creer).
-- **Media** : yt-dlp pour l'analyse/telechargement, FFmpeg pour le post-traitement, libVLC pour la lecture.
-- **Stockage** : SQLite integre a Tauri pour downloads/prefs/license/thumbnails/feeds conformement au schema defini dans `AGENTS.md`.
+- **Client**: React + Vite (TypeScript), Tailwind, Zustand, with future integration of Radix UI, shadcn/ui, and Framer Motion.
+- **Shell**: Tauri (Rust). IPC commands are expected to live in `src-tauri/src/commands.rs` (to be created / extended).
+- **Media**: `yt-dlp` for analysis / downloading, FFmpeg for post-processing, `libVLC` for playback.
+- **Storage**: SQLite embedded in Tauri for downloads / prefs / license / thumbnails / feeds, following the schema described in `AGENTS.md`.
 
-## Modules frontend
+## Frontend modules
 
-- `features/analysis` : saisie URL, restitution metadonnees, detection licence, envoi vers la file (audio/video).
-- `features/downloads` : suivi de file (etats `queued|probing|downloading|postproc|paused|done|error`), actions pause/reprise/annulation et suppression, ecoute des evenements `queue://job` (payload `{ job, removed }`).
-- `features/library` : vue tabulaire virtuelle (TanStack Table + React-Virtuoso a ajouter) des medias.
-- `features/player` : controle libVLC, fallback HTML5.
-- `features/settings` : preferences + freemium/licence + diagnostics.
-- `store` : Zustand (queue, bibliotheque, preferences a ajouter) avec listeners Tauri (`queue://job`).
-- `worker` : simulation Rust des telechargements (yt-dlp/ffmpeg) en attendant l'integration reelle, supporte pause/resume/cancel et emet `queue://job`.
+- `features/analysis`: URL input, metadata rendering, license detection, enqueueing into the queue (audio / video).
+- `features/downloads`: queue tracking (`queued|probing|downloading|postproc|paused|done|error`), pause / resume / cancel / remove actions, listening to `queue://job` events (payload `{ job, removed }`).
+- `features/library`: virtual tabular media view (TanStack Table + React-Virtuoso to be added).
+- `features/player`: libVLC controls, HTML5 fallback.
+- `features/settings`: preferences + freemium / license + diagnostics.
+- `store`: Zustand stores (queue, library, preferences to be added) with Tauri listeners (`queue://job`).
+- `worker`: Rust download simulation (`yt-dlp` / `ffmpeg`) pending full real integration, supporting pause / resume / cancel and emitting `queue://job`.
 
-## Chemin critique
+## Critical path
 
-1. IPC `analyze_url` -> `yt-dlp --dump-json` (implementé, parse vers MediaMeta).
-2. Worker telechargement (yt-dlp/ffmpeg) en place : reste a stabiliser reprise segmentee, nettoyage et reporting quotas.
-3. Enrichir `diagnostics_get` (versions FFmpeg/yt-dlp/libVLC, SHA) et surfacer plus d'infos UI.
-4. Synchroniser la file avec la bibliotheque (SQLite) et la UI (persistant disponible, sync a finaliser + evenements library).
-5. Ajouter la lecture via libVLC.
-6. Mettre en place freemium/licence + backend leger (JWT) + auto-update.
+1. IPC `analyze_url` -> `yt-dlp --dump-json` (implemented, parsed into `MediaMeta`).
+2. Download worker (`yt-dlp` / `ffmpeg`) exists: segmented resume, cleanup, and quota reporting still need hardening.
+3. Enrich `diagnostics_get` (FFmpeg / `yt-dlp` / `libVLC` versions, SHA) and expose more information in the UI.
+4. Synchronize the queue with the library (SQLite) and the UI (persisted state available, sync still to be finalized + library events).
+5. Add playback through `libVLC`.
+6. Implement freemium / licensing + lightweight backend (JWT) + auto-update.
 
-## Securite & conformite
+## Security & compliance
 
-- Validation stricte des URLs cote Rust.
-- Execution yt-dlp/ffmpeg dans un repertoire temporaire isole.
-- Gestion des cookies encryptee (`cookiesProfile`).
-- Logs locaux, telemetrie opt-in.
+- Strict URL validation on the Rust side.
+- `yt-dlp` / FFmpeg execution in an isolated temporary directory.
+- Encrypted cookie handling (`cookiesProfile`).
+- Local logs, opt-in telemetry.
 
-## Distribution Windows
+## Windows distribution
 
-- Binaries Windows (x64/ARM64) embarques dans `src-tauri/resources/bin/win-{arch}`.
-- Installer Inno Setup/NSIS ou MSIX avec signature Authenticode.
-- Auto-update : manifest signe + rollback.
-- Evenements Tauri : `queue://job` pour les mises a jour de file, a generaliser (player, diagnostics, etc.).
+- Windows binaries (x64 / ARM64) embedded in `src-tauri/resources/bin/win-{arch}`.
+- Inno Setup / NSIS or MSIX installer with Authenticode signing.
+- Auto-update: signed manifest + rollback.
+- Tauri events: `queue://job` for queue updates, to be generalized further (player, diagnostics, etc.).
 
-### Prochaines integrations media
+### Next media integrations
 
-- Stabiliser le workflow `yt-dlp`/`ffmpeg` (resume partiel, gestion erreurs reseau, nettoyage des fichiers temporaires).
-- Implémenter pause/resume/cancel via contrôle de process (kill/pause), et persistance des sorties (fichiers + metadonnees).
-- Emission d'événements pour la bibliotheque (`library://updated`) et le player (`player://state`).
-- Enrichir diagnostics avec versions detectees (`yt-dlp -U`, `ffmpeg -version`, `libvlc --version`) et SHA-256.
-- Telemetrie/observabilite : Sentry (desktop) + compteur de performance (temps de download, taille, erreurs).
+- Stabilize the `yt-dlp` / `ffmpeg` workflow (partial resume, network error handling, temporary file cleanup).
+- Implement pause / resume / cancel through process control (kill / pause), plus output persistence (files + metadata).
+- Emit events for the library (`library://updated`) and the player (`player://state`).
+- Enrich diagnostics with detected versions (`yt-dlp -U`, `ffmpeg -version`, `libvlc --version`) and SHA-256.
+- Telemetry / observability: Sentry (desktop) + performance counters (download time, size, errors).
 
-### Worker telechargement (TODO)
+### Download worker (TODO)
 
-- Variable d'env `UD_DOWNLOAD_SIMULATION=1` : force le fallback simulateur (utile en dev).
+- Environment variable `UD_DOWNLOAD_SIMULATION=1`: forces the simulator fallback (useful in development).
 
-- Stabiliser la supervision `yt-dlp` (resume segmenté, backoff reseau, logs persistants).
-- Assurer le post-traitement FFmpeg avance (normalisation, recouvrement tags) et alimenter la base (downloads/thumbnails).
-- Historiser les telechargements (table `downloads_history`) et fournir diagnostics detailles.
-- Pause/resume : exploiter `--download-sections` ou caches `.part` pour reprendre exactement, gerer pause sur Windows.
-- Cancel : nettoyer fichiers temporaires et mapper les erreurs (disk full, quota).
-- Freemium/quota : decremente sur completion `done`, rollback sur erreur, synchronisation licence.
-- Telemetrie : temps moyen de telechargement, taille, taux d'erreurs (Sentry + logs).
+- Stabilize `yt-dlp` supervision (segmented resume, network backoff, persistent logs).
+- Support richer FFmpeg post-processing (normalization, tag recovery) and feed the database (`downloads` / `thumbnails`).
+- Keep download history (`downloads_history` table) and provide detailed diagnostics.
+- Pause / resume: rely on `--download-sections` or `.part` caches to resume precisely, and handle pause correctly on Windows.
+- Cancel: clean temporary files and map errors (disk full, quota, etc.).
+- Freemium / quota: decrement on `done`, roll back on error, synchronize with license state.
+- Telemetry: average download time, size, error rate (Sentry + logs).

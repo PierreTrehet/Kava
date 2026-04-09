@@ -1,22 +1,22 @@
-# Distribution Windows (notes)
+# Windows distribution (notes)
 
-- **Chemins** :
-  - Application : `%LocalAppData%\Programs\Kava\`
-  - Donnees : `%AppData%\Kava\` (SQLite, preferences, diagnostics, caches).
-  - Logs : `%LocalAppData%\Kava\Logs\`
-  - Sortie utilisateur : `%UserProfile%\Music` (audio) / `%UserProfile%\Videos` (video).
-- **Installateurs cibles** : `NSIS` et `MSI` (cf. `tauri.conf.json`). Inno Setup reste envisageable selon besoin marketing.
-- **Signature** : Authenticode (idealement certificat EV) sur les executables et l'installeur. Timestamp `http://timestamp.digicert.com` configure.
-- **Dependances embarquees** :
-  - `yt-dlp.exe`, `ffmpeg.exe`, `libVLC` (DLL + `plugins\`).
-  - Verification SHA-256 des binaires au premier lancement (TODO backend).
-- **Auto-update** : activer le manifest signe Tauri, rollback inclus (TODO backend + pipeline CI/CD).
-- **SmartScreen** : maintenir la meme signature et versioning semver pour conserver la reputation.
-- **WebView2** : detecter et installer le bootstrapper Evergreen si absent.
+- **Paths**:
+  - Application: `%LocalAppData%\Programs\Kava\`
+  - Data: `%AppData%\Kava\` (SQLite, preferences, diagnostics, caches)
+  - Logs: `%LocalAppData%\Kava\Logs\`
+  - User output: `%UserProfile%\Music` (audio) / `%UserProfile%\Videos` (video)
+- **Target installers**: `NSIS` and `MSI` (see `tauri.conf.json`). Inno Setup remains an option depending on packaging / marketing needs.
+- **Signing**: Authenticode signing (ideally EV certificate) for executables and the installer. Timestamp configured with `http://timestamp.digicert.com`.
+- **Bundled dependencies**:
+  - `yt-dlp.exe`, `ffmpeg.exe`, `libVLC` (DLLs + `plugins\`)
+  - SHA-256 verification of binaries on first launch (backend TODO)
+- **Auto-update**: enable the signed Tauri manifest, including rollback (backend + CI/CD pipeline TODO).
+- **SmartScreen**: keep consistent signing identity and semver versioning to preserve reputation.
+- **WebView2**: detect and install the Evergreen bootstrapper if missing.
 
-## Taches a realiser
+## Tasks to complete
 
-1. Script de packaging qui copie les binaires Windows (x64/ARM64) dans `src-tauri/resources/bin/win-{arch}`.
-2. Implementer la verif SHA-256 et la mise a jour automatique via l'IPC `updater`.
-3. Rediger le guide utilisateur : SmartScreen, verification de signature, FAQ juridique.
-4. Mettre en place la CI Windows (build signe + publication).
+1. Packaging script that copies Windows binaries (x64 / ARM64) into `src-tauri/resources/bin/win-{arch}`.
+2. Implement SHA-256 verification and automatic updates through the `updater` IPC.
+3. Write the end-user guide: SmartScreen, signature verification, legal FAQ.
+4. Set up Windows CI (signed build + publication).
