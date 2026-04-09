@@ -1,77 +1,75 @@
 # Kava (Windows)
 
-Application desktop Windows basee sur Tauri + React pour le telechargement media, l'organisation d'une bibliotheque locale et la lecture audio integree.
+Windows desktop application built with Tauri + React for media downloading, local library organization, and integrated audio playback.
 
 ## Architecture
 
-- **Frontend** : React + TypeScript + Tailwind + Radix (a integrer), structure en features (`analysis`, `downloads`, `library`, `player`, `settings`).
-- **Backend** : Shell Tauri (Rust) via IPC. Commandes `analyze_url`, `enqueue_download`, `pause_job`, `resume_job`, `cancel_job`, `remove_job`, `get_queue_snapshot`, `diagnostics_get` exposees.
-- **Worker** : `worker.rs` orchestre le pipeline yt-dlp/ffmpeg (progress JSON, postproc, events `queue://job`), avec fallback simulation via `UD_DOWNLOAD_SIMULATION=1` pour le dev.
-- **State** : Zustand pour la file d'attente et la bibliotheque (synchro via IPC + evenements temps reel).
-- **Dependances natives** : yt-dlp, FFmpeg, libVLC (integration a realiser cote Rust).
+- **Frontend**: React + TypeScript + Tailwind + Radix (to be expanded), organized by feature areas (`analysis`, `downloads`, `library`, `player`, `settings`).
+- **Backend**: Tauri shell (Rust) exposed through IPC. Available commands include `analyze_url`, `enqueue_download`, `pause_job`, `resume_job`, `cancel_job`, `remove_job`, `get_queue_snapshot`, and `diagnostics_get`.
+- **Worker**: `worker.rs` orchestrates the `yt-dlp`/`ffmpeg` pipeline (JSON progress, post-processing, `queue://job` events), with a simulation fallback for development through `UD_DOWNLOAD_SIMULATION=1`.
+- **State**: Zustand stores power the queue and library state, synchronized through IPC and real-time events.
+- **Native dependencies**: `yt-dlp`, FFmpeg, and libVLC resources remain part of the project setup.
 
 ## Scripts
 
-- `npm run dev` : lance Vite.
-- `npm run build` : build de production.
-- `npm run tauri` : proxy vers `tauri` (CLI a installer).
-- `npm run lint` : lint TypeScript/React.
-- `npm run setup:wsl` : prepare l'environnement natif (Rust, dependances GTK/WebKit, symlinks) sous WSL/Ubuntu.
+- `npm run dev`: starts Vite.
+- `npm run build`: creates a production frontend build.
+- `npm run tauri`: proxies to the Tauri CLI (must be installed separately).
+- `npm run lint`: runs the TypeScript/React lint checks.
+- `npm run setup:wsl`: prepares the native environment (Rust, GTK/WebKit dependencies, symlinks) for WSL/Ubuntu.
 
-## Build Windows (checklist)
+## Windows Build Checklist
 
-> Ces commandes sont prévues pour Windows 10/11 en PowerShell. Ne pas utiliser Yarn (le repo ne versionne pas `yarn.lock`).
+> These commands are intended for Windows 10/11 in PowerShell. Do not use Yarn because the repository does not version `yarn.lock`.
 
-### Prérequis
+### Prerequisites
 
-- Node.js LTS (npm ≥ 8)  
-- Rust stable + toolchain `x86_64-pc-windows-msvc`  
-- Visual Studio Build Tools (C++/MSVC)  
-- CLI Tauri 1.x : `cargo install tauri-cli --version ^1.5 --locked`
+- Node.js LTS (`npm >= 8`)
+- Stable Rust with the `x86_64-pc-windows-msvc` toolchain
+- Visual Studio Build Tools (C++/MSVC)
+- Tauri CLI 1.x: `cargo install tauri-cli --version ^1.5 --locked`
 
-### Nettoyage rapide avant build
+### Quick Clean Build
 
 ```powershell
 git pull --ff-only
 Remove-Item -Recurse -Force .\dist, .\src-tauri\target -ErrorAction SilentlyContinue
-npm install          # régénère node_modules + package-lock.json
-npm run build        # build React
+npm install          # regenerate node_modules + package-lock.json
+npm run build        # build the React frontend
 cargo tauri build --target x86_64-pc-windows-msvc
 ```
 
-Le bundle signé/installeur est généré dans `src-tauri\target\x86_64-pc-windows-msvc\release\bundle\`.  
-Ajoute `-- --release` à la commande Tauri si tu veux forcer une build release explicite.
+The signed bundle / installer is generated in `src-tauri\target\x86_64-pc-windows-msvc\release\bundle\`.
+Add `-- --release` to the Tauri command if you want to force an explicit release build.
 
-## Prochaines etapes
+## Next Steps
 
-1. Consolider le worker Rust : reprise partielle (`--continue`), nettoyage des temporaires, quotas freemium, gestion des erreurs reseau.
-2. Etendre l'IPC : preferences, bibliotheque, diffusion d'evenements temps reel pour la bibliotheque/player/diagnostics (diagnostics_get est un stub a enrichir).
-3. Ajouter tailwind config etendu (shadcn/ui), composants Radix et animations Framer Motion.
-4. Mettre en place l'auto-update, la gestion des licences (JWT) et le quota freemium (freemium/paywall) + backend paiement.
-5. Completer les tests (unit + e2e) et la distribution Windows (Inno Setup/MSIX) avec signature Authenticode.
+1. Harden the Rust worker: partial resume (`--continue`), temp file cleanup, freemium quotas, and better network error handling.
+2. Extend the IPC layer: preferences, library events, and richer real-time updates for the library, player, and diagnostics (`diagnostics_get` is still a stub).
+3. Expand the Tailwind setup, Radix components, and Framer Motion usage.
+4. Implement auto-update, license handling (JWT), freemium quota enforcement, and payment backend support.
+5. Complete the automated test setup (unit + e2e) and the Windows distribution flow (Inno Setup/MSIX) with Authenticode signing.
 
-## Roadmap technique (court terme)
+## Short-Term Technical Roadmap
 
-- Worker media : stabiliser le pipeline `yt-dlp`/`ffmpeg` (resume segmenté, backoff reseau) et persister metadonnees (SQLite, thumbnails).
-- Evenements temps reel : etendre au player (`player://state`) et a la bibliotheque (`library://updated`).
-- Diagnostics : detection versions SHA des binaires, surfaces UI (settings).
-- Telemetrie/observabilite : integrer Sentry desktop et logs structurés (download success/errors).
-- Perf : instrumentation (temps moyen de download, queue throughput) + quotas freemium.
+- Media worker: stabilize the `yt-dlp`/`ffmpeg` pipeline (segmented resume, network backoff) and persist metadata (SQLite, thumbnails).
+- Real-time events: expand support for the player (`player://state`) and library (`library://updated`).
+- Diagnostics: expose binary SHA/version detection and richer UI surfaces in settings.
+- Telemetry / observability: integrate desktop error tracking and structured logs (download success / failure).
+- Performance: add instrumentation (average download time, queue throughput) and freemium quota visibility.
 
-### Notes media
+### Media Notes
 
-- Variable `UD_DOWNLOAD_SIMULATION` (defaut 0) permet de revenir au mode simulation legacy (mettre `1` pour reactiver la fausse progression).
+- The `UD_DOWNLOAD_SIMULATION` environment variable (default `0`) enables the legacy simulated download flow. Set it to `1` to re-enable fake progress.
 
-- `analyze_url` appelle `media::analyze_with_ytdlp` et renvoie une erreur quand `yt-dlp` est absent/not found.
-- Le worker actuel pilote `yt-dlp`/`ffmpeg` (progress temps reel) ; reste a enrichir persistence (SQLite, thumbnails) et emission events bibliotheque/player.
-- Pause/resume/cancel devront s'appuyer sur la gestion de processus (voir docs/architecture.md pour les TODO detail).
+- `analyze_url` calls `media::analyze_with_ytdlp` and returns an error when `yt-dlp` is missing / not found.
+- The current worker already drives the `yt-dlp` / `ffmpeg` flow with real-time progress. Metadata persistence (SQLite, thumbnails) and library / player event emission still need to be expanded.
+- Pause / resume / cancel behavior should continue to rely on process management (see `docs/architecture.md` for the remaining TODOs).
 
-
-
-Pour lancer Tauri en mode dev sur windows :
+To run Tauri in development mode on Windows:
 
 ```powershell
-Set-Location <chemin-du-repo>
+Set-Location <path-to-repo>
 npm install
 npx tauri dev
 ```
