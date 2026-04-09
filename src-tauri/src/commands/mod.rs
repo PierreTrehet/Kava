@@ -31,7 +31,7 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED,
     SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME,
-    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_THICKFRAME,
+    WS_EX_STATICEDGE, WS_EX_WINDOWEDGE,
 };
 
 use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_conversion_worker};
@@ -2404,9 +2404,6 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
                 cache.entry(hwnd).or_insert((style, ex_style));
 
                 let next_style = style
-                    & !(WS_THICKFRAME as isize)
-                    & !(WS_MAXIMIZEBOX as isize)
-                    & !(WS_MINIMIZEBOX as isize)
                     & !(WS_CAPTION as isize);
                 let next_ex_style = ex_style
                     & !(WS_EX_WINDOWEDGE as isize)
@@ -3495,12 +3492,16 @@ pub async fn library_remove_items(
     let mut playlists = state.playlists().map_err(|err| err.to_string())?;
 
     let fallback_paths = payload.paths.unwrap_or_default();
+    let mut removed_cache_ids: Vec<String> = Vec::new();
+    let mut removed_cache_paths: Vec<String> = Vec::new();
 
     for id in payload.ids.iter() {
         if let Some(record) = index.get(id) {
+            removed_cache_ids.push(id.clone());
             if delete_files {
                 if let Some(path) = &record.path {
                     let media_path = PathBuf::from(path);
+                    removed_cache_paths.push(normalize_path(&media_path));
                     if media_path.exists() {
                         if let Err(error) = fs::remove_file(&media_path) {
                             return Err(format!("DELETE_FAILED: {}", error));
@@ -3538,6 +3539,8 @@ pub async fn library_remove_items(
             if delete_files {
                 if let Some(path) = fallback_paths.get(id) {
                     let media_path = PathBuf::from(path);
+                    removed_cache_ids.push(id.clone());
+                    removed_cache_paths.push(normalize_path(&media_path));
                     if media_path.exists() && media_path.is_file() {
                         if let Err(error) = fs::remove_file(&media_path) {
                             return Err(format!("DELETE_FAILED: {}", error));
@@ -3578,6 +3581,10 @@ pub async fn library_remove_items(
             .save_playlists(&playlists)
             .map_err(|err| err.to_string())?;
     }
+
+    state
+        .delete_library_cache_entries(&removed_cache_ids, &removed_cache_paths)
+        .map_err(|err| err.to_string())?;
 
     Ok(CommandStatus { ok: true })
 }

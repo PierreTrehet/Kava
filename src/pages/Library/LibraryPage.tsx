@@ -162,6 +162,7 @@ export function LibraryPage({
     loading,
     backgroundRefreshing,
     error,
+    applySnapshot: applyLibrarySnapshot,
     rescanInBackground,
     removeMany,
     upsert: upsertEntry,
@@ -172,6 +173,7 @@ export function LibraryPage({
     loading: state.loading,
     backgroundRefreshing: state.backgroundRefreshing,
     error: state.error,
+    applySnapshot: state.applySnapshot,
     rescanInBackground: state.rescanInBackground,
     removeMany: state.removeMany,
     upsert: state.upsert,
@@ -208,7 +210,7 @@ export function LibraryPage({
   const queueJobs = useQueueStore((state) => state.jobs);
   const refreshQueue = useQueueStore((state) => state.refresh);
 
-  const { currentId, status, engine, load, setQueue, play, pause, applySnapshot } = usePlayerStore((state) => ({
+  const { currentId, status, engine, load, setQueue, play, pause, applySnapshot: applyPlayerSnapshot } = usePlayerStore((state) => ({
     currentId: state.currentId,
     status: state.status,
     engine: state.engine,
@@ -573,10 +575,10 @@ export function LibraryPage({
 
       void playerLoad(entry.path, entry.kind)
         .then(async (snapshot) => {
-          applySnapshot(snapshot);
+          applyPlayerSnapshot(snapshot);
           try {
             const playSnapshot = await playerPlay();
-            applySnapshot(playSnapshot);
+            applyPlayerSnapshot(playSnapshot);
           } catch (error) {
             console.error("library: player play failed", error);
             fallbackToHtml();
@@ -587,7 +589,7 @@ export function LibraryPage({
           fallbackToHtml();
         });
     },
-    [applySnapshot, audioQueueIds, load, markSelection, play, setQueue, t]
+    [applyPlayerSnapshot, audioQueueIds, load, markSelection, play, setQueue, t]
   );
 
   const handlePause = useCallback(() => {
@@ -596,12 +598,12 @@ export function LibraryPage({
       return;
     }
     void playerPause()
-      .then(applySnapshot)
+      .then(applyPlayerSnapshot)
       .catch((error) => {
         console.error("library: player pause failed", error);
         toast.error(t("library.player.errors.playFailedTitle"));
       });
-  }, [applySnapshot, engine, pause, t]);
+  }, [applyPlayerSnapshot, engine, pause, t]);
 
   const entriesById = useMemo(() => {
     return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
@@ -683,32 +685,53 @@ export function LibraryPage({
       if (ids.length === 0) {
         return;
       }
+
+      const previousItems = items;
+      const previousPlaylists = playlists;
+      const previousSelectedIds = selectedIds;
+      const previousPrimarySelectedId = primarySelectedId;
+
+      removeMany(ids);
+      removeItemsFromPlaylists(ids);
+      setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+      if (primarySelectedId && ids.includes(primarySelectedId)) {
+        setPrimarySelectedId(null);
+      }
+
       try {
         const payload = ids.map((id) => ({
           id,
           path: entriesById[id]?.path ?? null
         }));
         await removeLibraryItems(payload, true);
-        removeMany(ids);
-        removeItemsFromPlaylists(ids);
-        await syncPlaylists();
-        setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
-        if (primarySelectedId && ids.includes(primarySelectedId)) {
-          setPrimarySelectedId(null);
-        }
-        void rescanInBackground({ force: true });
+
+        window.setTimeout(() => {
+          void rescanInBackground({ force: true });
+        }, 180);
       } catch (err) {
         console.error("library: delete failed", err);
+        applyLibrarySnapshot(previousItems, {
+          backgroundRefreshing: false,
+          loading: false,
+          error: undefined
+        });
+        setPlaylists(previousPlaylists);
+        setSelectedIds(previousSelectedIds);
+        setPrimarySelectedId(previousPrimarySelectedId);
         toast.error(t("library.page.toasts.deleteFailed"));
       }
     },
     [
+      applyLibrarySnapshot,
+      items,
       entriesById,
+      playlists,
       primarySelectedId,
       removeItemsFromPlaylists,
       removeMany,
       rescanInBackground,
-      syncPlaylists,
+      selectedIds,
+      setPlaylists,
       t
     ]
   );

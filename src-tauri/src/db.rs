@@ -1152,6 +1152,45 @@ impl Database {
         Ok(())
     }
 
+    pub fn delete_library_cache_entries(
+        &self,
+        ids: &[String],
+        paths: &[String],
+    ) -> Result<()> {
+        if ids.is_empty() && paths.is_empty() {
+            return Ok(());
+        }
+
+        let mut conn = self.conn.lock();
+        let tx = conn
+            .transaction()
+            .context("failed to open library cache delete transaction")?;
+
+        if !ids.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM library_cache WHERE id = ?1")
+                .context("failed to prepare library cache delete by id")?;
+            for id in ids {
+                stmt.execute(params![id])
+                    .context("failed to delete library cache row by id")?;
+            }
+        }
+
+        if !paths.is_empty() {
+            let mut stmt = tx
+                .prepare("DELETE FROM library_cache WHERE lower(path) = lower(?1)")
+                .context("failed to prepare library cache delete by path")?;
+            for path in paths {
+                stmt.execute(params![path])
+                    .context("failed to delete library cache row by path")?;
+            }
+        }
+
+        tx.commit()
+            .context("failed to commit library cache delete transaction")?;
+        Ok(())
+    }
+
     pub fn list_playlists(&self) -> Result<Vec<PlaylistRecord>> {
         let conn = self.conn.lock();
         let mut stmt = conn

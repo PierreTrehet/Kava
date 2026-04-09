@@ -10,7 +10,12 @@ type LogicalWindowSize = {
   height: number;
 };
 
-let previousDesktopSize: LogicalWindowSize | null = null;
+type DesktopWindowState = {
+  size: LogicalWindowSize;
+  maximized: boolean;
+};
+
+let previousDesktopWindowState: DesktopWindowState | null = null;
 
 const DEFAULT_DESKTOP_SIZE: LogicalWindowSize = {
   width: 1280,
@@ -104,19 +109,21 @@ export async function setMiniPlayerWindow(enabled: boolean) {
       const scaleFactor = await currentWindow.scaleFactor().catch(() => 1);
       const innerSize = await currentWindow.innerSize().catch(() => null);
       const currentSize = innerSize ? innerSize.toLogical(scaleFactor) : null;
+      const isMaximized = await currentWindow.isMaximized().catch(() => false);
 
       if (
         currentSize &&
         (currentSize.width > MINI_PLAYER_SIZE.width + 40 ||
           currentSize.height > MINI_PLAYER_SIZE.height + 40)
       ) {
-        previousDesktopSize = {
-          width: currentSize.width,
-          height: currentSize.height
+        previousDesktopWindowState = {
+          size: {
+            width: currentSize.width,
+            height: currentSize.height
+          },
+          maximized: isMaximized
         };
       }
-
-      const isMaximized = await currentWindow.isMaximized().catch(() => false);
       if (isMaximized) {
         success =
           (await runWindowMutation("restore a maximized window", () =>
@@ -124,6 +131,7 @@ export async function setMiniPlayerWindow(enabled: boolean) {
           )) && success;
       }
 
+      success = (await syncMiniPlayerChrome(true)) && success;
       success =
         (await runWindowMutation("restore a minimized window", () =>
           currentWindow.unminimize()
@@ -133,19 +141,19 @@ export async function setMiniPlayerWindow(enabled: boolean) {
           currentWindow.setDecorations(false)
         )) && success;
       success =
-        (await runWindowMutation("disable mini player resizing", () =>
-          currentWindow.setResizable(false)
+        (await runWindowMutation("enable mini player resizing", () =>
+          currentWindow.setResizable(true)
         )) && success;
       success =
         (await runWindowMutation("apply mini player minimum size", () =>
           currentWindow.setMinSize(
-            new LogicalSize(MINI_PLAYER_SIZE.width, MINI_PLAYER_SIZE.height)
+            new LogicalSize(MINI_PLAYER_MIN_SIZE.width, MINI_PLAYER_MIN_SIZE.height)
           )
         )) && success;
       success =
         (await runWindowMutation("apply mini player maximum size", () =>
           currentWindow.setMaxSize(
-            new LogicalSize(MINI_PLAYER_SIZE.width, MINI_PLAYER_SIZE.height)
+            new LogicalSize(MINI_PLAYER_MAX_SIZE.width, MINI_PLAYER_MAX_SIZE.height)
           )
         )) && success;
       success =
@@ -162,11 +170,14 @@ export async function setMiniPlayerWindow(enabled: boolean) {
         (await runWindowMutation("focus the mini player", () =>
           currentWindow.setFocus()
         )) && success;
-      success = (await syncMiniPlayerChrome(true)) && success;
       return success;
     }
 
-    const nextSize = previousDesktopSize ?? DEFAULT_DESKTOP_SIZE;
+    const nextWindowState = previousDesktopWindowState ?? {
+      size: DEFAULT_DESKTOP_SIZE,
+      maximized: true
+    };
+    success = (await syncMiniPlayerChrome(false)) && success;
     success =
       (await runWindowMutation("restore window decorations", () =>
         currentWindow.setDecorations(true)
@@ -187,17 +198,24 @@ export async function setMiniPlayerWindow(enabled: boolean) {
       )) && success;
     success =
       (await runWindowMutation("restore desktop size", () =>
-        currentWindow.setSize(new LogicalSize(nextSize.width, nextSize.height))
+        currentWindow.setSize(
+          new LogicalSize(nextWindowState.size.width, nextWindowState.size.height)
+        )
       )) && success;
+    if (nextWindowState.maximized) {
+      success =
+        (await runWindowMutation("maximize the desktop window", () =>
+          currentWindow.maximize()
+        )) && success;
+    }
     success =
       (await runWindowMutation("center the desktop window", () =>
-        currentWindow.center()
+        nextWindowState.maximized ? Promise.resolve() : currentWindow.center()
       )) && success;
     success =
       (await runWindowMutation("focus the desktop window", () =>
         currentWindow.setFocus()
       )) && success;
-    success = (await syncMiniPlayerChrome(false)) && success;
     return success;
   } catch (error) {
     console.error("tauri: mini player window toggle failed", error);

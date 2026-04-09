@@ -309,6 +309,14 @@ impl AppState {
         self.inner.db.replace_library_cache(items)
     }
 
+    pub fn delete_library_cache_entries(
+        &self,
+        ids: &[String],
+        paths: &[String],
+    ) -> Result<()> {
+        self.inner.db.delete_library_cache_entries(ids, paths)
+    }
+
     pub fn playlists(&self) -> Result<Vec<PlaylistRecord>> {
         self.inner.db.list_playlists()
     }
