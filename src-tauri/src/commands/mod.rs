@@ -25,8 +25,7 @@ use walkdir::WalkDir;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE,
-    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
-    DWMWCP_ROUND,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_ROUND,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -41,12 +40,15 @@ use crate::db::{
     utc_now_string, DownloadMetaRecord, FolderRecord, LibraryCacheRecord, LibraryRecord,
     LicenseRecord, PlaylistRecord, PreferencesRecord,
 };
-use crate::runtime::{self, RuntimeHealthSnapshot};
 use crate::state::{
     AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
     Source, TargetKind, VideoFormat,
 };
 use crate::worker::{emit_job_event, emit_job_removed, spawn_download_worker};
+use crate::{
+    app_update,
+    runtime::{self, RuntimeHealthSnapshot},
+};
 use crate::{
     media::{self, normalize_source, BinaryStatus, PlaylistDetails},
     path_utils::{normalize_path, normalize_path_str},
@@ -947,13 +949,15 @@ fn build_download_library_item(
         kind: record.target.as_str().to_string(),
         title,
         uploader,
-        license_label: record
-            .license_label
-            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.license_label.clone())),
+        license_label: record.license_label.or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.license_label.clone())
+        }),
         path,
-        artwork_path: record
-            .thumb_url
-            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.thumb_url.clone())),
+        artwork_path: record.thumb_url.or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.thumb_url.clone())
+        }),
         webpage_url,
         duration_sec: record
             .duration_sec
@@ -1926,10 +1930,22 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             created_at: record.created_at.clone(),
             playlist_id: record.playlist_id.clone(),
             playlist_name: record.playlist_name.clone(),
-            folder_id: record.folder_id.clone().or_else(|| scanned.folder_id.clone()),
-            folder_name: record.folder_name.clone().or_else(|| scanned.folder_name.clone()),
-            folder_path: record.folder_path.clone().or_else(|| scanned.folder_path.clone()),
-            folder_kind: record.folder_kind.clone().or_else(|| scanned.folder_kind.clone()),
+            folder_id: record
+                .folder_id
+                .clone()
+                .or_else(|| scanned.folder_id.clone()),
+            folder_name: record
+                .folder_name
+                .clone()
+                .or_else(|| scanned.folder_name.clone()),
+            folder_path: record
+                .folder_path
+                .clone()
+                .or_else(|| scanned.folder_path.clone()),
+            folder_kind: record
+                .folder_kind
+                .clone()
+                .or_else(|| scanned.folder_kind.clone()),
         };
 
         if record.path.as_deref() != Some(repaired_item.path.as_str()) {
@@ -2025,9 +2041,15 @@ pub async fn library_request_rescan(
 
 #[cfg(test)]
 mod tests {
-    use super::{score_scanned_match, LibraryItem};
+    use super::{parse_formats, score_scanned_match, LibraryItem, MediaFormatKind};
+    use serde_json::json;
 
-    fn sample_item(title: &str, uploader: &str, kind: &str, webpage_url: Option<&str>) -> LibraryItem {
+    fn sample_item(
+        title: &str,
+        uploader: &str,
+        kind: &str,
+        webpage_url: Option<&str>,
+    ) -> LibraryItem {
         LibraryItem {
             id: "fs-test".into(),
             video_id: None,
@@ -2076,6 +2098,110 @@ mod tests {
         let item = sample_item("IIIXL", "Moments", "audio", None);
         let score = score_scanned_match("audio", "IIIXL", Some("Moments"), None, None, &item);
         assert_eq!(score, Some(80));
+    }
+
+    #[test]
+    fn parse_formats_recognizes_twitter_unknown_codec_formats() {
+        let value = json!({
+            "formats": [
+                {
+                    "format_id": "hls-audio-128000-Audio",
+                    "ext": "mp4",
+                    "vcodec": "none",
+                    "acodec": null,
+                    "tbr": 128,
+                    "abr": 128,
+                    "format_note": "Audio, high",
+                    "protocol": "m3u8_native"
+                },
+                {
+                    "format_id": "http-256",
+                    "ext": "mp4",
+                    "vcodec": null,
+                    "acodec": null,
+                    "width": 480,
+                    "height": 270,
+                    "tbr": 256,
+                    "protocol": "https"
+                },
+                {
+                    "format_id": "hls-2080",
+                    "ext": "mp4",
+                    "vcodec": "avc1.640032",
+                    "acodec": "none",
+                    "width": 1920,
+                    "height": 1080,
+                    "tbr": 2080.416,
+                    "protocol": "m3u8_native"
+                }
+            ]
+        });
+
+        let formats = parse_formats(&value);
+
+        assert_eq!(
+            formats
+                .iter()
+                .find(|format| format.format_id == "hls-audio-128000-Audio")
+                .map(|format| format.kind),
+            Some(MediaFormatKind::Audio)
+        );
+        assert_eq!(
+            formats
+                .iter()
+                .find(|format| format.format_id == "http-256")
+                .map(|format| format.kind),
+            Some(MediaFormatKind::Progressive)
+        );
+        assert_eq!(
+            formats
+                .iter()
+                .find(|format| format.format_id == "hls-2080")
+                .map(|format| format.kind),
+            Some(MediaFormatKind::Video)
+        );
+    }
+
+    #[test]
+    fn parse_formats_treats_ambiguous_muxed_variants_as_progressive_without_audio_only_group() {
+        let value = json!({
+            "formats": [
+                {
+                    "format_id": "mp4-high",
+                    "ext": "mp4",
+                    "vcodec": null,
+                    "acodec": null,
+                    "protocol": "https"
+                },
+                {
+                    "format_id": "hls-720p",
+                    "ext": "mp4",
+                    "vcodec": null,
+                    "acodec": null,
+                    "width": 1280,
+                    "height": 720,
+                    "tbr": 1634.304,
+                    "protocol": "m3u8_native"
+                }
+            ]
+        });
+
+        let formats = parse_formats(&value);
+
+        assert_eq!(
+            formats
+                .iter()
+                .find(|format| format.format_id == "mp4-high")
+                .map(|format| format.kind),
+            Some(MediaFormatKind::Progressive)
+        );
+        assert_eq!(
+            formats
+                .iter()
+                .find(|format| format.format_id == "hls-720p")
+                .map(|format| format.kind),
+            Some(MediaFormatKind::Progressive)
+        );
     }
 }
 
@@ -2228,7 +2354,7 @@ pub async fn prefs_set(
         record.audio_dir = if trimmed.is_empty() {
             None
         } else {
-            Some(trimmed.to_string())
+            Some(normalize_path_str(trimmed).into_owned())
         };
     }
 
@@ -2237,7 +2363,7 @@ pub async fn prefs_set(
         record.video_dir = if trimmed.is_empty() {
             None
         } else {
-            Some(trimmed.to_string())
+            Some(normalize_path_str(trimmed).into_owned())
         };
     }
 
@@ -2377,10 +2503,10 @@ fn resolve_path_pref(value: &Option<String>, fallback: &str) -> (String, bool) {
     if let Some(raw) = value {
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
-            return (trimmed.to_string(), true);
+            return (normalize_path_str(trimmed).into_owned(), true);
         }
     }
-    (fallback.to_string(), false)
+    (normalize_path_str(fallback).into_owned(), false)
 }
 
 fn normalize_quality(value: Option<&str>) -> String {
@@ -2433,19 +2559,9 @@ fn normalize_language_code(input: Option<&str>) -> String {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct UpdateStatus {
-    pub status: String,
-    #[serde(rename = "availableVersion")]
-    pub available_version: Option<String>,
-}
-
 #[tauri::command]
-pub async fn system_check_update(_app: AppHandle) -> Result<UpdateStatus, String> {
-    Ok(UpdateStatus {
-        status: "up_to_date".to_string(),
-        available_version: None,
-    })
+pub async fn system_check_update(app: AppHandle) -> Result<app_update::AppUpdateStatus, String> {
+    Ok(app_update::collect_app_update_status(&app).await)
 }
 
 #[derive(Debug, Deserialize)]
@@ -2468,11 +2584,49 @@ pub async fn system_check_runtime(
 }
 
 #[tauri::command]
+pub async fn system_update_app(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<CommandStatus, String> {
+    if state.has_active_runtime_jobs() {
+        return Err("QUEUE_BUSY".to_string());
+    }
+
+    let scheduled = app_update::schedule_app_update(&app)
+        .await
+        .map_err(|error| error.to_string())?;
+
+    if scheduled {
+        let app_for_exit = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            app_for_exit.exit(0);
+        });
+    }
+
+    Ok(CommandStatus { ok: true })
+}
+
+#[tauri::command]
+pub async fn system_update_runtime(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RuntimeHealthSnapshot, String> {
+    if state.has_active_runtime_jobs() {
+        return Err("QUEUE_BUSY".to_string());
+    }
+
+    runtime::update_runtime(&app)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn system_update_ytdlp(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RuntimeHealthSnapshot, String> {
-    if state.has_non_terminal_jobs() {
+    if state.has_active_runtime_jobs() {
         return Err("QUEUE_BUSY".to_string());
     }
 
@@ -2482,10 +2636,36 @@ pub async fn system_update_ytdlp(
 }
 
 #[tauri::command]
+pub async fn system_update_ffmpeg(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RuntimeHealthSnapshot, String> {
+    if state.has_active_runtime_jobs() {
+        return Err("QUEUE_BUSY".to_string());
+    }
+
+    runtime::update_ffmpeg(&app)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn system_update_mpv(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<RuntimeHealthSnapshot, String> {
+    if state.has_active_runtime_jobs() {
+        return Err("QUEUE_BUSY".to_string());
+    }
+
+    runtime::update_mpv(&app)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
-    let mut base_dir = if let Some(project_dirs) =
-        ProjectDirs::from("com", "Kava", "Kava")
-    {
+    let mut base_dir = if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava") {
         project_dirs.data_dir().to_path_buf()
     } else {
         env::current_dir()
@@ -2533,8 +2713,7 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
                 let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
                 cache.entry(hwnd).or_insert((style, ex_style));
 
-                let next_style = style
-                    & !(WS_CAPTION as isize);
+                let next_style = style & !(WS_CAPTION as isize);
                 let next_ex_style = ex_style
                     & !(WS_EX_WINDOWEDGE as isize)
                     & !(WS_EX_DLGMODALFRAME as isize)
@@ -4074,6 +4253,7 @@ fn parse_formats(value: &Value) -> Vec<MediaFormat> {
         return Vec::new();
     };
 
+    let has_audio_only_variants = items.iter().any(format_entry_has_audio_only_hint);
     let mut seen = HashSet::new();
     let mut result = Vec::new();
 
@@ -4145,10 +4325,17 @@ fn parse_formats(value: &Value) -> Vec<MediaFormat> {
             .unwrap_or(false);
 
         let kind = classify_format(
+            format_id.as_str(),
             acodec.as_deref(),
             vcodec.as_deref(),
             ext.as_deref(),
             format_note.as_deref(),
+            protocol.as_deref(),
+            width,
+            height,
+            abr,
+            audio_channels,
+            has_audio_only_variants,
         );
 
         result.push(MediaFormat {
@@ -4186,11 +4373,65 @@ fn normalize_codec(value: Option<&Value>) -> Option<String> {
         .map(|s| s.to_string())
 }
 
+fn format_entry_has_audio_only_hint(entry: &Value) -> bool {
+    let format_id = entry
+        .get("format_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let note = entry
+        .get("format_note")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ext = entry.get("ext").and_then(Value::as_str).unwrap_or("");
+    let width = entry.get("width").and_then(value_to_u32);
+    let height = entry.get("height").and_then(value_to_u32);
+    let has_dimensions = width.unwrap_or_default() > 0 || height.unwrap_or_default() > 0;
+    if has_dimensions {
+        return false;
+    }
+
+    let abr = entry
+        .get("abr")
+        .or_else(|| entry.get("audio_bitrate"))
+        .and_then(value_to_f64);
+    let audio_channels = entry
+        .get("audio_channels")
+        .or_else(|| entry.get("channels"))
+        .and_then(value_to_u32);
+    let vcodec_raw = entry
+        .get("vcodec")
+        .and_then(Value::as_str)
+        .map(|value| value.trim().to_ascii_lowercase());
+    let audio_exts = ["m4a", "mp3", "aac", "ogg", "opus", "flac", "wav", "weba"];
+    let audio_ext_without_dimensions = audio_exts
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(ext));
+    let explicitly_without_audio =
+        note.contains("video only") || note.contains("no audio") || note.contains("without audio");
+
+    !explicitly_without_audio
+        && (audio_ext_without_dimensions
+            || format_id.contains("audio")
+            || note.contains("audio")
+            || abr.map(|value| value > 0.0).unwrap_or(false)
+            || audio_channels.map(|channels| channels > 0).unwrap_or(false)
+            || matches!(vcodec_raw.as_deref(), Some("none")))
+}
+
 fn classify_format(
+    format_id: &str,
     acodec: Option<&str>,
     vcodec: Option<&str>,
     ext: Option<&str>,
     format_note: Option<&str>,
+    protocol: Option<&str>,
+    width: Option<u32>,
+    height: Option<u32>,
+    abr: Option<f64>,
+    audio_channels: Option<u32>,
+    has_audio_only_variants: bool,
 ) -> MediaFormatKind {
     let has_audio = acodec.is_some();
     let has_video = vcodec.is_some();
@@ -4204,6 +4445,11 @@ fn classify_format(
     if has_audio {
         return MediaFormatKind::Audio;
     }
+
+    let format_id_lower = format_id.to_ascii_lowercase();
+    let note_lower = format_note.map(|note| note.to_ascii_lowercase());
+    let note = note_lower.as_deref().unwrap_or("");
+    let has_dimensions = width.unwrap_or_default() > 0 || height.unwrap_or_default() > 0;
 
     let subtitle_exts = [
         "srt", "vtt", "ttml", "tt", "ass", "ssa", "lrc", "json", "dfxp", "xml", "scc", "sbv",
@@ -4221,6 +4467,67 @@ fn classify_format(
         if note.contains("subtitle") || note.contains("subrip") || note.contains("captions") {
             return MediaFormatKind::Subtitle;
         }
+    }
+
+    let audio_exts = ["m4a", "mp3", "aac", "ogg", "opus", "flac", "wav", "weba"];
+    let audio_ext_without_dimensions = ext
+        .map(|ext| {
+            audio_exts
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+        })
+        .unwrap_or(false)
+        && !has_dimensions;
+    let explicitly_without_audio =
+        note.contains("video only") || note.contains("no audio") || note.contains("without audio");
+    let has_audio_hint = !explicitly_without_audio
+        && (audio_ext_without_dimensions
+            || format_id_lower.contains("audio")
+            || note.contains("audio")
+            || abr.map(|value| value > 0.0).unwrap_or(false)
+            || audio_channels.map(|channels| channels > 0).unwrap_or(false));
+
+    if has_audio_hint && !has_dimensions {
+        return MediaFormatKind::Audio;
+    }
+
+    if has_dimensions {
+        let is_direct_http = protocol
+            .map(|protocol| {
+                protocol.eq_ignore_ascii_case("http") || protocol.eq_ignore_ascii_case("https")
+            })
+            .unwrap_or(false)
+            || format_id_lower.starts_with("http-");
+        let explicitly_video_only = explicitly_without_audio;
+
+        if is_direct_http && !explicitly_video_only {
+            return MediaFormatKind::Progressive;
+        }
+
+        if has_audio_only_variants || explicitly_video_only {
+            return MediaFormatKind::Video;
+        }
+
+        return MediaFormatKind::Progressive;
+    }
+
+    let is_direct_http = protocol
+        .map(|protocol| {
+            protocol.eq_ignore_ascii_case("http") || protocol.eq_ignore_ascii_case("https")
+        })
+        .unwrap_or(false)
+        || format_id_lower.starts_with("http-");
+    let likely_video_exts = ["mp4", "webm", "mkv", "mov", "m4v"];
+    let likely_video_container = ext
+        .map(|ext| {
+            likely_video_exts
+                .iter()
+                .any(|candidate| candidate.eq_ignore_ascii_case(ext))
+        })
+        .unwrap_or(false);
+
+    if is_direct_http && likely_video_container && !explicitly_without_audio {
+        return MediaFormatKind::Progressive;
     }
 
     MediaFormatKind::Other

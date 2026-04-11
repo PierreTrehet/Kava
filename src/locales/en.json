@@ -190,12 +190,12 @@
       "description": "Control automatic updates and diagnostics.",
       "autoUpdateLabel": "Check for updates automatically",
       "checkNow": "Check for updates now",
-      "checkingNow": "Checking runtime…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "Update yt-dlp",
       "updatingYtdlp": "Updating yt-dlp…",
       "openLogs": "Open logs folder",
       "viewDiagnostics": "View diagnostics",
-      "checkedAt": "Last runtime check: {{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "never",
       "runtimeLoading": "Collecting runtime dependency status…",
       "localVersion": "Local version: {{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "unknown",
       "unknownPath": "not resolved",
       "latestFallback": "latest",
-      "updateInstalled": "yt-dlp updated to {{version}}",
+      "latestUnavailable": "not checked",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "{{name}} updated to {{version}}",
       "updateAvailable": "Update available ({{version}})",
       "upToDate": "Already up to date",
       "updateFailed": "Unable to check updates",
@@ -226,17 +228,21 @@
         "error": "Check failed"
       },
       "errors": {
-        "queueBusy": "Finish or remove queued downloads before updating yt-dlp.",
-        "checksumFailed": "Downloaded yt-dlp did not match the expected checksum.",
-        "networkFailed": "Unable to reach the official yt-dlp release service.",
-        "updateFailed": "Unable to update yt-dlp right now."
+        "queueBusy": "Finish or remove queued downloads and conversions before updating runtime dependencies.",
+        "checksumFailed": "The downloaded runtime file did not match the expected checksum.",
+        "networkFailed": "Unable to reach the official runtime release service.",
+        "updateFailed": "Unable to update this runtime dependency right now.",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "Runtime dependencies need attention",
         "ytdlpMissing": "yt-dlp is missing.",
         "ytdlpOutdated": "yt-dlp {{version}} is available.",
         "ffmpegMissing": "FFmpeg is missing.",
-        "mpvMissing": "MPV is missing."
+        "mpvMissing": "MPV is missing.",
+        "ffmpegOutdated": "FFmpeg {{version}} is available.",
+        "mpvOutdated": "MPV {{version}} is available.",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "Application: {{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
         "mpv": "MPV: {{value}}"
-      }
+      },
+      "updateDependency": "Update {{name}}",
+      "updatingDependency": "Updating {{name}}…",
+      "attentionNeeded": "Attention required for: {{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {

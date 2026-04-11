@@ -5,16 +5,20 @@ import { open as openDialog } from '@tauri-apps/api/dialog';
 import { exists, createDir } from '@tauri-apps/api/fs';
 import { homeDir, join } from '@tauri-apps/api/path';
 import {
+  checkForUpdatesNow,
   getDiagnostics,
   getPreferences,
+  installAppUpdate,
   openPath,
   openLogsFolder,
   updatePreferences,
+  type AppUpdateSnapshot,
   type DiagnosticsInfo,
   type PreferencesSnapshot,
   type PreferencesUpdatePayload,
+  type RuntimeDependencyKey,
   type RuntimeBinaryHealth,
-  type RuntimeYtDlpHealth
+  type RuntimeHealthSnapshot
 } from '@/lib/ipc';
 import { isTauriApp } from '@/lib/tauri';
 import { LANGUAGE_DEFINITIONS, type SupportedLanguage } from '@/data/languages';
@@ -40,13 +44,52 @@ type PathStatus = {
 };
 
 type RuntimeDependencyDescriptor = {
-  key: 'ytDlp' | 'ffmpeg' | 'mpv';
+  key: RuntimeDependencyKey;
   label: string;
-  value: RuntimeBinaryHealth | RuntimeYtDlpHealth;
+  value: RuntimeBinaryHealth;
+};
+
+type SystemDependencyKey = RuntimeDependencyKey | 'app';
+
+type SystemDependencyDescriptor = {
+  key: SystemDependencyKey;
+  label: string;
+  localVersion?: string | null;
+  latestVersion?: string | null;
+  status: RuntimeBinaryHealth['status'];
+  updateAvailable: boolean;
+  updateSupported: boolean;
+};
+
+const WINDOWS_DRIVE_ROOT = /^[A-Za-z]:[\\/]?$/;
+const WINDOWS_UNC_ROOT = /^\\\\[^\\\/]+\\[^\\\/]+[\\/]?$/;
+
+const normalizeSettingsPath = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  const isProbablyWindowsPath =
+    /^[A-Za-z]:/.test(trimmed) || trimmed.startsWith('\\\\');
+  let normalized = isProbablyWindowsPath
+    ? trimmed.replace(/\//g, '\\')
+    : trimmed.replace(/\\/g, '/');
+
+  if (
+    WINDOWS_DRIVE_ROOT.test(normalized) ||
+    WINDOWS_UNC_ROOT.test(normalized) ||
+    normalized === '/'
+  ) {
+    return normalized;
+  }
+
+  normalized = normalized.replace(/[\\/]+$/, '');
+  return normalized || trimmed;
 };
 
 const compactBinaryVersion = (
-  key: RuntimeDependencyDescriptor['key'],
+  key: SystemDependencyKey,
   rawValue: string | null | undefined
 ): string | null => {
   const value = rawValue?.trim();
@@ -54,22 +97,30 @@ const compactBinaryVersion = (
     return null;
   }
 
+  if (key === 'app') {
+    return value.replace(/^v/i, '');
+  }
+
   if (key === 'ytDlp') {
     const match = value.match(/^(\d{4}\.\d{2}\.\d{2})/);
     return match?.[1] ?? value;
   }
 
-  if (key === 'ffmpeg') {
-    const match = value.match(/ffmpeg version\s+([^\s]+)/i);
-    return match?.[1] ?? value.split(/\s+/)[0] ?? value;
-  }
-
-  if (key === 'mpv') {
-    const match = value.match(/mpv\s+([^\s]+)/i);
-    return match?.[1] ?? value.split(/\s+/)[0] ?? value;
-  }
-
   return value;
+};
+
+const getDependencyValue = (
+  snapshot: RuntimeHealthSnapshot,
+  key: RuntimeDependencyKey
+): RuntimeBinaryHealth => {
+  switch (key) {
+    case 'ytDlp':
+      return snapshot.ytDlp;
+    case 'ffmpeg':
+      return snapshot.ffmpeg;
+    case 'mpv':
+      return snapshot.mpv;
+  }
 };
 
 const QUALITY_OPTIONS: DownloadQuality[] = ['low', 'medium', 'high'];
@@ -238,13 +289,18 @@ export function SettingsPage() {
   const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+  const [appUpdate, setAppUpdate] = useState<AppUpdateSnapshot | null>(null);
+  const [appUpdateChecking, setAppUpdateChecking] = useState(false);
+  const [appUpdateInstalling, setAppUpdateInstalling] = useState(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const systemLanguage = useMemo(() => resolveSystemLanguage(), []);
   const runtimeSnapshot = useRuntimeHealthStore((state) => state.snapshot);
   const runtimeChecking = useRuntimeHealthStore((state) => state.checking);
   const runtimeUpdating = useRuntimeHealthStore((state) => state.updating);
   const checkRuntime = useRuntimeHealthStore((state) => state.check);
-  const updateYtDlp = useRuntimeHealthStore((state) => state.updateYtDlp);
+  const updateRuntimeDependencies = useRuntimeHealthStore(
+    (state) => state.updateAll
+  );
 
   const syncStoreFromSnapshot = useCallback((snapshot: PreferencesSnapshot) => {
     const normalizedQuality = normalizeQuality(snapshot.downloadQuality);
@@ -279,6 +335,31 @@ export function SettingsPage() {
     }
   }, [syncStoreFromSnapshot]);
 
+  const refreshAppUpdate = useCallback(async () => {
+    setAppUpdateChecking(true);
+    try {
+      const snapshot = await checkForUpdatesNow();
+      setAppUpdate(snapshot);
+      return snapshot;
+    } catch (error) {
+      console.error('settings: failed to check app update', error);
+      const fallback: AppUpdateSnapshot = {
+        checkedAt: new Date().toISOString(),
+        currentVersion: diagnostics?.app_version ?? '0.1.1',
+        latestVersion: null,
+        status: 'error',
+        updateAvailable: false,
+        updateSupported: false,
+        remoteError: error instanceof Error ? error.message : String(error),
+        releaseUrl: null
+      };
+      setAppUpdate(fallback);
+      return fallback;
+    } finally {
+      setAppUpdateChecking(false);
+    }
+  }, [diagnostics?.app_version]);
+
   useEffect(() => {
     setLoading(true);
     hydratePreferences().catch((error) => {
@@ -296,6 +377,13 @@ export function SettingsPage() {
       console.error('settings: failed to collect runtime health', error);
     });
   }, [checkRuntime, runtimeChecking, runtimeSnapshot]);
+
+  useEffect(() => {
+    if (appUpdate || appUpdateChecking) {
+      return;
+    }
+    void refreshAppUpdate();
+  }, [appUpdate, appUpdateChecking, refreshAppUpdate]);
 
   useEffect(() => {
     let cancelled = false;
@@ -326,7 +414,7 @@ export function SettingsPage() {
 
   const resolvePath = useCallback(
     async (input: string): Promise<PathStatus> => {
-      const trimmed = input.trim();
+      const trimmed = normalizeSettingsPath(input);
       if (!trimmed) {
         return { resolved: '', exists: false, loading: false };
       }
@@ -508,7 +596,7 @@ export function SettingsPage() {
     () => resolveLanguageLabel(systemLanguage, t),
     [systemLanguage, t]
   );
-  const dependencyRows = useMemo<RuntimeDependencyDescriptor[]>(
+  const runtimeDependencyRows = useMemo<RuntimeDependencyDescriptor[]>(
     () =>
       runtimeSnapshot
         ? [
@@ -532,6 +620,52 @@ export function SettingsPage() {
     [runtimeSnapshot]
   );
 
+  const systemRows = useMemo<SystemDependencyDescriptor[]>(() => {
+    const rows: SystemDependencyDescriptor[] = [];
+    if (appUpdate) {
+      rows.push({
+        key: 'app',
+        label: 'Kava',
+        localVersion: appUpdate.currentVersion,
+        latestVersion: appUpdate.latestVersion,
+        status: appUpdate.status,
+        updateAvailable: appUpdate.updateAvailable,
+        updateSupported: appUpdate.updateSupported
+      });
+    }
+
+    rows.push(
+      ...runtimeDependencyRows.map((dependency) => ({
+        key: dependency.key,
+        label: dependency.label,
+        localVersion: dependency.value.localVersion,
+        latestVersion: dependency.value.latestVersion,
+        status: dependency.value.status,
+        updateAvailable: dependency.value.updateAvailable,
+        updateSupported: dependency.value.updateSupported
+      }))
+    );
+
+    return rows;
+  }, [appUpdate, runtimeDependencyRows]);
+
+  const latestCheckedAt = useMemo(() => {
+    const timestamps = [
+      runtimeSnapshot?.checkedAt,
+      appUpdate?.checkedAt
+    ].filter(Boolean) as string[];
+    if (timestamps.length === 0) {
+      return null;
+    }
+    return timestamps.sort().at(-1) ?? null;
+  }, [appUpdate?.checkedAt, runtimeSnapshot?.checkedAt]);
+
+  const systemBusy =
+    runtimeChecking ||
+    runtimeUpdating ||
+    appUpdateChecking ||
+    appUpdateInstalling;
+
   const resolveRuntimeMessage = useCallback(
     (code: string | null | undefined) => {
       switch ((code ?? '').trim().toUpperCase()) {
@@ -541,6 +675,8 @@ export function SettingsPage() {
           return t('settings.system.errors.checksumFailed');
         case 'NETWORK_FAILED':
           return t('settings.system.errors.networkFailed');
+        case 'UNSUPPORTED_ENV':
+          return t('settings.system.errors.unsupportedEnv');
         case 'UPDATE_FAILED':
           return t('settings.system.errors.updateFailed');
         default:
@@ -556,24 +692,104 @@ export function SettingsPage() {
     [t]
   );
 
+  const describeLatestVersion = useCallback(
+    (dependency: SystemDependencyDescriptor) => {
+      return dependency.latestVersion ?? t('settings.system.latestUnavailable');
+    },
+    [t]
+  );
+
   const handleCheckRuntimeNow = useCallback(async () => {
+    setAppUpdateInstalling(true);
     try {
-      const snapshot = await checkRuntime(true);
-      if (snapshot.remoteError) {
-        toast.error(resolveRuntimeMessage(snapshot.remoteError));
-        return;
+      const [runtimeResult, appResult] = await Promise.allSettled([
+        checkRuntime(true),
+        refreshAppUpdate()
+      ]);
+
+      const runtimeStatus =
+        runtimeResult.status === 'fulfilled' ? runtimeResult.value : null;
+      const appStatus =
+        appResult.status === 'fulfilled' ? appResult.value : null;
+
+      const runtimeError =
+        runtimeStatus?.remoteError ??
+        (runtimeResult.status === 'rejected'
+          ? runtimeResult.reason instanceof Error
+            ? runtimeResult.reason.message
+            : String(runtimeResult.reason)
+          : null);
+      const appError =
+        appStatus?.remoteError ??
+        (appResult.status === 'rejected'
+          ? appResult.reason instanceof Error
+            ? appResult.reason.message
+            : String(appResult.reason)
+          : null);
+
+      const updatedLabels: string[] = [];
+      const runtimeLabelsToUpdate = runtimeStatus
+        ? (
+            [
+              ['ytDlp', 'yt-dlp'],
+              ['ffmpeg', 'FFmpeg'],
+              ['mpv', 'MPV']
+            ] as const
+          )
+            .filter(([key]) => {
+              const dependency = getDependencyValue(runtimeStatus, key);
+              return (
+                dependency.updateSupported &&
+                (!dependency.present || dependency.updateAvailable)
+              );
+            })
+            .map(([, label]) => label)
+        : [];
+
+      if (runtimeStatus && runtimeLabelsToUpdate.length > 0) {
+        await updateRuntimeDependencies();
+        updatedLabels.push(...runtimeLabelsToUpdate);
       }
-      if (snapshot.ytDlp.updateAvailable) {
-        toast.warning(
-          t('settings.system.updateAvailable', {
+
+      if (appStatus?.updateAvailable && appStatus.updateSupported) {
+        toast.info(
+          t('settings.system.appRestarting', {
             version:
-              snapshot.ytDlp.latestVersion ??
-              t('settings.system.latestFallback')
+              compactBinaryVersion('app', appStatus.latestVersion) ??
+              appStatus.latestVersion ??
+              ''
           })
         );
+        await installAppUpdate();
         return;
       }
-      toast.success(t('settings.system.upToDate'));
+
+      if (updatedLabels.length > 0) {
+        toast.success(
+          t('settings.system.updateInstalledMany', {
+            items: updatedLabels.join(', ')
+          })
+        );
+      }
+
+      if (appStatus?.updateAvailable && !appStatus.updateSupported) {
+        toast.warning(t('settings.system.errors.unsupportedEnv'));
+        return;
+      }
+
+      if (runtimeError) {
+        toast.error(resolveRuntimeMessage(runtimeError));
+        return;
+      }
+
+      if (appError) {
+        toast.error(resolveRuntimeMessage(appError));
+        return;
+      }
+
+      if (updatedLabels.length === 0) {
+        toast.success(t('settings.system.upToDate'));
+      }
     } catch (error) {
       console.error('settings: failed to refresh runtime health', error);
       toast.error(
@@ -581,27 +797,16 @@ export function SettingsPage() {
           error instanceof Error ? error.message : String(error)
         )
       );
+    } finally {
+      setAppUpdateInstalling(false);
     }
-  }, [checkRuntime, resolveRuntimeMessage, t]);
-
-  const handleUpdateYtDlp = useCallback(async () => {
-    try {
-      const snapshot = await updateYtDlp();
-      toast.success(
-        t('settings.system.updateInstalled', {
-          version:
-            snapshot.ytDlp.localVersion ?? snapshot.ytDlp.latestVersion ?? ''
-        })
-      );
-    } catch (error) {
-      console.error('settings: failed to update yt-dlp', error);
-      toast.error(
-        resolveRuntimeMessage(
-          error instanceof Error ? error.message : String(error)
-        )
-      );
-    }
-  }, [resolveRuntimeMessage, t, updateYtDlp]);
+  }, [
+    checkRuntime,
+    refreshAppUpdate,
+    resolveRuntimeMessage,
+    t,
+    updateRuntimeDependencies
+  ]);
 
   const handleOpenLogs = useCallback(async () => {
     try {
@@ -677,7 +882,8 @@ export function SettingsPage() {
                       prev
                         ? {
                             ...prev,
-                            downloadQuality: event.target.value as DownloadQuality
+                            downloadQuality: event.target
+                              .value as DownloadQuality
                           }
                         : prev
                     )
@@ -685,7 +891,11 @@ export function SettingsPage() {
                   className="mt-3 w-full rounded-[20px] border border-emerald/18 bg-white px-4 py-3 pr-10 text-[13px] text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
                 >
                   {QUALITY_OPTIONS.map((option) => (
-                    <option key={option} value={option} className="bg-white text-ink">
+                    <option
+                      key={option}
+                      value={option}
+                      className="bg-white text-ink"
+                    >
                       {t(`settings.downloads.quality.${option}`)}
                     </option>
                   ))}
@@ -741,7 +951,9 @@ export function SettingsPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleCreateFolder(audioPath, 'audioDir')}
+                          onClick={() =>
+                            handleCreateFolder(audioPath, 'audioDir')
+                          }
                           className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
                         >
                           {t('settings.downloads.create')}
@@ -749,7 +961,9 @@ export function SettingsPage() {
                       )}
                     </div>
                   ) : null}
-                  {!audioPath.loading && !audioPath.exists && audioPath.resolved ? (
+                  {!audioPath.loading &&
+                  !audioPath.exists &&
+                  audioPath.resolved ? (
                     <p className="text-xs text-coral">
                       {t('settings.downloads.missing')}
                     </p>
@@ -806,7 +1020,9 @@ export function SettingsPage() {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleCreateFolder(videoPath, 'videoDir')}
+                          onClick={() =>
+                            handleCreateFolder(videoPath, 'videoDir')
+                          }
                           className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
                         >
                           {t('settings.downloads.create')}
@@ -814,7 +1030,9 @@ export function SettingsPage() {
                       )}
                     </div>
                   ) : null}
-                  {!videoPath.loading && !videoPath.exists && videoPath.resolved ? (
+                  {!videoPath.loading &&
+                  !videoPath.exists &&
+                  videoPath.resolved ? (
                     <p className="text-xs text-coral">
                       {t('settings.downloads.missing')}
                     </p>
@@ -929,8 +1147,8 @@ export function SettingsPage() {
                   </label>
                   <p className="text-xs text-ink/60">
                     {t('settings.system.checkedAt', {
-                      value: runtimeSnapshot
-                        ? new Date(runtimeSnapshot.checkedAt).toLocaleString(
+                      value: latestCheckedAt
+                        ? new Date(latestCheckedAt).toLocaleString(
                             i18n.language
                           )
                         : t('settings.system.neverChecked')
@@ -942,27 +1160,15 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={() => void handleCheckRuntimeNow()}
-                    disabled={runtimeChecking || runtimeUpdating}
+                    disabled={systemBusy}
                     className="rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25 disabled:cursor-not-allowed disabled:border-emerald/10 disabled:text-ink/35"
                   >
-                    {runtimeChecking
+                    {runtimeChecking || appUpdateChecking
                       ? t('settings.system.checkingNow')
-                      : t('settings.system.checkNow')}
+                      : runtimeUpdating || appUpdateInstalling
+                        ? t('settings.system.updatingAll')
+                        : t('settings.system.checkNow')}
                   </button>
-                  {runtimeSnapshot &&
-                  (!runtimeSnapshot.ytDlp.present ||
-                    runtimeSnapshot.ytDlp.updateAvailable) ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleUpdateYtDlp()}
-                      disabled={runtimeUpdating || runtimeChecking}
-                      className="rounded-[18px] border border-coral/30 bg-white px-4 py-3 text-sm font-semibold text-coral transition hover:border-coral/50 hover:bg-coral/10 disabled:cursor-not-allowed disabled:border-coral/10 disabled:text-ink/35"
-                    >
-                      {runtimeUpdating
-                        ? t('settings.system.updatingYtdlp')
-                        : t('settings.system.updateYtdlp')}
-                    </button>
-                  ) : null}
                   <button
                     type="button"
                     onClick={() => void handleOpenLogs()}
@@ -978,10 +1184,19 @@ export function SettingsPage() {
                   {resolveRuntimeMessage(runtimeSnapshot.remoteError)}
                 </p>
               ) : null}
+              {!runtimeSnapshot?.remoteError && appUpdate?.remoteError ? (
+                <p className="text-sm text-coral">
+                  {resolveRuntimeMessage(appUpdate.remoteError)}
+                </p>
+              ) : null}
 
-              <div className="grid gap-3 md:grid-cols-3">
-                {dependencyRows.length > 0 ? (
-                  dependencyRows.map((dependency) => (
+              <p className="text-sm text-ink/60">
+                {t('settings.system.remoteScope')}
+              </p>
+
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                {systemRows.length > 0 ? (
+                  systemRows.map((dependency) => (
                     <div
                       key={dependency.key}
                       className="rounded-[24px] border border-emerald/12 bg-white p-4"
@@ -991,7 +1206,7 @@ export function SettingsPage() {
                           {dependency.label}
                         </span>
                         <span className="rounded-full bg-mint/30 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald">
-                          {describeDependencyStatus(dependency.value.status)}
+                          {describeDependencyStatus(dependency.status)}
                         </span>
                       </div>
                       <div className="mt-3 flex flex-col gap-1 text-xs text-ink/65">
@@ -1000,25 +1215,24 @@ export function SettingsPage() {
                             value:
                               compactBinaryVersion(
                                 dependency.key,
-                                dependency.value.localVersion
+                                dependency.localVersion
                               ) ?? t('settings.system.unknownVersion')
                           })}
                         </span>
-                        {dependency.key === 'ytDlp' ? (
-                          <span>
-                            {t('settings.system.latestVersion', {
-                              value:
-                                (dependency.value as RuntimeYtDlpHealth)
-                                  .latestVersion ??
-                                t('settings.system.latestFallback')
-                            })}
-                          </span>
-                        ) : null}
+                        <span>
+                          {t('settings.system.latestVersion', {
+                            value:
+                              compactBinaryVersion(
+                                dependency.key,
+                                describeLatestVersion(dependency)
+                              ) ?? describeLatestVersion(dependency)
+                          })}
+                        </span>
                       </div>
                     </div>
                   ))
                 ) : (
-                  <div className="rounded-[24px] border border-emerald/12 bg-white p-4 text-sm text-ink/60 md:col-span-3">
+                  <div className="rounded-[24px] border border-emerald/12 bg-white p-4 text-sm text-ink/60 md:col-span-2 xl:col-span-4">
                     {t('settings.system.runtimeLoading')}
                   </div>
                 )}

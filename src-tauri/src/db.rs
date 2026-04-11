@@ -1152,11 +1152,7 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_library_cache_entries(
-        &self,
-        ids: &[String],
-        paths: &[String],
-    ) -> Result<()> {
+    pub fn delete_library_cache_entries(&self, ids: &[String], paths: &[String]) -> Result<()> {
         if ids.is_empty() && paths.is_empty() {
             return Ok(());
         }
@@ -1602,8 +1598,7 @@ impl Database {
 }
 
 pub fn resolve_data_dir() -> Result<PathBuf> {
-    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
-    {
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava") {
         return Ok(project_dirs.data_dir().to_path_buf());
     }
 

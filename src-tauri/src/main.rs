@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod app_update;
 mod commands;
 mod conversion;
 mod conversion_plan;
@@ -16,13 +17,13 @@ mod runtime;
 mod state;
 mod worker;
 
-use tracing_subscriber::EnvFilter;
-#[cfg(all(not(debug_assertions), target_os = "windows"))]
-use std::path::PathBuf;
 #[cfg(all(not(debug_assertions), target_os = "windows"))]
 use once_cell::sync::OnceCell;
 #[cfg(all(not(debug_assertions), target_os = "windows"))]
+use std::path::PathBuf;
+#[cfg(all(not(debug_assertions), target_os = "windows"))]
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::EnvFilter;
 
 #[cfg(all(not(debug_assertions), target_os = "windows"))]
 static TRACING_GUARD: OnceCell<WorkerGuard> = OnceCell::new();
@@ -62,7 +63,11 @@ fn main() {
             commands::license_remove,
             commands::system_check_update,
             commands::system_check_runtime,
+            commands::system_update_app,
+            commands::system_update_runtime,
             commands::system_update_ytdlp,
+            commands::system_update_ffmpeg,
+            commands::system_update_mpv,
             commands::system_open_logs,
             commands::window_set_mini_player_chrome,
             commands::window_set_transitions_disabled,

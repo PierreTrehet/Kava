@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import {
   checkRuntimeHealth,
-  updateYtdlpRuntime,
+  updateRuntime,
   type RuntimeHealthSnapshot
 } from '@/lib/ipc';
 
@@ -11,7 +11,7 @@ type RuntimeHealthState = {
   updating: boolean;
   startupToastShown: boolean;
   check: (includeRemote?: boolean) => Promise<RuntimeHealthSnapshot>;
-  updateYtDlp: () => Promise<RuntimeHealthSnapshot>;
+  updateAll: () => Promise<RuntimeHealthSnapshot>;
   markStartupToastShown: () => void;
   resetStartupToast: () => void;
 };
@@ -32,10 +32,10 @@ export const useRuntimeHealthStore = create<RuntimeHealthState>((set) => ({
       throw error instanceof Error ? error : new Error(String(error));
     }
   },
-  updateYtDlp: async () => {
+  updateAll: async () => {
     set({ updating: true });
     try {
-      const snapshot = await updateYtdlpRuntime();
+      const snapshot = await updateRuntime();
       set({ snapshot, updating: false });
       return snapshot;
     } catch (error) {

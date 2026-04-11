@@ -309,11 +309,7 @@ impl AppState {
         self.inner.db.replace_library_cache(items)
     }
 
-    pub fn delete_library_cache_entries(
-        &self,
-        ids: &[String],
-        paths: &[String],
-    ) -> Result<()> {
+    pub fn delete_library_cache_entries(&self, ids: &[String], paths: &[String]) -> Result<()> {
         self.inner.db.delete_library_cache_entries(ids, paths)
     }
 
@@ -546,6 +542,29 @@ impl AppState {
 
     pub fn completed_download_count(&self) -> Result<u64> {
         self.inner.db.count_completed_downloads()
+    }
+
+    pub fn has_active_runtime_jobs(&self) -> bool {
+        if self.has_non_terminal_jobs() {
+            return true;
+        }
+
+        let has_active_conversions = {
+            let queue = self.conversions_mut();
+            queue.jobs.iter().any(|job| {
+                matches!(
+                    job.status,
+                    ConversionStatus::Queued | ConversionStatus::Running | ConversionStatus::Paused
+                )
+            })
+        };
+
+        if has_active_conversions {
+            return true;
+        }
+
+        let mut player = self.player();
+        player.snapshot().state != "idle"
     }
 
     pub fn has_non_terminal_jobs(&self) -> bool {

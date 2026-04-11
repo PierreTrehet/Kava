@@ -1,6 +1,7 @@
-import { invoke } from "@tauri-apps/api/tauri";
+import { invoke } from '@tauri-apps/api/tauri';
 import {
   getBrowserAnalyzeUrlResponse,
+  getBrowserAppUpdateStatus,
   getBrowserCommandStatus,
   getBrowserConversionJobs,
   getBrowserDefaultDownloadPaths,
@@ -12,8 +13,8 @@ import {
   getBrowserQueueSnapshot,
   getBrowserRuntimeHealth,
   updateBrowserPreferences
-} from "@/lib/browserMocks";
-import { isTauriApp } from "@/lib/tauri";
+} from '@/lib/browserMocks';
+import { isTauriApp } from '@/lib/tauri';
 
 export type AnalyzeUrlPayload = {
   url: string;
@@ -113,7 +114,7 @@ const invokeCommand = async <T>(
 const nowIsoForMocks = () => new Date().toISOString();
 
 export async function analyzeUrl(payload: AnalyzeUrlPayload) {
-  return invokeCommand<AnalyzeUrlResponse>("analyze_url", { payload }, () =>
+  return invokeCommand<AnalyzeUrlResponse>('analyze_url', { payload }, () =>
     getBrowserAnalyzeUrlResponse(payload.url)
   );
 }
@@ -160,7 +161,7 @@ export type EnqueueDownloadPlaylistEntry = {
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {
   return invokeCommand<{ id: string; ids: string[] }>(
-    "enqueue_download",
+    'enqueue_download',
     { payload },
     () => {
       const id = `browser-job-${Date.now()}`;
@@ -376,13 +377,16 @@ export type RuntimeBinaryHealth = {
   path?: string | null;
   localVersion?: string | null;
   status: RuntimeHealthStatus;
+  latestVersion?: string | null;
+  updateAvailable: boolean;
+  updateSupported: boolean;
 };
 
 export type RuntimeYtDlpHealth = RuntimeBinaryHealth & {
-  latestVersion?: string | null;
   channel: string;
-  updateAvailable: boolean;
 };
+
+export type RuntimeDependencyKey = 'ytDlp' | 'ffmpeg' | 'mpv';
 
 export type RuntimeHealthSnapshot = {
   checkedAt: string;
@@ -394,7 +398,7 @@ export type RuntimeHealthSnapshot = {
 };
 
 export async function getDiagnostics() {
-  return invokeCommand<DiagnosticsInfo>("diagnostics_get", undefined, () =>
+  return invokeCommand<DiagnosticsInfo>('diagnostics_get', undefined, () =>
     getBrowserDiagnostics()
   );
 }
@@ -403,7 +407,7 @@ export async function checkRuntimeHealth(payload?: {
   includeRemote?: boolean;
 }) {
   return invokeCommand<RuntimeHealthSnapshot>(
-    "system_check_runtime",
+    'system_check_runtime',
     {
       payload: { includeRemote: payload?.includeRemote ?? false }
     },
@@ -413,32 +417,56 @@ export async function checkRuntimeHealth(payload?: {
 
 export async function updateYtdlpRuntime() {
   return invokeCommand<RuntimeHealthSnapshot>(
-    "system_update_ytdlp",
+    'system_update_ytdlp',
+    undefined,
+    () => getBrowserRuntimeHealth(true)
+  );
+}
+
+export async function updateRuntime() {
+  return invokeCommand<RuntimeHealthSnapshot>(
+    'system_update_runtime',
+    undefined,
+    () => getBrowserRuntimeHealth(true)
+  );
+}
+
+export async function updateFfmpegRuntime() {
+  return invokeCommand<RuntimeHealthSnapshot>(
+    'system_update_ffmpeg',
+    undefined,
+    () => getBrowserRuntimeHealth(true)
+  );
+}
+
+export async function updateMpvRuntime() {
+  return invokeCommand<RuntimeHealthSnapshot>(
+    'system_update_mpv',
     undefined,
     () => getBrowserRuntimeHealth(true)
   );
 }
 
 export async function getQueueSnapshot() {
-  return invokeCommand<QueueSnapshot>("get_queue_snapshot", undefined, () =>
+  return invokeCommand<QueueSnapshot>('get_queue_snapshot', undefined, () =>
     getBrowserQueueSnapshot()
   );
 }
 
 export async function openPath(path: string) {
-  return invokeCommand<CommandStatus>("shell_open_path", { path }, () =>
+  return invokeCommand<CommandStatus>('shell_open_path', { path }, () =>
     getBrowserCommandStatus()
   );
 }
 
 export async function convertPrepare(path: string) {
-  return invokeCommand<ConversionPreparation>("convert_prepare", {
+  return invokeCommand<ConversionPreparation>('convert_prepare', {
     payload: { path }
   });
 }
 
 export async function convertEnqueue(plan: ConversionPlanPayload) {
-  return invokeCommand<{ jobId: string }>("convert_enqueue", { plan }, () => ({
+  return invokeCommand<{ jobId: string }>('convert_enqueue', { plan }, () => ({
     jobId: `conversion-browser-${Date.now()}`
   }));
 }
@@ -448,7 +476,7 @@ export async function convertControl(
   cmd: 'pause' | 'resume' | 'cancel'
 ) {
   return invokeCommand<CommandStatus>(
-    "convert_control",
+    'convert_control',
     { payload: { jobId, cmd } },
     () => getBrowserCommandStatus()
   );
@@ -456,38 +484,38 @@ export async function convertControl(
 
 export async function convertRemove(jobId: string) {
   return invokeCommand<CommandStatus>(
-    "convert_remove",
+    'convert_remove',
     { payload: { jobId } },
     () => getBrowserCommandStatus()
   );
 }
 
 export async function convertList() {
-  return invokeCommand<ConversionJob[]>("convert_list", undefined, () =>
+  return invokeCommand<ConversionJob[]>('convert_list', undefined, () =>
     getBrowserConversionJobs()
   );
 }
 
 export async function pauseJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("pause_job", { payload }, () =>
+  return invokeCommand<CommandStatus>('pause_job', { payload }, () =>
     getBrowserCommandStatus()
   );
 }
 
 export async function resumeJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("resume_job", { payload }, () =>
+  return invokeCommand<CommandStatus>('resume_job', { payload }, () =>
     getBrowserCommandStatus()
   );
 }
 
 export async function cancelJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("cancel_job", { payload }, () =>
+  return invokeCommand<CommandStatus>('cancel_job', { payload }, () =>
     getBrowserCommandStatus()
   );
 }
 
 export async function removeJob(payload: { id: string; deleteFile?: boolean }) {
-  return invokeCommand<CommandStatus>("remove_job", { payload }, () =>
+  return invokeCommand<CommandStatus>('remove_job', { payload }, () =>
     getBrowserCommandStatus()
   );
 }
@@ -506,7 +534,7 @@ export async function setDownloadPlaylist(
   payload: DownloadsSetPlaylistPayload
 ) {
   return invokeCommand<PlaylistAssociationResponse>(
-    "downloads_set_playlist",
+    'downloads_set_playlist',
     { payload },
     () => getBrowserPlaylistAssociation(payload.playlistId)
   );
@@ -531,7 +559,7 @@ export type FolderAssociationResponse = {
 
 export async function setDownloadFolder(payload: DownloadsSetFolderPayload) {
   return invokeCommand<FolderAssociationResponse>(
-    "downloads_set_folder",
+    'downloads_set_folder',
     { payload },
     () => getBrowserFolderAssociation(payload.folderId)
   );
@@ -547,7 +575,7 @@ export type LibraryFolder = {
 };
 
 export async function fetchLibraryFolders() {
-  return invokeCommand<LibraryFolder[]>("library_get_folders", undefined, () =>
+  return invokeCommand<LibraryFolder[]>('library_get_folders', undefined, () =>
     getBrowserLibraryFolders()
   );
 }
@@ -560,7 +588,7 @@ export type CreateLibraryFolderPayload = {
 
 export async function createLibraryFolder(payload: CreateLibraryFolderPayload) {
   return invokeCommand<LibraryFolder>(
-    "library_create_folder",
+    'library_create_folder',
     { payload },
     () => ({
       id: `browser-folder-${Date.now()}`,
@@ -580,7 +608,7 @@ export type UpdateLibraryFolderPayload = {
 
 export async function updateLibraryFolder(payload: UpdateLibraryFolderPayload) {
   return invokeCommand<LibraryFolder>(
-    "library_update_folder",
+    'library_update_folder',
     { payload },
     () => ({
       ...payload,
@@ -592,7 +620,7 @@ export async function updateLibraryFolder(payload: UpdateLibraryFolderPayload) {
 
 export async function deleteLibraryFolder(payload: { id: string }) {
   return invokeCommand<CommandStatus>(
-    "library_delete_folder",
+    'library_delete_folder',
     { payload },
     () => getBrowserCommandStatus()
   );
@@ -605,7 +633,7 @@ export type DefaultDownloadPaths = {
 
 export async function getDefaultDownloadPaths() {
   return invokeCommand<DefaultDownloadPaths>(
-    "library_get_default_paths",
+    'library_get_default_paths',
     undefined,
     () => getBrowserDefaultDownloadPaths()
   );
@@ -646,13 +674,13 @@ export type PreferencesUpdatePayload = {
 };
 
 export async function getPreferences() {
-  return invokeCommand<PreferencesSnapshot>("prefs_get", undefined, () =>
+  return invokeCommand<PreferencesSnapshot>('prefs_get', undefined, () =>
     getBrowserPreferences()
   );
 }
 
 export async function updatePreferences(payload: PreferencesUpdatePayload) {
-  return invokeCommand<PreferencesSnapshot>("prefs_set", { payload }, () =>
+  return invokeCommand<PreferencesSnapshot>('prefs_set', { payload }, () =>
     updateBrowserPreferences(payload)
   );
 }
@@ -676,57 +704,85 @@ export type LicenseActivatePayload = {
 };
 
 export async function getLicenseStatus() {
-  return invokeCommand<LicenseStatusSnapshot>("license_status", undefined, () => ({
-    status: "mock",
-    plan: "free",
-    tokenPresent: false,
-    quotaRemaining: 10,
-    quotaLimit: 10
-  }));
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_status',
+    undefined,
+    () => ({
+      status: 'mock',
+      plan: 'free',
+      tokenPresent: false,
+      quotaRemaining: 10,
+      quotaLimit: 10
+    })
+  );
 }
 
 export async function activateLicense(payload: LicenseActivatePayload) {
-  return invokeCommand<LicenseStatusSnapshot>("license_activate", { payload }, () => ({
-    status: "active",
-    plan: payload.key.startsWith("LIFE-") ? "lifetime" : "monthly",
-    tokenPresent: true,
-    email: payload.email ?? "demo@kava.app"
-  }));
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_activate',
+    { payload },
+    () => ({
+      status: 'active',
+      plan: payload.key.startsWith('LIFE-') ? 'lifetime' : 'monthly',
+      tokenPresent: true,
+      email: payload.email ?? 'demo@kava.app'
+    })
+  );
 }
 
 export async function verifyLicense() {
-  return invokeCommand<LicenseStatusSnapshot>("license_verify", undefined, () => ({
-    status: "mock",
-    plan: "free",
-    tokenPresent: false,
-    quotaRemaining: 10,
-    quotaLimit: 10
-  }));
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_verify',
+    undefined,
+    () => ({
+      status: 'mock',
+      plan: 'free',
+      tokenPresent: false,
+      quotaRemaining: 10,
+      quotaLimit: 10
+    })
+  );
 }
 
 export async function removeLicense() {
-  return invokeCommand<LicenseStatusSnapshot>("license_remove", undefined, () => ({
-    status: "removed",
-    plan: "free",
-    tokenPresent: false
-  }));
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_remove',
+    undefined,
+    () => ({
+      status: 'removed',
+      plan: 'free',
+      tokenPresent: false
+    })
+  );
 }
 
-export type UpdateStatusSnapshot = {
-  status: 'update_available' | 'up_to_date' | string;
-  availableVersion?: string | null;
+export type AppUpdateSnapshot = {
+  checkedAt: string;
+  currentVersion: string;
+  latestVersion?: string | null;
+  status: RuntimeHealthStatus;
+  updateAvailable: boolean;
+  updateSupported: boolean;
+  remoteError?: string | null;
+  releaseUrl?: string | null;
 };
 
 export async function checkForUpdatesNow() {
-  return invokeCommand<UpdateStatusSnapshot>(
-    "system_check_update",
+  return invokeCommand<AppUpdateSnapshot>(
+    'system_check_update',
     undefined,
-    () => ({ status: "up_to_date", availableVersion: null })
+    () => getBrowserAppUpdateStatus()
+  );
+}
+
+export async function installAppUpdate() {
+  return invokeCommand<CommandStatus>('system_update_app', undefined, () =>
+    getBrowserCommandStatus()
   );
 }
 
 export async function openLogsFolder() {
-  return invokeCommand<CommandStatus>("system_open_logs", undefined, () =>
+  return invokeCommand<CommandStatus>('system_open_logs', undefined, () =>
     getBrowserCommandStatus()
   );
 }

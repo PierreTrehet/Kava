@@ -190,12 +190,12 @@
       "description": "Otomatik güncellemeleri ve tanılamayı kontrol et.",
       "autoUpdateLabel": "Güncellemeleri otomatik denetle",
       "checkNow": "Şimdi güncellemeleri denetle",
-      "checkingNow": "Çalışma zamanı denetleniyor…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "yt-dlp'yi güncelle",
       "updatingYtdlp": "yt-dlp güncelleniyor…",
       "openLogs": "Günlük klasörünü aç",
       "viewDiagnostics": "Tanılamayı görüntüle",
-      "checkedAt": "Son çalışma zamanı denetimi: {{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "hiç",
       "runtimeLoading": "Çalışma zamanı bağımlılık durumu toplanıyor…",
       "localVersion": "Yerel sürüm: {{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "bilinmiyor",
       "unknownPath": "çözümlenmedi",
       "latestFallback": "en son",
-      "updateInstalled": "yt-dlp {{version}} sürümüne güncellendi",
+      "latestUnavailable": "kontrol edilmedi",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "{{name}} {{version}} sürümüne güncellendi",
       "updateAvailable": "Güncelleme mevcut ({{version}})",
       "upToDate": "Zaten güncel",
       "updateFailed": "Güncellemeler denetlenemedi",
@@ -226,17 +228,21 @@
         "error": "Denetim başarısız"
       },
       "errors": {
-        "queueBusy": "yt-dlp'yi güncellemeden önce kuyruktaki indirmeleri tamamla veya kaldır.",
-        "checksumFailed": "İndirilen yt-dlp beklenen sağlama toplamıyla eşleşmedi.",
-        "networkFailed": "Resmi yt-dlp sürüm hizmetine ulaşılamadı.",
-        "updateFailed": "yt-dlp şu anda güncellenemiyor."
+        "queueBusy": "Çalışan indirme ve dönüştürmeleri tamamlayın veya kaldırın, ardından çalışma zamanı bağımlılıklarını güncelleyin.",
+        "checksumFailed": "İndirilen çalışma zamanı dosyası beklenen sağlama toplamıyla eşleşmedi.",
+        "networkFailed": "Çalışma zamanı bağımlılıkları için resmi sürüm hizmetine ulaşılamadı.",
+        "updateFailed": "Bu çalışma zamanı bağımlılığı şu anda güncellenemiyor.",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "Çalışma zamanı bağımlılıkları dikkat gerektiriyor",
         "ytdlpMissing": "yt-dlp eksik.",
         "ytdlpOutdated": "yt-dlp {{version}} kullanılabilir.",
         "ffmpegMissing": "FFmpeg eksik.",
-        "mpvMissing": "MPV eksik."
+        "mpvMissing": "MPV eksik.",
+        "ffmpegOutdated": "FFmpeg {{version}} kullanılabilir.",
+        "mpvOutdated": "MPV {{version}} kullanılabilir.",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "Uygulama: {{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
         "mpv": "MPV: {{value}}"
-      }
+      },
+      "updateDependency": "{{name}} güncelle",
+      "updatingDependency": "{{name}} güncelleniyor…",
+      "attentionNeeded": "Şunlar için dikkat gerekiyor: {{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {

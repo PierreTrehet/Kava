@@ -190,12 +190,12 @@
       "description": "تحكم في التحديثات التلقائية والتشخيص.",
       "autoUpdateLabel": "التحقق من التحديثات تلقائيًا",
       "checkNow": "التحقق من التحديثات الآن",
-      "checkingNow": "جارٍ فحص بيئة التشغيل…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "تحديث yt-dlp",
       "updatingYtdlp": "جارٍ تحديث yt-dlp…",
       "openLogs": "فتح مجلد السجلات",
       "viewDiagnostics": "عرض التشخيص",
-      "checkedAt": "آخر فحص لبيئة التشغيل: {{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "أبدًا",
       "runtimeLoading": "جارٍ جمع حالة تبعيات بيئة التشغيل…",
       "localVersion": "الإصدار المحلي: {{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "غير معروف",
       "unknownPath": "غير محلول",
       "latestFallback": "الأحدث",
-      "updateInstalled": "تم تحديث yt-dlp إلى {{version}}",
+      "latestUnavailable": "غير متحقق منها",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "تم تحديث {{name}} إلى {{version}}",
       "updateAvailable": "يوجد تحديث متاح ({{version}})",
       "upToDate": "أنت تستخدم أحدث إصدار",
       "updateFailed": "تعذر التحقق من التحديثات",
@@ -226,17 +228,21 @@
         "error": "فشل الفحص"
       },
       "errors": {
-        "queueBusy": "أنهِ أو أزل التنزيلات الموجودة في قائمة الانتظار قبل تحديث yt-dlp.",
-        "checksumFailed": "ملف yt-dlp الذي تم تنزيله لا يطابق قيمة التحقق المتوقعة.",
-        "networkFailed": "تعذر الوصول إلى خدمة الإصدارات الرسمية لـ yt-dlp.",
-        "updateFailed": "تعذر تحديث yt-dlp حاليًا."
+        "queueBusy": "أنهِ أو أزل التنزيلات والتحويلات الجارية قبل تحديث تبعيات runtime.",
+        "checksumFailed": "ملف runtime الذي تم تنزيله لا يطابق قيمة التحقق المتوقعة.",
+        "networkFailed": "تعذر الوصول إلى خدمة الإصدارات الرسمية لتبعيات runtime.",
+        "updateFailed": "تعذر تحديث تبعية runtime هذه حاليًا.",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "تبعيات بيئة التشغيل تحتاج إلى انتباه",
         "ytdlpMissing": "yt-dlp مفقود.",
         "ytdlpOutdated": "الإصدار {{version}} من yt-dlp متاح.",
         "ffmpegMissing": "FFmpeg مفقود.",
-        "mpvMissing": "MPV مفقود."
+        "mpvMissing": "MPV مفقود.",
+        "ffmpegOutdated": "الإصدار {{version}} من FFmpeg متاح.",
+        "mpvOutdated": "الإصدار {{version}} من MPV متاح.",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "التطبيق: {{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
         "mpv": "MPV: {{value}}"
-      }
+      },
+      "updateDependency": "تحديث {{name}}",
+      "updatingDependency": "جارٍ تحديث {{name}}…",
+      "attentionNeeded": "يتطلب الانتباه: {{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {

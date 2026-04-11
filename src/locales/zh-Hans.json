@@ -190,12 +190,12 @@
       "description": "控制自动更新和诊断。",
       "autoUpdateLabel": "自动检查更新",
       "checkNow": "立即检查更新",
-      "checkingNow": "正在检查运行环境…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "更新 yt-dlp",
       "updatingYtdlp": "正在更新 yt-dlp…",
       "openLogs": "打开日志文件夹",
       "viewDiagnostics": "查看诊断",
-      "checkedAt": "上次运行环境检查：{{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "从未",
       "runtimeLoading": "正在收集运行时依赖状态…",
       "localVersion": "本地版本：{{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "未知",
       "unknownPath": "未解析",
       "latestFallback": "最新",
-      "updateInstalled": "yt-dlp 已更新到 {{version}}",
+      "latestUnavailable": "未检查",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "{{name}} 已更新到 {{version}}",
       "updateAvailable": "有可用更新（{{version}}）",
       "upToDate": "已经是最新版本",
       "updateFailed": "无法检查更新",
@@ -226,17 +228,21 @@
         "error": "检查失败"
       },
       "errors": {
-        "queueBusy": "请先完成或移除队列中的下载，再更新 yt-dlp。",
-        "checksumFailed": "下载的 yt-dlp 与预期校验和不匹配。",
-        "networkFailed": "无法连接到 yt-dlp 官方发布服务。",
-        "updateFailed": "当前无法更新 yt-dlp。"
+        "queueBusy": "请先完成或移除正在进行的下载与转换，再更新运行时依赖。",
+        "checksumFailed": "下载的运行时文件与预期校验和不匹配。",
+        "networkFailed": "无法连接到运行时依赖的官方发布服务。",
+        "updateFailed": "当前无法更新此运行时依赖。",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "运行时依赖需要处理",
         "ytdlpMissing": "缺少 yt-dlp。",
         "ytdlpOutdated": "可用的 yt-dlp 版本为 {{version}}。",
         "ffmpegMissing": "缺少 FFmpeg。",
-        "mpvMissing": "缺少 MPV。"
+        "mpvMissing": "缺少 MPV。",
+        "ffmpegOutdated": "可用的 FFmpeg 版本为 {{version}}。",
+        "mpvOutdated": "可用的 MPV 版本为 {{version}}。",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "应用：{{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp：{{value}}",
         "ffmpeg": "FFmpeg：{{value}}",
         "mpv": "MPV：{{value}}"
-      }
+      },
+      "updateDependency": "更新 {{name}}",
+      "updatingDependency": "正在更新 {{name}}…",
+      "attentionNeeded": "以下项目需要处理：{{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {

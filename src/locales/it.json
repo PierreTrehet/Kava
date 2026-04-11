@@ -190,12 +190,12 @@
       "description": "Controlla aggiornamenti automatici e diagnostica.",
       "autoUpdateLabel": "Controlla automaticamente gli aggiornamenti",
       "checkNow": "Controlla aggiornamenti adesso",
-      "checkingNow": "Controllo del runtime…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "Aggiorna yt-dlp",
       "updatingYtdlp": "Aggiornamento di yt-dlp…",
       "openLogs": "Apri cartella log",
       "viewDiagnostics": "Mostra diagnostica",
-      "checkedAt": "Ultimo controllo del runtime: {{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "mai",
       "runtimeLoading": "Raccolta dello stato delle dipendenze runtime…",
       "localVersion": "Versione locale: {{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "sconosciuta",
       "unknownPath": "non risolto",
       "latestFallback": "ultima",
-      "updateInstalled": "yt-dlp aggiornato a {{version}}",
+      "latestUnavailable": "non verificata",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "{{name}} aggiornato a {{version}}",
       "updateAvailable": "Aggiornamento disponibile ({{version}})",
       "upToDate": "Già aggiornato",
       "updateFailed": "Impossibile controllare gli aggiornamenti",
@@ -226,17 +228,21 @@
         "error": "Controllo non riuscito"
       },
       "errors": {
-        "queueBusy": "Completa o rimuovi i download in coda prima di aggiornare yt-dlp.",
-        "checksumFailed": "Il file yt-dlp scaricato non corrisponde al checksum previsto.",
-        "networkFailed": "Impossibile raggiungere il servizio ufficiale di rilascio di yt-dlp.",
-        "updateFailed": "Impossibile aggiornare yt-dlp in questo momento."
+        "queueBusy": "Completa o rimuovi download e conversioni in corso prima di aggiornare le dipendenze runtime.",
+        "checksumFailed": "Il file runtime scaricato non corrisponde al checksum previsto.",
+        "networkFailed": "Impossibile raggiungere il servizio ufficiale di release delle dipendenze runtime.",
+        "updateFailed": "Impossibile aggiornare questa dipendenza runtime in questo momento.",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "Le dipendenze runtime richiedono attenzione",
         "ytdlpMissing": "yt-dlp è assente.",
         "ytdlpOutdated": "yt-dlp {{version}} è disponibile.",
         "ffmpegMissing": "FFmpeg è assente.",
-        "mpvMissing": "MPV è assente."
+        "mpvMissing": "MPV è assente.",
+        "ffmpegOutdated": "FFmpeg {{version}} è disponibile.",
+        "mpvOutdated": "MPV {{version}} è disponibile.",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "Applicazione: {{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
         "mpv": "MPV: {{value}}"
-      }
+      },
+      "updateDependency": "Aggiorna {{name}}",
+      "updatingDependency": "Aggiornamento di {{name}}…",
+      "attentionNeeded": "Serve attenzione per: {{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {

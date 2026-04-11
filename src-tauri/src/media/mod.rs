@@ -120,8 +120,7 @@ pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
 
 pub fn runtime_bin_dir() -> PathBuf {
     let platform_dir = platform_dir_name();
-    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
-    {
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava") {
         return project_dirs.data_dir().join("bin").join(platform_dir);
     }
 

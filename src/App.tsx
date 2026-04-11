@@ -1,4 +1,10 @@
-import { startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode
+} from 'react';
 import { toast } from 'sonner';
 import { AppShell } from '@/components/layout/AppShell';
 import { PlaybackBar } from '@/components/player/PlaybackBar';
@@ -8,7 +14,7 @@ import { DownloadsPage } from '@/pages/Downloads/DownloadsPage';
 import { LibraryPage } from '@/pages/Library/LibraryPage';
 import { SettingsPage } from '@/pages/Settings/SettingsPage';
 import type { QueueItem } from '@/pages/Downloads/types';
-import type { DownloadJob } from '@/lib/ipc';
+import { checkForUpdatesNow, type DownloadJob } from '@/lib/ipc';
 import { useConversionStore } from '@/store/conversionStore';
 import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
@@ -112,17 +118,25 @@ function App() {
   const appliedMiniModeRef = useRef(false);
   const viewportRef = useRef(initialViewport);
   const resizeFrameRef = useRef<number | null>(null);
-  const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(null);
-  const [librarySupplementPane, setLibrarySupplementPane] = useState<ReactNode | null>(null);
-  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(null);
+  const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(
+    null
+  );
+  const [librarySupplementPane, setLibrarySupplementPane] =
+    useState<ReactNode | null>(null);
+  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(
+    null
+  );
   const [libraryVisited, setLibraryVisited] = useState(false);
   const completedDownloadIdsRef = useRef<Set<string> | null>(null);
   const completedConversionIdsRef = useRef<Set<string> | null>(null);
+  const appUpdateToastShownRef = useRef(false);
 
   const currentPlaybackId = usePlayerStore((state) => state.currentId);
   const playbackQueueLength = usePlayerStore((state) => state.queue.length);
   const hydrateLibrary = useLibraryStore((state) => state.hydrate);
-  const refreshLibrarySnapshot = useLibraryStore((state) => state.refreshSnapshot);
+  const refreshLibrarySnapshot = useLibraryStore(
+    (state) => state.refreshSnapshot
+  );
   const upsertLibraryEntry = useLibraryStore((state) => state.upsert);
   const markLibraryRescanNeeded = useLibraryStore(
     (state) => state.markRescanNeeded
@@ -144,7 +158,8 @@ function App() {
   const resetStartupToast = useRuntimeHealthStore(
     (state) => state.resetStartupToast
   );
-  const hasPlaybackContext = Boolean(currentPlaybackId) || playbackQueueLength > 0;
+  const hasPlaybackContext =
+    Boolean(currentPlaybackId) || playbackQueueLength > 0;
   const autoMiniPlayer =
     hasPlaybackContext && (viewport.width < 980 || viewport.height < 580);
   const miniPlayerMode = miniPlayerPinned || autoMiniPlayer;
@@ -255,7 +270,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('kava-mini-player', miniPlayerMode);
+    document.documentElement.classList.toggle(
+      'kava-mini-player',
+      miniPlayerMode
+    );
     document.body.classList.toggle('kava-mini-player', miniPlayerMode);
 
     return () => {
@@ -362,9 +380,7 @@ function App() {
 
   useEffect(() => {
     const completedIds = new Set(
-      conversionJobs
-        .filter((job) => job.status === 'done')
-        .map((job) => job.id)
+      conversionJobs.filter((job) => job.status === 'done').map((job) => job.id)
     );
     if (completedConversionIdsRef.current === null) {
       completedConversionIdsRef.current = completedIds;
@@ -400,6 +416,44 @@ function App() {
   }, [checkRuntime, preferencesHydrated, resetStartupToast, updatesAuto]);
 
   useEffect(() => {
+    if (!preferencesHydrated) {
+      return;
+    }
+    if (!updatesAuto) {
+      appUpdateToastShownRef.current = false;
+      return;
+    }
+
+    const appTimer = window.setTimeout(() => {
+      checkForUpdatesNow()
+        .then((snapshot) => {
+          if (
+            appUpdateToastShownRef.current ||
+            snapshot.remoteError ||
+            !snapshot.updateAvailable
+          ) {
+            return;
+          }
+
+          toast.warning(
+            i18n.t('settings.system.startupIssues.appOutdated', {
+              version: snapshot.latestVersion ?? 'latest'
+            }),
+            { id: 'app-update-health' }
+          );
+          appUpdateToastShownRef.current = true;
+        })
+        .catch((error) => {
+          console.error('app: failed to check app update', error);
+        });
+    }, 5200);
+
+    return () => {
+      window.clearTimeout(appTimer);
+    };
+  }, [preferencesHydrated, updatesAuto]);
+
+  useEffect(() => {
     if (!updatesAuto || startupToastShown || !runtimeSnapshot?.remoteChecked) {
       return;
     }
@@ -416,9 +470,21 @@ function App() {
     }
     if (!runtimeSnapshot.ffmpeg.present) {
       issues.push(i18n.t('settings.system.startupIssues.ffmpegMissing'));
+    } else if (runtimeSnapshot.ffmpeg.updateAvailable) {
+      issues.push(
+        i18n.t('settings.system.startupIssues.ffmpegOutdated', {
+          version: runtimeSnapshot.ffmpeg.latestVersion ?? 'latest'
+        })
+      );
     }
     if (!runtimeSnapshot.mpv.present) {
       issues.push(i18n.t('settings.system.startupIssues.mpvMissing'));
+    } else if (runtimeSnapshot.mpv.updateAvailable) {
+      issues.push(
+        i18n.t('settings.system.startupIssues.mpvOutdated', {
+          version: runtimeSnapshot.mpv.latestVersion ?? 'latest'
+        })
+      );
     }
 
     if (issues.length === 0) {

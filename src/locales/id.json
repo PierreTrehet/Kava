@@ -190,12 +190,12 @@
       "description": "Kontrol pembaruan otomatis dan diagnostik.",
       "autoUpdateLabel": "Periksa pembaruan secara otomatis",
       "checkNow": "Periksa pembaruan sekarang",
-      "checkingNow": "Memeriksa runtime…",
+      "checkingNow": "Checking updates…",
       "updateYtdlp": "Perbarui yt-dlp",
       "updatingYtdlp": "Memperbarui yt-dlp…",
       "openLogs": "Buka folder log",
       "viewDiagnostics": "Lihat diagnostik",
-      "checkedAt": "Pemeriksaan runtime terakhir: {{value}}",
+      "checkedAt": "Last update check: {{value}}",
       "neverChecked": "tidak pernah",
       "runtimeLoading": "Mengumpulkan status dependensi runtime…",
       "localVersion": "Versi lokal: {{value}}",
@@ -204,7 +204,9 @@
       "unknownVersion": "tidak diketahui",
       "unknownPath": "belum diselesaikan",
       "latestFallback": "terbaru",
-      "updateInstalled": "yt-dlp diperbarui ke {{version}}",
+      "latestUnavailable": "belum diperiksa",
+      "remoteScope": "On Windows, Kava can check and update Kava, yt-dlp, FFmpeg and MPV automatically. Kava app updates download the latest GitHub release installer, then restart the application.",
+      "updateInstalled": "{{name}} diperbarui ke {{version}}",
       "updateAvailable": "Pembaruan tersedia ({{version}})",
       "upToDate": "Sudah terbaru",
       "updateFailed": "Tidak dapat memeriksa pembaruan",
@@ -226,17 +228,21 @@
         "error": "Pemeriksaan gagal"
       },
       "errors": {
-        "queueBusy": "Selesaikan atau hapus unduhan dalam antrean sebelum memperbarui yt-dlp.",
-        "checksumFailed": "yt-dlp yang diunduh tidak cocok dengan checksum yang diharapkan.",
-        "networkFailed": "Tidak dapat menjangkau layanan rilis resmi yt-dlp.",
-        "updateFailed": "Tidak dapat memperbarui yt-dlp sekarang."
+        "queueBusy": "Selesaikan atau hapus unduhan dan konversi yang sedang berjalan sebelum memperbarui dependensi runtime.",
+        "checksumFailed": "File runtime yang diunduh tidak cocok dengan checksum yang diharapkan.",
+        "networkFailed": "Tidak dapat menjangkau layanan rilis resmi untuk dependensi runtime.",
+        "updateFailed": "Tidak dapat memperbarui dependensi runtime ini sekarang.",
+        "unsupportedEnv": "Integrated Kava updates are only available from the installed Windows application."
       },
       "startupIssues": {
         "title": "Dependensi runtime memerlukan perhatian",
         "ytdlpMissing": "yt-dlp tidak ditemukan.",
         "ytdlpOutdated": "yt-dlp {{version}} tersedia.",
         "ffmpegMissing": "FFmpeg tidak ditemukan.",
-        "mpvMissing": "MPV tidak ditemukan."
+        "mpvMissing": "MPV tidak ditemukan.",
+        "ffmpegOutdated": "FFmpeg {{version}} tersedia.",
+        "mpvOutdated": "MPV {{version}} tersedia.",
+        "appOutdated": "Kava {{version}} is available."
       },
       "diagnostics": {
         "appVersion": "Aplikasi: {{value}}",
@@ -245,7 +251,12 @@
         "ytdlp": "yt-dlp: {{value}}",
         "ffmpeg": "FFmpeg: {{value}}",
         "mpv": "MPV: {{value}}"
-      }
+      },
+      "updateDependency": "Perbarui {{name}}",
+      "updatingDependency": "Memperbarui {{name}}…",
+      "attentionNeeded": "Perlu perhatian untuk: {{items}}",
+      "updateInstalledMany": "Installed updates: {{items}}",
+      "updatingAll": "Installing updates…"
     }
   },
   "downloads": {
