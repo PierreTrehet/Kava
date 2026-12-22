@@ -1,137 +1,137 @@
 <h1 align="center"><img src="src/assets/KavaLeafIcon.svg" width="36" alt=""> Kava</h1>
 
-<p align="center">Téléchargez, organisez et lisez vos médias sur Windows.</p>
+<p align="center">Download, organize, and play your media on Windows.</p>
 
 <p align="center">
-  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi">Télécharger Kava 0.2.0 pour Windows x64</a></strong>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0">Notes de version</a>
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe">Download Kava 0.2.0 for Windows x64</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0">Release notes</a>
   · <a href="#installation">Installation</a>
+  · <a href="README.fr.md">French README</a>
 </p>
 
-![La bibliothèque de Kava avec les vidéos à reprendre, les ajouts récents, les playlists et le lecteur audio](docs/images/kava-0.2-library.png)
+![Kava Library showing videos to resume, recently added media, playlists, folders, and the audio player](docs/images/en/library.png)
 
 ## Installation
 
-Choisissez un seul installateur. Si vous mettez Kava à jour, terminez les transferts, fermez l’application et conservez le même format d’installation.
+Choose one installer. If you're upgrading, let active transfers finish, close Kava, and use the same installer format as before.
 
-| Windows x64 | Fichier |
+| Windows x64 | Download |
 | --- | --- |
-| Installation MSI en français | [Kava_0.2.0_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi) |
-| Assistant d’installation en français ou en anglais | [Kava_0.2.0_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe) |
-| Vérification des fichiers | [Empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/SHA256SUMS.txt) |
+| Setup wizard in English or French | [Kava_0.2.0_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe) |
+| Windows Installer package in French | [Kava_0.2.0_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi) |
+| Checksums for both installers | [SHA256SUMS.txt](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/SHA256SUMS.txt) |
 
-Les deux installateurs incluent **yt-dlp, FFmpeg, FFprobe et mpv**. Kava utilise WebView2. Cette version est distribuée sans signature de code. Windows peut afficher un avertissement ou bloquer l’installation. Conservez les protections de votre poste activées.
+Both installers include **yt-dlp, FFmpeg, FFprobe, and mpv**. Kava also requires the Microsoft Edge WebView2 Runtime. This release is unsigned. Windows may display a warning or block installation. Keep your device’s security protections enabled.
 
-## Nouveautés de la version 0.2.0
+## What's new in 0.2.0
 
-### De la bibliothèque au lecteur
+### Your library and players
 
-Reprenez une vidéo là où vous l’avez laissée ou lancez une playlist. La mosaïque met les pochettes en avant. La [vue liste avec navigation réduite](docs/images/kava-0.2-compact.png) affiche la source, le format et le classement de chaque fichier. Combinez les filtres de source, de dossier et de playlist pour retrouver un titre.
+Resume a video from **Continue watching** or start a playlist. Switch from the artwork grid to [list view with the sidebar collapsed](docs/images/en/compact.png) to see each file’s format, source, playlist, and folder. Combine those filters with a title or artist search to narrow down a large collection.
 
-| Musique et file de lecture | Lecteur vidéo |
+| Now playing | Video player |
 | --- | --- |
-| [![Écoute du titre Ocean Breeze et liste des morceaux suivants](docs/images/kava-0.2-now-playing.png)](docs/images/kava-0.2-now-playing.png) | [![Vidéo en lecture avec choix des pistes, vitesse et raccourcis](docs/images/kava-0.2-video.png)](docs/images/kava-0.2-video.png) |
-| Réorganisez les prochains titres ou passez au mini-lecteur. | Choisissez une piste audio, activez les sous-titres ou passez en plein écran. |
+| [![Ocean Breeze playing with the next three tracks in the queue](docs/images/en/now-playing.png)](docs/images/en/now-playing.png) | [![Sunset Bay in the video player with playback controls and upcoming videos](docs/images/en/video.png)](docs/images/en/video.png) |
+| Reorder upcoming tracks or switch to the mini player. | Change playback speed, select an audio track, or turn on subtitles. |
 
-### Téléchargements et choix des pistes
+### Downloads and track selection
 
-Collez un lien pour lancer l’analyse. Le mode standard propose des choix simples. Le [mode expert](docs/images/kava-0.2-expert.png) permet de sélectionner un MP4 direct ou d’associer une piste audio à la vidéo. Une source muette reste téléchargeable. Pour traiter un lot, ajoutez jusqu’à **50 liens** ou sélectionnez les titres d’une playlist.
+Paste a link into **Downloads** to see the available options. Use **Standard mode** for a quick quality choice. In [Expert mode](docs/images/en/expert.png), select a direct MP4 or pair a video stream with a separate audio track. You can also save a silent video when the source has no audio.
 
-![File des téléchargements avec progression, pause, accès au fichier terminé et reprise après erreur](docs/images/kava-0.2-downloads.png)
+![Download queue with progress, pause and resume controls, a completed file, and a failed transfer ready to retry](docs/images/en/downloads.png)
 
-**Plateformes compatibles** vérifie les types de liens de 1 031 services avec yt-dlp et les incidents signalés. Au collage, Kava indique si le type de lien risque d’échouer. Les essais vidéo sur YouTube, X et Instagram sont facultatifs. [Comment lire les résultats](docs/plateformes.md).
+**Supported platforms** checks the link types that yt-dlp recognizes across 1,031 services and shows known issues. Kava can flag a problem with a specific link, such as an Instagram profile, even when individual posts work. The catalog check does not contact every site. Optional **Video tests** check sample posts on YouTube, X, and Instagram.
 
-### Conversion locale
+### Local conversion
 
-Retrouvez un média dans vos dossiers et playlists, puis choisissez votre sortie. Vous pouvez extraire un MP3, convertir une vidéo en MP4, MKV ou WebM ou copier des pistes compatibles sans réencodage.
+Find a file by playlist, folder, source, or media type. Extract an MP3 from a video, convert a video to MP4, MKV, or WebM, or use **Quick copy** to move compatible streams into another container without re-encoding.
 
-| Choisir un fichier | Régler la sortie |
+| Choose a file | Configure the output |
 | --- | --- |
-| [![Recherche dans la bibliothèque par playlist, dossier, source et type de média](docs/images/kava-0.2-picker.png)](docs/images/kava-0.2-picker.png) | [![Préparation d’un MP4 avec aperçu du nom du fichier et réglages avancés](docs/images/kava-0.2-conversion.png)](docs/images/kava-0.2-conversion.png) |
+| [![New conversion dialog filtered to videos with playlist, folder, and source selectors](docs/images/en/picker.png)](docs/images/en/picker.png) | [![MP4 conversion settings with resolution, frame rate, encoding options, and an output path preview](docs/images/en/conversion.png)](docs/images/en/conversion.png) |
 
-Les captures montrent des exemples locaux et des [médias du domaine public américain](docs/ameliorations-kava.md#essais-sur-des-sources-publiques). La file de téléchargement est simulée.
+The screenshots use local samples and [U.S. public domain media](docs/ameliorations-kava.md#essais-sur-des-sources-publiques). The download queue is simulated.
 
-## Utilisation
+## Using Kava
 
 <details>
-<summary><strong>Raccourcis, playlists, dossiers et transferts</strong></summary>
+<summary><strong>Shortcuts, playlists, folders, and transfers</strong></summary>
 
-| Besoin | Parcours |
+| Task | How to do it |
 | --- | --- |
-| Récupérer un titre | Coller un lien dans Téléchargements. En mode standard, choisir le format puis lancer le téléchargement. Les paramètres de radio automatique d’un lien YouTube sont écartés pour un titre individuel. |
-| Vérifier une source | Dans **Plateformes compatibles**, choisir **Vérifier les 1 031 plateformes** pour relancer yt-dlp. Coller une adresse affiche le diagnostic du type de lien. **Essais vidéo** vérifie séparément trois publications publiques. L’option quotidienne est facultative. |
-| Consulter un transfert | Cliquer sur la ligne pour afficher le détail. Les trois points ouvrent les actions disponibles pour ce transfert. |
-| Choisir une piste ou une qualité précise | Ouvrir le mode expert. Choisir une vidéo directe ou une vidéo avec piste audio au choix. Une source muette reste sélectionnable avec un avertissement. Pour une playlist, sélectionner les éléments à traiter. |
-| Gérer plusieurs liens | Utiliser **Ajouter plusieurs liens**. Le dialogue accepte jusqu’à 50 liens distincts et signale les doublons. Les échecs ont leur propre filtre et une action de reprise. |
-| Ajuster la navigation | Réduire le panneau avec le bouton du logo ou `Ctrl+B`. Faire glisser son bord ou utiliser les flèches sur le séparateur. Double-cliquer ou appuyer sur Entrée pour revenir à la largeur d’origine. |
-| Retrouver un fichier | Ouvrir la bibliothèque, puis `Ctrl+F`. La recherche accepte plusieurs mots et ignore les accents. Combiner favoris, source, type, format, playlist et dossier. |
-| Créer ou modifier une playlist | Utiliser le bouton **+** de la rubrique Playlists ou ouvrir **Filtres et gestion** puis **Gérer les playlists**. Cliquer sur son nom affiche ses titres. Un même média peut être transféré vers une autre playlist. La suppression d’une playlist conserve les médias. |
-| Ranger les fichiers | Créer un dossier depuis **+**, choisir les médias, vérifier la destination par type et confirmer les déplacements. Le menu reste disponible en navigation réduite. |
-| Écouter ou regarder | Lancer le média depuis la liste ou la mosaïque. Réorganiser la file audio, basculer en mini-lecteur, reprendre un programme long ou lire une vidéo en plein écran. La touche `?` affiche les raccourcis vidéo. Le mode image dans l’image dépend de la prise en charge du navigateur intégré. |
-| Choisir un média à convertir | Dans **Conversions → Nouvelle conversion**, combiner playlist, dossier, source et type avec quelques mots du titre ou de l’artiste. Appuyer sur Entrée s’il reste un seul résultat. Le menu d’un fichier permet aussi de passer directement aux réglages. |
-| Extraire un MP3 d’une vidéo locale | Cliquer sur **Extraire l’audio**, choisir une vidéo, puis le format, la piste et le dossier. Kava vérifie la présence d’une piste audio avant de proposer une sortie. |
-| Adapter une vidéo | Choisir un format et une qualité. **Copie rapide** change le conteneur sans réencoder les pistes compatibles. Utiliser les réglages avancés pour agir sur l’encodage. |
-| Retrouver le résultat | Consulter **Conversions** pour ouvrir le dossier de sortie et, après indexation, lire le nouveau fichier. Kava numérote les copies par défaut. |
-| Vérifier les outils | Dans **Réglages → Système et diagnostics**, consulter les versions, forcer une recherche, suivre ou annuler un transfert et activer les mises à jour en arrière-plan. |
+| Download one video | Paste its URL in **Downloads**. Kava ignores YouTube radio parameters when you select an individual video. |
+| Download a batch | Choose **Add multiple links** for up to 50 distinct URLs, or select individual entries from a playlist. Kava flags duplicates and lets you retry failed items. |
+| Inspect a transfer | Click the row for details. Open the three-dot menu for actions specific to that transfer. |
+| Resize the sidebar | Drag its edge or use the arrow keys on the divider. Double-click the divider to reset its width. Press **Ctrl+B** to collapse or expand the sidebar. |
+| Search the library | Press **Ctrl+F** in **Library**. Search supports multiple words and ignores accents. Combine it with favorites, source, type, format, playlist, and folder filters. |
+| Manage playlists | Click **+** next to **Playlists**, or choose **Filters and management → Manage playlists**. Removing a playlist keeps its media files. |
+| Organize files | Use **+** next to **Folders**, select the files, and review their destinations before confirming a move. |
+| Watch a video | Press **?** to see the keyboard shortcuts. Picture-in-picture depends on support in the installed WebView2 runtime. |
+| Convert a file | Open **Conversions → New conversion**, or start from a file’s menu. Press **Enter** to pick the only remaining search result. |
+| Extract audio | Choose **Extract audio**, select a video, and pick a format, audio track, and output folder. Kava checks for an audio track first. |
+| Find a converted file | Open its output folder from **Conversions**. Once indexed, the file is available for playback in the library. Kava numbers duplicate filenames by default. |
+| Check for updates | Open **Settings → System & Diagnostics** to check versions, start a manual check, or manage background updates. |
 
 </details>
 
-**Mises à jour.** À l’ouverture, Kava vérifie si une mise à jour des outils est nécessaire. Après un contrôle réussi, la prochaine vérification de l’outil a lieu sept jours plus tard. Les nouvelles tâches utilisent la version activée en arrière-plan. Pour mettre à jour l’application elle-même depuis la 0.2.0, utilisez les [versions publiées](https://github.com/PierreTrehet/Kava/releases).
+**Updates.** On startup, Kava checks whether each media tool is due for an update. After a successful check, it waits seven days before checking that tool again. New jobs use the updated tool as soon as it is ready. To upgrade Kava itself from 0.2.0, download the next installer from [GitHub Releases](https://github.com/PierreTrehet/Kava/releases).
 
-**Fichiers et dossiers.** Retirer un dossier de la bibliothèque laisse les fichiers sur le disque. La suppression de médias demande confirmation avant leur envoi à la Corbeille de Windows.
+**Files and folders.** Removing a folder from the library leaves its files on disk. Deleting media asks for confirmation before sending files to the Windows Recycle Bin.
 
-**Accès aux contenus.** Enregistrez uniquement les médias que vous avez le droit de télécharger. L’accès à un fichier peut dépendre de la plateforme, du pays et des droits associés au contenu.
+**Content access.** Only download media you have permission to save. Availability depends on the service, your location, and your access to the content.
 
-## Développer
+## Development
 
-Prérequis conseillés sous Windows x64 avec [Tauri 2](https://v2.tauri.app/start/prerequisites/) et WebView2. Utiliser Node.js 24, npm, Rust stable et les outils C++ de Visual Studio. Les versions de dépendances résolues sont conservées dans `package-lock.json` et `src-tauri/Cargo.lock`.
+For Windows x64, install Node.js 24, npm, stable Rust, and the [Tauri 2 prerequisites](https://v2.tauri.app/start/prerequisites/), including Visual Studio C++ Build Tools and WebView2. The repository includes `package-lock.json` and `src-tauri/Cargo.lock`.
 
-À la racine du dépôt, installer les dépendances puis démarrer le mode navigateur.
+From the repository root, install dependencies and start the browser demo.
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev
 ```
 
-L’interface de démonstration utilise des données fictives. Elle ne télécharge aucun média réel. Pour préparer les outils vérifiés puis lancer Tauri sur Windows, exécuter les commandes suivantes dans le même répertoire.
+The demo uses sample data and simulates downloads. To prepare the media tools and launch the native Windows app, stop the demo and run these commands in the same directory.
 
 ```powershell
 npm.cmd run runtime:windows
 npm.cmd run tauri -- dev
 ```
 
-Les binaires multimédias ne sont pas suivis dans Git. Consulter le [guide Windows](docs/windows-packaging.md) pour isoler les essais du profil habituel et créer un installateur.
+Media binaries are downloaded separately and verified during preparation. The [Windows build guide](docs/windows-packaging.md) explains how to isolate a test profile and build an installer.
 
 <details>
-<summary><strong>Vérifier les changements</strong></summary>
+<summary><strong>Build and test commands</strong></summary>
 
-| Commande | Ce qui est testé |
+| Command | Coverage |
 | --- | --- |
-| `npm run lint` | Analyse statique du code TypeScript avec Oxlint |
-| `npm test` | Historique, arrivées concurrentes, liens, catalogue de sources, playlists, filtres de conversion, langues, lecture et configuration des signatures |
-| `npm run build` | Typage et génération de l’interface Vite |
-| `npm run test:browser` | Interface complète, incidents, historique récent, alertes au collage, nouvelles tentatives, sélection sur 5 000 médias, préparation d’une conversion et lecture vidéo avec Playwright. Le pont Tauri est simulé. |
-| `npm run test:languages` | Treize écrans dans chacune des dix langues des réglages, dont la présentation de droite à gauche |
-| `npm run test:library` | Bibliothèque de 5 000 éléments, classement en lot, échecs d’enregistrement, recherche, changement de vue, formats de vignettes et reprise audio |
-| `npm run test:audio` | IPC de mpv sous Windows avec sortie audio silencieuse et échantillons synthétiques |
-| `npm run test:download` | yt-dlp, FFmpeg et FFprobe sous Windows sur un serveur temporaire limité à la boucle locale |
-| `npm run test:platforms:offline` | Contrôle des exemples et des lecteurs intégrés avec le moteur local, sans requête réseau |
-| `npm run preview:platforms` | Aperçu sur cet ordinateur avec contrôle réel des plateformes et téléchargements simulés |
-| `npm run test:platforms` | Comparaison du catalogue au moteur local, lecture des incidents publics et test des formats des trois exemples, sans enregistrer les médias |
-| `npm run test:sources` | Essai réseau facultatif sur [YouTube, X et Instagram](docs/ameliorations-kava.md#essais-sur-des-sources-publiques), sans cookies. Contrôle les fichiers, les vignettes et la lecture. |
-| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Tests Rust sans dépendance aux sites de diffusion |
-| `npm audit` et `cargo audit` | Avis connus pour les dépendances verrouillées. Exécuter `cargo audit` depuis `src-tauri` avec cargo-audit installé. |
+| `npm run lint` | Static analysis with Oxlint |
+| `npm test` | Queue updates, links, platform catalog, playlists, conversion filters, translations, playback, and signing configuration |
+| `npm run build` | TypeScript checks and Vite production build |
+| `npm run test:browser` | Playwright coverage of downloads, platform checks, library selection, conversion, and video playback with a simulated desktop bridge |
+| `npm run test:languages` | Thirteen screens in each of ten languages, including right-to-left layouts |
+| `npm run test:library` | Search, selection, scrolling, artwork, and playback with 5,000 library items |
+| `npm run test:audio` | Native mpv playback of generated samples with muted output on Windows |
+| `npm run test:download` | yt-dlp, FFmpeg, and FFprobe against a local test server |
+| `npm run test:platforms:offline` | Offline check of all catalog examples and embedded players with the prepared yt-dlp binary |
+| `npm run preview:platforms` | Local preview with real platform checks and simulated media downloads |
+| `npm run test:platforms` | Catalog check, published issues, and format detection for three sample posts without saving media |
+| `npm run test:sources` | Optional live tests on YouTube, X, and Instagram without browser cookies, including file, artwork, and playback checks |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Rust tests that do not require live media services |
+| `npm audit` and `cargo audit` | Known dependency advisories. Run `cargo audit` from `src-tauri` with cargo-audit installed. |
 
-Les tests Windows qui utilisent les outils demandent d’abord `npm run runtime:windows`. Playwright utilise Edge sous Windows. Sous Linux, installer Chromium pour Playwright et FFmpeg pour les essais vidéo.
+Run `npm run runtime:windows` before Windows tests that use the media tools. Playwright uses Edge on Windows. On Linux, install Chromium for Playwright and FFmpeg for video tests.
 
 </details>
 
-## Documentation
+## Technical documentation
 
-- [Comparaison de l’interface et de la maquette](design-qa.md)
-- [État des plateformes, limites et origine des logos](docs/plateformes.md)
-- [Architecture et stockage](docs/architecture.md)
-- [Préparation de Windows et mises à jour](docs/windows-packaging.md)
-- [Résultats, limites et propositions pour la suite](docs/ameliorations-kava.md)
+The following guides are in French.
 
-Le code de Kava est distribué sous [licence MIT](LICENSE). Les marques, logos et outils tiers conservent leurs licences respectives.
+- [Interface review and screenshots](design-qa.md)
+- [Platform status, limitations, and logo sources](docs/plateformes.md)
+- [Architecture and storage](docs/architecture.md)
+- [Windows packaging and updates](docs/windows-packaging.md)
+- [Test results, limitations, and proposed features](docs/ameliorations-kava.md)
+
+Kava is licensed under the [MIT License](LICENSE). Third-party tools, trademarks, and logos remain subject to their respective licenses.
