@@ -1,0 +1,447 @@
+.kava-shell {
+  --rail: clamp(
+    188px,
+    var(--preferred-rail, clamp(198px, 17vw, 242px)),
+    min(400px, 36vw)
+  );
+  --compact-rail: clamp(56px, 4.4vw, 66px);
+  --rail-gap: clamp(8px, 0.83vw, 12px);
+  --rail-font: clamp(0.875rem, 1.06vw, 0.9375rem);
+  --rail-icon: clamp(19px, 1.45vw, 21px);
+  --rail-row: clamp(36px, 4.4vh, 41px);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper);
+  color: var(--ink);
+}
+.kava-workspace {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+}
+.kava-workspace > main {
+  display: flex;
+  flex-flow: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  container: workspace / inline-size;
+}
+.kava-shell > footer {
+  flex: none;
+}
+.kava-shell.is-mini .kava-workspace {
+  display: none;
+}
+.kava-shell.is-mini > footer {
+  height: 100%;
+}
+.kava-shell.is-compact {
+  --rail: var(--compact-rail);
+}
+.kava-rail {
+  position: relative;
+  display: flex;
+  flex-flow: column;
+  min-height: 0;
+  background: var(--forest);
+  color: #fffbf1;
+  font-weight: 505;
+  font-size: var(--rail-font);
+  letter-spacing: -0.025em;
+  line-height: 1.3;
+  border-bottom: 1px solid #8b9738;
+}
+.rail-brand {
+  display: flex;
+  align-items: center;
+  flex: none;
+  justify-content: space-between;
+  padding: clamp(12px, 1.85vh, 20px) calc(var(--rail-gap) * 1.4)
+    clamp(10px, 1.5vh, 16px);
+  gap: 8px;
+}
+.rail-logo {
+  position: relative;
+  display: block;
+  width: 62%;
+  max-width: 124px;
+}
+.rail-logo img {
+  display: block;
+  width: 100%;
+}
+/* The wordmark starts after the leaf in the supplied SVG. Tint only the
+   letters for the dark rail, keeping the original leaf and geometry. */
+.kava-rail[data-collapsed='false'] .rail-logo::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #fffaf0;
+  mask: url('../../assets/Kava logo.svg') center / contain no-repeat;
+  clip-path: inset(0 0 0 36%);
+}
+.rail-add,
+.rail-toggle {
+  display: grid;
+  place-items: center;
+  width: 2em;
+  height: 2em;
+  border-radius: 9px;
+  flex: none;
+}
+.rail-toggle svg {
+  width: 1.5em;
+  height: 1.5em;
+  stroke-width: 1.45;
+}
+.rail-add svg {
+  width: 1.35em;
+  height: 1.35em;
+}
+.kava-rail nav,
+.rail-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kava-rail nav {
+  flex: 1;
+}
+.rail-scroll {
+  padding-inline: var(--rail-gap);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #889c6e transparent;
+}
+.rail-scroll > * {
+  flex: none;
+}
+.rail-action,
+.rail-item {
+  display: flex;
+  align-items: center;
+  gap: 0.9em;
+  width: 100%;
+  padding-inline: 0.85em 0.6em;
+  border-radius: 99px;
+  min-height: var(--rail-row);
+  position: relative;
+  letter-spacing: inherit;
+  transition: background-color 0.13s;
+}
+.rail-action > svg,
+.rail-item > svg:first-child {
+  flex: none;
+  width: var(--rail-icon);
+  height: var(--rail-icon);
+  stroke-width: 1.7;
+}
+.kava-rail button:hover {
+  background: #ffffff14;
+}
+.kava-rail button:focus-visible,
+.k-player button:focus-visible {
+  outline-color: var(--gold);
+  outline-offset: 1px;
+}
+.kava-rail .rail-action[aria-current],
+.rail-heading button[aria-current] {
+  background: #385222;
+  color: #fffdf3;
+  font-weight: 610;
+}
+.rail-heading button[aria-current] {
+  color: var(--gold);
+  background: none;
+}
+.rail-action[aria-current] > svg,
+.rail-item[aria-current] > svg {
+  color: var(--gold);
+}
+.rail-count {
+  margin-inline-start: auto;
+  font-size: 0.75em;
+  border-radius: 50px;
+  background: var(--gold);
+  color: var(--forest);
+  padding: 2px 7px;
+  font-weight: 800;
+}
+.rail-section {
+  position: relative;
+  margin-top: 0.53em;
+  padding-top: 0.4em;
+}
+.rail-section::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  inset-inline: 0.8em;
+  border-top: 1px solid #818e39;
+}
+.rail-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  margin-bottom: 0.17em;
+  margin-inline-start: 0.85em;
+  font-weight: 800;
+}
+.rail-heading button:first-child {
+  padding-block: 0.28em;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.rail-heading button:first-child:hover {
+  background: transparent;
+  color: var(--gold);
+}
+.rail-item {
+  min-height: calc(var(--rail-row) * 0.88);
+  font-size: 0.96em;
+  border-radius: 10px;
+  gap: 1em;
+  padding-block: 0.17em;
+}
+.rail-item[aria-current] {
+  background: #ffffff0b;
+  box-shadow: inset 3px 0 var(--gold);
+}
+.rail-item:dir(rtl)[aria-current] {
+  box-shadow: inset -3px 0 var(--gold);
+}
+.playlists .rail-item {
+  min-height: calc(var(--rail-row) * 1.2);
+}
+.rail-item > svg:first-child {
+  margin-inline-start: 0.24em;
+  margin-inline-end: 0.25em;
+}
+.rail-new {
+  font-size: 0.8em;
+  text-align: start;
+  margin-inline: 0.7em;
+  color: #d5e2c8;
+  padding: 0.55em 0.25em;
+  border-radius: 8px;
+}
+.collection-cover {
+  display: grid;
+  width: clamp(34px, 3.25vw, 46px);
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 16%;
+  background: #dfe9d0;
+  color: var(--green);
+  flex: none;
+  overflow: hidden;
+}
+.rail-item .collection-cover {
+  width: clamp(32px, 4.25vh, 40px);
+}
+.rail-botanical {
+  flex: 1 0 0px;
+  min-height: 0;
+  background: url('../../assets/hibiscus.webp') center top / 100% 100% no-repeat;
+  max-height: calc(var(--rail) * 1.07);
+  margin-top: auto;
+  margin-bottom: calc(-1 * min(8.4vh, 88px));
+  pointer-events: none;
+}
+.rail-settings {
+  position: relative;
+  padding: clamp(10px, 1.9vh, 20px) var(--rail-gap);
+  margin-top: auto;
+  flex: none;
+}
+.rail-settings .rail-action {
+  text-shadow: 0 1px 4px #002012;
+  width: auto;
+  padding-inline-end: 1.3em;
+}
+.rail-settings .rail-action:hover {
+  background-color: var(--forest-hover);
+}
+.is-compact .rail-brand {
+  flex-direction: column;
+  gap: clamp(8px, 1.8vh, 18px);
+  padding: clamp(12px, 2vh, 24px) 0 clamp(10px, 1.7vh, 18px);
+  border-bottom: 1px solid #818e39;
+  margin-inline: auto;
+  width: 60%;
+  margin-bottom: 1em;
+}
+.is-compact .rail-logo {
+  width: 84%;
+  background: none;
+}
+.is-compact .rail-action {
+  justify-content: center;
+  padding: 0;
+  width: 100%;
+  height: calc(var(--rail-row) * 1.12);
+}
+.is-compact .rail-count {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 0;
+  font-size: 11px;
+  padding: 1px 5px;
+}
+.is-compact .rail-section {
+  margin-top: 0.8em;
+  padding-top: 0.7em;
+}
+.is-compact .rail-section::before {
+  inset-inline: 0.25em;
+}
+.is-compact .folders {
+  margin-top: 0;
+  padding-top: 0;
+}
+.is-compact .folders::before {
+  display: none;
+}
+.rail-popover.k-panel {
+  position: fixed;
+  z-index: 60;
+  inset-inline-start: clamp(54px, 4.25vw, 64px);
+  width: min(355px, calc(100vw - 106px));
+  max-height: calc(100dvh - 24px);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+.rail-popover .rail-item {
+  gap: 12px;
+  padding: 0.35em;
+  min-height: 48px;
+  flex: none;
+  font-weight: 700;
+}
+.rail-popover .rail-item:hover {
+  background: var(--soft);
+}
+.rail-popover .k-button.primary {
+  margin-top: 6px;
+}
+.rail-popover .rail-item small {
+  font-weight: 550;
+  color: var(--muted-ink);
+}
+@media (max-height: 780px) {
+  .kava-shell {
+    --rail-row: 35px;
+    --rail-font: clamp(0.875rem, 1.04vw, 0.925rem);
+    --rail-icon: 19px;
+  }
+  .rail-brand {
+    padding-block: 11px;
+  }
+  .rail-logo {
+    max-width: 112px;
+  }
+  .rail-section {
+    margin-top: 0.36em;
+    padding-top: 0.24em;
+  }
+  .rail-settings {
+    padding-block: 14px;
+  }
+  .rail-settings .rail-action:not([aria-current], :hover) {
+    background: #0d341adc;
+  }
+  .rail-botanical {
+    margin-bottom: -55px;
+    background-position: center 42%;
+    background-size: 100% auto;
+    mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      #000 18%,
+      #000 74%,
+      transparent
+    );
+  }
+}
+@media (max-height: 660px) {
+  .rail-botanical {
+    background-size: contain;
+    margin-bottom: 0;
+  }
+  .kava-shell {
+    --rail-row: 33px;
+    --rail-font: 0.875rem;
+  }
+  .rail-brand {
+    padding-block: 7px;
+  }
+  .rail-logo {
+    max-width: 112px;
+  }
+  .rail-settings {
+    padding-block: 8px;
+  }
+}
+@media (max-width: 760px) {
+  .kava-shell:not(.is-compact) .kava-rail {
+    position: absolute;
+    z-index: 22;
+    inset-block: 0;
+    width: min(268px, 88vw);
+    box-shadow: 10px 0 32px #14332126;
+  }
+  .kava-shell:not(.is-compact) .kava-workspace {
+    grid-template-columns: var(--compact-rail) minmax(0, 1fr);
+  }
+  .kava-shell:not(.is-compact) .kava-workspace > main {
+    grid-column: 2;
+  }
+  .kava-workspace {
+    position: relative;
+  }
+  .rail-shade {
+    position: absolute;
+    inset: 0;
+    background: #031e1859;
+    z-index: 21;
+  }
+  .rail-botanical {
+    background-size: cover;
+  }
+}
+@media (max-height: 660px) {
+  .rail-botanical {
+    display: none;
+  }
+}
+
+.rail-resize {
+  position: absolute;
+  z-index: 14;
+  inset-block: 0;
+  inset-inline-end: -4px;
+  width: 9px;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.rail-resize::before {
+  content: '';
+  position: absolute;
+  inset: 0 3px;
+  background: var(--gold);
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.rail-resize:is(:focus-visible, :hover, :active)::before {
+  opacity: 1;
+}

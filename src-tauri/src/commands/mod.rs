@@ -1,15 +1,11 @@
 use std::collections::{HashMap, HashSet};
-use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use anyhow::anyhow;
-use chrono::{DateTime, Duration, Utc};
-use directories::ProjectDirs;
 #[cfg(target_os = "windows")]
 use once_cell::sync::Lazy;
 #[cfg(target_os = "windows")]
@@ -17,16 +13,15 @@ use parking_lot::Mutex;
 use sanitize_filename::sanitize;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::api::{os, shell};
-use tauri::{AppHandle, Manager, State, Window};
-use tracing::{error, info, warn};
+use tauri::{AppHandle, Emitter, Manager, State, Window};
+use time::{format_description::well_known::Rfc3339, Duration, OffsetDateTime};
+use tracing::warn;
 use uuid::Uuid;
 use walkdir::WalkDir;
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE,
-    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
-    DWMWCP_ROUND,
+    DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_ROUND,
 };
 #[cfg(target_os = "windows")]
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -39,16 +34,16 @@ use crate::conversion::{emit_conversion_event, emit_conversion_removed, spawn_co
 use crate::conversion_plan::ConversionPlan;
 use crate::db::{
     utc_now_string, DownloadMetaRecord, FolderRecord, LibraryCacheRecord, LibraryRecord,
-    LicenseRecord, PlaylistRecord, PreferencesRecord,
+    LicenseRecord, PreferencesRecord,
 };
 use crate::runtime::{self, RuntimeHealthSnapshot};
 use crate::state::{
-    AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobError, JobState,
-    Source, TargetKind, VideoFormat,
+    AppState, AudioFormat, ConversionJob, ConversionStatus, DownloadJob, JobState, PlaylistEdit,
+    PlaylistReceipt, Source, TargetKind, VideoFormat,
 };
-use crate::worker::{emit_job_event, emit_job_removed, spawn_download_worker};
+use crate::worker::{emit_job_batch, emit_job_event, emit_job_removed, start_available};
 use crate::{
-    media::{self, normalize_source, BinaryStatus, PlaylistDetails},
+    media::{self, infer_source_from_url, normalize_source, BinaryStatus, PlaylistDetails},
     path_utils::{normalize_path, normalize_path_str},
     player::{MediaKind, PlayerSnapshot},
 };
@@ -58,6 +53,7 @@ static WINDOW_STYLE_CACHE: Lazy<Mutex<HashMap<isize, (isize, isize)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
 const LIBRARY_RESCAN_EVENT: &str = "library://rescan";
+static LIBRARY_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static LIBRARY_RESCAN_RUNNING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Serialize, Clone)]
@@ -68,42 +64,107 @@ pub struct LibraryRescanEventPayload {
 }
 
 fn emit_library_rescan_event(app: &AppHandle, payload: LibraryRescanEventPayload) {
-    if let Err(error) = app.emit_all(LIBRARY_RESCAN_EVENT, payload) {
+    if let Err(error) = app.emit(LIBRARY_RESCAN_EVENT, payload) {
         tracing::warn!(target = "kava", %error, "failed to emit library rescan event");
     }
 }
 
-fn infer_source_from_url(url: &str) -> Option<&'static str> {
-    let lower = url.trim().to_ascii_lowercase();
-    if lower.is_empty() {
-        return None;
+// Validate at the IPC boundary and again before launching persisted jobs.
+pub(crate) fn download_url(raw: &str, single: bool) -> Result<String, String> {
+    let value = raw.trim();
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return Err("Invalid URL".into());
     }
-    if lower.contains("youtube.com") || lower.contains("youtu.be") || lower.contains("ytimg.com") {
-        return Some("youtube");
-    }
-    if lower.contains("soundcloud.com") {
-        return Some("soundcloud");
-    }
-    if lower.contains("tiktok.com") {
-        return Some("tiktok");
-    }
-    if lower.contains("twitch.tv") {
-        return Some("twitch");
-    }
-    if lower.contains("instagram.com") || lower.contains("cdninstagram.com") {
-        return Some("instagram");
-    }
-    if lower.contains("twitter.com") || lower.contains("x.com") {
-        return Some("twitter");
-    }
-    if lower.contains(".rss")
-        || lower.contains("/feed")
-        || lower.contains("podcast")
-        || lower.contains("rssfeed")
+    let mut url = url::Url::parse(value).map_err(|_| "Invalid URL")?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
     {
-        return Some("rss");
+        return Err("Invalid URL".into());
     }
-    None
+    let host = url.host_str().unwrap_or_default();
+    if single
+        && (host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be")
+        && (url.path() == "/watch" && url.query_pairs().any(|(k, v)| k == "v" && !v.is_empty())
+            || host == "youtu.be" && url.path().len() > 1)
+        && url
+            .query_pairs()
+            .any(|(k, v)| k == "start_radio" || k == "list" && v.starts_with("RD"))
+    {
+        let params: Vec<_> = url
+            .query_pairs()
+            .filter(|(k, _)| !matches!(k.as_ref(), "list" | "index" | "start_radio"))
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        url.set_query(None);
+        if !params.is_empty() {
+            url.query_pairs_mut().extend_pairs(params);
+        }
+    }
+    Ok(url.into())
+}
+
+fn safe_local_path(raw: &str) -> Result<PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+        return Err("Chemin invalide".into());
+    }
+    let path = PathBuf::from(normalize_path_str(trimmed).as_ref());
+    if !path.is_absolute()
+        || path.parent().is_none()
+        || path
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err("Chemin absolu local requis".into());
+    }
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+        || path.components().any(
+            |p| matches!(p, std::path::Component::Normal(n) if n.to_string_lossy().contains(':')),
+        )
+    {
+        return Err("Chemin local requis".into());
+    }
+    Ok(path)
+}
+
+pub(crate) fn checked_media_path(state: &AppState, path: &Path) -> Result<PathBuf, String> {
+    let path = safe_local_path(&path.to_string_lossy())?;
+    if infer_kind_from_path(&path).is_none() || !path.is_file() || path.is_symlink() {
+        return Err("Fichier multimédia invalide".into());
+    }
+    let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+    let custom = state
+        .folders()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|folder| (PathBuf::from(folder.path), "mixed"))
+        .collect::<Vec<_>>();
+    let in_library = directories_to_scan(state, &custom)
+        .iter()
+        .any(|(base, _)| resolved.starts_with(base));
+    if !in_library
+        && !state
+            .is_known_media(&normalize_path(&resolved))
+            .map_err(|e| e.to_string())?
+    {
+        return Err("Fichier en dehors de la bibliothèque".into());
+    }
+    Ok(path)
+}
+
+#[tauri::command]
+pub async fn directory_exists(path: String) -> Result<bool, String> {
+    Ok(safe_local_path(&path)?.is_dir())
+}
+
+#[tauri::command]
+pub async fn directory_create(path: String) -> Result<(), String> {
+    tokio::fs::create_dir_all(safe_local_path(&path)?)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn source_display_label(source: &str) -> Option<&'static str> {
@@ -119,44 +180,6 @@ fn source_display_label(source: &str) -> Option<&'static str> {
     }
 }
 
-fn is_cross_device_error(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(17) | Some(18))
-}
-
-fn ensure_unique_destination(dir: &Path, file_name: &OsStr) -> PathBuf {
-    let candidate = dir.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-
-    let file_path = Path::new(file_name);
-    let mut stem = file_path
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| file_name.to_string_lossy().to_string());
-    if stem.trim().is_empty() {
-        stem = "media".into();
-    }
-    let extension = file_path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_string());
-
-    let mut index = 1;
-    loop {
-        let candidate_name = match extension.as_deref() {
-            Some(ext) => format!("{stem} ({index}).{ext}"),
-            None => format!("{stem} ({index})"),
-        };
-        let next_path = dir.join(candidate_name);
-        if !next_path.exists() {
-            return next_path;
-        }
-        index += 1;
-    }
-}
-
 fn infer_kind_from_path(path: &Path) -> Option<TargetKind> {
     let ext = path.extension()?.to_str()?.trim();
     if ext.is_empty() {
@@ -164,94 +187,101 @@ fn infer_kind_from_path(path: &Path) -> Option<TargetKind> {
     }
     let lower = ext.to_ascii_lowercase();
     let ext_ref = lower.as_str();
-    if AUDIO_EXTENSIONS
-        .iter()
-        .any(|candidate| ext_ref == *candidate)
-    {
+    if AUDIO_EXTENSIONS.contains(&ext_ref) {
         return Some(TargetKind::Audio);
     }
-    if VIDEO_EXTENSIONS
-        .iter()
-        .any(|candidate| ext_ref == *candidate)
-    {
+    if VIDEO_EXTENSIONS.contains(&ext_ref) {
         return Some(TargetKind::Video);
     }
     None
 }
 
-fn resolve_sidecar_artwork_path(media_path: &Path) -> Option<String> {
-    let parent = media_path.parent()?;
-    let stem = media_path.file_stem()?.to_str()?.trim();
-    if stem.is_empty() {
-        return None;
-    }
-
-    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
-    let entries = fs::read_dir(parent).ok()?;
-
-    for entry in entries.flatten() {
-        let candidate = entry.path();
-        if !candidate.is_file() {
-            continue;
-        }
-        if candidate == media_path {
-            continue;
-        }
-        let candidate_stem = match candidate.file_stem().and_then(|value| value.to_str()) {
-            Some(value) if value.eq_ignore_ascii_case(stem) => value,
-            _ => continue,
-        };
-        if candidate_stem.is_empty() {
-            continue;
-        }
-        let extension = match candidate.extension().and_then(|ext| ext.to_str()) {
-            Some(ext) => ext.to_ascii_lowercase(),
-            None => continue,
-        };
-        let priority = match extension.as_str() {
-            "png" => 0,
-            "jpg" | "jpeg" => 1,
-            "webp" => 2,
-            "bmp" => 3,
-            "gif" => 4,
-            _ => continue,
-        };
-        candidates.push((priority, candidate));
-    }
-
-    candidates
-        .into_iter()
-        .min_by_key(|(priority, _)| *priority)
-        .map(|(_, path)| normalize_path(&path))
+// A single directory listing per scan, instead of one listing for each song.
+#[derive(Default)]
+struct CoverIndex {
+    folders: HashMap<PathBuf, HashMap<String, (u8, String)>>,
 }
 
-fn relocate_media_file(source_path: &Path, destination_dir: &Path) -> Result<PathBuf, String> {
-    fs::create_dir_all(destination_dir).map_err(|err| format!("MOVE_FAILED: {}", err))?;
+impl CoverIndex {
+    fn find(&mut self, media: &Path) -> Option<String> {
+        let folder = media.parent()?;
+        let stem = media.file_stem()?.to_str()?.to_lowercase();
+        let entries = self.folders.entry(folder.to_owned()).or_insert_with(|| {
+            let mut covers: HashMap<String, (u8, String)> = HashMap::new();
+            let Ok(children) = fs::read_dir(folder) else {
+                return covers;
+            };
+            for child in children.flatten() {
+                let candidate = child.path();
+                let Some(ext) = candidate.extension().and_then(OsStr::to_str) else {
+                    continue;
+                };
+                let priority = match ext.to_ascii_lowercase().as_str() {
+                    "png" => 0,
+                    "jpg" | "jpeg" => 1,
+                    "webp" => 2,
+                    "avif" => 3,
+                    "bmp" => 4,
+                    "gif" => 5,
+                    _ => continue,
+                };
+                if !child.file_type().is_ok_and(|kind| kind.is_file()) {
+                    continue;
+                }
+                let Some(key) = candidate.file_stem().and_then(OsStr::to_str) else {
+                    continue;
+                };
+                let key = key.to_lowercase();
+                if covers.get(&key).is_none_or(|(rank, _)| priority < *rank) {
+                    covers.insert(key, (priority, normalize_path(&candidate)));
+                }
+            }
+            covers
+        });
+        entries
+            .get(&stem)
+            .or_else(|| {
+                // A shared album cover is a last resort for music, never for videos.
+                matches!(infer_kind_from_path(media), Some(TargetKind::Audio))
+                    .then(|| {
+                        ["cover", "folder", "front", "album"]
+                            .into_iter()
+                            .find_map(|key| entries.get(key))
+                    })
+                    .flatten()
+            })
+            .map(|(_, path)| path.clone())
+    }
+}
 
+async fn relocate_media_file(
+    source_path: &Path,
+    destination_dir: &Path,
+) -> Result<PathBuf, String> {
+    tokio::fs::create_dir_all(destination_dir)
+        .await
+        .map_err(|err| format!("MOVE_FAILED: {err}"))?;
     let file_name = source_path
         .file_name()
         .ok_or_else(|| "Nom de fichier introuvable".to_string())?;
-
-    let mut destination_path = destination_dir.join(file_name);
-    if destination_path == source_path {
-        return Ok(destination_path);
+    let desired = destination_dir.join(file_name);
+    if desired == source_path
+        || (source_path.parent().is_some_and(|dir| {
+            dir.canonicalize()
+                .is_ok_and(|p| Some(p) == destination_dir.canonicalize().ok())
+        }))
+    {
+        return Ok(source_path.to_owned());
     }
-
-    if destination_path.exists() {
-        destination_path = ensure_unique_destination(destination_dir, file_name);
-    }
-
-    match fs::rename(source_path, &destination_path) {
-        Ok(_) => Ok(destination_path),
-        Err(err) if is_cross_device_error(&err) => {
-            fs::copy(source_path, &destination_path)
-                .map_err(|copy_err| format!("MOVE_FAILED: {}", copy_err))?;
-            fs::remove_file(source_path)
-                .map_err(|remove_err| format!("MOVE_FAILED: {}", remove_err))?;
-            Ok(destination_path)
+    for index in 0..10000 {
+        let candidate = crate::path_utils::numbered_path(&desired, index);
+        match crate::path_utils::move_no_replace(source_path, &candidate).await {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("MOVE_FAILED: {e}")),
         }
-        Err(err) => Err(format!("MOVE_FAILED: {}", err)),
     }
+    Err("MOVE_FAILED: Trop de fichiers du même nom".into())
 }
 
 const FREE_PLAN_QUOTA: u32 = 10;
@@ -261,8 +291,6 @@ const DEFAULT_LANGUAGE_CODE: &str = "fr";
 #[derive(Debug, Deserialize)]
 pub struct AnalyzeUrlPayload {
     pub url: String,
-    #[serde(rename = "cookiesProfile")]
-    pub cookies_profile: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -360,32 +388,45 @@ pub struct PlaylistEntryInfo {
 }
 
 #[tauri::command]
-pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeUrlResponse {
-    tracing::info!(
-        target = "kava",
-        url = %payload.url,
-        "analyze_url invoked"
-    );
-    let playlist_result = media::inspect_playlist(&app, &payload.url).await;
-    if let Ok(Some(details)) = playlist_result {
-        let playlist_info = map_playlist_details(details.clone());
-        let meta = map_playlist_meta(&payload.url, &details);
-        return AnalyzeUrlResponse {
-            ok: true,
-            meta: Some(meta),
-            playlist: Some(playlist_info),
-            reason: None,
-        };
-    } else if let Err(error) = playlist_result.as_ref() {
-        tracing::debug!(
-            target = "kava",
-            url = %payload.url,
-            %error,
-            "playlist inspection failed; attempting single-item analysis"
-        );
-    }
-
-    match media::analyze_with_ytdlp(&app, &payload.url).await {
+pub async fn analyze_url(app: AppHandle, mut payload: AnalyzeUrlPayload) -> AnalyzeUrlResponse {
+    payload.url = match download_url(&payload.url, true) {
+        Ok(url) => url,
+        Err(reason) => {
+            return AnalyzeUrlResponse {
+                ok: false,
+                meta: None,
+                playlist: None,
+                reason: Some(reason),
+            }
+        }
+    };
+    tracing::info!(target = "kava", "analyze_url invoked");
+    // A YouTube watch URL without a list never needs a separate playlist extraction.
+    let single_video = url::Url::parse(&payload.url).ok().is_some_and(|url| {
+        let host = url.host_str().unwrap_or_default();
+        (host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be")
+            && (url.path() == "/watch" || url.path().starts_with("/shorts/") || host == "youtu.be")
+            && !url.query_pairs().any(|(k, _)| k == "list")
+    });
+    let inspection = if single_video {
+        Ok(media::Inspection::Incomplete)
+    } else {
+        media::inspect_playlist(&app, &payload.url).await
+    };
+    let analysis = match inspection {
+        Ok(media::Inspection::Playlist(details)) => {
+            let meta = map_playlist_meta(&payload.url, &details);
+            return AnalyzeUrlResponse {
+                ok: true,
+                meta: Some(meta),
+                playlist: Some(map_playlist_details(details)),
+                reason: None,
+            };
+        }
+        Ok(media::Inspection::Single(value)) => Ok(value),
+        _ => media::analyze_with_ytdlp(&app, &payload.url).await,
+    };
+    match analysis {
         Ok(value) => match map_meta(&payload.url, &value) {
             Some(meta) => AnalyzeUrlResponse {
                 ok: true,
@@ -401,12 +442,8 @@ pub async fn analyze_url(app: AppHandle, payload: AnalyzeUrlPayload) -> AnalyzeU
             },
         },
         Err(error) => {
-            tracing::warn!(
-                target = "kava",
-                url = %payload.url,
-                %error,
-                "analyze via yt-dlp failed"
-            );
+            // Extractor messages may contain a signed query string or a private URL.
+            tracing::warn!(target = "kava", "analyze via yt-dlp failed");
             AnalyzeUrlResponse {
                 ok: false,
                 meta: None,
@@ -428,8 +465,6 @@ pub struct EnqueueDownloadPayload {
     pub video_fmt: Option<VideoFormat>,
     #[serde(rename = "formatId")]
     pub format_id: Option<String>,
-    #[serde(rename = "outTemplate")]
-    pub out_template: Option<String>,
     pub meta: Option<EnqueueDownloadMeta>,
     pub playlist: Option<EnqueueDownloadPlaylist>,
 }
@@ -460,15 +495,9 @@ pub struct EnqueueDownloadPlaylist {
 
 #[derive(Debug, Deserialize)]
 pub struct EnqueueDownloadPlaylistEntry {
-    #[serde(rename = "videoId")]
-    pub video_id: Option<String>,
-    pub url: String,
-    pub title: Option<String>,
     pub uploader: Option<String>,
     #[serde(rename = "durationSec")]
     pub duration_sec: Option<u64>,
-    #[serde(rename = "licenseLabel")]
-    pub license_label: Option<String>,
     #[serde(rename = "thumbUrl")]
     pub thumb_url: Option<String>,
     pub index: Option<u32>,
@@ -478,6 +507,36 @@ pub struct EnqueueDownloadPlaylistEntry {
 pub struct EnqueueDownloadResponse {
     pub id: String,
     pub ids: Vec<String>,
+}
+
+// Compact contiguous ranges to keep large selections within the Windows
+// command-line length limit. Never silently expand a missing index to "all".
+fn playlist_selection(indices: impl Iterator<Item = Option<u32>>) -> Result<String, String> {
+    let mut values: Vec<_> = indices
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Index de playlist absent")?;
+    values.sort_unstable();
+    if values.is_empty() || values[0] == 0 || values.windows(2).any(|w| w[0] == w[1]) {
+        return Err("Sélection de playlist invalide".into());
+    }
+    let mut ranges = Vec::new();
+    let mut remaining = values.into_iter().peekable();
+    while let Some(first) = remaining.next() {
+        let mut last = first;
+        while let Some(end) = remaining.next_if(|&n| last.checked_add(1) == Some(n)) {
+            last = end;
+        }
+        ranges.push(if first == last {
+            first.to_string()
+        } else {
+            format!("{first}:{last}")
+        });
+    }
+    let selection = ranges.join(",");
+    if selection.len() > 16_384 {
+        return Err("Sélection de playlist trop longue".into());
+    }
+    Ok(selection)
 }
 
 #[tauri::command]
@@ -493,11 +552,17 @@ pub async fn enqueue_download(
         audio_fmt,
         video_fmt,
         format_id,
-        out_template: _,
         meta,
         playlist,
     } = payload;
 
+    let url = download_url(&url, playlist.is_none())?;
+    if format_id.as_ref().is_some_and(|v| {
+        v.is_empty() || v.starts_with('-') || v.len() > 1024 || v.chars().any(char::is_control)
+    }) || playlist.as_ref().is_some_and(|p| p.entries.len() > 10000)
+    {
+        return Err("Sélection invalide".into());
+    }
     let source = payload_source
         .as_deref()
         .map(Source::from_str)
@@ -508,29 +573,14 @@ pub async fn enqueue_download(
         .map(|list| list.entries.len())
         .unwrap_or(0);
 
-    let playlist_items_arg = playlist.as_ref().and_then(|list| {
-        let mut indices: Vec<u32> = list
-            .entries
-            .iter()
-            .filter_map(|entry| entry.index)
-            .collect();
-        if indices.is_empty() {
-            None
-        } else {
-            indices.sort_unstable();
-            Some(
-                indices
-                    .iter()
-                    .map(|value| value.to_string())
-                    .collect::<Vec<_>>()
-                    .join(","),
-            )
-        }
-    });
+    let playlist_items_arg = playlist
+        .as_ref()
+        .map(|list| playlist_selection(list.entries.iter().map(|entry| entry.index)))
+        .transpose()?;
 
     tracing::info!(
         target = "kava",
-        url = %url,
+
         target_kind = %target.as_str(),
         playlist_entries = playlist_entries,
         "enqueue_download invoked"
@@ -559,6 +609,9 @@ pub async fn enqueue_download(
     }
 
     if let Some(ref playlist) = playlist {
+        if job.video_id.is_none() {
+            job.video_id.clone_from(&playlist.id);
+        }
         let total = playlist.entries.len() as u32;
         job.playlist_total = Some(total);
         job.playlist_completed = Some(0);
@@ -567,7 +620,7 @@ pub async fn enqueue_download(
                 .entries
                 .iter()
                 .filter_map(|entry| entry.duration_sec)
-                .sum();
+                .fold(0u64, u64::saturating_add);
             if total_duration > 0 {
                 job.duration_sec = Some(total_duration);
             }
@@ -597,6 +650,16 @@ pub async fn enqueue_download(
         }
     }
 
+    // Untrusted metadata can reference remote artwork, never arbitrary local files.
+    job.thumb_url = job.thumb_url.filter(|raw| {
+        raw.len() <= 8192
+            && url::Url::parse(raw).is_ok_and(|url| {
+                url.scheme() == "https"
+                    && url.host().is_some()
+                    && url.username().is_empty()
+                    && url.password().is_none()
+            })
+    });
     let job_clone = job.clone();
 
     state.enqueue_job(job).map_err(|err| err.to_string())?;
@@ -613,14 +676,14 @@ pub async fn enqueue_download(
     tracing::info!(
         target = "kava",
         job_id = %id,
-        url = %url,
+
         target = %target.as_str(),
         "job enqueued"
     );
 
     emit_job_event(&app, &job_clone);
 
-    spawn_download_worker(app, id.clone());
+    start_available(&app);
 
     Ok(EnqueueDownloadResponse {
         id: id.clone(),
@@ -649,6 +712,8 @@ pub struct CommandStatus {
 pub struct PlayerLoadPayload {
     pub path: String,
     pub kind: String,
+    #[serde(default, rename = "startMs")]
+    pub start_ms: u64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -662,7 +727,7 @@ pub struct PlayerVolumePayload {
     pub volume: i32,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Clone, Hash)]
 pub struct LibraryItem {
     pub id: String,
     #[serde(rename = "videoId")]
@@ -724,12 +789,7 @@ pub struct LibraryFolder {
     pub updated_at: String,
 }
 
-const AUDIO_EXTENSIONS: &[&str] = &[
-    "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "alac",
-];
-const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "flv", "mpg", "mpeg",
-];
+use crate::media::{AUDIO_EXTENSIONS, VIDEO_EXTENSIONS};
 const IGNORED_EXTENSIONS: &[&str] = &[
     "part",
     "tmp",
@@ -767,31 +827,36 @@ struct FolderMeta {
 #[derive(Clone)]
 struct ScannedLibraryItem {
     item: LibraryItem,
+    cache_hit: bool,
 }
 
-fn allow_local_path(app: &AppHandle, raw_path: &str) {
+pub(crate) fn allow_local_path(app: &AppHandle, raw_path: &str) {
     let trimmed = raw_path.trim();
     if trimmed.is_empty() {
         return;
     }
 
     let path = Path::new(trimmed);
-    if path.is_dir() {
-        let _ = app.fs_scope().allow_directory(path, true);
-    } else {
-        let _ = app.fs_scope().allow_file(path);
+    let image = path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "jpg" | "jpeg" | "png" | "webp" | "avif" | "bmp" | "gif"
+        )
+    });
+    if path.is_absolute() && (image || infer_kind_from_path(path).is_some()) {
+        let _ = app.asset_protocol_scope().allow_file(path);
     }
 }
 
 fn allow_library_item_assets(app: &AppHandle, item: &LibraryItem) {
-    allow_local_path(app, &item.path);
-
+    // Playback authorizes its selected media file at load time.
     if let Some(artwork_path) = item.artwork_path.as_deref() {
         let trimmed = artwork_path.trim();
         if trimmed.is_empty()
             || trimmed.starts_with("data:")
             || trimmed.starts_with("http://")
             || trimmed.starts_with("https://")
+            || crate::artwork::is_cached(trimmed)
         {
             return;
         }
@@ -824,7 +889,7 @@ fn cache_record_to_library_item(record: LibraryCacheRecord) -> LibraryItem {
     }
 }
 
-fn library_item_to_cache_record(item: &LibraryItem) -> LibraryCacheRecord {
+fn library_item_to_cache_record(item: &LibraryItem, updated_at: String) -> LibraryCacheRecord {
     LibraryCacheRecord {
         id: item.id.clone(),
         video_id: item.video_id.clone(),
@@ -846,13 +911,12 @@ fn library_item_to_cache_record(item: &LibraryItem) -> LibraryCacheRecord {
         folder_name: item.folder_name.clone(),
         folder_path: item.folder_path.clone(),
         folder_kind: item.folder_kind.clone(),
-        updated_at: utc_now_string(),
+        updated_at,
     }
 }
 
 fn build_download_library_item(
     app: &AppHandle,
-    state: &AppState,
     record: LibraryRecord,
 ) -> Result<Option<LibraryItem>, String> {
     let path = record
@@ -866,13 +930,8 @@ fn build_download_library_item(
     }
 
     let path_ref = Path::new(&path);
-    if path_ref.exists() {
-        let _ = app.fs_scope().allow_file(path_ref);
-    }
 
-    let meta = state
-        .get_download_metadata(&record.id)
-        .map_err(|err| err.to_string())?;
+    let meta = &record.meta;
 
     let fallback_title = path_ref
         .file_stem()
@@ -947,13 +1006,15 @@ fn build_download_library_item(
         kind: record.target.as_str().to_string(),
         title,
         uploader,
-        license_label: record
-            .license_label
-            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.license_label.clone())),
+        license_label: record.license_label.or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.license_label.clone())
+        }),
         path,
-        artwork_path: record
-            .thumb_url
-            .or_else(|| meta.as_ref().and_then(|snapshot| snapshot.thumb_url.clone())),
+        artwork_path: record.thumb_url.or_else(|| {
+            meta.as_ref()
+                .and_then(|snapshot| snapshot.thumb_url.clone())
+        }),
         webpage_url,
         duration_sec: record
             .duration_sec
@@ -1003,15 +1064,19 @@ fn canonical_token(path: &Path) -> Option<String> {
 }
 
 fn system_time_to_iso(time: SystemTime) -> String {
-    DateTime::<Utc>::from(time).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    OffsetDateTime::from(time)
+        .replace_nanosecond(0)
+        .ok()
+        .and_then(|value| value.format(&Rfc3339).ok())
+        .unwrap_or_else(utc_now_string)
 }
 
-fn metadata_created_at(metadata: &fs::Metadata) -> String {
+fn metadata_created_at(metadata: &walkdir::Metadata) -> String {
     metadata
         .created()
         .or_else(|_| metadata.modified())
         .map(system_time_to_iso)
-        .unwrap_or_else(|_| Utc::now().to_rfc3339())
+        .unwrap_or_else(|_| utc_now_string())
 }
 
 fn normalize_match_text(value: &str) -> String {
@@ -1119,14 +1184,13 @@ fn directories_to_scan(
     }
 
     for (path, kind) in custom {
-        push_target(path.clone(), *kind);
+        push_target(path.clone(), kind);
     }
 
     targets
 }
 
-async fn discover_files(
-    app: &AppHandle,
+fn discover_files(
     known_paths: &mut HashSet<String>,
     pending_tokens: &HashSet<String>,
     targets: &[(PathBuf, &'static str)],
@@ -1135,6 +1199,11 @@ async fn discover_files(
     cached_by_token: &HashMap<String, LibraryCacheRecord>,
 ) -> Vec<ScannedLibraryItem> {
     let mut results = Vec::new();
+    let mut covers = CoverIndex::default();
+    let existing_ids: HashSet<_> = cached_by_token
+        .values()
+        .map(|item| item.id.as_str())
+        .collect();
 
     for (dir, fallback_kind) in targets {
         if !dir.exists() {
@@ -1142,7 +1211,8 @@ async fn discover_files(
         }
 
         for entry in WalkDir::new(dir)
-            .max_depth(4)
+            .follow_links(false)
+            .follow_root_links(false)
             .into_iter()
             .filter_map(Result::ok)
         {
@@ -1150,11 +1220,22 @@ async fn discover_files(
                 continue;
             }
             let path = entry.path();
-            let canonical_path = match path.canonicalize() {
-                Ok(value) => value,
-                Err(_) => path.to_path_buf(),
+            let file_name = entry.file_name().to_string_lossy();
+            if file_name.starts_with(".kava-convert-")
+                || file_name.starts_with(".kava-move-")
+                || file_name
+                    .split_once("__")
+                    .is_some_and(|(prefix, _)| pending_tokens.contains(prefix))
+            {
+                continue;
+            }
+            let Some(kind) = classify_extension(path.extension(), fallback_kind) else {
+                continue;
             };
-            let display_path = normalize_path(&canonical_path);
+            // Targets are already canonical. WalkDir does not follow symlinks and
+            // file_type above excludes links, so no per-file canonicalize is needed.
+            let canonical_path = path;
+            let display_path = normalize_path(canonical_path);
             let token = display_path.to_ascii_lowercase();
             if known_paths.contains(&token) || pending_tokens.contains(&token) {
                 continue;
@@ -1169,15 +1250,11 @@ async fn discover_files(
                 }
             }
 
-            let kind = match classify_extension(path.extension(), fallback_kind) {
-                Some(kind) => kind,
-                None => continue,
-            };
             if display_path.is_empty() {
                 continue;
             }
 
-            let metadata = match std::fs::metadata(path) {
+            let metadata = match entry.metadata() {
                 Ok(meta) => meta,
                 Err(_) => continue,
             };
@@ -1186,20 +1263,41 @@ async fn discover_files(
 
             let folder_meta = folders
                 .iter()
-                .find(|folder| canonical_path.starts_with(&folder.canonical_path));
+                .filter(|folder| canonical_path.starts_with(&folder.canonical_path))
+                .max_by_key(|folder| folder.canonical_path.as_os_str().len());
 
-            let id_seed = format!("fs:{}", token);
-            let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, id_seed.as_bytes()).to_string();
-            let library_id = format!("fs-{}", id);
+            // Keep a moved item linked to its playlists and favorites. A new file
+            // reusing the old path must have its own independent identifier.
+            let library_id = cached_by_token
+                .get(&token)
+                .filter(|entry| entry.id.starts_with("fs-"))
+                .map(|entry| entry.id.clone())
+                .unwrap_or_else(|| {
+                    let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("fs:{token}").as_bytes());
+                    let id = format!("fs-{id}");
+                    if existing_ids.contains(id.as_str()) {
+                        format!("fs-{}", Uuid::new_v4())
+                    } else {
+                        id
+                    }
+                });
             let playlist_assignment = playlist_assignments.get(&library_id);
 
             if let Some(cached) = cached_by_token.get(&token) {
                 let cache_still_valid = cached.kind == kind
+                    && cached.artwork_path.as_deref().is_none_or(|path| {
+                        !crate::artwork::is_cached(path) || Path::new(path).is_file()
+                    })
                     && cached.size_bytes == size_bytes
-                    && cached.created_at == created_at;
+                    && cached.created_at == created_at
+                    && metadata.modified().ok().is_none_or(|mtime| {
+                        OffsetDateTime::parse(&cached.updated_at, &Rfc3339)
+                            .is_ok_and(|indexed| OffsetDateTime::from(mtime) <= indexed)
+                    });
 
                 if cache_still_valid {
                     results.push(ScannedLibraryItem {
+                        cache_hit: true,
                         item: LibraryItem {
                             id: library_id,
                             video_id: cached.video_id.clone(),
@@ -1212,18 +1310,22 @@ async fn discover_files(
                             path: display_path.clone(),
                             artwork_path: cached
                                 .artwork_path
-                                .clone()
-                                .or_else(|| resolve_sidecar_artwork_path(path)),
+                                .as_deref()
+                                .filter(|p| {
+                                    p.starts_with("data:")
+                                        || p.starts_with("https://")
+                                        || crate::artwork::is_cached(p)
+                                })
+                                .map(|p| crate::artwork::compact(p).unwrap_or_else(|| p.to_owned()))
+                                .or_else(|| covers.find(path)),
                             webpage_url: cached.webpage_url.clone(),
                             duration_sec: cached.duration_sec,
                             size_bytes,
                             created_at: created_at.clone(),
                             playlist_id: playlist_assignment
-                                .map(|(playlist_id, _)| playlist_id.clone())
-                                .or_else(|| cached.playlist_id.clone()),
+                                .map(|(playlist_id, _)| playlist_id.clone()),
                             playlist_name: playlist_assignment
-                                .map(|(_, playlist_name)| playlist_name.clone())
-                                .or_else(|| cached.playlist_name.clone()),
+                                .map(|(_, playlist_name)| playlist_name.clone()),
                             folder_id: folder_meta
                                 .map(|folder| folder.id.clone())
                                 .or_else(|| cached.folder_id.clone()),
@@ -1243,70 +1345,27 @@ async fn discover_files(
                 }
             }
 
-            let summary = match crate::media::extract_media_tag_summary(app, path).await {
-                Ok(summary) => Some(summary),
-                Err(error) => {
-                    tracing::debug!(
-                        target = "kava",
-                        path = %path.display(),
-                        %error,
-                        "unable to extract metadata while scanning library"
-                    );
-                    None
-                }
-            };
-
             let file_stem = path
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .map(str::to_string)
                 .unwrap_or_else(|| "Sans titre".to_string());
 
-            let title = summary
-                .as_ref()
-                .and_then(|meta| meta.title.clone())
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or(file_stem.clone());
-
-            let uploader = summary
-                .as_ref()
-                .and_then(|meta| meta.artist.clone())
-                .filter(|value| !value.trim().is_empty())
-                .unwrap_or_else(|| "Inconnu".to_string());
-
-            let source_url = summary.as_ref().and_then(|meta| meta.source_url.clone());
-            let source = source_url
-                .as_deref()
-                .map(normalize_source)
-                .unwrap_or("unknown")
-                .to_string();
-            let source_label = source_display_label(&source)
-                .map(|label| label.to_string())
-                .or_else(|| {
-                    source_url
-                        .as_ref()
-                        .and_then(|url| infer_source_from_url(url))
-                        .and_then(source_display_label)
-                        .map(|label| label.to_string())
-                });
-
             results.push(ScannedLibraryItem {
+                cache_hit: false,
                 item: LibraryItem {
                     id: library_id,
                     video_id: None,
-                    source,
-                    source_label,
+                    source: "unknown".into(),
+                    source_label: None,
                     kind: kind.into(),
-                    title,
-                    uploader,
+                    title: file_stem,
+                    uploader: "Inconnu".into(),
                     license_label: None,
                     path: display_path.clone(),
-                    artwork_path: summary
-                        .as_ref()
-                        .and_then(|meta| meta.cover_data_url.clone())
-                        .or_else(|| resolve_sidecar_artwork_path(path)),
-                    webpage_url: source_url,
-                    duration_sec: summary.as_ref().and_then(|meta| meta.duration_sec),
+                    artwork_path: covers.find(path),
+                    webpage_url: None,
+                    duration_sec: None,
                     size_bytes,
                     created_at,
                     playlist_id: playlist_assignment.map(|(playlist_id, _)| playlist_id.clone()),
@@ -1324,6 +1383,58 @@ async fn discover_files(
     }
 
     results
+}
+
+async fn enrich_files(results: &mut [ScannedLibraryItem], ffprobe: Option<&Path>) {
+    // Each probe can involve its own FFprobe process. Keep concurrency
+    // bounded, and skip all process and task creation on a warm scan.
+    let mut missing = results.iter_mut().filter(|row| !row.cache_hit);
+    while let Some(first) = missing.next() {
+        tokio::join!(
+            enrich_item(Some(first), ffprobe),
+            enrich_item(missing.next(), ffprobe),
+            enrich_item(missing.next(), ffprobe),
+        );
+    }
+}
+
+async fn enrich_item(scanned: Option<&mut ScannedLibraryItem>, ffprobe: Option<&Path>) {
+    let Some(scan) = scanned else {
+        return;
+    };
+    let item = &mut scan.item;
+    let Ok(summary) = crate::media::summarize_file(Path::new(&item.path), ffprobe).await else {
+        return;
+    };
+    if let Some(title) = summary.title {
+        item.title = title;
+    }
+    if let Some(artist) = summary.artist {
+        item.uploader = artist;
+    }
+    if let Some(artwork) = summary.cover_path {
+        item.artwork_path = Some(artwork);
+    }
+    item.duration_sec = summary.duration_sec;
+    if let Some(url) = summary.source_url {
+        item.source = normalize_source(&url).to_owned();
+        item.source_label = source_display_label(&item.source).map(str::to_owned);
+        item.webpage_url = Some(url);
+    }
+}
+
+#[tauri::command]
+pub async fn queue_control_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: HashSet<String>,
+    action: crate::state::QueueAction,
+) -> Result<usize, String> {
+    let count = state.control_jobs(ids, action).map_err(|e| e.to_string())?;
+    if count != 0 {
+        start_available(&app);
+    }
+    Ok(count)
 }
 
 #[tauri::command]
@@ -1348,15 +1459,14 @@ pub async fn resume_job(
     state: State<'_, AppState>,
     payload: JobCommandPayload,
 ) -> Result<CommandStatus, String> {
-    let job_id = payload.id.clone();
     let job = state
-        .update_job_state(&payload.id, JobState::Queued)
+        .resume_job(&payload.id)
         .map_err(|err| err.to_string())?
         .ok_or_else(|| "job not found".to_string())?;
 
     emit_job_event(&app, &job);
 
-    crate::worker::spawn_download_worker(app.clone(), job_id);
+    start_available(&app);
 
     Ok(CommandStatus { ok: true })
 }
@@ -1368,7 +1478,7 @@ pub async fn cancel_job(
     payload: JobCommandPayload,
 ) -> Result<CommandStatus, String> {
     let job = state
-        .update_job_error(&payload.id, Some(JobError::Interrupted))
+        .cancel_job(&payload.id)
         .map_err(|err| err.to_string())?
         .ok_or_else(|| "job not found".to_string())?;
 
@@ -1388,14 +1498,12 @@ pub async fn library_get_items(
     let mut known_paths = HashSet::new();
 
     for record in records {
-        let Some(item) = build_download_library_item(&app, &state, record)? else {
+        let Some(item) = build_download_library_item(&app, record)? else {
             continue;
         };
 
         known_ids.insert(item.id.clone());
-        if let Some(token) = canonical_token(Path::new(&item.path)) {
-            known_paths.insert(token);
-        }
+        known_paths.insert(normalize_path_str(&item.path).to_ascii_lowercase());
         items.push(item);
     }
 
@@ -1408,7 +1516,7 @@ pub async fn library_get_items(
             continue;
         }
 
-        let token = canonical_token(Path::new(&cached.path));
+        let token = Some(normalize_path_str(&cached.path).to_ascii_lowercase());
         if token
             .as_ref()
             .map(|value| known_paths.contains(value))
@@ -1425,11 +1533,52 @@ pub async fn library_get_items(
         items.push(item);
     }
 
-    items.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+    items.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
     Ok(items)
 }
 
+#[derive(Debug, Serialize)]
+pub struct LibrarySnapshot {
+    revision: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    items: Option<Vec<LibraryItem>>,
+}
+
+// An opaque, process-local change token. It is never used for authentication.
+fn snapshot_if_changed(items: Vec<LibraryItem>, known: Option<&str>) -> LibrarySnapshot {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    items.hash(&mut hasher);
+    let revision = format!("{:016x}", hasher.finish());
+    let unchanged = Some(revision.as_str()) == known;
+    LibrarySnapshot {
+        revision,
+        items: (!unchanged).then_some(items),
+    }
+}
+
+#[tauri::command]
+pub async fn library_sync(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    scan: bool,
+    known_revision: Option<String>,
+) -> Result<LibrarySnapshot, String> {
+    let items = if scan {
+        run_library_rescan(app, state.inner().clone()).await?
+    } else {
+        library_get_items(app, state).await?
+    };
+    Ok(snapshot_if_changed(items, known_revision.as_deref()))
+}
+
 async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<LibraryItem>, String> {
+    let _scan_guard = LIBRARY_WRITE.lock().await;
     let folder_records = state.folders().map_err(|err| err.to_string())?;
     let playlist_records = state.playlists().map_err(|err| err.to_string())?;
     let mut folder_meta: Vec<FolderMeta> = Vec::new();
@@ -1466,12 +1615,16 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
     }
 
     let queue_jobs = state.queue_snapshot();
-    let conversion_jobs = state.conversions_snapshot();
+    let jobs_by_id: HashMap<_, _> = queue_jobs
+        .iter()
+        .map(|job| (job.id.as_str(), job))
+        .collect();
 
     let mut pending_tokens: HashSet<String> = HashSet::new();
 
     for job in &queue_jobs {
         if !matches!(job.state, JobState::Done) {
+            pending_tokens.insert(job.id.clone());
             if let Some(path) = job.path.as_ref() {
                 if let Some(token) = canonical_token(Path::new(path)) {
                     pending_tokens.insert(token);
@@ -1480,24 +1633,18 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
         }
     }
 
-    for job in &conversion_jobs {
-        if !matches!(job.status, ConversionStatus::Done) {
-            if let Some(output) = job.output_path.as_ref() {
-                if let Some(token) = canonical_token(Path::new(output)) {
-                    pending_tokens.insert(token);
-                }
-            }
-            if let Some(token) = canonical_token(Path::new(&job.desired_path)) {
-                pending_tokens.insert(token);
-            }
-        }
-    }
-
+    // Conversions are written to hidden staging files. The requested output may
+    // already be a different, finished track and must stay visible until commit.
     let cached_by_token = state
         .cached_library_items()
         .map_err(|err| err.to_string())?
         .into_iter()
-        .filter_map(|record| canonical_token(Path::new(&record.path)).map(|token| (token, record)))
+        .map(|record| {
+            (
+                normalize_path_str(&record.path).to_ascii_lowercase(),
+                record,
+            )
+        })
         .collect::<HashMap<_, _>>();
 
     let records = state.library_items().map_err(|err| err.to_string())?;
@@ -1533,19 +1680,15 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             continue;
         }
 
-        let _ = app.fs_scope().allow_file(path_ref);
-
         let fallback_title = path_ref
             .file_stem()
             .and_then(|os| os.to_str())
             .unwrap_or("Sans titre")
             .to_string();
 
-        let queue_job = queue_jobs.iter().find(|job| job.id == record.id);
+        let queue_job = jobs_by_id.get(record.id.as_str()).copied();
 
-        let meta = state
-            .get_download_metadata(&record.id)
-            .map_err(|err| err.to_string())?;
+        let meta = &record.meta;
 
         let title = record
             .title
@@ -1738,29 +1881,41 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
         }
     }
 
-    let scan_targets = directories_to_scan(&state, &custom_targets);
-    for (dir, _) in &scan_targets {
-        let _ = app.fs_scope().allow_directory(dir, true);
-    }
-
-    let filesystem_items = discover_files(
-        &app,
-        &mut known_paths,
-        &pending_tokens,
-        &scan_targets,
-        &folder_meta,
-        &playlist_assignments,
-        &cached_by_token,
-    )
-    .await;
+    // Keep synchronous folder enumeration, image checks and slow disk access
+    // off the async workers serving queue controls and video reads.
+    let scan_state = state.clone();
+    let (mut filesystem_items, cached_by_token) = tokio::task::spawn_blocking(move || {
+        let scan_targets = directories_to_scan(&scan_state, &custom_targets);
+        let items = discover_files(
+            &mut known_paths,
+            &pending_tokens,
+            &scan_targets,
+            &folder_meta,
+            &playlist_assignments,
+            &cached_by_token,
+        );
+        (items, cached_by_token)
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    let ffprobe = crate::media::binary_path(&app, crate::media::BinaryKind::Ffprobe);
+    enrich_files(&mut filesystem_items, ffprobe.as_deref()).await;
 
     let mut claimed_scan_indexes = HashSet::new();
-
+    // A library moved to a different drive can have thousands of unresolved
+    // paths. Compare candidates with matching titles only.
+    let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
+    if !deferred_records.is_empty() {
+        for (index, file) in filesystem_items.iter().enumerate() {
+            by_title
+                .entry(normalize_match_text(&file.item.title))
+                .or_default()
+                .push(index);
+        }
+    }
     for record in deferred_records {
-        let queue_job = queue_jobs.iter().find(|job| job.id == record.id);
-        let meta = state
-            .get_download_metadata(&record.id)
-            .map_err(|err| err.to_string())?;
+        let queue_job = jobs_by_id.get(record.id.as_str()).copied();
+        let meta = &record.meta;
 
         let fallback_title = record
             .path
@@ -1818,7 +1973,13 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             });
 
         let mut best_match: Option<(usize, u8)> = None;
-        for (index, scanned) in filesystem_items.iter().enumerate() {
+        let mut ambiguous = false;
+        for &index in by_title
+            .get(&normalize_match_text(&title))
+            .into_iter()
+            .flatten()
+        {
+            let scanned = &filesystem_items[index];
             if claimed_scan_indexes.contains(&index) {
                 continue;
             }
@@ -1834,11 +1995,20 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             };
 
             match best_match {
-                Some((_, current_score)) if current_score >= score => {}
-                _ => best_match = Some((index, score)),
+                Some((_, current_score)) if current_score > score => {}
+                Some((_, current_score)) if current_score == score => {
+                    ambiguous = true;
+                }
+                _ => {
+                    best_match = Some((index, score));
+                    ambiguous = false;
+                }
             }
         }
-
+        // Never silently associate a record with the wrong copy.
+        if ambiguous {
+            continue;
+        }
         let Some((match_index, _)) = best_match else {
             continue;
         };
@@ -1926,10 +2096,22 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             created_at: record.created_at.clone(),
             playlist_id: record.playlist_id.clone(),
             playlist_name: record.playlist_name.clone(),
-            folder_id: record.folder_id.clone().or_else(|| scanned.folder_id.clone()),
-            folder_name: record.folder_name.clone().or_else(|| scanned.folder_name.clone()),
-            folder_path: record.folder_path.clone().or_else(|| scanned.folder_path.clone()),
-            folder_kind: record.folder_kind.clone().or_else(|| scanned.folder_kind.clone()),
+            folder_id: record
+                .folder_id
+                .clone()
+                .or_else(|| scanned.folder_id.clone()),
+            folder_name: record
+                .folder_name
+                .clone()
+                .or_else(|| scanned.folder_name.clone()),
+            folder_path: record
+                .folder_path
+                .clone()
+                .or_else(|| scanned.folder_path.clone()),
+            folder_kind: record
+                .folder_kind
+                .clone()
+                .or_else(|| scanned.folder_kind.clone()),
         };
 
         if record.path.as_deref() != Some(repaired_item.path.as_str()) {
@@ -1947,6 +2129,11 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
         items.push(repaired_item);
     }
 
+    let delta = cache_delta(&filesystem_items, &claimed_scan_indexes, cached_by_token);
+    state
+        .sync_library_cache(&delta.upserts, &delta.removed)
+        .map_err(|err| err.to_string())?;
+
     for (index, scanned) in filesystem_items.into_iter().enumerate() {
         if claimed_scan_indexes.contains(&index) {
             continue;
@@ -1954,19 +2141,50 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
         items.push(scanned.item);
     }
 
-    items.sort_by(|left, right| right.created_at.cmp(&left.created_at));
-
-    let cache_records = items
-        .iter()
-        .filter(|item| item.id.starts_with("fs-"))
-        .map(library_item_to_cache_record)
-        .collect::<Vec<_>>();
-
-    state
-        .replace_library_cache(&cache_records)
-        .map_err(|err| err.to_string())?;
+    for item in &items {
+        allow_library_item_assets(&app, item);
+    }
+    items.sort_by(|left, right| {
+        right
+            .created_at
+            .cmp(&left.created_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
 
     Ok(items)
+}
+
+struct CacheDelta {
+    upserts: Vec<LibraryCacheRecord>,
+    removed: Vec<String>,
+}
+
+fn cache_delta(
+    scanned: &[ScannedLibraryItem],
+    claimed: &HashSet<usize>,
+    mut previous: HashMap<String, LibraryCacheRecord>,
+) -> CacheDelta {
+    let indexed_at = utc_now_string();
+    let mut upserts = Vec::new();
+    for (index, scan) in scanned.iter().enumerate() {
+        if claimed.contains(&index) {
+            continue;
+        }
+        let old = previous.remove(&scan.item.path.to_ascii_lowercase());
+        let mut row = library_item_to_cache_record(&scan.item, String::new());
+        if let Some(old) = old.filter(|_| scan.cache_hit) {
+            row.updated_at.clone_from(&old.updated_at);
+            if row == old {
+                continue;
+            }
+        }
+        row.updated_at.clone_from(&indexed_at);
+        upserts.push(row);
+    }
+    CacheDelta {
+        upserts,
+        removed: previous.into_values().map(|row| row.id).collect(),
+    }
 }
 
 #[tauri::command]
@@ -2025,9 +2243,347 @@ pub async fn library_request_rescan(
 
 #[cfg(test)]
 mod tests {
-    use super::{score_scanned_match, LibraryItem};
+    use super::{download_url, safe_local_path, score_scanned_match, LibraryItem};
 
-    fn sample_item(title: &str, uploader: &str, kind: &str, webpage_url: Option<&str>) -> LibraryItem {
+    #[test]
+    fn x_mp4_unknown_codecs_are_not_absent_tracks() {
+        use super::MediaFormatKind::{Audio, Progressive, Video};
+        let formats = super::parse_formats(&serde_json::json!({"formats":[
+            {"format_id":"hls-audio-128000-Audio","ext":"mp4","protocol":"m3u8_native","vcodec":"none","abr":128,"tbr":128},
+            {"format_id":"http-25128","ext":"mp4","protocol":"https","height":2160,"width":1920,"tbr":25128},
+            {"format_id":"hls-9916","ext":"mp4","protocol":"m3u8_native","width":1920,"height":2160,"vcodec":"avc1.640032","acodec":"none","abr":0},
+            {"format_id":"http-silent","ext":"mp4","protocol":"https","height":720,"acodec":"none"},
+            {"format_id":"direct","ext":"mp4","vcodec":null,"acodec":null,"height":480},
+            {"format_id":"m4a","ext":"m4a","protocol":"https","vcodec":"none"},
+            {"format_id":"muxed","ext":"mp4","height":480,"acodec":"aac"}
+        ]}));
+        assert_eq!(
+            formats.iter().map(|v| v.kind).collect::<Vec<_>>(),
+            [
+                Audio,
+                Progressive,
+                Video,
+                Video,
+                Progressive,
+                Audio,
+                Progressive
+            ]
+        );
+        assert_eq!(formats[0].acodec, None);
+        assert_eq!(formats[1].acodec, None);
+        assert_eq!(formats[2].format_id, "hls-9916");
+    }
+
+    #[test]
+    fn unknown_metadata_keeps_non_media_and_protected_formats_out_of_choices() {
+        use super::MediaFormatKind::{Other, Subtitle};
+        let formats = super::parse_formats(&serde_json::json!({"formats":[
+            {"format_id":"sb0","ext":"mhtml","vcodec":"images","height":90,"format_note":"storyboard"},
+            {"format_id":"sb1","ext":"mp4","height":90,"vcodec":"none","acodec":"none","protocol":"https"},
+            {"format_id":"captions","ext":"vtt","vcodec":"none"},
+            {"format_id":"protected","ext":"mp4","protocol":"https","height":1080,"has_drm":true,"is_drm":false},
+            {"format_id":"unusable","ext":"txt","protocol":"https"}
+        ]}));
+        assert_eq!(formats[0].kind, Other);
+        assert_eq!(formats[1].kind, Other);
+        assert_eq!(formats[2].kind, Subtitle);
+        assert!(formats[3].is_drm);
+        assert_eq!(formats[4].kind, Other);
+    }
+
+    #[test]
+    fn identical_snapshot_omits_all_items_and_keeps_empty_distinct() {
+        let row = sample_item("Soleil", "Kava", "audio", None);
+        let first = super::snapshot_if_changed(vec![row.clone()], None);
+        let known = Some(first.revision.as_str());
+        let unchanged = super::snapshot_if_changed(vec![row.clone()], known);
+        assert!(unchanged.items.is_none());
+        let mut updated = row;
+        updated.title = "Lagon".into();
+        assert!(super::snapshot_if_changed(vec![updated], known)
+            .items
+            .is_some());
+        assert!(super::snapshot_if_changed(vec![], known)
+            .items
+            .unwrap()
+            .is_empty());
+        let repeated = vec![first.items.unwrap()[0].clone(); 5000];
+        let sent = super::snapshot_if_changed(repeated.clone(), None);
+        let light = super::snapshot_if_changed(repeated, Some(&sent.revision));
+        let bytes = serde_json::to_vec(&light).unwrap().len();
+        assert!(bytes < 64);
+        println!(
+            "IPC 5000 items {} bytes, unchanged {bytes} bytes",
+            serde_json::to_vec(&sent).unwrap().len()
+        );
+    }
+
+    #[test]
+    fn deep_folders_are_indexed_once_without_staging_files_or_links() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let album = tmp
+            .path()
+            .join("Label/Artist/Collection/Album/Disc 1/Audio");
+        std::fs::create_dir_all(&album)?;
+        let track = album.join("Track 1.flac");
+        std::fs::write(&track, b"track")?;
+        for file in [
+            ".kava-convert-ab.flac",
+            ".kava-move-ab.mp3",
+            "pending__partial.m4a",
+            "Track 2.mp3.part",
+        ] {
+            std::fs::write(album.join(file), b"unfinished")?;
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(tmp.path(), album.join("link"))?;
+        let root = tmp.path().canonicalize()?;
+        let targets = [(root.clone(), "mixed"), (root.join("Label"), "audio")];
+        let files = super::discover_files(
+            &mut Default::default(),
+            &["pending".to_owned()].into_iter().collect(),
+            &targets,
+            &[],
+            &Default::default(),
+            &Default::default(),
+        );
+        assert_eq!(files.len(), 1);
+        assert!(files[0].item.path.ends_with("Track 1.flac"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn incremental_library_cache_upserts_only_changes_and_rolls_back_errors() {
+        let db = crate::db::Database::memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let audio =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public/sample-tone.wav");
+        let first = tmp.path().join("first.wav");
+        let second = tmp.path().join("second.wav");
+        std::fs::copy(&audio, &first).unwrap();
+        std::fs::copy(&audio, &second).unwrap();
+        let targets = [(tmp.path().canonicalize().unwrap(), "audio")];
+        let scan = || async {
+            let cached = db
+                .list_library_cache()
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.path.to_ascii_lowercase(), row))
+                .collect();
+            let mut files = super::discover_files(
+                &mut Default::default(),
+                &Default::default(),
+                &targets,
+                &[],
+                &Default::default(),
+                &cached,
+            );
+            super::enrich_files(&mut files, None).await;
+            super::cache_delta(&files, &Default::default(), cached)
+        };
+        let delta = scan().await;
+        assert_eq!(delta.upserts.len(), 2);
+        db.sync_library_cache(&delta.upserts, &delta.removed)
+            .unwrap();
+        let same = scan().await;
+        assert!(same.upserts.is_empty() && same.removed.is_empty());
+        std::fs::remove_file(&first).unwrap();
+        std::fs::write(tmp.path().join("second.png"), b"test").unwrap();
+        let diff = scan().await;
+        assert_eq!((diff.upserts.len(), diff.removed.len()), (1, 1));
+        let mut invalid = diff.upserts[0].clone();
+        invalid.kind = "invalid".into();
+        assert!(db.sync_library_cache(&[invalid], &diff.removed).is_err());
+        assert_eq!(db.list_library_cache().unwrap().len(), 2);
+        db.sync_library_cache(&diff.upserts, &diff.removed).unwrap();
+        assert_eq!(db.list_library_cache().unwrap().len(), 1);
+        assert!(scan().await.upserts.is_empty());
+    }
+
+    #[tokio::test]
+    #[ignore = "benchmarks a generated audio collection"]
+    async fn benchmark_library_cache() {
+        use std::time::Instant;
+        let db = crate::db::Database::memory().unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let audio =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public/sample-tone.wav");
+        let count = std::env::var("KAVA_BENCH_COUNT")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(500);
+        let template = tmp.path().join("template.tmp");
+        std::fs::copy(&audio, &template).unwrap();
+        for i in 0..count {
+            std::fs::hard_link(&template, tmp.path().join(format!("Track {i}.wav"))).unwrap();
+        }
+        let targets = [(tmp.path().canonicalize().unwrap(), "audio")];
+        for pass in 0..4 {
+            let start = Instant::now();
+            let cached = db
+                .list_library_cache()
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.path.to_ascii_lowercase(), row))
+                .collect();
+            let loaded = start.elapsed();
+            let mut files = super::discover_files(
+                &mut Default::default(),
+                &Default::default(),
+                &targets,
+                &[],
+                &Default::default(),
+                &cached,
+            );
+            super::enrich_files(&mut files, None).await;
+            let elapsed = start.elapsed();
+            assert_eq!(files.len(), count);
+            let delta = super::cache_delta(&files, &Default::default(), cached);
+            assert_eq!(delta.upserts.len(), if pass == 0 { count } else { 0 });
+            db.sync_library_cache(&delta.upserts, &delta.removed)
+                .unwrap();
+            println!("scan {pass} | {count} tracks | read {loaded:.2?} | walk+metadata {:.2?} | {} writes | total {:.2?}",
+                elapsed-loaded, delta.upserts.len(), start.elapsed());
+        }
+    }
+
+    #[test]
+    fn cover_index_uses_one_listing_and_prefers_png() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in ["A.jpg", "A.PNG", "B.webp", "C.txt"] {
+            std::fs::write(folder.path().join(name), b"fixture").unwrap();
+        }
+        let mut covers = super::CoverIndex::default();
+        let cover =
+            |index: &mut super::CoverIndex, name: &str| index.find(&folder.path().join(name));
+        assert!(cover(&mut covers, "A.mp3").unwrap().ends_with("A.PNG"));
+        assert!(cover(&mut covers, "B.wav").unwrap().ends_with("B.webp"));
+        assert!(cover(&mut covers, "C.m4a").is_none());
+        assert_eq!(covers.folders.len(), 1);
+        for name in ["Cover.jpg", "ÉTÉ.png"] {
+            std::fs::write(folder.path().join(name), b"fixture").unwrap();
+        }
+        let mut covers = super::CoverIndex::default();
+        assert!(cover(&mut covers, "C.opus").unwrap().ends_with("Cover.jpg"));
+        assert!(cover(&mut covers, "été.mp3").unwrap().ends_with("ÉTÉ.png"));
+        assert!(cover(&mut covers, "C.mp4").is_none());
+    }
+
+    #[test]
+    fn playlist_ranges_preserve_only_explicit_selection() {
+        let selected = [Some(8), Some(4), Some(3), Some(5)];
+        assert_eq!(
+            super::playlist_selection(selected.into_iter()).unwrap(),
+            "3:5,8"
+        );
+        assert_eq!(
+            super::playlist_selection((1..=10000).map(Some)).unwrap(),
+            "1:10000"
+        );
+        for invalid in [
+            vec![],
+            vec![Some(0)],
+            vec![Some(1), None],
+            vec![Some(3), Some(3)],
+        ] {
+            assert!(super::playlist_selection(invalid.into_iter()).is_err());
+        }
+    }
+
+    #[test]
+    fn youtube_radio_is_one_track_and_real_playlists_survive() {
+        let radio = "https://www.youtube.com/watch?v=mMnFLnrNdpo&list=RDmMnFLnrNdpo&start_radio=1";
+        assert_eq!(
+            download_url(radio, true).unwrap(),
+            "https://www.youtube.com/watch?v=mMnFLnrNdpo"
+        );
+        assert_eq!(download_url(radio, false).unwrap(), radio);
+        let single = "https://youtu.be/abcd?list=RDabcd&index=3&t=42";
+        assert_eq!(
+            download_url(single, true).unwrap(),
+            "https://youtu.be/abcd?t=42"
+        );
+        for url in [
+            "https://www.youtube.com/playlist?list=PLabcd",
+            "https://www.youtube.com/watch?v=abcd&list=PLabcd&index=4",
+            "https://example.org/watch?v=abcd&list=RDabcd",
+        ] {
+            assert_eq!(download_url(url, true).unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn downloads_and_paths_are_checked_before_use() {
+        for url in [
+            "file:///tmp/audio",
+            "javascript:alert(0)",
+            "ftp://example.org/audio",
+            "--help",
+            "https://name:password@example.com",
+            "https://example.org/line\nbreak",
+        ] {
+            assert!(download_url(url, true).is_err(), "{url}");
+        }
+        for path in [
+            "",
+            "relative/file",
+            "../../file",
+            "https://example.com",
+            "nul\0file",
+        ] {
+            assert!(safe_local_path(path).is_err(), "{path}");
+        }
+        #[cfg(windows)]
+        for path in [
+            r"\\server\share\folder",
+            r"C:\outside\..\file",
+            r"C:\media\file:stream",
+        ] {
+            assert!(safe_local_path(path).is_err());
+        }
+        let root = std::env::temp_dir().join("kava");
+        assert!(safe_local_path(root.to_str().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn providers_are_identified_by_host_and_not_query_text() {
+        assert_eq!(
+            super::infer_source_from_url("https://www.youtube.com/watch?v=mMnFLnrNdpo"),
+            Some("youtube")
+        );
+        assert_eq!(
+            super::infer_source_from_url("https://x.com/example/status/1"),
+            Some("twitter")
+        );
+        assert_eq!(
+            super::infer_source_from_url("https://www.instagram.com/reel/one"),
+            Some("instagram")
+        );
+        assert_eq!(
+            super::infer_source_from_url("https://example.org/?ref=youtube.com"),
+            None
+        );
+        assert_eq!(super::infer_source_from_url("https://box.com/file"), None);
+        assert_eq!(
+            super::normalize_source("https://youtu.be/example"),
+            "youtube"
+        );
+        assert_eq!(
+            super::normalize_source("https://x.com/example/status/1"),
+            "twitter"
+        );
+        assert_eq!(
+            super::normalize_source("https://example.org/?ref=instagram.com"),
+            "unknown"
+        );
+    }
+
+    fn sample_item(
+        title: &str,
+        uploader: &str,
+        kind: &str,
+        webpage_url: Option<&str>,
+    ) -> LibraryItem {
         LibraryItem {
             id: "fs-test".into(),
             video_id: None,
@@ -2077,6 +2633,21 @@ mod tests {
         let score = score_scanned_match("audio", "IIIXL", Some("Moments"), None, None, &item);
         assert_eq!(score, Some(80));
     }
+}
+
+#[tauri::command]
+pub async fn library_get_favorites(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.favorites().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn library_set_favorite(
+    state: State<'_, AppState>,
+    id: String,
+    favorite: bool,
+) -> Result<(), String> {
+    let _guard = LIBRARY_WRITE.lock().await;
+    state.set_favorite(&id, favorite).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -2147,6 +2718,8 @@ pub struct PreferencesInfo {
     pub video_default: Option<String>,
     #[serde(rename = "downloadQuality")]
     pub download_quality: String,
+    #[serde(rename = "parallelDownloads")]
+    pub parallel_downloads: u8,
     pub theme: Option<String>,
     #[serde(rename = "language")]
     pub language: String,
@@ -2177,6 +2750,8 @@ pub struct PreferencesUpdatePayload {
     pub video_default: Option<String>,
     #[serde(rename = "downloadQuality")]
     pub download_quality: Option<String>,
+    #[serde(rename = "parallelDownloads")]
+    pub parallel_downloads: Option<u8>,
     pub theme: Option<String>,
     pub lang: Option<String>,
     #[serde(rename = "langAuto")]
@@ -2193,16 +2768,17 @@ pub struct PreferencesUpdatePayload {
 #[tauri::command]
 pub async fn prefs_get(state: State<'_, AppState>) -> Result<PreferencesInfo, String> {
     let record = state.preferences().map_err(|err| err.to_string())?;
-    let system_language = os::locale();
+    let system_language = sys_locale::get_locale();
     Ok(map_preferences(record, system_language.as_deref()))
 }
 
 #[tauri::command]
 pub async fn prefs_set(
+    app: AppHandle,
     state: State<'_, AppState>,
     payload: PreferencesUpdatePayload,
 ) -> Result<PreferencesInfo, String> {
-    let system_language = os::locale();
+    let system_language = sys_locale::get_locale();
     let mut record = state
         .preferences()
         .map_err(|err| err.to_string())?
@@ -2214,6 +2790,7 @@ pub async fn prefs_set(
         audio_default,
         video_default,
         download_quality,
+        parallel_downloads,
         theme,
         lang,
         lang_auto,
@@ -2228,7 +2805,7 @@ pub async fn prefs_set(
         record.audio_dir = if trimmed.is_empty() {
             None
         } else {
-            Some(trimmed.to_string())
+            Some(normalize_path(&safe_local_path(trimmed)?))
         };
     }
 
@@ -2237,7 +2814,7 @@ pub async fn prefs_set(
         record.video_dir = if trimmed.is_empty() {
             None
         } else {
-            Some(trimmed.to_string())
+            Some(normalize_path(&safe_local_path(trimmed)?))
         };
     }
 
@@ -2257,6 +2834,13 @@ pub async fn prefs_set(
         } else {
             Some(trimmed.to_string())
         };
+    }
+
+    if let Some(value) = parallel_downloads {
+        if !(1..=4).contains(&value) {
+            return Err("Invalid download limit".into());
+        }
+        record.parallel_downloads = value;
     }
 
     if let Some(value) = download_quality {
@@ -2311,6 +2895,12 @@ pub async fn prefs_set(
         .save_preferences(&record)
         .map_err(|err| err.to_string())?;
     record.saved_at = Some(saved_at);
+    if updates_auto == Some(false) {
+        runtime::maintenance::disable();
+    }
+    if parallel_downloads.is_some() {
+        start_available(&app);
+    }
 
     Ok(map_preferences(Some(record), system_language.as_deref()))
 }
@@ -2361,6 +2951,7 @@ fn map_preferences(
         audio_default: record.audio_default.clone(),
         video_default: record.video_default.clone(),
         download_quality: quality,
+        parallel_downloads: record.parallel_downloads,
         theme: record.theme.clone(),
         language: effective_language,
         language_auto: record.lang_auto,
@@ -2409,10 +3000,7 @@ fn normalize_language_code(input: Option<&str>) -> String {
             "ar" => "ar".to_string(),
             "tr" => "tr".to_string(),
             other => {
-                let primary = other
-                    .split(|c| c == '-' || c == '_' || c == '.')
-                    .next()
-                    .unwrap_or(other);
+                let primary = other.split(['-', '_', '.']).next().unwrap_or(other);
                 match primary {
                     "fr" => "fr".to_string(),
                     "en" => "en".to_string(),
@@ -2433,25 +3021,68 @@ fn normalize_language_code(input: Option<&str>) -> String {
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct UpdateStatus {
-    pub status: String,
-    #[serde(rename = "availableVersion")]
-    pub available_version: Option<String>,
+#[tauri::command]
+pub async fn system_maintenance(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: runtime::maintenance::Mode,
+    on_progress: tauri::ipc::Channel<runtime::maintenance::Event>,
+) -> Result<runtime::maintenance::Report, String> {
+    let enabled = state
+        .preferences()
+        .map_err(|_| "UPDATE_FAILED".to_string())?
+        .unwrap_or_default()
+        .updates_auto;
+    runtime::maintenance::run(&app, mode, enabled, &on_progress)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn system_check_update(_app: AppHandle) -> Result<UpdateStatus, String> {
-    Ok(UpdateStatus {
-        status: "up_to_date".to_string(),
-        available_version: None,
-    })
+pub async fn system_check_update() -> Result<runtime::AppUpdate, String> {
+    runtime::check_app_update()
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn system_cancel_update() -> bool {
+    runtime::cancel_transfer()
+}
+
+#[tauri::command]
+pub async fn system_download_update(
+    version: String,
+    on_progress: tauri::ipc::Channel<runtime::UpdateProgress>,
+) -> Result<String, String> {
+    runtime::download_installer(&version, &on_progress)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+pub fn system_show_releases() -> Result<(), String> {
+    open::that_detached("https://github.com/PierreTrehet/Kava/releases/latest")
+        .map_err(|err| err.to_string())
 }
 
 #[derive(Debug, Deserialize)]
 pub struct RuntimeCheckPayload {
     #[serde(rename = "includeRemote")]
     pub include_remote: Option<bool>,
+}
+
+#[tauri::command]
+pub async fn system_probe_platforms(app: AppHandle) -> Option<Vec<&'static str>> {
+    runtime::platforms::probes(&app).await
+}
+
+#[tauri::command]
+pub async fn system_check_platforms(
+    app: AppHandle,
+    remote: bool,
+) -> runtime::platforms::PlatformReport {
+    runtime::platforms::check(&app, remote).await
 }
 
 #[tauri::command]
@@ -2470,34 +3101,25 @@ pub async fn system_check_runtime(
 #[tauri::command]
 pub async fn system_update_ytdlp(
     app: AppHandle,
+    on_progress: tauri::ipc::Channel<runtime::UpdateProgress>,
     state: State<'_, AppState>,
 ) -> Result<RuntimeHealthSnapshot, String> {
     if state.has_non_terminal_jobs() {
         return Err("QUEUE_BUSY".to_string());
     }
 
-    runtime::update_ytdlp(&app)
+    runtime::update_ytdlp(&app, &on_progress)
         .await
         .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
-    let mut base_dir = if let Some(project_dirs) =
-        ProjectDirs::from("com", "Kava", "Kava")
-    {
-        project_dirs.data_dir().to_path_buf()
-    } else {
-        env::current_dir()
-            .map_err(|err| err.to_string())?
-            .join(".kava")
-    };
+pub async fn system_open_logs() -> Result<CommandStatus, String> {
+    let mut base_dir = crate::db::resolve_data_dir().map_err(|e| e.to_string())?;
     base_dir.push("logs");
 
     std::fs::create_dir_all(&base_dir).map_err(|err| err.to_string())?;
-    let _ = app.fs_scope().allow_directory(&base_dir, true);
-    let target = base_dir.to_string_lossy().to_string();
-    shell::open(&app.shell_scope(), &target, None).map_err(|err| err.to_string())?;
+    open::that_detached(&base_dir).map_err(|e| e.to_string())?;
 
     Ok(CommandStatus { ok: true })
 }
@@ -2506,7 +3128,11 @@ pub async fn system_open_logs(app: AppHandle) -> Result<CommandStatus, String> {
 pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        fn set_dwm_attribute<T>(hwnd: isize, attribute: u32, value: &T) -> Result<(), String> {
+        fn set_dwm_attribute<T>(
+            hwnd: windows_sys::Win32::Foundation::HWND,
+            attribute: u32,
+            value: &T,
+        ) -> Result<(), String> {
             let status = unsafe {
                 DwmSetWindowAttribute(
                     hwnd,
@@ -2525,16 +3151,18 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
             Ok(())
         }
 
-        fn apply_borderless_resize_frame(hwnd: isize, enabled: bool) -> Result<(), String> {
+        fn apply_borderless_resize_frame(
+            hwnd: windows_sys::Win32::Foundation::HWND,
+            enabled: bool,
+        ) -> Result<(), String> {
             let mut cache = WINDOW_STYLE_CACHE.lock();
 
             if enabled {
                 let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
                 let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
-                cache.entry(hwnd).or_insert((style, ex_style));
+                cache.entry(hwnd as isize).or_insert((style, ex_style));
 
-                let next_style = style
-                    & !(WS_CAPTION as isize);
+                let next_style = style & !(WS_CAPTION as isize);
                 let next_ex_style = ex_style
                     & !(WS_EX_WINDOWEDGE as isize)
                     & !(WS_EX_DLGMODALFRAME as isize)
@@ -2545,7 +3173,7 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
                     SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next_ex_style);
                 }
-            } else if let Some((style, ex_style)) = cache.remove(&hwnd) {
+            } else if let Some((style, ex_style)) = cache.remove(&(hwnd as isize)) {
                 unsafe {
                     SetWindowLongPtrW(hwnd, GWL_STYLE, style);
                     SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
@@ -2555,7 +3183,7 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
             let updated = unsafe {
                 SetWindowPos(
                     hwnd,
-                    0,
+                    std::ptr::null_mut(),
                     0,
                     0,
                     0,
@@ -2571,7 +3199,7 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
             Ok(())
         }
 
-        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0;
         let border_color = if enabled {
             DWMWA_COLOR_NONE
         } else {
@@ -2604,7 +3232,7 @@ pub fn window_set_mini_player_chrome(window: Window, enabled: bool) -> Result<()
 pub fn window_set_transitions_disabled(window: Window, disabled: bool) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0 as isize;
+        let raw_hwnd = window.hwnd().map_err(|err| err.to_string())?.0;
         let disabled_flag: i32 = if disabled { 1 } else { 0 };
         let status = unsafe {
             DwmSetWindowAttribute(
@@ -2677,7 +3305,9 @@ pub async fn license_activate(
     let (plan, status, expires_at, device_limit) = if normalized.starts_with("LIFE-") {
         ("lifetime".to_string(), "active".to_string(), None, Some(5))
     } else if normalized.starts_with("MONTH-") {
-        let expiry = (Utc::now() + Duration::days(MONTHLY_PLAN_DAYS)).to_rfc3339();
+        let expiry = (OffsetDateTime::now_utc() + Duration::days(MONTHLY_PLAN_DAYS))
+            .format(&Rfc3339)
+            .map_err(|e| e.to_string())?;
         (
             "monthly".to_string(),
             "active".to_string(),
@@ -2718,10 +3348,9 @@ pub async fn license_verify(state: State<'_, AppState>) -> Result<LicenseStatusR
         .map_err(|err| err.to_string())?
         .ok_or_else(|| "LICENSE_MISSING".to_string())?;
 
-    let now = Utc::now();
+    let now = OffsetDateTime::now_utc();
     if let Some(ref expires_at) = record.expires_at {
-        if let Ok(expiry) = DateTime::parse_from_rfc3339(expires_at) {
-            let expiry_utc = expiry.with_timezone(&Utc);
+        if let Ok(expiry_utc) = OffsetDateTime::parse(expires_at, &Rfc3339) {
             if expiry_utc < now {
                 record.status = Some("expired".to_string());
             } else if record
@@ -2820,6 +3449,7 @@ pub async fn library_create_folder(
     state: State<'_, AppState>,
     payload: LibraryCreateFolderPayload,
 ) -> Result<LibraryFolder, String> {
+    let _guard = LIBRARY_WRITE.lock().await;
     let name = payload.name.trim();
     if name.is_empty() {
         return Err("Nom du dossier requis".into());
@@ -2837,7 +3467,7 @@ pub async fn library_create_folder(
         return Err("Chemin de dossier requis".into());
     }
 
-    let path_buf = PathBuf::from(raw_path);
+    let path_buf = safe_local_path(raw_path)?;
     if path_buf.as_os_str().is_empty() {
         return Err("Chemin de dossier invalide".into());
     }
@@ -2916,6 +3546,7 @@ pub async fn library_update_folder(
     state: State<'_, AppState>,
     payload: LibraryUpdateFolderPayload,
 ) -> Result<LibraryFolder, String> {
+    let _guard = LIBRARY_WRITE.lock().await;
     let mut record = state
         .get_folder(&payload.id)
         .map_err(|err| err.to_string())?
@@ -2938,7 +3569,7 @@ pub async fn library_update_folder(
         return Err("Chemin de dossier requis".into());
     }
 
-    let path_buf = PathBuf::from(candidate_path);
+    let path_buf = safe_local_path(candidate_path)?;
     if path_buf.as_os_str().is_empty() {
         return Err("Chemin de dossier invalide".into());
     }
@@ -2989,40 +3620,21 @@ pub async fn library_delete_folder(
     state: State<'_, AppState>,
     payload: LibraryDeleteFolderPayload,
 ) -> Result<CommandStatus, String> {
-    let folder = state
-        .get_folder(&payload.id)
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| "Dossier introuvable".to_string())?;
-
-    let path_buf = PathBuf::from(&folder.path);
-    let mut removed_path = false;
-    if path_buf.is_dir() {
-        if let Err(err) = fs::remove_dir_all(&path_buf) {
-            return Err(format!("DELETE_FOLDER_FS_FAILED: {}", err));
-        }
-        removed_path = true;
-    }
-
-    let updated_jobs = match state.delete_folder(&payload.id) {
-        Ok(jobs) => jobs,
-        Err(err) => {
-            if removed_path {
-                let _ = fs::create_dir_all(&path_buf);
-            }
-            return Err(err.to_string());
-        }
-    };
-
-    for job in updated_jobs {
-        emit_job_event(&app, &job);
-    }
+    // This is an index operation. Never remove the user's directory or its contents.
+    let _guard = LIBRARY_WRITE.lock().await;
+    let updated_jobs = state
+        .delete_folder(&payload.id)
+        .map_err(|err| err.to_string())?;
+    emit_job_batch(&app, updated_jobs, false);
 
     Ok(CommandStatus { ok: true })
 }
 
 #[derive(Debug, Deserialize)]
 pub struct DownloadSetPlaylistPayload {
-    pub id: String,
+    pub id: Option<String>,
+    #[serde(default)]
+    pub ids: Vec<String>,
     #[serde(rename = "playlistId")]
     pub playlist_id: Option<String>,
 }
@@ -3041,82 +3653,26 @@ pub async fn downloads_set_playlist(
     state: State<'_, AppState>,
     payload: DownloadSetPlaylistPayload,
 ) -> Result<PlaylistAssociationResponse, String> {
-    let job_id = payload.id.clone();
-    let queue_job_exists = state.get_job(&job_id).is_some();
-
-    let mut playlists = state.playlists().map_err(|err| err.to_string())?;
-    let mut playlists_changed = false;
-
-    for playlist in playlists.iter_mut() {
-        if playlist.item_ids.iter().any(|value| value == &job_id)
-            && payload
-                .playlist_id
-                .as_ref()
-                .map(|target| target != &playlist.id)
-                .unwrap_or(true)
-        {
-            let before = playlist.item_ids.len();
-            playlist.item_ids.retain(|value| value != &job_id);
-            if playlist.item_ids.len() != before {
-                playlist.updated_at = utc_now_string();
-                playlists_changed = true;
-            }
-        }
-    }
-
-    let mut playlist_name: Option<String> = None;
-    let target_playlist_id = payload.playlist_id.clone();
-    if let Some(ref playlist_id) = target_playlist_id {
-        let target = playlists
-            .iter_mut()
-            .find(|entry| entry.id == *playlist_id)
-            .ok_or_else(|| "Playlist introuvable".to_string())?;
-        playlist_name = Some(target.name.clone());
-        if !target.item_ids.iter().any(|value| value == &job_id) {
-            target.item_ids.push(job_id.clone());
-            target.updated_at = utc_now_string();
-            playlists_changed = true;
-        }
-    }
-
-    if playlists_changed {
-        state
-            .save_playlists(&playlists)
+    let guard = LIBRARY_WRITE.lock().await;
+    let ids = match payload.id {
+        Some(id) if payload.ids.is_empty() => vec![id],
+        Some(_) => return Err("Invalid selection".into()),
+        None => payload.ids,
+    };
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let (playlist_name, changed) = state
+            .assign_playlist(ids, payload.playlist_id.as_deref())
             .map_err(|err| err.to_string())?;
-    }
-
-    if queue_job_exists {
-        let assignment_name = playlist_name.clone();
-        let new_playlist_id = target_playlist_id.clone();
-        let job_result = state
-            .modify_job(&job_id, move |job| {
-                job.playlist_id = new_playlist_id.clone();
-                job.playlist_name = assignment_name.clone();
-            })
-            .map_err(|err| err.to_string())?;
-
-        if let Some(job) = job_result {
-            emit_job_event(&app, &job);
-        } else {
-            return Err("job not found".into());
-        }
-    } else {
-        let updated = state
-            .update_download_playlist_fields(
-                &job_id,
-                target_playlist_id.as_deref(),
-                playlist_name.as_deref(),
-            )
-            .map_err(|err| err.to_string())?;
-        if !updated && !job_id.starts_with("fs-") {
-            return Err("job not found".into());
-        }
-    }
-
-    Ok(PlaylistAssociationResponse {
-        playlist_id: target_playlist_id,
-        playlist_name,
+        emit_job_batch(&app, changed, false);
+        Ok(PlaylistAssociationResponse {
+            playlist_id: payload.playlist_id,
+            playlist_name,
+        })
     })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 #[derive(Debug, Deserialize)]
@@ -3152,15 +3708,12 @@ pub async fn downloads_set_folder(
     state: State<'_, AppState>,
     payload: DownloadSetFolderPayload,
 ) -> Result<FolderAssociationResponse, String> {
+    let _guard = LIBRARY_WRITE.lock().await;
     let job_id = payload.id.clone();
-    let provided_path = payload.path.as_ref().and_then(|value| {
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_string())
-        }
-    });
+    // File paths supplied by the webview are hints, never authorities for file moves.
+    let provided_path = state
+        .cached_media_path(&job_id)
+        .map_err(|e| e.to_string())?;
     let provided_kind =
         payload
             .kind
@@ -3210,6 +3763,14 @@ pub async fn downloads_set_folder(
         }
     }
 
+    if let Some(ref path) = existing_path {
+        checked_media_path(&state, Path::new(path))?;
+        if let Some(requested) = payload.path.as_deref() {
+            if safe_local_path(requested)? != safe_local_path(path)? {
+                return Err("Media path changed".into());
+            }
+        }
+    }
     let folder_record = if let Some(ref folder_id) = payload.folder_id {
         Some(
             state
@@ -3221,86 +3782,43 @@ pub async fn downloads_set_folder(
         None
     };
 
-    if queue_job_exists {
-        let folder_snapshot = folder_record.clone();
-        let job_result = state
-            .modify_job(&job_id, move |job| {
-                if let Some(folder) = folder_snapshot.as_ref() {
-                    job.folder_id = Some(folder.id.clone());
-                    job.folder_name = Some(folder.name.clone());
-                    job.folder_path = Some(folder.path.clone());
-                    job.folder_kind = Some(folder.kind.clone());
-                } else {
-                    job.folder_id = None;
-                    job.folder_name = None;
-                    job.folder_path = None;
-                    job.folder_kind = None;
+    let mut resolved_path = existing_path.clone();
+    if let Some(old) = existing_path.as_deref() {
+        let source = safe_local_path(old)?;
+        let destination = match &folder_record {
+            Some(folder) => safe_local_path(&folder.path)?,
+            None => {
+                let kind = effective_target
+                    .as_ref()
+                    .map(TargetKind::as_str)
+                    .unwrap_or("audio");
+                configured_scan_dirs(&state)
+                    .into_iter()
+                    .find_map(|(dir, k)| (k == kind).then_some(dir))
+                    .unwrap_or_else(|| media::default_output_dir(kind))
+            }
+        };
+        let moved = relocate_media_file(&source, &destination).await?;
+        resolved_path = Some(normalize_path(&moved));
+    }
+    match state.associate_media(&job_id, folder_record.as_ref(), resolved_path.as_deref()) {
+        Ok(Some(job)) => emit_job_event(&app, &job),
+        Ok(None) => (),
+        Err(err) => {
+            if let (Some(before), Some(after)) =
+                (existing_path.as_deref(), resolved_path.as_deref())
+            {
+                if normalize_path_str(before) != normalize_path_str(after) {
+                    crate::path_utils::move_no_replace(Path::new(after), Path::new(before))
+                        .await
+                        .map_err(|_| format!("Le média reste dans {after}"))?;
                 }
-            })
-            .map_err(|err| err.to_string())?;
-
-        if let Some(job) = job_result {
-            emit_job_event(&app, &job);
-        } else {
-            return Err("job not found".into());
-        }
-    } else {
-        let updated = state
-            .update_download_folder_fields(&job_id, folder_record.as_ref())
-            .map_err(|err| err.to_string())?;
-        if !updated && db_info.is_none() && provided_path.is_none() {
-            return Err("job not found".into());
+            }
+            return Err(err.to_string());
         }
     }
-
-    let mut resolved_path = existing_path.clone();
-    let update_path = |new_path: &str| -> Result<(), String> {
-        if queue_job_exists {
-            let new_path_string = new_path.to_string();
-            let job_result = state
-                .modify_job(&job_id, move |job| {
-                    job.path = Some(new_path_string.clone());
-                })
-                .map_err(|err| err.to_string())?;
-            if let Some(job) = job_result {
-                emit_job_event(&app, &job);
-            } else {
-                return Err("job not found".into());
-            }
-        } else {
-            state
-                .update_download_path(&job_id, Some(new_path))
-                .map_err(|err| err.to_string())?;
-        }
-        Ok(())
-    };
-
-    if let Some(folder) = folder_record.as_ref() {
-        if let Some(ref current_path) = existing_path {
-            let source_path = PathBuf::from(current_path);
-            if source_path.exists() {
-                let destination_dir = PathBuf::from(&folder.path);
-                let _ = app.fs_scope().allow_directory(&destination_dir, true);
-                let destination_path = relocate_media_file(&source_path, &destination_dir)?;
-                let destination_string = destination_path.display().to_string();
-                let _ = app.fs_scope().allow_file(&destination_path);
-                update_path(&destination_string)?;
-                resolved_path = Some(destination_string);
-            }
-        }
-    } else if let (Some(ref current_path), Some(ref target_kind)) =
-        (&existing_path, &effective_target)
-    {
-        let source_path = PathBuf::from(current_path);
-        if source_path.exists() {
-            let destination_dir = crate::media::default_output_dir(target_kind.as_str());
-            let _ = app.fs_scope().allow_directory(&destination_dir, true);
-            let destination_path = relocate_media_file(&source_path, &destination_dir)?;
-            let destination_string = destination_path.display().to_string();
-            let _ = app.fs_scope().allow_file(&destination_path);
-            update_path(&destination_string)?;
-            resolved_path = Some(destination_string);
-        }
+    if let Some(path) = &resolved_path {
+        allow_local_path(&app, path);
     }
 
     Ok(FolderAssociationResponse {
@@ -3326,9 +3844,10 @@ pub struct ConvertPreparePayload {
 #[tauri::command]
 pub async fn convert_prepare(
     app: AppHandle,
+    state: State<'_, AppState>,
     payload: ConvertPreparePayload,
 ) -> Result<media::ConversionPreparation, String> {
-    let path = PathBuf::from(&payload.path);
+    let path = checked_media_path(&state, Path::new(&payload.path))?;
     if !path.is_file() {
         return Err("Fichier introuvable".into());
     }
@@ -3349,7 +3868,7 @@ pub async fn convert_enqueue(
     state: State<'_, AppState>,
     plan: ConversionPlan,
 ) -> Result<ConvertEnqueueResponse, String> {
-    let source_path = PathBuf::from(&plan.source_path);
+    let source_path = checked_media_path(&state, Path::new(&plan.source_path))?;
     if !source_path.is_file() {
         return Err("Fichier source introuvable".into());
     }
@@ -3358,11 +3877,22 @@ pub async fn convert_enqueue(
         .await
         .map_err(|err| err.to_string())?;
 
+    let selection = crate::conversion::validate_plan(&plan, &preparation)?;
     let job_id = Uuid::new_v4().to_string();
     let desired_path =
         render_conversion_output(&plan, &preparation.meta, &job_id, source_path.as_path())
             .map_err(|err| err.to_string())?;
 
+    let desired_path = safe_local_path(&desired_path.to_string_lossy())?;
+    if infer_kind_from_path(&desired_path).is_none()
+        || desired_path.is_symlink()
+        || desired_path
+            .canonicalize()
+            .ok()
+            .is_some_and(|p| Some(p) == source_path.canonicalize().ok())
+    {
+        return Err("Destination de conversion invalide".into());
+    }
     let params_json = serde_json::to_string(&plan).map_err(|err| err.to_string())?;
 
     let mut job = ConversionJob::new(
@@ -3383,7 +3913,7 @@ pub async fn convert_enqueue(
         .map_err(|err| err.to_string())?;
 
     emit_conversion_event(&app, &job);
-    spawn_conversion_worker(app.clone(), job_id.clone());
+    spawn_conversion_worker(app.clone(), job_id.clone(), selection);
 
     Ok(ConvertEnqueueResponse { job_id })
 }
@@ -3505,7 +4035,10 @@ fn render_conversion_output(
 
     filename = filename.trim().trim_matches('.').to_string();
 
-    if Path::new(&filename).extension().is_none() {
+    if !Path::new(&filename)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case(OsStr::new(&extension)))
+    {
         if !filename.is_empty() {
             filename.push('.');
             filename.push_str(&extension);
@@ -3536,60 +4069,15 @@ fn render_conversion_output(
 }
 
 #[tauri::command]
-pub async fn shell_open_path(app: AppHandle, path: String) -> Result<CommandStatus, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err("Chemin invalide".into());
+pub async fn shell_open_path(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<CommandStatus, String> {
+    let target = safe_local_path(&path)?;
+    if !target.is_dir() {
+        checked_media_path(&state, &target)?;
     }
-
-    let target = PathBuf::from(trimmed);
-    if !target.exists() {
-        return Err("Chemin introuvable".into());
-    }
-
-    if target.is_dir() {
-        let _ = app.fs_scope().allow_directory(&target, true);
-    } else {
-        let _ = app.fs_scope().allow_file(&target);
-    }
-
-    let target_str = target.to_string_lossy().to_string();
-    if let Err(err) = shell::open(&app.shell_scope(), &target_str, None) {
-        tracing::warn!(
-            target = "kava",
-            path = %target_str,
-            error = %err,
-            "shell::open failed, attempting OS-specific fallback"
-        );
-
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            use std::process::Command;
-
-            let mut command = Command::new("cmd");
-            command.arg("/C");
-            command.arg("start");
-            command.arg("");
-            let mut escaped = target_str.replace('"', "\"\"");
-            escaped.insert(0, '"');
-            escaped.push('"');
-            command.arg(escaped);
-            command.creation_flags(0x08000000);
-
-            command.spawn().map_err(|fallback_err| {
-                format!(
-                    "ouverture via shell::open echouee ({err}); fallback cmd/start echoue ({fallback_err})"
-                )
-            })?;
-        }
-
-        #[cfg(not(target_os = "windows"))]
-        {
-            return Err(err.to_string());
-        }
-    }
-
+    open::that_detached(&target).map_err(|err| err.to_string())?;
     Ok(CommandStatus { ok: true })
 }
 
@@ -3605,200 +4093,115 @@ pub struct LibraryRemovePayload {
 
 #[tauri::command]
 pub async fn library_remove_items(
+    app: AppHandle,
     state: State<'_, AppState>,
     payload: LibraryRemovePayload,
 ) -> Result<CommandStatus, String> {
+    let _guard = LIBRARY_WRITE.lock().await;
     if payload.ids.is_empty() {
         return Ok(CommandStatus { ok: true });
     }
 
-    let delete_files = payload.delete_files.unwrap_or(true);
-    let records = state.library_items().map_err(|err| err.to_string())?;
-    let mut index: HashMap<String, LibraryRecord> = HashMap::new();
-    for record in records {
-        index.insert(record.id.clone(), record);
-    }
-
+    let delete_files = payload.delete_files.unwrap_or(false);
     let mut playlists = state.playlists().map_err(|err| err.to_string())?;
-
-    let fallback_paths = payload.paths.unwrap_or_default();
-    let mut removed_cache_ids: Vec<String> = Vec::new();
-    let mut removed_cache_paths: Vec<String> = Vec::new();
-
-    for id in payload.ids.iter() {
-        if let Some(record) = index.get(id) {
-            removed_cache_ids.push(id.clone());
+    let ids: HashSet<_> = payload.ids.into_iter().collect();
+    let mut paths = Vec::new();
+    let mut files = HashSet::new();
+    // Use the current database path, and require it to match the confirmation.
+    // Normalized registered paths avoid re-reading every folder for each item.
+    for (id, path) in state
+        .selected_media_paths(&ids)
+        .map_err(|e| e.to_string())?
+    {
+        let Some(path) = path else {
             if delete_files {
-                if let Some(path) = &record.path {
-                    let media_path = PathBuf::from(path);
-                    removed_cache_paths.push(normalize_path(&media_path));
-                    if media_path.exists() {
-                        if let Err(error) = fs::remove_file(&media_path) {
-                            return Err(format!("DELETE_FAILED: {}", error));
-                        }
-                    }
-                    if let Some(parent) = media_path.parent() {
-                        if parent.starts_with(crate::media::default_output_dir("audio"))
-                            || parent.starts_with(crate::media::default_output_dir("video"))
-                        {
-                            if let Ok(mut entries) = fs::read_dir(parent) {
-                                if entries.next().is_none() {
-                                    let _ = fs::remove_dir(parent);
-                                }
-                            }
-                        }
-                    }
-                }
-                if let Some(artwork_path) = &record.thumb_url {
-                    let artwork_candidate = PathBuf::from(artwork_path);
-                    if artwork_candidate.exists() && artwork_candidate.is_file() {
-                        let _ = fs::remove_file(artwork_candidate);
-                    }
-                }
-            }
-
-            state
-                .delete_download_record(id)
-                .map_err(|err| err.to_string())?;
-        } else {
-            warn!(
-                target = "kava",
-                library_id = %id,
-                "library_remove_items: record not found, attempting filesystem fallback"
-            );
-            if delete_files {
-                if let Some(path) = fallback_paths.get(id) {
-                    let media_path = PathBuf::from(path);
-                    removed_cache_ids.push(id.clone());
-                    removed_cache_paths.push(normalize_path(&media_path));
-                    if media_path.exists() && media_path.is_file() {
-                        if let Err(error) = fs::remove_file(&media_path) {
-                            return Err(format!("DELETE_FAILED: {}", error));
-                        }
-                    }
-                    if let Some(parent) = media_path.parent() {
-                        if parent.starts_with(crate::media::default_output_dir("audio"))
-                            || parent.starts_with(crate::media::default_output_dir("video"))
-                        {
-                            if let Ok(mut entries) = fs::read_dir(parent) {
-                                if entries.next().is_none() {
-                                    let _ = fs::remove_dir(parent);
-                                }
-                            }
-                        }
-                    }
-                }
+                return Err("Media path changed".into());
             }
             continue;
+        };
+        let media_path = safe_local_path(&path)?;
+        if delete_files {
+            let expected = payload
+                .paths
+                .as_ref()
+                .and_then(|p| p.get(&id))
+                .ok_or("Media path changed")?;
+            if safe_local_path(expected)? != media_path {
+                return Err("Media path changed".into());
+            }
+            if media_path.try_exists().map_err(|e| e.to_string())? {
+                if infer_kind_from_path(&media_path).is_none()
+                    || !media_path.is_file()
+                    || media_path.is_symlink()
+                {
+                    return Err("Fichier multimédia invalide".into());
+                }
+                let absolute = media_path.canonicalize().map_err(|e| e.to_string())?;
+                if !normalize_path(&absolute).eq_ignore_ascii_case(&normalize_path(&media_path)) {
+                    checked_media_path(&state, &media_path)?;
+                }
+                files.insert(media_path.clone());
+            }
         }
+        paths.push(normalize_path(&media_path));
     }
 
-    let id_blacklist: HashSet<&String> = payload.ids.iter().collect();
-    let mut playlists_changed = false;
-    for playlist in playlists.iter_mut() {
+    if !files.is_empty() {
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::recycle::move_to_trash(files.into_iter().collect())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("DELETE_FAILED: {e}"))?;
+    }
+    let now = utc_now_string();
+    playlists.retain_mut(|playlist| {
         let before = playlist.item_ids.len();
-        playlist
-            .item_ids
-            .retain(|value| !id_blacklist.contains(value));
-        if playlist.item_ids.len() != before {
-            playlist.updated_at = utc_now_string();
-            playlists_changed = true;
+        playlist.item_ids.retain(|value| !ids.contains(value));
+        if playlist.item_ids.len() == before {
+            return false;
         }
-    }
-
-    if playlists_changed {
-        state
-            .save_playlists(&playlists)
-            .map_err(|err| err.to_string())?;
-    }
-
-    state
-        .delete_library_cache_entries(&removed_cache_ids, &removed_cache_paths)
-        .map_err(|err| err.to_string())?;
+        playlist.updated_at.clone_from(&now);
+        true
+    });
+    let removed = state
+        .remove_library_media(&ids, &paths, &playlists)
+        .map_err(|e| e.to_string())?;
+    emit_job_batch(&app, removed, true);
 
     Ok(CommandStatus { ok: true })
-}
-
-#[derive(Debug, Deserialize)]
-pub struct LibrarySavePlaylistsPayload {
-    pub playlists: Vec<LibraryPlaylist>,
 }
 
 #[tauri::command]
-pub async fn library_save_playlists(
+pub async fn library_edit_playlist(
     app: AppHandle,
     state: State<'_, AppState>,
-    payload: LibrarySavePlaylistsPayload,
-) -> Result<CommandStatus, String> {
-    let records: Vec<PlaylistRecord> = payload
-        .playlists
-        .into_iter()
-        .map(|playlist| PlaylistRecord {
-            id: playlist.id,
-            name: playlist.name,
-            item_ids: playlist.item_ids,
-            created_at: playlist.created_at,
-            updated_at: playlist.updated_at,
-        })
-        .collect();
+    payload: PlaylistEdit,
+) -> Result<PlaylistReceipt, String> {
+    let state = state.inner().clone();
+    let guard = LIBRARY_WRITE.lock().await;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let (receipt, changed) = state
+            .edit_playlist(payload)
+            .map_err(|err| err.to_string())?;
+        emit_job_batch(&app, changed, false);
+        Ok(receipt)
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
 
-    state
-        .save_playlists(&records)
-        .map_err(|err| err.to_string())?;
-
-    let mut assignments: HashMap<String, (String, String)> = HashMap::new();
-    for record in &records {
-        for item_id in &record.item_ids {
-            assignments
-                .entry(item_id.clone())
-                .or_insert((record.id.clone(), record.name.clone()));
-        }
-    }
-
-    state
-        .clear_all_playlist_assignments()
-        .map_err(|err| err.to_string())?;
-
-    let queue_snapshot = state.queue_snapshot();
-    for job in queue_snapshot {
-        if job.playlist_id.is_some() || job.playlist_name.is_some() {
-            let id_clone = job.id.clone();
-            if let Some(updated) = state
-                .modify_job(&id_clone, |mutable| {
-                    mutable.playlist_id = None;
-                    mutable.playlist_name = None;
-                })
-                .map_err(|err| err.to_string())?
-            {
-                emit_job_event(&app, &updated);
-            }
-        }
-    }
-
-    for (item_id, (playlist_id, playlist_name)) in &assignments {
-        let pid = playlist_id.clone();
-        let pname = playlist_name.clone();
-        match state
-            .modify_job(item_id, move |job| {
-                job.playlist_id = Some(pid.clone());
-                job.playlist_name = Some(pname.clone());
-            })
-            .map_err(|err| err.to_string())?
-        {
-            Some(updated) => emit_job_event(&app, &updated),
-            None => {
-                state
-                    .update_download_playlist_fields(
-                        item_id,
-                        Some(playlist_id.as_str()),
-                        Some(playlist_name.as_str()),
-                    )
-                    .map_err(|err| err.to_string())?;
-            }
-        }
-    }
-
-    Ok(CommandStatus { ok: true })
+// Named pipe and process calls are synchronous on Windows. Never run them on
+// a Tauri async worker needed by active downloads or video stream reads.
+async fn player_call(
+    state: State<'_, AppState>,
+    op: impl FnOnce(&AppState) -> Result<PlayerSnapshot, String> + Send + 'static,
+) -> Result<PlayerSnapshot, String> {
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || op(&state))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -3807,52 +4210,33 @@ pub async fn player_load(
     state: State<'_, AppState>,
     payload: PlayerLoadPayload,
 ) -> Result<PlayerSnapshot, String> {
-    let path = normalize_path_str(&payload.path).into_owned();
-    info!(
-        target = "kava",
-        path = %path,
-        kind = %payload.kind,
-        "player_load requested"
-    );
-    let mut controller = state.player();
-    let kind = MediaKind::from(payload.kind.as_str());
-    match controller.load(&app, &path, kind) {
-        Ok(snapshot) => {
-            info!(
-                target = "kava",
-                path = %snapshot.path,
-                "player_load succeeded"
-            );
-            Ok(snapshot)
+    player_call(state, move |state| {
+        let path = normalize_path(&checked_media_path(state, Path::new(&payload.path))?);
+        let kind = MediaKind::from(payload.kind.as_str());
+        if payload.start_ms > 31_536_000_000 {
+            return Err("Position invalide".into());
         }
-        Err(err) => {
-            error!(
-                target = "kava",
-                path = %path,
-                %err,
-                "player_load failed"
-            );
-            Err(err.to_string())
-        }
-    }
+        state
+            .player()
+            .load(&app, &path, kind, payload.start_ms)
+            .map_err(|err| err.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn player_play(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    controller.play().map_err(|err| err.to_string())
+    player_call(state, |s| s.player().play().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
 pub async fn player_pause(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    controller.pause().map_err(|err| err.to_string())
+    player_call(state, |s| s.player().pause().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
 pub async fn player_stop(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    controller.stop().map_err(|err| err.to_string())
+    player_call(state, |s| s.player().stop().map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -3860,10 +4244,12 @@ pub async fn player_seek(
     state: State<'_, AppState>,
     payload: PlayerSeekPayload,
 ) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    controller
-        .seek(payload.position_ms)
-        .map_err(|err| err.to_string())
+    player_call(state, move |s| {
+        s.player()
+            .seek(payload.position_ms)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -3871,16 +4257,17 @@ pub async fn player_set_volume(
     state: State<'_, AppState>,
     payload: PlayerVolumePayload,
 ) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    controller
-        .set_volume(payload.volume)
-        .map_err(|err| err.to_string())
+    player_call(state, move |s| {
+        s.player()
+            .set_volume(payload.volume)
+            .map_err(|e| e.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
 pub async fn player_state(state: State<'_, AppState>) -> Result<PlayerSnapshot, String> {
-    let mut controller = state.player();
-    Ok(controller.snapshot())
+    player_call(state, |s| Ok(s.player().snapshot())).await
 }
 
 #[tauri::command]
@@ -3909,18 +4296,38 @@ pub struct DiagnosticsInfo {
     pub os: String,
     pub yt_dlp: String,
     pub ffmpeg: String,
+    pub ffprobe: String,
     pub mpv: String,
+}
+
+// Settings already queries runtime health. Reading the three version labels
+// separately must not launch the same tools a second time.
+#[derive(Serialize)]
+pub struct SystemInfo {
+    app_version: &'static str,
+    tauri_version: &'static str,
+    os: String,
+}
+
+#[tauri::command]
+pub fn system_info() -> SystemInfo {
+    SystemInfo {
+        app_version: env!("CARGO_PKG_VERSION"),
+        tauri_version: tauri::VERSION,
+        os: format!("{}/{}", std::env::consts::OS, std::env::consts::ARCH),
+    }
 }
 
 #[tauri::command]
 pub async fn diagnostics_get(app: tauri::AppHandle) -> DiagnosticsInfo {
-    let snapshot = crate::diagnostics::collect(&app);
+    let snapshot = crate::diagnostics::collect(&app).await;
     DiagnosticsInfo {
         app_version: snapshot.app_version,
         tauri_version: snapshot.tauri_version,
         os: format!("{}/{}", snapshot.os, snapshot.arch),
         yt_dlp: format_status(&snapshot.yt_dlp),
         ffmpeg: format_status(&snapshot.ffmpeg),
+        ffprobe: format_status(&snapshot.ffprobe),
         mpv: format_status(&snapshot.mpv),
     }
 }
@@ -3960,16 +4367,15 @@ fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
         .get("license")
         .and_then(Value::as_str)
         .map(|s| s.to_string());
-    let thumb_url = value
-        .get("thumbnail")
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
+    let thumb_url = media::preferred_thumbnail(value);
     let source_raw = value
         .get("extractor")
         .or_else(|| value.get("extractor_key"))
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let source = normalize_source(source_raw).to_string();
+    let source = infer_source_from_url(url)
+        .unwrap_or_else(|| normalize_source(source_raw))
+        .to_string();
     let duration_sec = value
         .get("duration")
         .and_then(Value::as_f64)
@@ -4000,7 +4406,7 @@ fn map_playlist_meta(url: &str, details: &PlaylistDetails) -> MediaMeta {
         .entries
         .iter()
         .filter_map(|entry| entry.duration_sec)
-        .sum::<u64>();
+        .fold(0u64, u64::saturating_add);
     let uploader = details
         .uploader
         .clone()
@@ -4138,22 +4544,12 @@ fn parse_formats(value: &Value) -> Vec<MediaFormat> {
             .get("audio_channels")
             .or_else(|| entry.get("channels"))
             .and_then(value_to_u32);
-        let is_drm = entry
-            .get("is_drm")
-            .or_else(|| entry.get("drm"))
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
-
-        let kind = classify_format(
-            acodec.as_deref(),
-            vcodec.as_deref(),
-            ext.as_deref(),
-            format_note.as_deref(),
-        );
-
-        result.push(MediaFormat {
+        let is_drm = ["has_drm", "is_drm", "drm"]
+            .iter()
+            .any(|key| entry.get(key).and_then(Value::as_bool) == Some(true));
+        let mut format = MediaFormat {
             format_id,
-            kind,
+            kind: MediaFormatKind::Other,
             ext,
             acodec,
             vcodec,
@@ -4172,7 +4568,9 @@ fn parse_formats(value: &Value) -> Vec<MediaFormat> {
             audio_channels,
             is_drm,
             container_ext,
-        });
+        };
+        format.kind = classify_format(&format, entry);
+        result.push(format);
     }
 
     result
@@ -4186,44 +4584,116 @@ fn normalize_codec(value: Option<&Value>) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-fn classify_format(
-    acodec: Option<&str>,
-    vcodec: Option<&str>,
-    ext: Option<&str>,
-    format_note: Option<&str>,
-) -> MediaFormatKind {
-    let has_audio = acodec.is_some();
-    let has_video = vcodec.is_some();
+// yt-dlp uses the literal "none" for an absent stream. Missing codec
+// metadata means unknown. X, for example, returns audio-only HLS variants
+// with abr but no acodec, and direct MP4s with dimensions but neither codec.
+fn classify_format(format: &MediaFormat, raw: &Value) -> MediaFormatKind {
+    use MediaFormatKind::{Audio, Other, Progressive, Subtitle, Video};
+    let ext = format
+        .ext
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let note = format
+        .format_note
+        .as_deref()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(
+        ext.as_str(),
+        "srt"
+            | "vtt"
+            | "ttml"
+            | "tt"
+            | "ass"
+            | "ssa"
+            | "lrc"
+            | "json"
+            | "dfxp"
+            | "xml"
+            | "scc"
+            | "sbv"
+    ) || ["subtitle", "subrip", "captions"]
+        .iter()
+        .any(|tag| note.contains(tag))
+    {
+        return Subtitle;
+    }
+    if matches!(
+        ext.as_str(),
+        "mhtml" | "html" | "jpg" | "jpeg" | "png" | "webp" | "avif"
+    ) || format.vcodec.as_deref() == Some("images")
+        || note.contains("storyboard")
+    {
+        return Other;
+    }
 
-    if has_audio && has_video {
-        return MediaFormatKind::Progressive;
+    let absent = |key: &str| {
+        raw.get(key)
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("none"))
+    };
+    let no_video = absent("vcodec");
+    let no_audio = absent("acodec");
+    let has_size = format.width.unwrap_or(0) > 0 || format.height.unwrap_or(0) > 0;
+    let video_file = matches!(
+        ext.as_str(),
+        "mp4" | "m4v" | "mov" | "webm" | "mkv" | "flv" | "avi" | "ts" | "3gp"
+    );
+    let audio_file = matches!(
+        ext.as_str(),
+        "mp3"
+            | "m4a"
+            | "aac"
+            | "ogg"
+            | "oga"
+            | "flac"
+            | "opus"
+            | "wav"
+            | "weba"
+            | "mka"
+            | "alac"
+            | "wma"
+            | "aiff"
+    );
+    let video =
+        !no_video && (format.vcodec.is_some() || has_size || format.vbr.is_some_and(|v| v > 0.0));
+    let audio = !no_audio
+        && (format.acodec.is_some()
+            || format.abr.is_some_and(|v| v > 0.0)
+            || format.audio_channels.unwrap_or(0) > 0
+            || raw
+                .get("asr")
+                .and_then(value_to_f64)
+                .is_some_and(|v| v > 0.0)
+            || audio_file
+            || note.contains("audio only")
+            || (no_video && video_file));
+    if !video && audio {
+        return Audio;
     }
-    if has_video {
-        return MediaFormatKind::Video;
+    if no_video {
+        return Other;
     }
-    if has_audio {
-        return MediaFormatKind::Audio;
+    if video && audio {
+        return Progressive;
     }
-
-    let subtitle_exts = [
-        "srt", "vtt", "ttml", "tt", "ass", "ssa", "lrc", "json", "dfxp", "xml", "scc", "sbv",
-    ];
-    if let Some(ext) = ext {
-        if subtitle_exts
-            .iter()
-            .any(|candidate| candidate.eq_ignore_ascii_case(ext))
-        {
-            return MediaFormatKind::Subtitle;
-        }
+    // Do not add a second soundtrack to a direct file with unknown codecs.
+    // The UI does not promise an audio track when its metadata is missing.
+    let direct = matches!(format.protocol.as_deref(), Some("http" | "https"));
+    if video_file && (direct || (has_size && format.vcodec.is_none() && format.protocol.is_none()))
+    {
+        return if no_audio || note.contains("video only") {
+            Video
+        } else {
+            Progressive
+        };
     }
-    if let Some(note) = format_note {
-        let note = note.to_ascii_lowercase();
-        if note.contains("subtitle") || note.contains("subrip") || note.contains("captions") {
-            return MediaFormatKind::Subtitle;
-        }
+    if video {
+        Video
+    } else {
+        Other
     }
-
-    MediaFormatKind::Other
 }
 
 fn value_to_u32(value: &Value) -> Option<u32> {

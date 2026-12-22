@@ -1,241 +1,85 @@
-# Architecture snapshot
+# Architecture de Kava
 
-This document describes the architecture that is actually wired in the repository today. It is meant to reflect the current application, not a future target state.
+L’interface React et le service Rust communiquent dans une application Tauri 2. Le serveur de développement Vite écoute uniquement sur la boucle locale. Le client distribué lit ses ressources embarquées.
 
-## Top-level layout
+## Repères dans le dépôt
 
-Active entry points:
+| Composant | Fichiers actifs | Responsabilité |
+| --- | --- | --- |
+| Interface | `src/main.tsx`, `src/App.tsx`, `src/components/layout` | Navigation réductible, largeur mémorisée, ouverture maximisée et mini-lecteur |
+| Téléchargements | `src/pages/Downloads`, `src/store/queueStore.ts`, `src-tauri/src/worker.rs` | Analyse, choix des flux, suivi et contrôle des tâches |
+| Bibliothèque | `src/pages/Library`, `src/store/libraryNavigation.ts`, `src/store/libraryStore.ts`, `src-tauri/src/commands/mod.rs` | Recherche, listes virtualisées, dossiers et synchronisation |
+| Lecture | `src/components/player`, `src/lib/audioPlayback.ts`, `player.rs`, `player/transport.rs`, `video.rs` | Audio mpv ou HTML, vidéo directe ou adaptée, commandes multimédias |
+| Données | `db.rs`, `state.rs`, `artwork.rs`, `media/mod.rs` | SQLite, état actif, pochettes, métadonnées et formats |
+| Conversion | `src/components/conversion`, `src/lib/conversionPicker.ts`, `src/lib/conversion.ts`, `conversion.rs`, `conversion_plan.rs` | Validation, exécution FFmpeg et historique |
+| Réglages | `src/pages/Settings`, `src/store/runtimeHealthStore.ts`, `runtime.rs`, `runtime/`, `diagnostics.rs` | Préférences, contrôle des outils et mises à jour |
+| Frontière native | `main.rs`, `commands/mod.rs`, `process.rs`, `path_utils.rs`, `recycle.rs` | Commandes, validation des chemins, processus enfants et Corbeille |
 
-- Frontend:
-  - `src/main.tsx`
-  - `src/App.tsx`
-- Mounted pages:
-  - `src/pages/Downloads/DownloadsPage.tsx`
-  - `src/pages/Library/LibraryPage.tsx`
-  - `src/pages/Settings/SettingsPage.tsx`
-- Core backend modules:
-  - `src-tauri/src/main.rs`
-  - `src-tauri/src/commands/mod.rs`
-  - `src-tauri/src/worker.rs`
-  - `src-tauri/src/conversion.rs`
-  - `src-tauri/src/player.rs`
-  - `src-tauri/src/runtime.rs`
-  - `src-tauri/src/db.rs`
-  - `src-tauri/src/state.rs`
+Les chemins Rust courts sont relatifs à `src-tauri/src`. Plusieurs composants de `src/features` et l’ancien `LibraryPlayerPane` ne sont pas montés. Les utilitaires de choix des formats de `src/features/analysis` restent utilisés.
 
-The `src/features/*` tree still contains older components and utilities. Some pieces are reused, but it is not the authoritative map of the mounted application.
+## Parcours d’un téléchargement
 
-## Frontend flow
+1. L’interface analyse une URL HTTP ou HTTPS. Le service refuse les identifiants intégrés, les caractères de contrôle et les entrées trop longues. Il normalise la radio YouTube pour une vidéo seule, tout en préservant les sélections explicites de playlist.
+2. yt-dlp retourne les métadonnées et les flux disponibles. L’interface propose les réglages courants ou un choix détaillé. L’analyse évite un deuxième appel lorsqu’elle dispose déjà des informations requises.
+3. SQLite conserve la tâche. Le planificateur réserve de un à quatre emplacements, deux par défaut. Une reprise réutilise le préfixe du travail précédent et vérifie les outils de conversion avant une extraction audio.
+4. Le service lance yt-dlp avec des arguments séparés et lit simultanément la progression et les erreurs. Les transitions sont enregistrées immédiatement. Les écritures intermédiaires sont espacées d’environ deux secondes. Certaines erreurs transitoires permettent une seconde tentative.
+5. La sortie définitive doit être signalée par `after_move`, correspondre au travail et au dossier attendus, avoir un format admissible et contenir des données. La présence d’un fichier temporaire ne suffit jamais. Pour une playlist, tous les éléments sélectionnés doivent être présents avant le renommage.
+6. Le nom final est choisi sans écraser de fichier existant. Une tâche réussie peut disparaître de la file tout en restant dans la bibliothèque. Au redémarrage, les tâches interrompues sont signalées et peuvent être relancées explicitement.
 
-### App shell
+Les téléchargements et les conversions utilisent `src/store/jobFeed.ts`. Le premier chargement établit un historique. Les changements reçus pendant une lecture sont rejoués sur la réponse, même en cas de suppression. Les mises à jour de progression conservent la liste des tâches terminées. Un classement en playlist transmet un ensemble ordonné d’identifiants, vérifie la sélection, applique une transaction et renvoie les changements de la file dans un seul événement.
 
-`src/App.tsx` mounts three views:
+## État des plateformes
 
-- `downloads`
-- `library`
-- `settings`
+Le [guide des états](plateformes.md) précise leur interprétation. `src/data/platformIndex.ts` regroupe les extracteurs du catalogue en services et associe les alias aux noms d’hôtes. Les images proviennent du dossier local `public/platforms`. Le choix du fichier repose sur le registre interne. Une URL collée ne peut pas imposer le chemin de l’icône.
 
-The library view remains mounted after the first visit so that scroll position, selection, and local UI state are preserved when navigating away and back.
+Au démarrage et sur demande, `system_check_platforms` exécute `yt-dlp --list-extractors --batch-file`. Le fichier temporaire provient de `src-tauri/src/runtime/platform-cases.json`, embarqué dans Kava à la compilation. Chaque exemple doit être reconnu par le gestionnaire attendu. Une correspondance avec le seul gestionnaire générique est insuffisante. Pour un lecteur intégré dépourvu de motif d’adresse, le contrôle porte sur sa présence. Le relevé est complété par les incidents publiés par yt-dlp lorsque leur consultation est activée. Les deux contrôles ont chacun une limite de temps. Le résultat d’un contrôle valide reste utilisable si l’autre échoue. `system_probe_platforms` est une vérification distincte, réservée aux trois liens publics fixes et déclenchée sur action ou après activation de l’option quotidienne.
 
-The compact mini-player is not a separate window. It is a mode change applied to the main Tauri window, with native window chrome adjustments performed through backend commands.
+`src/lib/platformChecks.ts` charge le suivi de manière différée. `src/store/platformHealthStore.ts` associe les observations récentes au type de lien, quand il peut l’identifier. Les réalisations précédentes sont datées à partir de la création de la tâche, car le classement d’un fichier peut modifier la date de sa dernière édition. La file ne signale que les transitions réelles vers une réussite ou une erreur de service. `src/lib/platformHealth.ts` calcule les statuts pour le catalogue, la saisie et les formulaires de téléchargement. Les trois catégories de compatibilité couvrent tous les services. Un filtre distinct rassemble les réussites locales. Un succès sur une vidéo ne lève pas une alerte sur une playlist.
 
-### Downloads page
+## Bibliothèque et stockage
 
-`src/pages/Downloads/DownloadsPage.tsx` is the active download surface. It currently supports:
+La gestion des playlists utilise un état commun aux téléchargements et à la bibliothèque. L’initialisation et les écritures passent par `src/store/playlistStore.ts`. La commande `library_edit_playlist` reçoit la seule opération demandée. Le moteur relit ses données sous verrou, applique une transaction, renvoie l’identifiant, le libellé et la date, puis l’interface actualise les éléments concernés. Une erreur conserve la collection précédente et la saisie en cours. L’affectation multiple utilise `downloads_set_playlist` sans relire l’ensemble des playlists après chaque modification.
 
-- URL-driven analysis through `analyze_url`
-- automatic refresh of analysis state from the current draft URL
-- single-media and playlist handling
-- standard quality choices (`low`, `medium`, `high`)
-- expert format selection
-- playlist sub-selection before enqueueing
-- queue browsing and per-item actions
-- association of completed items with playlists and folders
+Les tables actives sont `downloads`, `download_meta`, `library_cache`, `library_favorites`, `library_folders`, `library_playlists`, `prefs` et `conversions`. Les tables historiques `license`, `feeds` et `thumbnails` ne représentent pas un service d’abonnement opérationnel.
 
-### Library page
+- Le premier affichage lit les téléchargements et l’index SQLite avant de parcourir le disque. Les vues déjà visitées conservent leur état de recherche et de défilement.
+- `library_sync` reçoit le dernier identifiant de révision. Une réponse sans champ `items` conserve les données locales. Une liste vide explicite les efface. Un changement local pendant la requête invalide la réponse obsolète.
+- L’énumération du disque utilise un thread de travail distinct. Aucune limite arbitraire de profondeur n’est imposée. Les fichiers de préparation et les liens symboliques sont écartés. Les dossiers qui se chevauchent ne créent pas de doublons de chemin.
+- Symphonia lit les métadonnées courantes dans le processus. FFprobe complète les conteneurs où ces informations sont manquantes. Les lectures sont limitées à trois en parallèle. Un passage sur des fichiers inchangés évite de réécrire leurs lignes.
+- Les images intégrées sont dédupliquées dans `artwork`. L’index des images voisines est construit une fois par dossier. Les vidéos visibles sans image exploitable utilisent une image extraite avec FFmpeg, y compris pour les clips de moins de 1,5 seconde. Deux extractions au maximum peuvent se dérouler simultanément. L’échantillonnage cherche un cadre non noir pendant cinq secondes au plus, puis essaie le début du clip. La matrice de rotation et la forme des pixels sont prises en compte.
+- Les favoris sont locaux. Une playlist conserve une liste ordonnée d’identifiants. Les modifications d’association, les retraits groupés et les changements de dossier utilisent des transactions. Le système de fichiers et SQLite restent deux systèmes distincts. Une annulation de Windows après un déplacement partiel peut nécessiter une nouvelle analyse et une restauration depuis la Corbeille.
+- La migration d’une base historique crée une copie SQLite et la contrôle avant de modifier le schéma. Une base d’une version ultérieure est refusée.
 
-`src/pages/Library/LibraryPage.tsx` is the active library surface. It currently supports:
+## Lecteurs et conversion
 
-- hydration from a persisted snapshot
-- background rescan requests
-- search and deferred filtering
-- playlist and folder filters
-- multi-selection
-- optimistic deletion
-- playlist and folder association dialogs
-- conversion dialogs
-- in-app audio playback controls
+Le lecteur audio garde un seul processus mpv sous Windows. Un thread dédié communique par un canal nommé, regroupe les propriétés et limite le délai de réponse. La lecture HTML sert de secours. Les contrôles clavier et système, la barre du lecteur et le mini-lecteur partagent la même file. L’ordre aléatoire est calculé à l’avance. Lors d’une recherche en pause, le lecteur conserve la position demandée jusqu’à la reprise pour éviter un décalage lié au tampon audio.
 
-The visible list is virtualized with `react-virtuoso`.
+La vidéo privilégie la lecture directe depuis un chemin local autorisé. En cas d’incompatibilité, FFmpeg produit du MP4 fragmenté H.264 et AAC si une piste son existe. Le lecteur WebView2 demande des blocs de 256 Kio au maximum et limite son avance de lecture. Le mode adapté vise au plus 1 920 × 1 080, sans modifier le fichier. Si la lecture directe ne décode que le son malgré la présence d’une piste vidéo, le lecteur bascule vers ce flux adapté. Une recherche hors tampon ouvre une nouvelle session. Les sous-titres texte intégrés compatibles sont fournis en WebVTT.
 
-### Settings page
+Les positions vidéo et celles des audios longs sont stockées dans le profil du lecteur, avec un maximum de 200 entrées. La reprise audio est proposée pour les enregistrements de dix minutes ou plus. La lecture normale d’une nouvelle piste commence au début.
 
-`src/pages/Settings/SettingsPage.tsx` exposes a subset of stored preferences:
+Le sélecteur de conversion réutilise la bibliothèque déjà chargée et son index de recherche. Le détail des pistes est demandé pour le seul fichier choisi. Les choix de playlist, de dossier et de source reposent sur leurs identifiants. En un passage sur les résultats de recherche, chaque compteur applique tous les autres filtres. Une liste virtuelle limite les vignettes aux lignes affichées. Les filtres de la conversion courante sont transmis au sélecteur lors d’un changement de média, puis oubliés à la sortie de l’éditeur.
 
-- default download quality
-- audio directory
-- video directory
-- language
-- "use system language"
-- auto-update preference
-- diagnostics and runtime health panels
+FFprobe identifie les pistes, la pochette, les chapitres et les formats possibles. L’interface distingue le réencodage vidéo, la conversion audio et le changement de conteneur. Rust valide à nouveau les choix à l’exécution. La file traite les travaux en série. La sortie reste temporaire jusqu’à la réussite de FFmpeg, avec protection du chemin source et numérotation des doublons par défaut. La lecture depuis l’historique se fonde sur le chemin de sortie définitif après indexation.
 
-The backend stores more preference fields than the mounted settings page currently edits.
+Les listes de choix conservent le comportement clavier du contrôle HTML. Le style commun de `src/styles/choices.css` s’applique au menu ouvert sur les versions de WebView2 compatibles avec `appearance: base-select`. Sur les versions plus anciennes, le menu système reste disponible.
 
-## Backend command surface
+## Navigation et lecture
 
-`src-tauri/src/main.rs` registers the active Tauri command set. The most important groups are:
+La vue de la bibliothèque conserve ses filtres, la sélection et le repère de défilement. Le panneau gauche accepte le glissement, les flèches, Début et Fin. Entrée et le double-clic rétablissent la largeur automatique. Sous 761 px, l’ouverture se fait par-dessus le contenu. Les listes longues utilisent des lignes virtualisées. L’écran de lecture vidéo occupe l’espace central et conserve la navigation. Le volet audio permet de déplacer les titres à la souris ou au clavier.
 
-- Downloads:
-  - `analyze_url`
-  - `enqueue_download`
-  - `get_queue_snapshot`
-  - `pause_job`
-  - `resume_job`
-  - `cancel_job`
-  - `remove_job`
-- Library:
-  - `library_get_items`
-  - `library_request_rescan`
-  - `library_rescan_items`
-  - `library_get_playlists`
-  - `library_get_folders`
-  - `library_create_folder`
-  - `library_update_folder`
-  - `library_delete_folder`
-  - `library_remove_items`
-  - playlist and folder association commands
-- Conversion:
-  - `convert_prepare`
-  - `convert_enqueue`
-  - `convert_control`
-  - `convert_remove`
-  - `convert_list`
-- Player:
-  - `player_load`
-  - `player_play`
-  - `player_pause`
-  - `player_stop`
-  - `player_seek`
-  - `player_set_volume`
-  - `player_state`
-- Preferences, diagnostics, runtime, and system:
-  - `prefs_get`
-  - `prefs_set`
-  - `diagnostics_get`
-  - `system_check_runtime`
-  - `system_update_ytdlp`
-  - `system_check_update`
-  - `system_open_logs`
-  - `window_set_mini_player_chrome`
-  - `window_set_transitions_disabled`
-- License:
-  - `license_status`
-  - `license_activate`
-  - `license_verify`
-  - `license_remove`
+La fenêtre principale utilise [le glisser-déposer HTML de Tauri](https://v2.tauri.app/reference/config/#dragdropenabled). Le point d’entrée bloque la navigation involontaire vers les fichiers déposés. Les liens restent acceptés dans le champ prévu. Le mini-lecteur peut être activé manuellement. En lecture audio, sa bascule automatique intervient sous 640 px de largeur ou 420 px de hauteur, sauf si l’utilisateur vient de la refuser.
 
-## Download pipeline
+## Maintenance en arrière-plan
 
-The download flow is real and backend-driven:
+1. Une fois les préférences chargées, `App.tsx` laisse 4,5 secondes à l’ouverture, puis appelle `system_maintenance`. Sans autorisation automatique, seul le dernier état local est consulté. Une échéance permet aussi de vérifier une application qui reste ouverte.
+2. `runtime/maintenance.rs` relit l’état sur disque et sérialise les changements. `automatic` respecte le calendrier, `status` lit le cache, `check` interroge les sources sans installer et `install` force le contrôle et l’actualisation. Le service lit l’option enregistrée en base. Un canal Tauri transmet la progression sans boucle d’interrogation.
+3. `runtime/release.rs` limite les origines, les noms, les architectures, les volumes transférés et les durées. Une archive validée fournit seulement les exécutables attendus, extraits via la sortie standard du tar Windows. FFmpeg et FFprobe sont vérifiés ensemble. Le catalogue livré est issu de `yt-dlp --list-extractors`. Il peut différer d’un yt-dlp actualisé depuis.
+4. `runtime/managed.rs` publie un jeu validé par remplacement atomique du fichier de sélection. Les anciennes tâches conservent leurs chemins. Une paire incomplète est écartée en entier. `runtime/install.rs` traite séparément les installateurs signés de Kava et leur nouvelle vérification à la fermeture. Voir les [limites et conditions de distribution](windows-packaging.md).
+5. La mise à jour des outils conserve une chaîne de confiance fondée sur les dépôts amont et les empreintes publiées sur GitHub. Les installateurs automatiques de Kava exigent en plus une signature liée au nom et à la version.
 
-1. `analyze_url` probes playlists first, then falls back to standard `yt-dlp` analysis for single media.
-2. `enqueue_download` creates a queued job persisted in application state and SQLite.
-3. `worker.rs` spawns and supervises `yt-dlp`, parses progress output, handles post-processing, and emits `queue://job` events.
-4. Jobs transition through queue states such as `queued`, `probing`, `downloading`, `postproc`, `done`, `error`, and `paused`.
-5. Completed items are merged into the library through persisted records and filesystem-aware refreshes.
+## Contrôles de sécurité
 
-The worker is not just a simulator. A simulation fallback still exists behind `UD_DOWNLOAD_SIMULATION=1`.
+Les autorisations de la fenêtre sont définies dans `src-tauri/capabilities/main.json`. La [configuration Tauri](https://v2.tauri.app/security/capabilities/) et la [politique de contenu](https://v2.tauri.app/security/csp/) complètent les validations Rust. Les ressources locales sont autorisées à la demande, avec une portée distincte pour le cache d’images. Les médias locaux traités par FFmpeg utilisent des protocoles limités. Les services distants peuvent encore recevoir une requête pour une vignette HTTPS.
 
-## Library model and rescan strategy
-
-The library is not a plain view over the download queue.
-
-- Data is persisted in SQLite and merged with filesystem discovery.
-- `library_get_items` returns the current persisted snapshot.
-- `library_request_rescan` starts an asynchronous filesystem rescan and emits `library://rescan` events with `started`, `completed`, or `error` status.
-- Cached library metadata is reused when file identity still matches.
-- Playlist and folder associations are persisted separately from the raw download records.
-
-This means the library is designed to show something quickly from cached state, then reconcile in the background rather than blocking on a full disk walk.
-
-## Persistence
-
-The application database is stored in `kava.db` under the directory returned by `ProjectDirs::from("com", "Kava", "Kava").data_dir()`, with a fallback to `./.kava`.
-
-Important tables include:
-
-- `downloads`
-- `download_meta`
-- `thumbnails`
-- `prefs`
-- `license`
-- `library_playlists`
-- `library_folders`
-- `library_cache`
-- `conversions`
-
-## Conversion subsystem
-
-`src-tauri/src/conversion.rs` provides a real FFmpeg-based conversion pipeline:
-
-- `convert_prepare` inspects source media with `ffprobe`
-- Rust generates a set of conversion suggestions
-- conversion jobs are executed asynchronously
-- progress is emitted on `conversion://job`
-
-Current limitation:
-
-- `convert_control` only supports `cancel`; pause and resume are not implemented in the active backend
-
-## Player subsystem
-
-The active player implementation lives in `src-tauri/src/player.rs`.
-
-- Primary backend: `mpv`
-- Fallback backend: HTML media element (`mediaElement`)
-- The backend reports player state snapshots to the frontend
-- The library UI is wired for integrated audio playback
-- Videos are not played in a full embedded player from the active library flow; they are opened externally
-
-The repository may still contain residual `libVLC` packaging traces, but the mounted product is not built around `libVLC` playback.
-
-## Runtime health, diagnostics, license, and update
-
-### Runtime and diagnostics
-
-- `diagnostics_get` returns app version, Tauri version, OS/arch, and binary presence/version/path summaries for `yt-dlp`, `ffmpeg`, and `mpv`
-- `system_check_runtime` probes binary health and can optionally compare `yt-dlp` against the latest GitHub release
-- `system_update_ytdlp` downloads and replaces the `yt-dlp` runtime binary after checksum verification
-
-### License and quota
-
-- License activation is local and mock-based
-- Key prefixes determine the plan type (`LIFE-`, `MONTH-`, `FREE-`)
-- Quota is computed from completed downloads
-- Quota is informative only today; it does not block `enqueue_download`
-
-### Application update
-
-- `system_check_update` is currently a stub and returns `up_to_date`
-- There is no complete in-repo application auto-update flow yet
-
-## Windows-specific behavior
-
-The Windows build contains application-specific window handling:
-
-- release builds hide the console window
-- release logging is redirected to a local log file
-- background child processes are launched with `CREATE_NO_WINDOW`
-- the main window opens maximized
-- compact mini-player chrome, dragging, and edge resizing rely partly on native window style changes, not only frontend CSS
-
-## Current gaps
-
-The repository still has clear limitations that should be documented honestly:
-
-- no full payment backend
-- no server-backed JWT/ED25519 licensing flow
-- no enforced freemium paywall
-- no fully wired cookie import into `yt-dlp`
-- no maintained automated test suite in the repository
+Les URL des téléchargements et les chemins des médias restent inscrits dans la base locale. Éviter de partager les bases, les sauvegardes ou les journaux sans relecture. Les bibliothèques de développement et les moteurs externes ont des cycles de mise à jour distincts. Voir le [guide de livraison](windows-packaging.md).

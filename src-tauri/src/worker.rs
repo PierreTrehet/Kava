@@ -1,16 +1,12 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
-use tokio::sync::Mutex;
 use tokio::time::sleep;
 
 use crate::media::{self, BinaryKind, DownloadOutcome, DownloadRequest, YOUTUBE_EXTRACTOR_ARGS};
@@ -50,264 +46,359 @@ pub fn emit_job_removed(app: &AppHandle, job: &DownloadJob) {
     );
 }
 
+// One IPC event and one React update for a library operation, even when
+// thousands of entries are associated, unlinked or removed together.
+pub fn emit_job_batch(app: &AppHandle, jobs: Vec<DownloadJob>, removed: bool) {
+    #[derive(Clone, Serialize)]
+    struct QueueBatch {
+        jobs: Vec<DownloadJob>,
+        removed: bool,
+    }
+    if !jobs.is_empty() {
+        if let Err(error) = app.emit(QUEUE_EVENT, QueueBatch { jobs, removed }) {
+            tracing::warn!(target = "kava", %error, "failed to emit queue batch");
+        }
+    }
+}
+
 fn emit_payload(app: &AppHandle, payload: QueueEventPayload) {
-    if let Err(error) = app.emit_all(QUEUE_EVENT, payload) {
+    if let Err(error) = app.emit(QUEUE_EVENT, payload) {
         tracing::warn!(target = "kava", %error, "failed to emit queue event");
     }
 }
 
-pub fn spawn_download_worker(app: AppHandle, job_id: String) {
-    if use_simulation() {
-        spawn_simulated_download(app, job_id);
+// Keep personal restrictions and machine-specific errors out of the public
+// service indicator. A transfer only reports a warning after retries finish.
+fn service_incident(message: &str) -> bool {
+    let local = [
+        "private",
+        "removed",
+        "deleted",
+        "copyright",
+        "blocked",
+        "region",
+        "country",
+        "http error 4",
+        "member",
+        "age-restricted",
+        "cookie",
+        "premium",
+        "login",
+        "account",
+        "proxy",
+        "georestricted",
+    ];
+    let incident = [
+        "http error 500",
+        "http error 502",
+        "http error 503",
+        "http error 504",
+        "internal server error",
+        "unable to extract",
+        "extractor error",
+        "service unavailable",
+        "service temporarily unavailable",
+    ];
+    !local.iter().any(|token| message.contains(token))
+        && incident.iter().any(|token| message.contains(token))
+}
+
+fn classify_failure(message: &str) -> JobError {
+    let text = message.to_ascii_lowercase();
+    if text.contains("playlist_incomplete") {
+        JobError::PlaylistIncomplete
+    } else if text.contains("ffmpeg_blocked") {
+        JobError::FfmpegBlocked
+    } else if text.contains("ffprobe") {
+        JobError::FfprobeMissing
+    } else if text.contains("ffmpeg not found") || text.contains("ffmpeg_missing") {
+        JobError::FfmpegMissing
+    } else if text.contains("yt-dlp introuvable") {
+        JobError::YtdlpMissing
+    } else if text.contains("http error 403")
+        || text.contains("403 forbidden")
+        || text.contains("forbidden")
+    {
+        JobError::SourceRefused
+    } else if text.contains("requested format is not available") {
+        JobError::FormatUnavailable
+    } else if text.contains("sign in")
+        || text.contains("login required")
+        || text.contains("401 unauthorized")
+    {
+        JobError::AuthRequired
+    } else if text.contains("no space left") || text.contains("os error 112") {
+        JobError::DiskFull
+    } else if text.contains("permission denied") || text.contains("os error 5)") {
+        JobError::PermissionDenied
+    } else if text.contains("postprocessing:") {
+        JobError::PostprocessingFailed
+    } else if text.contains("timed out") || text.contains("network") || text.contains("connection")
+    {
+        JobError::NetworkError
+    } else if text.contains("invalid url") {
+        JobError::PathInvalid
+    } else if service_incident(&text) {
+        JobError::ServiceUnavailable
+    } else {
+        JobError::YtdlpError
+    }
+}
+
+async fn require_audio_tools(ffmpeg: Option<&Path>) -> Result<()> {
+    let ffmpeg = ffmpeg.ok_or_else(|| anyhow!("FFMPEG_MISSING"))?;
+    let probe = ffmpeg.with_file_name(BinaryKind::Ffprobe.filename());
+    let (ffmpeg_version, probe_version) = tokio::join!(
+        media::extract_version(ffmpeg, BinaryKind::Ffmpeg),
+        media::extract_version(&probe, BinaryKind::Ffprobe),
+    );
+    if ffmpeg_version.is_none() {
+        return Err(anyhow!("FFMPEG_BLOCKED"));
+    }
+    if probe_version.is_none() {
+        return Err(anyhow!("FFPROBE_MISSING"));
+    }
+    Ok(())
+}
+
+pub fn start_available(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    while let Some(id) = state.reserve_download() {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            run_worker(handle.clone(), id.clone()).await;
+            handle.state::<AppState>().release_download(&id);
+            start_available(&handle);
+        });
+    }
+}
+
+async fn run_worker(app: AppHandle, job_id: String) {
+    if cfg!(debug_assertions) && use_simulation() {
+        run_simulated_download(app, job_id).await;
         return;
     }
+    let app_state = app.state::<AppState>();
 
-    tracing::info!(
+    tracing::debug!(
         target = "kava",
         job_id = %job_id,
-        "spawning download worker"
+        "download worker started"
     );
 
-    tauri::async_runtime::spawn(async move {
-        let state_handle = app.state::<AppState>();
-        let app_state = state_handle.clone();
-        drop(state_handle);
+    let mut attempt: u8 = 0;
 
-        tracing::debug!(
-            target = "kava",
-            job_id = %job_id,
-            "download worker started"
-        );
+    loop {
+        attempt += 1;
 
-        let mut attempt: u8 = 0;
-
-        loop {
-            attempt += 1;
-
-            let current_job = match app_state.get_job(&job_id) {
-                Some(job) => job,
-                None => {
-                    tracing::warn!(
-                        target = "kava",
-                        job_id = %job_id,
-                        "job not found before attempt"
-                    );
-                    return;
+        let job = match app_state.modify_job_if(
+            &job_id,
+            |state| {
+                if attempt == 1 {
+                    matches!(state, JobState::Queued)
+                } else {
+                    state.running()
                 }
-            };
-
-            if matches!(current_job.state, JobState::Paused) {
-                tracing::debug!(
-                    target = "kava",
-                    job_id = %job_id,
-                    attempt,
-                    "job paused before download attempt"
-                );
-                return;
-            }
-
-            let job = match app_state.modify_job(&job_id, |job| {
+            },
+            |job| {
                 job.state = JobState::Probing;
-                job.progress = 0.0;
+                // A resumed download may already have a partial file on disk.
                 job.rate_bps = None;
                 job.eta_sec = None;
                 job.error = None;
                 job.updated_at = crate::db::utc_now_string();
-            }) {
-                Ok(Some(job)) => {
+            },
+        ) {
+            Ok(Some(job)) => {
+                emit_job_event(&app, &job);
+                job
+            }
+            Ok(None) => {
+                return;
+            }
+            Err(error) => {
+                tracing::error!(
+                    target = "kava",
+                    job_id = %job_id,
+                    %error,
+                    "failed to prepare job for download attempt"
+                );
+                if let Some(job) = app_state.fail_unpersisted_job(&job_id) {
                     emit_job_event(&app, &job);
-                    job
                 }
-                Ok(None) => {
-                    tracing::warn!(
-                        target = "kava",
-                        job_id = %job_id,
-                        "job disappeared during attempt preparation"
-                    );
-                    return;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        target = "kava",
-                        job_id = %job_id,
-                        %error,
-                        "failed to prepare job for download attempt"
-                    );
-                    return;
-                }
-            };
+                return;
+            }
+        };
 
-            let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
-            let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
-            let format_selector = job.fmt.clone();
+        let audio_format = job.audio_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+        let video_format = job.video_fmt.as_ref().map(|fmt| fmt.as_str().to_string());
+        let format_selector = job.fmt.clone();
 
-            let request = DownloadRequest {
-                url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
-                target: job.target.as_str().to_string(),
-                audio_format,
-                video_format,
-                format_selector: format_selector.clone(),
-                output_dir: None,
-                playlist_items: job.playlist_items.clone(),
-            };
+        let prefs = app_state.preferences().ok().flatten();
+        let output_dir = prefs
+            .and_then(|p| match job.target {
+                TargetKind::Audio => p.audio_dir,
+                TargetKind::Video => p.video_dir,
+            })
+            .filter(|dir| !dir.trim().is_empty())
+            .map(PathBuf::from);
+        let request = DownloadRequest {
+            url: job.webpage_url.as_deref().unwrap_or(&job.url).to_string(),
+            audio_format,
+            video_format,
+            format_selector: format_selector.clone(),
+            output_dir,
+            playlist_items: job.playlist_items.clone(),
+        };
 
-            match run_download(&app, &app_state, &job_id, &job, request).await {
-                Ok(outcome) => {
-                    tracing::debug!(
-                        target = "kava",
-                        job_id = %job_id,
-                        attempt,
-                        output_path = ?outcome.output_path,
-                        size_bytes = ?outcome.size_bytes,
-                        "download completed"
-                    );
-                    match app_state.modify_job(&job_id, |job| {
-                        job.state = JobState::Done;
-                        job.progress = 100.0;
-                        job.rate_bps = None;
-                        job.eta_sec = Some(0);
-                        job.path = outcome.output_path.clone();
-                        job.size_bytes = outcome.size_bytes;
-                        if let Some(ref title) = outcome.inferred_title {
-                            job.title = Some(title.clone());
+        match run_download(&app, &app_state, &job_id, &job, request).await {
+            Ok(outcome) => {
+                tracing::debug!(
+                    target = "kava",
+                    job_id = %job_id,
+                    attempt,
+                    output_path = ?outcome.output_path,
+                    size_bytes = ?outcome.size_bytes,
+                    "download completed"
+                );
+                match app_state.modify_job_if(&job_id, JobState::running, |job| {
+                    job.state = JobState::Done;
+                    job.progress = 100.0;
+                    job.rate_bps = None;
+                    job.eta_sec = Some(0);
+                    job.path = outcome.output_path.clone();
+                    job.size_bytes = outcome.size_bytes;
+                    if let Some(ref title) = outcome.inferred_title {
+                        job.title = Some(title.clone());
+                    }
+                    if let Some(ref artist) = outcome.inferred_artist {
+                        job.uploader = Some(artist.clone());
+                    }
+                    if let Some(ref artwork) = outcome.artwork_path {
+                        job.thumb_url = Some(artwork.clone());
+                    }
+                    job.fmt = format_selector.clone();
+                    if let Some(duration) = outcome.duration_sec {
+                        job.duration_sec = Some(duration);
+                    }
+                    if let Some(total) = job.playlist_total {
+                        job.playlist_completed = Some(total);
+                    }
+                    if matches!(job.source, Source::Unknown) {
+                        let url_candidate = job
+                            .webpage_url
+                            .clone()
+                            .filter(|value| !value.trim().is_empty())
+                            .unwrap_or_else(|| job.url.clone());
+                        let normalized = media::normalize_source(&url_candidate);
+                        if normalized != "unknown" {
+                            job.source = Source::from_str(normalized);
                         }
-                        if let Some(ref artist) = outcome.inferred_artist {
-                            job.uploader = Some(artist.clone());
-                        }
-                        if let Some(ref artwork) = outcome.artwork_data_url {
-                            job.thumb_url = Some(artwork.clone());
-                        }
-                        job.fmt = format_selector.clone();
-                        if let Some(duration) = outcome.duration_sec {
-                            job.duration_sec = Some(duration);
-                        }
-                        if let Some(total) = job.playlist_total {
-                            job.playlist_completed = Some(total);
-                        }
-                        if matches!(job.source, Source::Unknown) {
-                            let url_candidate = job
-                                .webpage_url
-                                .clone()
-                                .filter(|value| !value.trim().is_empty())
-                                .unwrap_or_else(|| job.url.clone());
-                            let normalized = media::normalize_source(&url_candidate);
-                            if normalized != "unknown" {
-                                job.source = Source::from_str(normalized);
-                            }
-                        }
-                        job.error = None;
-                        job.updated_at = crate::db::utc_now_string();
-                    }) {
-                        Ok(Some(job)) => {
-                            emit_job_event(&app, &job);
-                            if let Err(error) = app_state.sync_download_meta_from_job(&job) {
-                                tracing::warn!(
-                                    target = "kava",
-                                    job_id = %job_id,
-                                    %error,
-                                    "failed to persist completed job metadata"
-                                );
-                            }
-                        }
-                        Ok(None) => {
+                    }
+                    job.error = None;
+                    job.updated_at = crate::db::utc_now_string();
+                }) {
+                    Ok(Some(job)) => {
+                        emit_job_event(&app, &job);
+                        if let Err(error) = app_state.sync_download_meta_from_job(&job) {
                             tracing::warn!(
-                                target = "kava",
-                                job_id = %job_id,
-                                "job missing while finalizing download"
-                            );
-                        }
-                        Err(error) => {
-                            tracing::error!(
                                 target = "kava",
                                 job_id = %job_id,
                                 %error,
-                                "failed to finalize download"
+                                "failed to persist completed job metadata"
                             );
                         }
                     }
-
-                    // TODO: decrement freemium quota ici.
-                    break;
-                }
-                Err(DownloadFlowError::Paused) => {
-                    tracing::debug!(
-                        target = "kava",
-                        job_id = %job_id,
-                        attempt,
-                        "download paused by user"
-                    );
-                    break;
-                }
-                Err(DownloadFlowError::Cancelled(_code)) => {
-                    tracing::debug!(
-                        target = "kava",
-                        job_id = %job_id,
-                        attempt,
-                        "download cancelled"
-                    );
-                    break;
-                }
-                Err(DownloadFlowError::Failed(error)) => {
-                    if attempt < MAX_DOWNLOAD_ATTEMPTS {
+                    Ok(None) => {
                         tracing::warn!(
                             target = "kava",
                             job_id = %job_id,
-                            %error,
-                            attempt,
-                            max_attempts = MAX_DOWNLOAD_ATTEMPTS,
-                            "download attempt failed, retrying after delay"
+                            "job missing while finalizing download"
                         );
-                        sleep(Duration::from_secs(RETRY_DELAY_SECONDS)).await;
-
-                        if let Some(job) = app_state.get_job(&job_id) {
-                            if matches!(job.state, JobState::Paused) {
-                                tracing::debug!(
-                                    target = "kava",
-                                    job_id = %job_id,
-                                    attempt,
-                                    "retry aborted because job paused"
-                                );
-                                return;
-                            }
-                            if matches!(job.state, JobState::Error) && job.error.is_some() {
-                                tracing::debug!(
-                                    target = "kava",
-                                    job_id = %job_id,
-                                    attempt,
-                                    "retry aborted because job already in error state"
-                                );
-                                return;
-                            }
-                        } else {
-                            tracing::warn!(
-                                target = "kava",
-                                job_id = %job_id,
-                                attempt,
-                                "job missing before retry, aborting"
-                            );
-                            return;
-                        }
-
-                        continue;
-                    } else {
-                        tracing::warn!(
+                    }
+                    Err(error) => {
+                        tracing::error!(
                             target = "kava",
                             job_id = %job_id,
                             %error,
-                            attempt,
-                            "download worker failed after retries"
+                            "failed to finalize download"
                         );
-                        if let Ok(Some(job)) =
-                            app_state.update_job_error(&job_id, Some(JobError::YtdlpError))
-                        {
+                        if let Some(job) = app_state.fail_unpersisted_job(&job_id) {
                             emit_job_event(&app, &job);
                         }
-                        break;
                     }
+                }
+
+                // TODO: decrement freemium quota ici.
+                break;
+            }
+            Err(DownloadFlowError::Paused) => {
+                tracing::debug!(
+                    target = "kava",
+                    job_id = %job_id,
+                    attempt,
+                    "download paused by user"
+                );
+                break;
+            }
+            Err(DownloadFlowError::Cancelled(_code)) => {
+                tracing::debug!(
+                    target = "kava",
+                    job_id = %job_id,
+                    attempt,
+                    "download cancelled"
+                );
+                break;
+            }
+            Err(DownloadFlowError::Failed(error)) => {
+                let code = classify_failure(&error.to_string());
+                if attempt < MAX_DOWNLOAD_ATTEMPTS
+                    && matches!(
+                        code,
+                        JobError::NetworkError
+                            | JobError::YtdlpError
+                            | JobError::SourceRefused
+                            | JobError::ServiceUnavailable
+                    )
+                {
+                    tracing::warn!(
+                        target = "kava",
+                        job_id = %job_id,
+                        error = code.as_str(),
+                        attempt,
+                        max_attempts = MAX_DOWNLOAD_ATTEMPTS,
+                        "download attempt failed, retrying after delay"
+                    );
+                    sleep(Duration::from_secs(RETRY_DELAY_SECONDS)).await;
+
+                    continue;
+                } else {
+                    tracing::warn!(
+                        target = "kava",
+                        job_id = %job_id,
+                        error = code.as_str(),
+                        attempt,
+                        "download worker failed after retries"
+                    );
+                    match app_state.modify_job_if(&job_id, JobState::running, |job| {
+                        job.state = JobState::Error;
+                        job.error = Some(code);
+                        job.rate_bps = None;
+                        job.eta_sec = None;
+                    }) {
+                        Ok(Some(job)) => emit_job_event(&app, &job),
+                        Ok(None) => {}
+                        Err(_) => {
+                            if let Some(job) = app_state.fail_unpersisted_job(&job_id) {
+                                emit_job_event(&app, &job);
+                            }
+                        }
+                    }
+                    break;
                 }
             }
         }
-    });
+    }
 }
 
 fn use_simulation() -> bool {
@@ -457,16 +548,12 @@ async fn rename_with_conflict_resolution(
         if target_path == current_path {
             return current_path.to_path_buf();
         }
-        match tokio::fs::rename(current_path, &target_path).await {
+        match crate::path_utils::move_no_replace(current_path, &target_path).await {
             Ok(_) => return target_path,
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 attempt += 1;
                 if attempt > 100 {
-                    tracing::warn!(
-                        target = "kava",
-                        path = %current_path.display(),
-                        "rename aborted after too many collisions"
-                    );
+                    tracing::warn!(target = "kava", "rename aborted after too many collisions");
                     break;
                 }
                 continue;
@@ -475,7 +562,6 @@ async fn rename_with_conflict_resolution(
                 tracing::warn!(
                     target = "kava",
                     error = %err,
-                    path = %current_path.display(),
                     "rename failed"
                 );
                 break;
@@ -486,214 +572,69 @@ async fn rename_with_conflict_resolution(
     current_path.to_path_buf()
 }
 
-async fn harvest_job_sidecar_thumbnails(output_dir: &Path, job_id: &str) -> Option<String> {
-    let mut entries = match tokio::fs::read_dir(output_dir).await {
-        Ok(entries) => entries,
-        Err(error) => {
-            tracing::debug!(
-                target = "kava",
-                dir = %output_dir.display(),
-                %error,
-                "unable to scan directory for sidecar thumbnails"
-            );
-            return None;
-        }
+type Sidecars = std::collections::HashMap<std::ffi::OsString, Vec<(u8, PathBuf)>>;
+
+async fn job_sidecars(output_dir: &Path, job_id: &str) -> Sidecars {
+    let mut files = Sidecars::new();
+    let Ok(mut entries) = tokio::fs::read_dir(output_dir).await else {
+        return files;
     };
-
-    let prefix = format!("{}__", job_id);
-    let mut candidates: Vec<(u8, PathBuf)> = Vec::new();
-
-    loop {
-        match entries.next_entry().await {
-            Ok(Some(entry)) => {
-                let file_type = match entry.file_type().await {
-                    Ok(file_type) => file_type,
-                    Err(error) => {
-                        tracing::debug!(
-                            target = "kava",
-                            path = %entry.path().display(),
-                            %error,
-                            "unable to inspect potential sidecar thumbnail"
-                        );
-                        continue;
-                    }
-                };
-                if !file_type.is_file() {
-                    continue;
-                }
-
-                let file_name = match entry.file_name().to_str() {
-                    Some(name) => name.to_string(),
-                    None => continue,
-                };
-
-                if !file_name.starts_with(&prefix) {
-                    continue;
-                }
-
-                let extension = entry
-                    .path()
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| ext.to_ascii_lowercase());
-
-                let extension = match extension {
-                    Some(ext) => ext,
-                    None => continue,
-                };
-
-                let priority = match extension.as_str() {
-                    "png" => 0,
-                    "jpg" | "jpeg" => 1,
-                    "webp" => 2,
-                    "bmp" => 3,
-                    "gif" => 4,
-                    _ => continue,
-                };
-
-                candidates.push((priority, entry.path()));
-            }
-            Ok(None) => break,
-            Err(error) => {
-                tracing::debug!(
-                    target = "kava",
-                    dir = %output_dir.display(),
-                    %error,
-                    "error while scanning directory for sidecar thumbnails"
-                );
-                break;
+    let prefix = format!("{job_id}__");
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if !entry.file_name().to_string_lossy().starts_with(&prefix) {
+            continue;
+        }
+        let file = entry.path();
+        let priority = match file
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "png" => 0,
+            "jpg" | "jpeg" => 1,
+            "webp" => 2,
+            "avif" => 3,
+            "bmp" => 4,
+            "gif" => 5,
+            _ => continue,
+        };
+        if let Some(stem) = file.file_stem() {
+            if entry.file_type().await.is_ok_and(|kind| kind.is_file()) {
+                files
+                    .entry(stem.to_owned())
+                    .or_default()
+                    .push((priority, file));
             }
         }
     }
-
-    if candidates.is_empty() {
-        return None;
-    }
-
-    let best_path = candidates
-        .iter()
-        .min_by_key(|(priority, _)| *priority)
-        .map(|(_, path)| path.clone());
-
-    let data_url = if let Some(ref path) = best_path {
-        match tokio::fs::read(path).await {
-            Ok(bytes) if !bytes.is_empty() => {
-                let mime = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| match ext.to_ascii_lowercase().as_str() {
-                        "png" => "image/png",
-                        "jpg" | "jpeg" => "image/jpeg",
-                        "bmp" => "image/bmp",
-                        "gif" => "image/gif",
-                        "webp" => "image/webp",
-                        _ => "image/octet-stream",
-                    })
-                    .unwrap_or("image/jpeg");
-                Some(format!(
-                    "data:{};base64,{}",
-                    mime,
-                    BASE64_STANDARD.encode(&bytes)
-                ))
-            }
-            Ok(_) => None,
-            Err(error) => {
-                tracing::debug!(
-                    target = "kava",
-                    path = %path.display(),
-                    %error,
-                    "failed to read sidecar thumbnail"
-                );
-                None
-            }
-        }
-    } else {
-        None
-    };
-
-    for (_, path) in candidates {
-        if let Err(error) = tokio::fs::remove_file(&path).await {
-            tracing::debug!(
-                target = "kava",
-                path = %path.display(),
-                %error,
-                "failed to remove sidecar thumbnail"
-            );
-        }
-    }
-
-    data_url
+    files
 }
 
-async fn capture_video_thumbnail(
-    ffmpeg_path: &Path,
-    source_path: &Path,
-    output_dir: &Path,
-    job_id: &str,
+async fn save_sidecar(
+    files: &mut Sidecars,
+    original: &Path,
+    owner: Option<&Path>,
 ) -> Option<String> {
-    if !source_path.is_file() {
-        return None;
-    }
-
-    let capture_path = output_dir.join(format!("{}__frame.jpg", job_id));
-
-    let mut command = TokioCommand::new(ffmpeg_path);
-    configure_background_tokio_command(&mut command);
-    command
-        .arg("-hide_banner")
-        .arg("-loglevel")
-        .arg("error")
-        .arg("-y")
-        .arg("-ss")
-        .arg("00:00:02")
-        .arg("-i")
-        .arg(source_path)
-        .arg("-frames:v")
-        .arg("1")
-        .arg("-vf")
-        .arg("thumbnail,scale=640:-1")
-        .arg(&capture_path);
-
-    match command.status().await {
-        Ok(status) if status.success() => match tokio::fs::read(&capture_path).await {
-            Ok(bytes) if !bytes.is_empty() => {
-                let encoded = BASE64_STANDARD.encode(&bytes);
-                let _ = tokio::fs::remove_file(&capture_path).await;
-                Some(format!("data:image/jpeg;base64,{}", encoded))
-            }
-            Ok(_) => {
-                let _ = tokio::fs::remove_file(&capture_path).await;
-                None
-            }
-            Err(error) => {
-                tracing::debug!(
-                    target = "kava",
-                    path = %capture_path.display(),
-                    %error,
-                    "failed to read generated thumbnail"
-                );
-                let _ = tokio::fs::remove_file(&capture_path).await;
-                None
-            }
-        },
-        Ok(status) => {
-            tracing::debug!(
-                target = "kava",
-                code = ?status.code(),
-                "ffmpeg returned non-zero when capturing thumbnail"
-            );
-            let _ = tokio::fs::remove_file(&capture_path).await;
-            None
-        }
-        Err(error) => {
-            tracing::debug!(
-                target = "kava",
-                %error,
-                "failed to spawn ffmpeg for thumbnail capture"
-            );
-            None
+    // The stem contains the job ID and playlist index, even for identical titles.
+    let mut variants = files.remove(original.file_stem()?)?;
+    variants.sort_by_key(|(priority, _)| *priority);
+    let mut cache = None;
+    for (_, path) in &variants {
+        cache = crate::artwork::store_file(path, owner).await;
+        if cache.is_some() {
+            break;
         }
     }
+    if cache.is_some() {
+        for (_, path) in variants {
+            if let Err(error) = tokio::fs::remove_file(&path).await {
+                tracing::debug!(target = "kava", %error, "failed to remove temporary picture");
+            }
+        }
+    }
+    cache
 }
 
 async fn cleanup_job_residuals(output_dir: &Path, job_id: &str, preserve: &Path) {
@@ -713,18 +654,17 @@ async fn cleanup_job_residuals(output_dir: &Path, job_id: &str, preserve: &Path)
     let prefix = format!("{}__", job_id);
 
     while let Ok(Some(entry)) = entries.next_entry().await {
-        if !matches!(entry.file_type().await, Ok(kind) if kind.is_file()) {
-            continue;
-        }
-        let file_name = match entry.file_name().to_str() {
-            Some(name) => name.to_string(),
-            None => continue,
-        };
-        if !file_name.starts_with(&prefix) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(&prefix)
+            || ![".part", ".ytdl", ".tmp", ".temp"]
+                .iter()
+                .any(|ext| name.ends_with(ext))
+        {
             continue;
         }
         let path = entry.path();
-        if path == preserve {
+        if path == preserve || !entry.file_type().await.is_ok_and(|kind| kind.is_file()) {
             continue;
         }
         if let Err(error) = tokio::fs::remove_file(&path).await {
@@ -740,31 +680,14 @@ async fn cleanup_job_residuals(output_dir: &Path, job_id: &str, preserve: &Path)
 
 async fn tidy_playlist_outputs(
     app: &AppHandle,
-    output_dir: &Path,
+    files: Vec<PathBuf>,
     job: &DownloadJob,
+    mut sidecars: Sidecars,
 ) -> anyhow::Result<()> {
-    let mut entries = tokio::fs::read_dir(output_dir).await?;
-    while let Some(entry) = entries.next_entry().await? {
-        let metadata = entry.metadata().await.ok();
-        if metadata
-            .as_ref()
-            .map(|meta| !meta.is_file())
-            .unwrap_or(true)
-        {
+    for path in files {
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
-        }
-        let file_name_os = entry.file_name();
-        let file_name = match file_name_os.to_str() {
-            Some(value) => value.to_string(),
-            None => continue,
         };
-        let prefix = format!("{}__", job.id);
-        if !file_name.starts_with(&prefix) {
-            continue;
-        }
-
-        let path = entry.path();
-
         let preferred_title = match media::extract_media_tag_summary(app, &path).await {
             Ok(summary) => summary.title,
             Err(error) => {
@@ -778,11 +701,14 @@ async fn tidy_playlist_outputs(
             }
         };
 
-        if let Some((base, extension)) =
-            compute_name_parts(job, &file_name, preferred_title.as_deref())
+        let final_path = if let Some((base, extension)) =
+            compute_name_parts(job, file_name, preferred_title.as_deref())
         {
-            let _ = rename_with_conflict_resolution(&path, &base, extension.as_deref()).await;
-        }
+            rename_with_conflict_resolution(&path, &base, extension.as_deref()).await
+        } else {
+            path.clone()
+        };
+        save_sidecar(&mut sidecars, &path, Some(&final_path)).await;
     }
     Ok(())
 }
@@ -806,6 +732,13 @@ async fn run_download(
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
 
     let ffmpeg_path = media::binary_path(app, BinaryKind::Ffmpeg);
+    if matches!(job.target, TargetKind::Audio) {
+        require_audio_tools(ffmpeg_path.as_deref())
+            .await
+            .map_err(DownloadFlowError::Failed)?;
+    }
+    let url = crate::commands::download_url(&request.url, job.playlist_total.unwrap_or(0) == 0)
+        .map_err(|e| DownloadFlowError::Failed(anyhow!(e)))?;
     let output_dir = job
         .folder_path
         .as_ref()
@@ -818,7 +751,8 @@ async fn run_download(
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
     let playlist_total = job.playlist_total.unwrap_or(0);
-    let mut playlist_completed = job.playlist_completed.unwrap_or(0);
+    let mut files = Vec::new();
+    let mut reported = std::collections::HashSet::new();
     let is_playlist = playlist_total > 0;
 
     let name_template = if is_playlist {
@@ -827,10 +761,12 @@ async fn run_download(
         format!("{}__%(title)s", job_id)
     };
 
-    let output_template_path = output_dir.join(format!("{}.%(ext)s", name_template));
+    let output_template_path = PathBuf::from(output_dir.to_string_lossy().replace('%', "%%"))
+        .join(format!("{}.%(ext)s", name_template));
     let output_template = output_template_path.to_string_lossy().into_owned();
 
-    const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":%(progress.downloaded_bytes)s,"total":%(progress.total_bytes)s,"speed":%(progress.speed)s,"eta":%(progress.eta)s}"#;
+    // Quoting numeric fields keeps yt-dlp's "NA" for unknown length/speed valid JSON.
+    const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes,progress.total_bytes_estimate)s","speed":"%(progress.speed)s","eta":"%(progress.eta)s"}"#;
 
     let mut command = TokioCommand::new(&yt_dlp_path);
     configure_background_tokio_command(&mut command);
@@ -839,12 +775,22 @@ async fn run_download(
         .arg("--ignore-config")
         .arg("--no-warnings")
         .arg("--no-simulate")
+        .arg("--no-plugin-dirs")
+        .args(["--socket-timeout", "20", "--progress-delta", "0.25"])
+        .kill_on_drop(true)
+        .args([
+            "--encoding",
+            "utf-8",
+            "--progress",
+            "--print",
+            "after_move:KAVA_FILE:%(filepath)j",
+        ])
         .arg("--progress-template")
         .arg(PROGRESS_TEMPLATE)
         .arg("--output")
         .arg(&output_template)
         .arg("--continue")
-        .arg("--force-overwrites");
+        .arg("--no-force-overwrites");
 
     if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
         command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
@@ -858,7 +804,19 @@ async fn run_download(
         command.arg("--ffmpeg-location").arg(path);
     }
 
-    if let Some(selector) = request.format_selector.as_deref() {
+    if request.audio_format.as_deref() == Some("mp3") {
+        // An old format ID from analysis can expire. Test the stream before extracting.
+        command.args(["--check-formats", "-f"]);
+        let chosen = request
+            .format_selector
+            .as_deref()
+            .filter(|value| !value.is_empty());
+        let selector = match chosen {
+            Some(v) if !v.ends_with("bestaudio/best") => format!("{v}/bestaudio/best"),
+            _ => chosen.unwrap_or("bestaudio/best").to_owned(),
+        };
+        command.arg(selector);
+    } else if let Some(selector) = request.format_selector.as_deref() {
         command.arg("-f").arg(selector);
     } else if matches!(job.target, TargetKind::Video) {
         command.arg("-f").arg("bv*+ba/b");
@@ -873,7 +831,11 @@ async fn run_download(
             if let Some(fmt) = request.audio_format.as_deref() {
                 command
                     .arg("--audio-format")
-                    .arg(fmt)
+                    .arg(match fmt {
+                        "aac" => "m4a",
+                        "ogg" => "vorbis",
+                        other => other,
+                    })
                     .arg("--audio-quality")
                     .arg("0");
 
@@ -891,6 +853,8 @@ async fn run_download(
 
             if embed_thumbnail {
                 command.arg("--embed-thumbnail");
+            } else {
+                command.args(["--write-thumbnail", "--no-write-playlist-metafiles"]);
             }
 
             command.arg("--add-metadata");
@@ -911,13 +875,13 @@ async fn run_download(
 
             let supports_embed = merge_format
                 .as_deref()
-                .map(|fmt| matches!(fmt, "mp4" | "m4v" | "mov" | "mkv" | "mka" | "webm"))
+                .map(|fmt| matches!(fmt, "mp4" | "m4v" | "mov" | "mkv" | "mka"))
                 .unwrap_or(true);
 
             if supports_embed {
                 command.arg("--embed-thumbnail");
             } else {
-                command.arg("--write-thumbnail");
+                command.args(["--write-thumbnail", "--no-write-playlist-metafiles"]);
             }
 
             command.arg("--add-metadata");
@@ -930,7 +894,7 @@ async fn run_download(
         }
     }
 
-    command.arg(&request.url);
+    command.arg("--").arg(&url);
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
 
@@ -949,6 +913,9 @@ async fn run_download(
         .spawn()
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
+    #[cfg(windows)]
+    let _process_tree = crate::process::supervise(&child).map_err(DownloadFlowError::Failed)?;
+
     let stdout = child
         .stdout
         .take()
@@ -956,65 +923,65 @@ async fn run_download(
     let mut stdout_reader = BufReader::new(stdout);
     let mut stdout_buffer = Vec::new();
 
-    let stderr_buffer = Arc::new(Mutex::new(Vec::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let buffer = stderr_buffer.clone();
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
-            let mut chunk = Vec::new();
-            loop {
-                chunk.clear();
-                match reader.read_until(b'\n', &mut chunk).await {
-                    Ok(0) => break,
-                    Ok(_) => {
-                        let mut buf = buffer.lock().await;
-                        buf.extend_from_slice(&chunk);
-                    }
-                    Err(_) => break,
-                }
+    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let stderr_task = tokio::spawn(async move {
+        let mut tail = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        while let Ok(n) = stderr.read(&mut chunk).await {
+            if n == 0 {
+                break;
             }
-        });
-    }
+            tail.extend_from_slice(&chunk[..n]);
+            if tail.len() > 16384 {
+                tail.drain(..tail.len() - 16384);
+            }
+        }
+        tail
+    });
 
+    let mut control = tokio::time::interval(Duration::from_millis(200));
+    control.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        stdout_buffer.clear();
-        let bytes_read = stdout_reader
-            .read_until(b'\n', &mut stdout_buffer)
-            .await
-            .map_err(|err| DownloadFlowError::Failed(err.into()))?;
+        // read_until appends to the same buffer if the control tick wins the select.
+        const MAX_LINE: usize = 128 * 1024;
+        if stdout_buffer.len() >= MAX_LINE {
+            return Err(DownloadFlowError::Failed(anyhow!("yt-dlp output limit")));
+        }
+        let mut limited = (&mut stdout_reader).take((MAX_LINE - stdout_buffer.len()) as u64);
+        let bytes_read = tokio::select! {
+            _ = control.tick() => {
+                check_control(app_state, job_id)?;
+                continue;
+            }
+            result = limited.read_until(b'\n', &mut stdout_buffer) =>
+                result.map_err(|err| DownloadFlowError::Failed(err.into()))?
+        };
         if bytes_read == 0 {
             break;
         }
+        check_control(app_state, job_id)?;
         let line_cow = String::from_utf8_lossy(&stdout_buffer);
-        let line = line_cow.trim_end_matches(|c| c == '\r' || c == '\n');
+        let line = line_cow.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
+            stdout_buffer.clear();
             continue;
         }
 
-        if is_playlist {
-            if let Some((current, total)) = parse_playlist_item_line(&line) {
-                if total > 0 {
-                    let completed = current.saturating_sub(1) as u32;
-                    if completed > playlist_completed && completed <= playlist_total {
-                        playlist_completed = completed;
-                        if let Ok(Some(master_job)) = app_state.update_playlist_progress(
+        if let Some(json) = line.strip_prefix("KAVA_FILE:") {
+            if let Some(path) =
+                media::completed_output(&output_dir, job_id, request.audio_format.as_deref(), json)
+                    .await
+            {
+                if reported.insert(path.clone()) {
+                    files.push(path);
+                    if is_playlist {
+                        if let Ok(Some(updated)) = app_state.update_playlist_progress(
                             job_id,
-                            playlist_completed,
+                            files.len() as u32,
                             playlist_total,
                         ) {
-                            emit_job_event(app, &master_job);
+                            emit_job_event(app, &updated);
                         }
-                    }
-                }
-            } else if line.contains("Finished downloading playlist") {
-                playlist_completed = playlist_total;
-                if playlist_total > 0 {
-                    if let Ok(Some(master_job)) = app_state.update_playlist_progress(
-                        job_id,
-                        playlist_completed,
-                        playlist_total,
-                    ) {
-                        emit_job_event(app, &master_job);
                     }
                 }
             }
@@ -1022,16 +989,13 @@ async fn run_download(
 
         if let Some(event) = parse_progress_line(line) {
             if event.status == "downloading" {
-                if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Downloading) {
+                if let Ok(Some(job)) = app_state.update_job_progress(
+                    job_id,
+                    overall_progress(files.len(), playlist_total, event.percent),
+                    event.speed,
+                    event.eta,
+                ) {
                     emit_job_event(app, &job);
-                }
-
-                if let Some(percent) = event.percent {
-                    if let Ok(Some(job)) =
-                        app_state.update_job_progress(job_id, percent, event.speed, event.eta)
-                    {
-                        emit_job_event(app, &job);
-                    }
                 }
             } else if event.status == "finished" {
                 if let Ok(Some(job)) = app_state.update_job_state(job_id, JobState::Postproc) {
@@ -1040,45 +1004,19 @@ async fn run_download(
             }
         }
 
-        match observe_control(app_state, job_id).await {
-            ControlFlow::Continue => {}
-            ControlFlow::Pause => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                return Err(DownloadFlowError::Paused);
-            }
-            ControlFlow::Cancel(code) => {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                return Err(DownloadFlowError::Cancelled(code));
-            }
-        }
+        stdout_buffer.clear();
     }
 
-    match observe_control(app_state, job_id).await {
-        ControlFlow::Continue => {}
-        ControlFlow::Pause => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(DownloadFlowError::Paused);
-        }
-        ControlFlow::Cancel(code) => {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-            return Err(DownloadFlowError::Cancelled(code));
-        }
-    }
-
+    check_control(app_state, job_id)?;
     let status = child
         .wait()
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
+    check_control(app_state, job_id)?;
     if !status.success() {
-        let stderr_message = {
-            let buffer = stderr_buffer.lock().await;
-            String::from_utf8_lossy(&buffer).trim().to_string()
-        };
+        let buffer = stderr_task.await.unwrap_or_default();
+        let stderr_message = String::from_utf8_lossy(&buffer);
         return Err(DownloadFlowError::Failed(anyhow!(
             "yt-dlp exited with {:?}: {}",
             status.code(),
@@ -1086,18 +1024,21 @@ async fn run_download(
         )));
     }
 
-    if is_playlist && playlist_total > 0 && playlist_completed < playlist_total {
-        playlist_completed = playlist_total;
-        if let Ok(Some(master_job)) =
-            app_state.update_playlist_progress(job_id, playlist_completed, playlist_total)
-        {
-            emit_job_event(app, &master_job);
-        }
+    // Keep the job prefix until every selected file exists. A retry can
+    // then reuse existing partial results instead of producing duplicates.
+    if is_playlist && files.len() != playlist_total as usize {
+        return Err(DownloadFlowError::Failed(anyhow!("PLAYLIST_INCOMPLETE")));
     }
+    if files.is_empty() {
+        return Err(DownloadFlowError::Failed(anyhow!(
+            "Postprocessing: fichier final introuvable"
+        )));
+    }
+    check_control(app_state, job_id)?;
 
     if is_playlist {
-        let _ = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
-        if let Err(err) = tidy_playlist_outputs(app, &output_dir, job).await {
+        let sidecars = job_sidecars(&output_dir, job_id).await;
+        if let Err(err) = tidy_playlist_outputs(app, files, job, sidecars).await {
             tracing::warn!(
                 target = "kava",
                 job_id = %job_id,
@@ -1111,13 +1052,10 @@ async fn run_download(
             size_bytes: None,
             inferred_title: None,
             inferred_artist: None,
-            artwork_data_url: None,
+            artwork_path: None,
         })
     } else {
-        let output_path = media::discover_downloaded_file(&output_dir, job_id)
-            .await
-            .map_err(|err| DownloadFlowError::Failed(err.into()))?;
-
+        let output_path = files.into_iter().next();
         let output_path = match output_path {
             Some(path) => path,
             None => {
@@ -1153,7 +1091,7 @@ async fn run_download(
                 (
                     summary.title.clone(),
                     summary.artist.clone(),
-                    summary.cover_data_url.clone(),
+                    summary.cover_path.clone(),
                     summary.duration_sec,
                 )
             } else {
@@ -1173,14 +1111,17 @@ async fn run_download(
             .map(|meta| meta.len())
             .ok();
 
-        let sidecar_cover = harvest_job_sidecar_thumbnails(&output_dir, job_id).await;
+        let sidecar_cover = save_sidecar(
+            &mut job_sidecars(&output_dir, job_id).await,
+            &output_path,
+            None,
+        )
+        .await;
         let mut artwork_data = meta_cover.or(sidecar_cover);
 
         if artwork_data.is_none() && matches!(job.target, TargetKind::Video) {
             if let Some(ref ffmpeg) = ffmpeg_path {
-                if let Some(fallback) =
-                    capture_video_thumbnail(ffmpeg, &final_path, &output_dir, job_id).await
-                {
+                if let Some(fallback) = crate::artwork::preview(ffmpeg, &final_path, true).await {
                     artwork_data = Some(fallback);
                 }
             }
@@ -1194,7 +1135,7 @@ async fn run_download(
             size_bytes,
             inferred_title: meta_title,
             inferred_artist: meta_artist,
-            artwork_data_url: artwork_data,
+            artwork_path: artwork_data,
         })
     }
 }
@@ -1228,49 +1169,22 @@ fn value_to_f64(value: &Value) -> Option<f64> {
     }
 }
 
-fn parse_playlist_item_line(line: &str) -> Option<(u32, u32)> {
-    const MARKER: &str = "Downloading item ";
-    let start = line.find(MARKER)?;
-    let remainder = &line[start + MARKER.len()..];
-    let of_idx = remainder.find(" of ")?;
-    let current_str = remainder[..of_idx].trim();
-    let current = current_str.parse::<u32>().ok()?;
-    let after_of = &remainder[of_idx + 4..];
-    let mut total_digits = String::new();
-    for ch in after_of.chars() {
-        if ch.is_ascii_digit() {
-            total_digits.push(ch);
-        } else {
-            break;
-        }
+fn overall_progress(completed: usize, total: u32, percent: Option<f32>) -> f32 {
+    let current = percent
+        .filter(|n| n.is_finite())
+        .unwrap_or_default()
+        .clamp(0.0, 100.0);
+    if total == 0 {
+        return current;
     }
-    if total_digits.is_empty() {
-        return None;
-    }
-    let total = total_digits.parse::<u32>().ok()?;
-    Some((current, total))
+    ((completed as f32 * 100.0 + current) / total as f32).min(100.0)
 }
 
-enum ControlFlow {
-    Continue,
-    Pause,
-    Cancel(JobError),
-}
-
-async fn observe_control(state: &AppState, job_id: &str) -> ControlFlow {
-    match state.get_job(job_id) {
-        Some(job) => {
-            if matches!(job.state, JobState::Paused) {
-                return ControlFlow::Pause;
-            }
-            if matches!(job.state, JobState::Error) {
-                if let Some(error_code) = job.error.clone() {
-                    return ControlFlow::Cancel(error_code);
-                }
-            }
-            ControlFlow::Continue
-        }
-        None => ControlFlow::Cancel(JobError::Interrupted),
+fn check_control(state: &AppState, job_id: &str) -> Result<(), DownloadFlowError> {
+    match state.job_state(job_id) {
+        Some(status) if status.running() => Ok(()),
+        Some(JobState::Paused | JobState::Queued) => Err(DownloadFlowError::Paused),
+        _ => Err(DownloadFlowError::Cancelled(JobError::Interrupted)),
     }
 }
 // -----------------------------------------------------------------------------
@@ -1284,62 +1198,49 @@ fn should_stop(state: &AppState, job_id: &str) -> bool {
     }
 }
 
-async fn is_paused(state: &AppState, job_id: &str) -> bool {
-    if let Some(job) = state.get_job(job_id) {
-        if matches!(job.state, JobState::Paused) {
-            sleep(Duration::from_millis(400)).await;
-            return true;
-        }
+async fn run_simulated_download(app: AppHandle, job_id: String) {
+    let app_state = app.state::<AppState>();
+
+    if !matches!(app_state.job_state(&job_id), Some(JobState::Queued)) {
+        return;
     }
-    false
-}
+    set_state_and_emit(&app, &app_state, &job_id, JobState::Probing);
 
-// TODO: replace simulation with real media::download pipeline once process supervision is wired.
-pub fn spawn_simulated_download(app: AppHandle, job_id: String) {
-    tauri::async_runtime::spawn(async move {
-        let state_handle = app.state::<AppState>();
-        let app_state = state_handle.clone();
-        drop(state_handle);
+    sleep(Duration::from_millis(500)).await;
 
-        set_state_and_emit(&app, &app_state, &job_id, JobState::Probing);
+    set_state_and_emit(&app, &app_state, &job_id, JobState::Downloading);
 
-        sleep(Duration::from_millis(500)).await;
-
-        set_state_and_emit(&app, &app_state, &job_id, JobState::Downloading);
-
-        let mut progress = 5.0f32;
-        while progress < 95.0 {
-            sleep(Duration::from_millis(600)).await;
-            if should_stop(&app_state, &job_id) {
-                return;
-            }
-            if is_paused(&app_state, &job_id).await {
-                continue;
-            }
-            if let Ok(Some(job)) =
-                app_state.update_job_progress(&job_id, progress, Some(280_000), Some(12))
-            {
-                emit_job_event(&app, &job);
-            }
-            progress += 18.5;
-        }
-
-        if should_stop(&app_state, &job_id) {
-            return;
-        }
-
-        set_state_and_emit(&app, &app_state, &job_id, JobState::Postproc);
-
+    let mut progress = 5.0f32;
+    while progress < 95.0 {
         sleep(Duration::from_millis(600)).await;
-
         if should_stop(&app_state, &job_id) {
             return;
         }
-
-        if let Ok(Some(job)) = app_state.update_job_progress(&job_id, 100.0, None, Some(0)) {
+        if check_control(&app_state, &job_id).is_err() {
+            return;
+        }
+        if let Ok(Some(job)) =
+            app_state.update_job_progress(&job_id, progress, Some(280_000), Some(12))
+        {
             emit_job_event(&app, &job);
         }
-    });
+        progress += 18.5;
+    }
+
+    if should_stop(&app_state, &job_id) {
+        return;
+    }
+
+    set_state_and_emit(&app, &app_state, &job_id, JobState::Postproc);
+
+    sleep(Duration::from_millis(600)).await;
+
+    if should_stop(&app_state, &job_id) {
+        return;
+    }
+
+    let _ = app_state.update_job_progress(&job_id, 100.0, None, Some(0));
+    set_state_and_emit(&app, &app_state, &job_id, JobState::Done);
 }
 
 fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_state: JobState) {
@@ -1349,5 +1250,90 @@ fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_st
         Err(error) => {
             tracing::warn!(target = "kava", %error, "failed to update job state")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn separate_playlist_thumbnails_follow_renamed_files() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let dir = tmp.path();
+        std::fs::write(dir.join("other__01__Live.jpg"), b"unrelated")?;
+        for index in 1..=2 {
+            let path = dir.join(format!("test__0{index}__Live.webm"));
+            std::fs::write(&path, b"recording")?;
+            std::fs::write(path.with_extension("png"), b"malformed")?;
+            std::fs::write(path.with_extension("jpg"), [0xff, 0xd8, 0xff, index])?;
+        }
+        let mut sources = job_sidecars(dir, "test").await;
+        assert_eq!(sources.len(), 2);
+        for index in 1..=2 {
+            let input = dir.join(format!("test__0{index}__Live.webm"));
+            let output = rename_with_conflict_resolution(&input, "Live", Some("webm")).await;
+            let stored = save_sidecar(&mut sources, &input, Some(&output)).await;
+            let lookup = crate::artwork::preview(Path::new("should-not-run"), &output, true).await;
+            assert_eq!(lookup, stored);
+            assert_eq!(std::fs::read(lookup.unwrap())?, [0xff, 0xd8, 0xff, index]);
+            assert!(!input.with_extension("jpg").exists());
+        }
+        assert!(dir.join("Live (2).webm").is_file());
+        assert!(dir.join("other__01__Live.jpg").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn download_failures_are_distinct_and_persisted() {
+        for (message, code) in [
+            ("HTTP Error 403: Forbidden", "SOURCE_REFUSED"),
+            ("ERROR: Postprocessing: ffmpeg not found", "FFMPEG_MISSING"),
+            ("FFMPEG_BLOCKED", "FFMPEG_BLOCKED"),
+            ("ffprobe unavailable", "FFPROBE_MISSING"),
+            ("Requested format is not available", "FORMAT_UNAVAILABLE"),
+            ("network timed out", "NETWORK_ERROR"),
+            ("No space left on device", "DISK_FULL"),
+            ("Sign in to confirm your age", "AUTH_REQUIRED"),
+            ("Postprocessing: conversion failed", "POSTPROCESSING_FAILED"),
+            ("PLAYLIST_INCOMPLETE", "PLAYLIST_INCOMPLETE"),
+            ("HTTP Error 503: Service Unavailable", "SERVICE_UNAVAILABLE"),
+            (
+                "[clip 40302] Unable to extract video formats",
+                "SERVICE_UNAVAILABLE",
+            ),
+            ("Private content: unable to extract metadata", "YTDLP_ERROR"),
+            ("HTTP Error 404: Service unavailable", "YTDLP_ERROR"),
+            ("unclassified", "YTDLP_ERROR"),
+        ] {
+            let error = classify_failure(message);
+            assert_eq!(error.as_str(), code);
+            assert_eq!(JobError::from_str(code).unwrap().as_str(), code);
+            assert_eq!(serde_json::to_value(&error).unwrap(), code);
+        }
+    }
+
+    #[test]
+    fn progress_with_missing_fields_or_a_second_stream_is_safe() {
+        let line =
+            r#"{"status":"downloading","downloaded":"750","total":"1000","speed":"NA","eta":"NA"}"#;
+        let event = parse_progress_line(line).unwrap();
+        assert_eq!(event.percent, Some(75.0));
+        assert_eq!(event.speed, None);
+        assert_eq!(event.eta, None);
+        let line = r#"{"status":"downloading","downloaded":1024,"total":0,"speed":1024,"eta":1}"#;
+        assert_eq!(parse_progress_line(line).unwrap().percent, None);
+        assert!(parse_progress_line("[download] Destination: file").is_none());
+        assert_eq!(overall_progress(1, 4, Some(50.0)), 37.5);
+        assert_eq!(overall_progress(2, 4, None), 50.0);
+        assert_eq!(overall_progress(0, 0, Some(62.0)), 62.0);
+    }
+
+    #[tokio::test]
+    async fn missing_ffmpeg_is_caught_before_downloading() {
+        assert_eq!(
+            require_audio_tools(None).await.unwrap_err().to_string(),
+            "FFMPEG_MISSING"
+        );
     }
 }

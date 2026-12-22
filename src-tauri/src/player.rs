@@ -1,34 +1,27 @@
+#[cfg(any(windows, test))]
+mod transport;
+
+#[cfg(windows)]
+use crate::process::JobHandle;
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 #[cfg(target_os = "windows")]
-use std::os::windows::io::AsRawHandle;
-#[cfg(target_os = "windows")]
 use std::{
-    io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
     thread,
     time::Duration,
 };
 
-#[cfg(target_os = "windows")]
-use std::fs::OpenOptions;
-#[cfg(target_os = "windows")]
-use std::os::windows::fs::OpenOptionsExt;
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-#[cfg(target_os = "windows")]
-use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject, JOBOBJECTINFOCLASS,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-};
-
-#[cfg(target_os = "windows")]
-const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: JOBOBJECTINFOCLASS = 9;
-
 use anyhow::{anyhow, Result};
 use serde::Serialize;
 #[cfg(target_os = "windows")]
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
+use std::fs::OpenOptions;
+#[cfg(target_os = "windows")]
+use std::os::windows::fs::OpenOptionsExt;
 use tauri::{AppHandle, Manager};
 use tracing::warn;
 #[cfg(target_os = "windows")]
@@ -127,6 +120,14 @@ impl PlayerController {
         if self.mpv_unavailable {
             return Err(anyhow!("mpv previously marked unavailable"));
         }
+        #[cfg(windows)]
+        if self
+            .mpv_context
+            .as_mut()
+            .is_some_and(|ctx| ctx.process.try_wait().ok().flatten().is_some())
+        {
+            self.mpv_context = None;
+        }
         if self.mpv_context.is_none() {
             match MpvContext::create(app, self.cached_volume) {
                 Ok(context) => {
@@ -141,7 +142,13 @@ impl PlayerController {
         Ok(self.mpv_context.as_mut().expect("mpv context must exist"))
     }
 
-    pub fn load(&mut self, app: &AppHandle, path: &str, kind: MediaKind) -> Result<PlayerSnapshot> {
+    pub fn load(
+        &mut self,
+        app: &AppHandle,
+        path: &str,
+        kind: MediaKind,
+        start_ms: u64,
+    ) -> Result<PlayerSnapshot> {
         if path.trim().is_empty() {
             return Err(anyhow!("Chemin média vide"));
         }
@@ -151,34 +158,28 @@ impl PlayerController {
             return Err(anyhow!("Fichier introuvable: {}", path));
         }
 
-        let _ = app.fs_scope().allow_file(target);
-        if let Some(parent) = target.parent() {
-            let _ = app.fs_scope().allow_directory(parent, true);
-        }
+        app.asset_protocol_scope().allow_file(target)?;
 
         let cached_volume = self.cached_volume;
 
-        match self.attempt_mpv(app, path, kind, cached_volume) {
+        match self.attempt_mpv(app, path, kind, cached_volume, start_ms) {
             Ok(snapshot) => {
                 self.backend = BackendKind::Mpv;
                 return Ok(snapshot);
             }
-            Err(error) => {
+            Err(_) => {
                 warn!(
                     target = "kava",
-                    %error,
-                    path = %path,
-                    "unable to load media with mpv, falling back to HTML media element"
+                    "mpv cannot play this file, trying the HTML media element"
                 );
-                if self.mpv_context.is_some() {
-                    self.mpv_context = None;
-                }
-                self.mpv_unavailable = true;
+                // An individual unsupported file must not disable mpv for the session.
+                self.mpv_context = None;
             }
         }
 
         self.backend = BackendKind::Html;
         self.html_context.load(path, kind);
+        self.html_context.seek(start_ms as i64)?;
         self.html_context.set_volume(cached_volume);
         Ok(self.html_context.snapshot(BackendKind::Html, cached_volume))
     }
@@ -306,9 +307,10 @@ impl PlayerController {
         path: &str,
         kind: MediaKind,
         volume: i32,
+        start_ms: u64,
     ) -> Result<PlayerSnapshot> {
         let context = self.ensure_mpv(app)?;
-        context.load_media(path, kind)?;
+        context.load_media(path, kind, start_ms)?;
         Ok(context.snapshot(BackendKind::Mpv, volume))
     }
 }
@@ -378,7 +380,7 @@ impl HtmlContext {
         self.volume = volume.clamp(0, 100);
     }
 
-    fn snapshot(&self, backend: BackendKind, requested_volume: i32) -> PlayerSnapshot {
+    fn snapshot(&self, backend: BackendKind, _requested_volume: i32) -> PlayerSnapshot {
         match &self.current_path {
             Some(path) => PlayerSnapshot {
                 path: path.clone(),
@@ -390,7 +392,7 @@ impl HtmlContext {
                 },
                 position_ms: self.position_ms,
                 duration_ms: self.duration_ms,
-                volume: self.volume.max(requested_volume),
+                volume: self.volume.clamp(0, 100),
                 using_vlc: false,
                 engine: backend.engine_label().to_string(),
             },
@@ -400,7 +402,7 @@ impl HtmlContext {
                 state: "idle".into(),
                 position_ms: 0,
                 duration_ms: 0,
-                volume: self.volume.max(requested_volume),
+                volume: self.volume.clamp(0, 100),
                 using_vlc: false,
                 engine: backend.engine_label().to_string(),
             },
@@ -408,66 +410,73 @@ impl HtmlContext {
     }
 }
 
-#[cfg(target_os = "windows")]
-struct JobHandle(HANDLE);
+// Keep the user's cursor while paused. Depending on the output buffer,
+// mpv can report the last audible time instead of the requested position.
+// In keep-open mode eof-reached can also precede the end of audio output.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct MpvClock {
+    pause_requested: bool,
+    cursor: Option<i64>,
+}
 
-#[cfg(target_os = "windows")]
-impl JobHandle {
-    fn new_kill_on_close() -> Result<Self> {
-        unsafe {
-            let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if handle == 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
-
-            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-
-            if SetInformationJobObject(
-                handle,
-                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
-                &info as *const _ as *const _,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            ) == 0
-            {
-                let err = std::io::Error::last_os_error();
-                CloseHandle(handle);
-                return Err(err.into());
-            }
-
-            Ok(Self(handle))
-        }
+#[cfg(any(windows, test))]
+impl MpvClock {
+    fn seek(&mut self, position: i64) {
+        self.cursor = self.pause_requested.then_some(position.max(0));
     }
 
-    fn assign_process(&self, process: &Child) -> Result<()> {
-        unsafe {
-            if AssignProcessToJobObject(self.0, process.as_raw_handle() as HANDLE) == 0 {
-                return Err(std::io::Error::last_os_error().into());
-            }
-        }
-        Ok(())
+    fn play(&mut self) {
+        self.pause_requested = false;
+        self.cursor = None;
+    }
+
+    fn read(&self, reported: i64, duration: i64, paused: bool, eof: bool) -> (i64, bool) {
+        let position = if paused {
+            self.cursor.unwrap_or(reported)
+        } else {
+            reported
+        };
+        let position = if duration > 0 {
+            position.min(duration)
+        } else {
+            position
+        };
+        (position.max(0), paused && eof && !self.pause_requested)
     }
 }
 
-#[cfg(target_os = "windows")]
-impl Drop for JobHandle {
-    fn drop(&mut self) {
-        unsafe {
-            CloseHandle(self.0);
-        }
-    }
+#[cfg(test)]
+#[test]
+fn paused_seek_is_stable_until_play_and_does_not_skip_the_track() {
+    let mut clock = MpvClock {
+        pause_requested: true,
+        cursor: None,
+    };
+    clock.seek(720_550);
+    assert_eq!(
+        clock.read(720_398, 5_613_000, true, false),
+        (720_550, false)
+    );
+    clock.seek(550);
+    assert_eq!(clock.read(407, 1000, true, true), (550, false));
+    clock.seek(1050);
+    assert_eq!(clock.read(999, 1000, true, true), (1000, false));
+    clock.play();
+    assert_eq!(clock.read(616, 1000, false, true), (616, false));
+    assert_eq!(clock.read(1000, 1000, true, true), (1000, true));
+    clock.pause_requested = true;
+    assert_eq!(clock.read(600, 1000, true, false), (600, false));
 }
 
 #[cfg(target_os = "windows")]
 struct MpvContext {
-    job: JobHandle,
+    _job: JobHandle,
     process: Child,
-    writer: std::fs::File,
-    reader: BufReader<std::fs::File>,
-    request_id: u64,
+    pipe: transport::Transport,
     current_path: Option<String>,
     kind: MediaKind,
-    paused: bool,
+    clock: MpvClock,
     volume: i32,
 }
 
@@ -484,6 +493,9 @@ impl MpvContext {
         command
             .arg("--no-terminal")
             .arg("--no-config")
+            .arg("--no-ytdl")
+            .arg("--load-scripts=no")
+            .arg("--access-references=no")
             .arg("--quiet")
             .arg("--idle=yes")
             .arg("--keep-open=yes")
@@ -498,7 +510,7 @@ impl MpvContext {
 
         let job = JobHandle::new_kill_on_close()?;
         let mut process = command.spawn().map_err(|err| anyhow!(err))?;
-        if let Err(err) = job.assign_process(&process) {
+        if let Err(err) = job.assign_process(process.as_raw_handle()) {
             let _ = process.kill();
             return Err(err);
         }
@@ -508,22 +520,23 @@ impl MpvContext {
             let reader_file = writer
                 .try_clone()
                 .map_err(|err| anyhow!("Impossible de dupliquer le canal mpv: {}", err))?;
-            BufReader::new(reader_file)
+            reader_file
         };
 
         let mut context = Self {
-            job,
+            _job: job,
             process,
-            writer,
-            reader,
-            request_id: 0,
+            pipe: transport::Transport::new(reader, writer)?,
             current_path: None,
             kind: MediaKind::Audio,
-            paused: true,
+            clock: MpvClock {
+                pause_requested: true,
+                cursor: None,
+            },
             volume: initial_volume.clamp(0, 100),
         };
 
-        let _ = context.set_volume(initial_volume);
+        context.set_volume(initial_volume)?;
 
         Ok(context)
     }
@@ -539,6 +552,9 @@ impl MpvContext {
             {
                 Ok(file) => return Ok(file),
                 Err(err) => {
+                    if process.try_wait()?.is_some() {
+                        return Err(anyhow!("mpv n’a pas démarré"));
+                    }
                     if attempts > 40 {
                         let _ = process.kill();
                         return Err(anyhow!("mpv IPC indisponible: {}", err));
@@ -550,43 +566,58 @@ impl MpvContext {
         }
     }
 
-    fn load_media(&mut self, path: &str, kind: MediaKind) -> Result<()> {
+    fn load_media(&mut self, path: &str, kind: MediaKind, start_ms: u64) -> Result<()> {
         if !Path::new(path).exists() {
             return Err(anyhow!("Fichier introuvable: {}", path));
         }
 
-        self.send_simple(json!({ "command": ["loadfile", path, "replace"] }))?;
-        self.send_simple(json!({ "command": ["set_property", "pause", true] }))?;
-        self.send_simple(json!({ "command": ["set_property", "volume", self.volume] }))?;
+        // Start only this file at the saved position. The next song starts normally.
+        let load = if start_ms == 0 {
+            json!({ "command": ["loadfile", path, "replace"] })
+        } else {
+            let offset = format!("{:.3}", start_ms as f64 / 1000.);
+            json!({ "command": ["loadfile", path, "replace", -1, {"start": offset}] })
+        };
+        let replies = self.exchange(vec![
+            load,
+            json!({ "command": ["set_property", "pause", true] }),
+            json!({ "command": ["set_property", "volume", self.volume] }),
+        ])?;
+        anyhow::ensure!(
+            replies.iter().all(|r| r["error"] == "success"),
+            "Chargement mpv impossible"
+        );
 
         self.current_path = Some(path.to_string());
         self.kind = kind;
-        self.paused = true;
+        self.clock.pause_requested = true;
+        self.clock.seek(start_ms as i64);
         Ok(())
     }
 
     fn play(&mut self) -> Result<()> {
         self.send_simple(json!({ "command": ["set_property", "pause", false] }))?;
-        self.paused = false;
+        self.clock.play();
         Ok(())
     }
 
     fn pause(&mut self) -> Result<()> {
         self.send_simple(json!({ "command": ["set_property", "pause", true] }))?;
-        self.paused = true;
+        self.clock.pause_requested = true;
         Ok(())
     }
 
     fn stop(&mut self) -> Result<()> {
         self.send_simple(json!({ "command": ["stop"] }))?;
         self.current_path = None;
-        self.paused = true;
+        self.clock = MpvClock::default();
         Ok(())
     }
 
     fn seek(&mut self, position_ms: i64) -> Result<()> {
         let target = (position_ms.max(0) as f64) / 1000.0;
-        self.send_simple(json!({ "command": ["seek", target, "absolute"] }))?;
+        self.send_simple(json!({ "command": ["seek", target, "absolute+exact"] }))?;
+        self.clock.seek(position_ms);
         Ok(())
     }
 
@@ -606,97 +637,66 @@ impl MpvContext {
 
         let path = self.current_path.clone().unwrap_or_default();
         let kind = self.kind.as_str().to_string();
-        let position = self
-            .query_property("time-pos")
-            .ok()
-            .flatten()
-            .and_then(|value| value.as_f64())
-            .map(|secs| (secs * 1000.0) as i64)
-            .unwrap_or(0);
-        let duration = self
-            .query_property("duration")
-            .ok()
-            .flatten()
-            .and_then(|value| value.as_f64())
-            .map(|secs| (secs * 1000.0) as i64)
-            .unwrap_or(0);
-        let paused = self
-            .query_property("pause")
-            .ok()
-            .flatten()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(self.paused);
-        self.paused = paused;
+        let commands = ["time-pos", "duration", "pause", "eof-reached"]
+            .into_iter()
+            .map(|key| json!({ "command": ["get_property", key] }))
+            .collect();
+        let Ok(reply) = self.exchange(commands) else {
+            return PlayerSnapshot {
+                path,
+                kind,
+                state: "error".into(),
+                engine: backend.engine_label().into(),
+                ..PlayerSnapshot::idle_with_volume(fallback_volume)
+            };
+        };
+        let milliseconds =
+            |index: usize| (reply[index]["data"].as_f64().unwrap_or_default() * 1000.0) as i64;
+        let duration = milliseconds(1);
+        let paused = reply[2]["data"]
+            .as_bool()
+            .unwrap_or(self.clock.pause_requested);
+        let eof = reply[3]["data"].as_bool().unwrap_or(false);
+        let (position, at_end) = self.clock.read(milliseconds(0), duration, paused, eof);
 
         PlayerSnapshot {
             path,
             kind,
-            state: if paused {
+            state: if at_end {
+                "ended".into()
+            } else if paused {
                 "paused".into()
             } else {
                 "playing".into()
             },
             position_ms: position.max(0),
             duration_ms: duration.max(0),
-            volume: self.volume.max(fallback_volume),
+            volume: self.volume.clamp(0, 100),
             using_vlc: false,
             engine: backend.engine_label().to_string(),
         }
     }
 
+    fn exchange(&mut self, commands: Vec<Value>) -> Result<Vec<Value>> {
+        let result = self.pipe.request(commands, Duration::from_secs(3));
+        if result.is_err() {
+            // Closing our child also wakes a blocked synchronous pipe read.
+            let _ = self.process.kill();
+        }
+        result
+    }
+
     fn send_simple(&mut self, payload: Value) -> Result<()> {
-        let _ = self.send_request(payload)?;
+        let reply = self.exchange(vec![payload])?;
+        anyhow::ensure!(reply[0]["error"] == "success", "Commande mpv refusée");
         Ok(())
-    }
-
-    fn send_request(&mut self, mut payload: Value) -> Result<Value> {
-        self.request_id += 1;
-        let id = self.request_id;
-        payload["request_id"] = Value::from(id);
-        let line = serde_json::to_string(&payload)?;
-        self.writer.write_all(line.as_bytes())?;
-        self.writer.write_all(b"\n")?;
-        self.writer.flush()?;
-
-        loop {
-            let mut response = String::new();
-            let bytes = self.reader.read_line(&mut response)?;
-            if bytes == 0 {
-                return Err(anyhow!("connexion mpv fermée"));
-            }
-            if response.trim().is_empty() {
-                continue;
-            }
-            let value: Value = serde_json::from_str(response.trim())?;
-            if value
-                .get("request_id")
-                .and_then(Value::as_u64)
-                .unwrap_or_default()
-                == id
-            {
-                return Ok(value);
-            }
-        }
-    }
-
-    fn query_property(&mut self, name: &str) -> Result<Option<Value>> {
-        let response = self.send_request(json!({ "command": ["get_property", name] }))?;
-        if response
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("success")
-            != "success"
-        {
-            return Ok(None);
-        }
-        Ok(response.get("data").cloned())
     }
 }
 
 #[cfg(target_os = "windows")]
 impl Drop for MpvContext {
     fn drop(&mut self) {
-        let _ = self.send_simple(json!({ "command": ["quit"] }));
+        // Do not wait for an IPC reply while the window is closing.
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
@@ -711,7 +711,7 @@ impl MpvContext {
         Err(anyhow!("mpv unsupported on this platform"))
     }
 
-    fn load_media(&mut self, _path: &str, _kind: MediaKind) -> Result<()> {
+    fn load_media(&mut self, _path: &str, _kind: MediaKind, _start_ms: u64) -> Result<()> {
         Err(anyhow!("mpv unsupported on this platform"))
     }
 
@@ -741,9 +741,6 @@ impl MpvContext {
         snapshot
     }
 }
-
-unsafe impl Send for PlayerController {}
-unsafe impl Sync for PlayerController {}
 
 impl PlayerSnapshot {
     pub fn idle_with_volume(volume: i32) -> Self {

@@ -1,16 +1,16 @@
-import { create } from "zustand";
+import { create } from 'zustand';
 
-type RepeatMode = "off" | "all" | "one";
-type PlayerStatus = "idle" | "loading" | "playing" | "paused";
-type PlaybackEngine = "none" | "mediaElement" | "mpv";
+type RepeatMode = 'off' | 'all' | 'one';
+type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused';
+type PlaybackEngine = 'none' | 'mediaElement' | 'mpv';
 
 type PlayerSnapshotPayload = {
-  state: "idle" | "playing" | "paused" | "stopped" | "error";
+  state: 'idle' | 'playing' | 'paused' | 'stopped' | 'error' | 'ended';
   positionMs: number;
   durationMs: number;
   volume: number;
   path: string;
-  kind: "audio" | "video";
+  kind: 'audio' | 'video';
   usingVlc: boolean;
   engine?: PlaybackEngine;
 };
@@ -18,6 +18,7 @@ type PlayerSnapshotPayload = {
 type PlayerStore = {
   currentId: string | null;
   queue: string[];
+  originalOrder: string[] | null;
   status: PlayerStatus;
   engine: PlaybackEngine;
   shuffle: boolean;
@@ -25,8 +26,18 @@ type PlayerStore = {
   volume: number;
   progressSec: number;
   durationSec: number;
-  load: (id: string, queue: string[], engine?: PlaybackEngine) => void;
-  setQueue: (queue: string[]) => void;
+  load: (
+    id: string,
+    queue: string[],
+    engine?: PlaybackEngine,
+    start?: number
+  ) => void;
+  unload: () => void;
+  discard: (ids: Set<string>) => void;
+  enqueue: (ids: string[], next: boolean) => void;
+  removeUpcoming: (id: string) => void;
+  moveUpcoming: (id: string, target: string) => void;
+  shiftUpcoming: (id: string, direction: -1 | 1) => void;
   play: () => void;
   pause: () => void;
   setStatus: (status: PlayerStatus) => void;
@@ -35,67 +46,163 @@ type PlayerStore = {
   setVolume: (value: number) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
-  next: () => string | null;
+  next: (manual?: boolean) => string | null;
   previous: () => string | null;
   applySnapshot: (snapshot: PlayerSnapshotPayload) => void;
 };
 
 const cycleRepeatMode = (mode: RepeatMode): RepeatMode => {
   switch (mode) {
-    case "off":
-      return "all";
-    case "all":
-      return "one";
-    case "one":
+    case 'off':
+      return 'all';
+    case 'all':
+      return 'one';
+    case 'one':
     default:
-      return "off";
+      return 'off';
   }
 };
 
-const randomPick = (ids: string[], exclude?: string | null) => {
-  const filtered = exclude ? ids.filter((id) => id !== exclude) : ids.slice();
-  if (filtered.length === 0) {
-    return exclude ?? null;
+// Shuffle once per queue, so "Up next", media keys and Previous agree.
+// Keep the track already playing, then visit each other track exactly once.
+function mix(ids: string[], current: string | null) {
+  const rest = ids.filter((id) => id !== current);
+  for (let i = rest.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [rest[i], rest[j]] = [rest[j], rest[i]];
   }
-  const index = Math.floor(Math.random() * filtered.length);
-  return filtered[index] ?? null;
-};
+  if (current && ids.includes(current)) rest.unshift(current);
+  return rest;
+}
+
+function reorder(
+  ids: string[],
+  current: string | null,
+  insert: Set<string>,
+  next: boolean
+) {
+  const remaining = ids.filter((id) => !insert.has(id));
+  const at = next
+    ? current
+      ? remaining.indexOf(current) + 1
+      : 0
+    : remaining.length;
+  return [...remaining.slice(0, at), ...insert, ...remaining.slice(at)];
+}
+
+function savedVolume() {
+  try {
+    const value = Number(localStorage.getItem('kava.audio.volume') ?? '0.8');
+    return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.8;
+  } catch {
+    return 0.8;
+  }
+}
 
 export const usePlayerStore = create<PlayerStore>((set, get) => ({
   currentId: null,
   queue: [],
-  status: "idle",
-  engine: "none",
+  originalOrder: null,
+  status: 'idle',
+  engine: 'none',
   shuffle: false,
-  repeat: "off",
-  volume: 0.8,
+  repeat: 'off',
+  volume: savedVolume(),
   progressSec: 0,
   durationSec: 0,
-  load: (id, queue, engine = "mediaElement") => {
+  load: (id, queue, engine = 'mediaElement', start = 0) => {
+    const state = get();
+    const sameQueue =
+      state.queue === queue ||
+      (queue.length === state.queue.length &&
+        queue.every((value, i) => value === state.queue[i]));
     set({
       currentId: id,
-      queue,
-      status: "loading",
-      progressSec: 0,
+      queue: sameQueue ? state.queue : state.shuffle ? mix(queue, id) : queue,
+      originalOrder: state.shuffle
+        ? sameQueue
+          ? state.originalOrder
+          : queue
+        : null,
+      status: 'loading',
+      progressSec: start,
       durationSec: 0,
       engine
     });
   },
-  setQueue: (queue) =>
+  unload: () =>
+    set({
+      currentId: null,
+      engine: 'none',
+      status: 'idle',
+      progressSec: 0,
+      durationSec: 0
+    }),
+  discard: (ids) =>
     set((state) => ({
-      queue,
-      currentId: state.currentId && queue.includes(state.currentId) ? state.currentId : queue[0] ?? null
+      queue: state.queue.filter((id) => !ids.has(id)),
+      originalOrder: state.originalOrder?.filter((id) => !ids.has(id)) ?? null
     })),
-  play: () => set({ status: "playing" }),
-  pause: () => set({ status: "paused" }),
+  enqueue: (ids, next) =>
+    set((state) => {
+      const insert = new Set(ids.filter((id) => id !== state.currentId));
+      if (!insert.size) return state;
+      return {
+        queue: reorder(state.queue, state.currentId, insert, next),
+        originalOrder:
+          state.originalOrder &&
+          reorder(state.originalOrder, state.currentId, insert, next)
+      };
+    }),
+  removeUpcoming: (id) => {
+    if (id !== get().currentId) get().discard(new Set([id]));
+  },
+  moveUpcoming: (id, target) =>
+    set((state) => {
+      if (id === target) return state;
+      const from = state.queue.indexOf(id);
+      const to = state.queue.indexOf(target);
+      const current = state.currentId
+        ? state.queue.indexOf(state.currentId)
+        : -1;
+      if (from <= current || to <= current) return state;
+      const queue = state.queue.slice();
+      queue.splice(from, 1);
+      queue.splice(to, 0, id);
+      return { queue };
+    }),
+  shiftUpcoming: (id, direction) =>
+    set((state) => {
+      const queue = state.queue.slice();
+      const i = queue.indexOf(id);
+      const current = state.currentId ? queue.indexOf(state.currentId) : -1;
+      const j = i + direction;
+      if (i <= current || j <= current || j >= queue.length) return state;
+      [queue[i], queue[j]] = [queue[j], queue[i]];
+      return { queue };
+    }),
+  play: () => set({ status: 'playing' }),
+  pause: () => set({ status: 'paused' }),
   setStatus: (status) => set({ status }),
   setProgress: (value) => set({ progressSec: value }),
   setDuration: (value) => set({ durationSec: value }),
-  setVolume: (value) => set({ volume: Math.min(Math.max(value, 0), 1) }),
+  setVolume: (value) => {
+    const volume = Math.min(Math.max(value, 0), 1);
+    try {
+      localStorage.setItem('kava.audio.volume', String(volume));
+    } catch {
+      /* session only */
+    }
+    set({ volume });
+  },
   applySnapshot: (snapshot) => {
     const normalizedStatus: PlayerStatus =
-      snapshot.state === "playing" ? "playing" : snapshot.state === "paused" ? "paused" : "idle";
-    const resolvedEngine: PlaybackEngine = snapshot.engine ?? "mediaElement";
+      snapshot.state === 'playing'
+        ? 'playing'
+        : snapshot.state === 'paused'
+          ? 'paused'
+          : 'idle';
+    const resolvedEngine: PlaybackEngine = snapshot.engine ?? 'mediaElement';
 
     set(() => ({
       status: normalizedStatus,
@@ -106,85 +213,46 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     }));
   },
   toggleShuffle: () =>
-    set((state) => ({
-      shuffle: !state.shuffle
-    })),
+    set((state) =>
+      state.shuffle
+        ? {
+            shuffle: false,
+            queue: state.originalOrder ?? state.queue,
+            originalOrder: null
+          }
+        : {
+            shuffle: true,
+            queue: mix(state.queue, state.currentId),
+            originalOrder: state.queue
+          }
+    ),
   cycleRepeat: () =>
     set((state) => ({
       repeat: cycleRepeatMode(state.repeat)
     })),
-  next: () => {
-    const state = get();
-    const { queue, currentId, shuffle, repeat } = state;
-    if (!queue.length) {
-      return null;
-    }
-
-    if (repeat === "one" && currentId) {
-      set({ status: "loading", progressSec: 0, durationSec: 0 });
-      return currentId;
-    }
-
-    if (shuffle) {
-      const candidate = randomPick(queue, currentId);
-      if (!candidate) {
-        return null;
-      }
-      set({ currentId: candidate, status: "loading", progressSec: 0, durationSec: 0 });
-      return candidate;
-    }
-
-    const index = currentId ? queue.findIndex((id) => id === currentId) : -1;
-    let nextIndex = index + 1;
-    if (nextIndex >= queue.length) {
-      if (repeat === "all") {
-        nextIndex = 0;
-      } else {
-        return null;
-      }
-    }
-    const nextId = queue[nextIndex] ?? null;
-    if (!nextId) {
-      return null;
-    }
-    set({ currentId: nextId, status: "loading", progressSec: 0, durationSec: 0 });
+  next: (manual = false) => {
+    const { queue, currentId, repeat } = get();
+    if (!queue.length) return null;
+    const index = currentId ? queue.indexOf(currentId) : -1;
+    const nextId =
+      !manual && repeat === 'one' && currentId
+        ? currentId
+        : (queue[index + 1] ?? (repeat === 'all' ? queue[0] : null));
+    if (!nextId) return null;
+    set({
+      currentId: nextId,
+      status: 'loading',
+      progressSec: 0,
+      durationSec: 0
+    });
     return nextId;
   },
   previous: () => {
-    const state = get();
-    const { queue, currentId, shuffle, repeat } = state;
-    if (!queue.length) {
-      return null;
-    }
-
-    if (repeat === "one" && currentId) {
-      set({ status: "loading", progressSec: 0 });
-      return currentId;
-    }
-
-    if (shuffle) {
-      const candidate = randomPick(queue, currentId);
-      if (!candidate) {
-        return null;
-      }
-      set({ currentId: candidate, status: "loading", progressSec: 0, durationSec: 0 });
-      return candidate;
-    }
-
-    const index = currentId ? queue.findIndex((id) => id === currentId) : 0;
-    let prevIndex = index - 1;
-    if (prevIndex < 0) {
-      if (repeat === "all") {
-        prevIndex = queue.length - 1;
-      } else {
-        return null;
-      }
-    }
-    const prevId = queue[prevIndex] ?? null;
-    if (!prevId) {
-      return null;
-    }
-    set({ currentId: prevId, status: "loading", progressSec: 0, durationSec: 0 });
-    return prevId;
+    const { queue, currentId, repeat } = get();
+    const index = currentId ? queue.indexOf(currentId) : 0;
+    const id = queue[index - 1] ?? (repeat === 'all' ? queue.at(-1) : null);
+    if (!id) return null;
+    set({ currentId: id, status: 'loading', progressSec: 0, durationSec: 0 });
+    return id;
   }
 }));

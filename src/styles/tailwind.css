@@ -1,51 +1,73 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss' source('../');
+@import './choices.css';
+@config "../../tailwind.config.ts";
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-gray-200, currentColor);
+  }
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    cursor: pointer;
+  }
+}
 
 :root {
-  --background: 106 30% 96%;
-  --foreground: 154 38% 15%;
-  --muted: 150 30% 90%;
-  --accent: 149 56% 31%;
-  --primary: 149 56% 31%;
+  --background: 36 61% 95%;
+  --foreground: 160 65% 10%;
+  --muted: 81 30% 91%;
+  --accent: 148 62% 22%;
+  --primary: 145 63% 22%;
   --primary-foreground: 46 86% 95%;
-  --secondary: 43 64% 78%;
+  --secondary: 45 95% 63%;
   --secondary-foreground: 154 38% 15%;
-  --radius: 22px;
-  --surface-0: rgba(248, 243, 231, 0.72);
-  --surface-1: rgba(255, 255, 255, 0.78);
-  --surface-2: rgba(231, 243, 236, 0.92);
-  --surface-3: rgba(18, 45, 35, 0.92);
-  --line-soft: rgba(29, 107, 79, 0.12);
-  --line-strong: rgba(29, 107, 79, 0.22);
-  --text-primary: #17352a;
-  --text-secondary: rgba(23, 53, 42, 0.68);
-  --accent-gold: #e6b34a;
-  --accent-green: #1d6b4f;
-  --accent-green-strong: #0f4f3c;
+  --radius: 12px;
+  --paper: #fbf5eb;
+  --sheet: #fffdf7;
+  --ink: #092e24;
+  --muted-ink: #4e645a;
+  --green: #125b32;
+  --forest: #0d341a;
+  --forest-hover: #21462a;
+  --gold: #ffcd45;
+  --soft: #e9efdd;
+  --rule: #dcd9c9;
+  --control-border: #b6beac;
+  --danger: #a6371d;
+  --surface-0: var(--paper);
+  --surface-1: var(--sheet);
+  --surface-2: var(--soft);
+  --surface-3: var(--forest);
+  --line-soft: var(--rule);
+  --line-strong: var(--control-border);
+  --text-primary: var(--ink);
+  --text-secondary: var(--muted-ink);
+  --accent-gold: var(--gold);
+  --accent-green: var(--green);
+  --accent-green-strong: #0c4929;
   --accent-mint: #8fcfb1;
+  --player-height: clamp(76px, 9vh, 86px);
+  --pad: clamp(18px, 1.85vw, 30px);
+  --gap: clamp(10px, 1.35vh, 14px);
+  --control: clamp(34px, 4vh, 38px);
 }
 
 html,
 body {
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   width: 100%;
   height: 100%;
   min-height: 100%;
   color: hsl(var(--foreground));
-  background:
-    radial-gradient(circle at top left, rgba(230, 179, 74, 0.22), transparent 28%),
-    radial-gradient(circle at 85% 12%, rgba(29, 107, 79, 0.18), transparent 24%),
-    radial-gradient(circle at 50% 100%, rgba(169, 210, 179, 0.35), transparent 32%),
-    linear-gradient(145deg, #eef7ef 0%, #f8f3e7 52%, #e6f2ec 100%);
-  background-attachment: fixed;
+  background: var(--paper);
   overflow: hidden;
   position: relative;
 }
 
 html.kava-mini-player,
 body.kava-mini-player {
-  background: #194f3d !important;
+  background: var(--forest) !important;
   background-image: none !important;
   border-radius: 0 !important;
   overflow: hidden;
@@ -55,29 +77,13 @@ body.kava-mini-player {
 }
 
 body {
-  font-family: "Manrope", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-}
-
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(125deg, rgba(255, 255, 255, 0.48), transparent 42%),
-    repeating-linear-gradient(
-      90deg,
-      rgba(23, 53, 42, 0.015) 0,
-      rgba(23, 53, 42, 0.015) 1px,
-      transparent 1px,
-      transparent 18px
-    );
-  opacity: 0.8;
-  z-index: 0;
-}
-
-body.kava-mini-player::before {
-  opacity: 0;
+  font-family:
+    'Manrope Variable',
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
 }
 
 #root {
@@ -91,14 +97,14 @@ body.kava-mini-player::before {
 body.kava-mini-player #root {
   height: 100%;
   min-height: 100%;
-  background: #194f3d !important;
+  background: var(--forest) !important;
   background-image: none !important;
   border-radius: 0 !important;
   overflow: hidden;
 }
 
 *:focus-visible {
-  outline: 2px solid rgba(31, 109, 88, 0.4);
+  outline: 2px solid #19734e;
   outline-offset: 3px;
 }
 
@@ -123,12 +129,22 @@ body.kava-mini-player #root {
   background-clip: padding-box;
 }
 
-input[type="range"] {
+input[type='range'] {
   accent-color: var(--accent-mint);
 }
 
 .kava-range {
+  --kava-direction: to right;
+  --kava-track: linear-gradient(
+    var(--kava-direction),
+    var(--accent-gold) 0 var(--kava-fill, 0%),
+    rgb(255 255 255 / 18%) var(--kava-fill, 0%) 100%
+  );
   background: transparent;
+}
+
+.kava-range:dir(rtl) {
+  --kava-direction: to left;
 }
 
 .kava-range-seek,
@@ -139,7 +155,7 @@ input[type="range"] {
 .kava-range::-webkit-slider-runnable-track {
   height: 10px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--kava-track);
 }
 
 .kava-range::-webkit-slider-thumb {
@@ -158,7 +174,7 @@ input[type="range"] {
   height: 10px;
   border: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--kava-track);
 }
 
 .kava-range::-moz-range-thumb {
@@ -213,4 +229,72 @@ input[type="range"] {
 
 [data-tauri-drag-region] {
   user-select: none;
+}
+
+.kava-import {
+  background-color: #edf6ec;
+  background-image:
+    linear-gradient(103deg, #f8f5e9 0%, #edf6eced 59%, #dceeddba 100%),
+    url('/textures/hibiscus.svg');
+  background-size: cover, 176px;
+  background-position:
+    center,
+    right center;
+}
+
+.kava-video::cue {
+  color: #fff;
+  background-color: rgb(7 22 17 / 0.85);
+  font:
+    600 clamp(16px, 3.25vh, 42px) 'Manrope Variable',
+    sans-serif;
+  text-shadow: 0 1px 2px #000;
+}
+
+.kava-menu-action {
+  @apply flex w-full items-center gap-3 rounded-xl px-3 py-2 text-start text-sm text-ink transition hover:bg-mint/50;
+}
+.kava-menu-action svg {
+  @apply shrink-0 text-emerald;
+}
+
+/* A single selected cover can grow vertically without changing the size of
+   virtualized rows. Preserve the source image in every case. */
+.kava-preview {
+  margin-inline: auto;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+}
+.kava-preview:has(> [data-artwork='square']),
+.kava-preview-audio:not(:has(> [data-artwork='wide'])) {
+  max-width: 32vh;
+  aspect-ratio: 1;
+}
+.kava-preview:has(> [data-artwork='portrait']) {
+  max-width: 23.625vh;
+  aspect-ratio: 9 / 16;
+}
+.kava-preview:has(> [data-artwork='wide']) {
+  max-width: 54vh;
+  aspect-ratio: 16 / 9;
+}
+
+.kava-marquee:hover > div {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kava-marquee > div {
+    min-width: 0;
+    max-width: 100%;
+    animation: none;
+  }
+
+  .kava-marquee > div > span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .kava-marquee span[aria-hidden] {
+    display: none;
+  }
 }

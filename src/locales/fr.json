@@ -1,4 +1,104 @@
 {
+  "manager": {
+    "parallel": "Téléchargements simultanés",
+    "preferred": "Format présélectionné",
+    "original": "Audio d’origine",
+    "batch": "Ajouter plusieurs liens",
+    "batchHint": "Un lien par ligne, jusqu’à 50 médias individuels. Pour une playlist, utilise le champ principal.",
+    "links": "Liens à ajouter",
+    "skipped": "Lignes ignorées",
+    "add": "Ajouter à la file",
+    "pauseAll": "Tout mettre en pause",
+    "resumeAll": "Tout reprendre",
+    "retryAll": "Réessayer les échecs",
+    "openFolder": "Ouvrir le dossier",
+    "queueSearch": "Rechercher dans la file",
+    "noResult": "Aucun résultat avec ces filtres",
+    "clear": "Réinitialiser",
+    "sort": "Trier par",
+    "recent": "Ajouts récents",
+    "title": "Titre",
+    "artist": "Artiste",
+    "length": "Durée",
+    "size": "Taille",
+    "favorites": "Favoris",
+    "favorite": "Ajouter aux favoris",
+    "unfavorite": "Retirer des favoris",
+    "similar": "Titres similaires",
+    "media": "Médias",
+    "more": "Plus d’actions",
+    "converting": "Conversion en cours",
+    "compact": "Vue compacte",
+    "retryFailed": "Certains liens n’ont pas pu être ajoutés.",
+    "chooseFiles": "Afficher les fichiers",
+    "waiting": "En attente",
+    "active": "En cours",
+    "removeQueue": "Retirer de la file",
+    "paste": "Coller",
+    "trashTitle": "Déplacer dans la Corbeille ?",
+    "trashInfo": "Les fichiers ci-dessous seront retirés de la bibliothèque et déplacés dans la Corbeille.",
+    "trashConfirm": "Mettre à la Corbeille",
+    "saveFailed": "Impossible d’enregistrer la modification.",
+    "sync": "Synchroniser",
+    "summary": "Vue d’ensemble",
+    "select": "Sélectionner",
+    "preserve": "La lecture et les téléchargements en cours sont conservés.",
+    "batchPending": "En attente du téléchargement",
+    "interrupted": "Interrompu à la fermeture de Kava. Réessaie pour reprendre le téléchargement.",
+    "filters": "Filtres et gestion",
+    "exists": "Cet installateur existe déjà dans Téléchargements. Renomme-le avant de réessayer.",
+    "verifying": "Vérification de l’intégrité…",
+    "updateCancelled": "Mise à jour annulée.",
+    "conversions": "Conversions",
+    "removeHistory": "Retirer de l’historique",
+    "conversionInterrupted": "Conversion interrompue à la fermeture de Kava.",
+    "showMore": "Voir plus",
+    "tools": "Vérifier les outils",
+    "copyLink": "Copier le lien",
+    "copied": "Lien copié",
+    "actionFailed": "Action impossible. Réessaie.",
+    "fullscreen": "Plein écran",
+    "leaveFullscreen": "Quitter le plein écran",
+    "pip": "Image dans l’image",
+    "external": "Ouvrir dans le lecteur externe",
+    "speed": "Vitesse",
+    "captions": "Sous-titres",
+    "disable": "Désactivé",
+    "back10": "Reculer de 10 s",
+    "skip10": "Avancer de 10 s",
+    "compatible": "Lecture adaptée",
+    "restart": "Recommencer",
+    "resume": "Reprendre",
+    "audioTrack": "Piste audio",
+    "grid": "Vue mosaïque",
+    "upNext": "À suivre",
+    "volume": "Volume",
+    "seek": "Position de lecture",
+    "continueWatching": "Reprendre la lecture",
+    "libraryAll": "Tous les médias",
+    "listenNext": "Lire ensuite",
+    "addQueue": "Ajouter à la file de lecture",
+    "inQueue": "Ajouté à la file de lecture",
+    "source": "Source",
+    "allSources": "Toutes les sources",
+    "moveUp": "Monter",
+    "moveDown": "Descendre",
+    "removeUpcoming": "Retirer de la file de lecture",
+    "emptyNext": "Aucun morceau à suivre",
+    "playQueue": "File de lecture",
+    "showPanel": "Afficher le volet de lecture",
+    "hidePanel": "Masquer le volet de lecture",
+    "moveFile": "Déplacer",
+    "moveFilesInfo": "Les fichiers seront déplacés sur le disque. En cas de nom identique, Kava ajoute un numéro sans écraser le fichier existant.",
+    "filesMoved": "{{done}} sur {{total}} traités",
+    "searchShort": "Rechercher",
+    "listView": "Vue liste",
+    "layout": "Affichage de la bibliothèque",
+    "rename": "Renommer",
+    "deleteList": "Supprimer la playlist « {{name}} » ? Les fichiers resteront dans la bibliothèque.",
+    "moveIntoList": "Déplacer la sélection dans cette playlist ({{count}})",
+    "playlistLoad": "Impossible de charger les playlists."
+  },
   "languages": {
     "fr": "Français",
     "en": "Anglais",
@@ -104,10 +204,10 @@
       "downloads": "Téléchargements",
       "license": "Compte & licence",
       "language": "Langue",
-      "system": "Système & diagnostics"
+      "system": "Système et diagnostics"
     },
     "feedback": {
-      "saved": "Paramètres enregistrés",
+      "saved": "Préférences enregistrées",
       "saveFailed": "Impossible d’enregistrer les préférences",
       "saving": "Enregistrement…",
       "savedAt": "Paramètres enregistrés • {{time}}",
@@ -125,7 +225,7 @@
       },
       "audioDirLabel": "Dossier audio par défaut",
       "videoDirLabel": "Dossier vidéo par défaut",
-      "browse": "Parcourir…",
+      "browse": "Parcourir",
       "open": "Ouvrir le dossier",
       "create": "Créer le dossier",
       "createConfirmMessage": "Créer ce dossier ?",
@@ -186,18 +286,23 @@
       "systemLabel": "Langue système : {{language}}"
     },
     "system": {
+      "kava": {
+        "available": "Kava {{version}} est disponible",
+        "download": "Télécharger l’installateur",
+        "saved": "Installateur vérifié. Ouvre-le pour installer la mise à jour."
+      },
       "title": "Système & diagnostics",
-      "description": "Contrôlez les mises à jour automatiques et les diagnostics.",
-      "autoUpdateLabel": "Rechercher automatiquement les mises à jour",
+      "description": "Vérifie Kava et les outils utilisés pour les téléchargements, la conversion et la lecture.",
+      "autoUpdateLabel": "Mettre à jour automatiquement en arrière-plan",
       "checkNow": "Rechercher une mise à jour",
-      "checkingNow": "Vérification du runtime…",
+      "checkingNow": "Vérification en cours…",
       "updateYtdlp": "Mettre à jour yt-dlp",
       "updatingYtdlp": "Mise à jour de yt-dlp…",
-      "openLogs": "Ouvrir le dossier des logs",
+      "openLogs": "Ouvrir les journaux",
       "viewDiagnostics": "Voir les diagnostics",
-      "checkedAt": "Dernière vérification runtime : {{value}}",
+      "checkedAt": "Dernière vérification le {{value}}",
       "neverChecked": "jamais",
-      "runtimeLoading": "Collecte de l’état des dépendances runtime…",
+      "runtimeLoading": "Vérification des outils multimédias…",
       "localVersion": "Version locale : {{value}}",
       "latestVersion": "Dernière version stable : {{value}}",
       "binaryPath": "Chemin résolu : {{value}}",
@@ -206,7 +311,7 @@
       "latestFallback": "la plus récente",
       "updateInstalled": "yt-dlp a été mis à jour vers {{version}}",
       "updateAvailable": "Mise à jour disponible ({{version}})",
-      "upToDate": "Déjà à jour",
+      "upToDate": "À jour",
       "updateFailed": "Impossible de vérifier les mises à jour",
       "openLogsFailed": "Impossible d’ouvrir le dossier des logs",
       "diagnosticsTitle": "Diagnostics",
@@ -214,8 +319,8 @@
       "diagnosticsLoading": "Collecte des diagnostics…",
       "diagnosticsFailed": "Impossible de récupérer les diagnostics",
       "sources": {
-        "runtime": "Copie runtime",
-        "bundled": "Packagé",
+        "runtime": "Installé localement",
+        "bundled": "Fourni avec Kava",
         "system": "PATH système",
         "missing": "Absent"
       },
@@ -227,12 +332,12 @@
       },
       "errors": {
         "queueBusy": "Terminez ou retirez les téléchargements en file avant de mettre à jour yt-dlp.",
-        "checksumFailed": "Le fichier yt-dlp téléchargé ne correspond pas au checksum attendu.",
-        "networkFailed": "Impossible de joindre le service officiel de release yt-dlp.",
-        "updateFailed": "Impossible de mettre à jour yt-dlp pour le moment."
+        "checksumFailed": "L’empreinte du fichier reçu ne correspond pas à celle publiée. Le fichier a été écarté.",
+        "networkFailed": "Impossible de joindre GitHub. Vérifie la connexion puis réessaie.",
+        "updateFailed": "La mise à jour n’a pas pu être vérifiée ou enregistrée."
       },
       "startupIssues": {
-        "title": "Les dépendances runtime demandent une attention",
+        "title": "Certains outils nécessitent une intervention",
         "ytdlpMissing": "yt-dlp est absent.",
         "ytdlpOutdated": "yt-dlp {{version}} est disponible.",
         "ffmpegMissing": "FFmpeg est absent.",
@@ -249,10 +354,26 @@
     }
   },
   "downloads": {
+    "issues": {
+      "SOURCE_REFUSED": "La source refuse ce flux (403). Réessaie plus tard ou vérifie les mises à jour de yt-dlp.",
+      "FORMAT_UNAVAILABLE": "Ce format est indisponible. Analyse à nouveau le lien et choisis un autre format.",
+      "FFMPEG_BLOCKED": "Impossible de démarrer FFmpeg. Vérifie FFmpeg et FFprobe dans les réglages.",
+      "FFPROBE_MISSING": "FFprobe absent ou bloqué. Installe-le à côté de FFmpeg.",
+      "PLAYLIST_INCOMPLETE": "La playlist est incomplète. Réessaie pour récupérer les éléments manquants.",
+      "POSTPROCESSING_FAILED": "La conversion a échoué. Vérifie le format et l’espace disponible.",
+      "YTDLP_MISSING": "Installe yt-dlp depuis les réglages.",
+      "NETWORK_ERROR": "Vérifie ta connexion, puis réessaie.",
+      "DISK_FULL": "Libère de l’espace dans le dossier de destination.",
+      "AUTH_REQUIRED": "La source demande une connexion au compte.",
+      "PERMISSION_DENIED": "Vérifie les droits du dossier de destination.",
+      "YTDLP_ERROR": "Échec du téléchargement. Réessaie ou vérifie les outils dans les réglages.",
+      "FFMPEG_MISSING": "Impossible de démarrer FFmpeg. Vérifie FFmpeg et FFprobe dans les réglages.",
+      "SERVICE_UNAVAILABLE": "Le service a renvoyé une erreur. Réessaie dans quelques minutes."
+    },
     "analysis": {
       "errors": {
         "default": "Analyse impossible. Vérifiez le lien et réessayez.",
-        "invalidUrl": "URL invalide. Vérifiez le lien avant de réessayer.",
+        "invalidUrl": "Ce lien est invalide. Vérifie son adresse.",
         "ytdlpGeneric": "Analyse impossible : yt-dlp a retourné une erreur.",
         "ytdlpMessage": "Analyse impossible : {{message}}",
         "temporarilyUnavailable": "Le contenu n'est pas accessible pour le moment. Réessayez dans quelques instants.",
@@ -267,7 +388,7 @@
       "downloading": "En cours…",
       "openFormats": "Ouvrir les formats disponibles",
       "managePlaylist": "Gérer la playlist",
-      "label": "Collez une URL de média",
+      "label": "Colle un lien de vidéo, de musique ou de playlist",
       "analyzing": "Analyse en cours…",
       "processingDownload": "Téléchargement…",
       "placeholder": "https://"
@@ -313,12 +434,14 @@
         "pausedFallback": "En pause"
       },
       "noActions": "—",
-      "heading": "File d'attente",
+      "heading": "File d’attente",
       "filters": {
         "all": "Tous",
         "active": "En cours",
         "paused": "En pause",
-        "completed": "Terminés"
+        "completed": "Terminés",
+        "error": "Erreurs",
+        "canceled": "Arrêtés"
       }
     },
     "card": {
@@ -408,20 +531,22 @@
         "action": "Action"
       },
       "progressive": {
-        "title": "Vidéo progressive",
-        "description": "Flux vidéo avec audio intégré."
+        "title": "Vidéos directes",
+        "description": "Un seul fichier, sans assemblage.",
+        "unknown": "Piste audio non précisée par la source"
       },
       "adaptive": {
-        "title": "Vidéo adaptative",
+        "title": "Vidéo avec piste audio au choix",
         "description": "Sélectionnez une piste audio compatible."
       },
       "audio": {
         "title": "Pistes audio",
         "description": "Téléchargez l'audio disponible ou convertissez en MP3.",
-        "associatedLabel": "Audio associé :",
-        "noAudioAvailable": "Aucune piste audio disponible.",
+        "associatedLabel": "Piste audio associée",
+        "noAudioAvailable": "Aucune piste audio séparée. La vidéo sera téléchargée sans son.",
         "downloadMp3": "Télécharger en MP3",
-        "mp3Hint": "Conversion automatique en MP3 après le téléchargement."
+        "mp3Hint": "Conversion automatique en MP3 après le téléchargement.",
+        "videoOnly": "Vidéo sans son"
       },
       "subtitles": {
         "title": "Sous-titres détectés",
@@ -432,7 +557,7 @@
     "page": {
       "badge": "Gérer",
       "title": "Téléchargements",
-      "supportButton": "Plateformes prises en charge",
+      "supportButton": "Plateformes compatibles",
       "mode": {
         "badge": "Mode de téléchargement",
         "playlistHint": "Gestion standard appliquée aux playlists.",
@@ -448,10 +573,10 @@
     "playlist": {
       "banner": "Playlist chargée, uniquement le mode standard est disponible.",
       "modal": {
-        "title": "Playlist : sélection des éléments",
+        "title": "Télécharger une playlist",
         "targetLabel": "Format :",
-        "qualityLabel": "Qualité :",
-        "selectionCount": "Sélection : {{selected}}/{{total}}",
+        "qualityLabel": "Qualité",
+        "selectionCount": "Sélection · {{selected}} sur {{total}}",
         "selectAll": "Tout sélectionner",
         "deselectAll": "Tout désélectionner",
         "downloadSelection": "Télécharger la sélection",
@@ -527,7 +652,7 @@
       },
       "empty": {
         "title": "Aucun élément sélectionné",
-        "description": "Collez un lien pour analyser automatiquement la source, ou choisissez un téléchargement existant dans la file."
+        "description": "Colle un lien pour analyser un média ou ajoute plusieurs liens à la fois."
       }
     },
     "hero": {
@@ -605,7 +730,7 @@
     "list": {
       "empty": {
         "title": "Aucun média ne correspond à votre recherche.",
-        "subtitle": "Téléchargez du contenu pour alimenter votre bibliothèque."
+        "subtitle": "Télécharge un média ou ajoute un dossier pour commencer."
       },
       "table": {
         "ariaLabel": "Bibliothèque de médias téléchargés",
@@ -642,8 +767,8 @@
         "untitled": "Dossier sans nom"
       },
       "kind": {
-        "all": "Tous",
-        "audio": "Musiques",
+        "all": "Tout",
+        "audio": "Musique",
         "video": "Vidéos"
       },
       "formatPlaceholder": "Format",
@@ -658,7 +783,8 @@
       "delete": "Supprimer de la bibliothèque"
     },
     "sources": {
-      "unknown": "Source inconnue"
+      "unknown": "Source inconnue",
+      "local": "Local"
     },
     "item": {
       "menu": {
@@ -671,8 +797,8 @@
     "playlistAssociation": {
       "title": "Associer à une playlist",
       "description": "Les playlists vous permettent d’organiser vos médias depuis la bibliothèque.",
-      "descriptionWithItem": "Sélectionnez une playlist pour « {{title}} ». Les playlists sont disponibles dans la bibliothèque pour filtrer vos médias.",
-      "descriptionWithItems": "Sélectionnez une playlist pour {{count}} éléments.",
+      "descriptionWithItem": "Choisis une playlist pour « {{title}} ».",
+      "descriptionWithItems": "Choisis une playlist pour les {{count}} éléments sélectionnés.",
       "searchPlaceholder": "Rechercher une playlist",
       "noneOption": "Aucune playlist",
       "noResults": "Aucune playlist ne correspond à votre recherche.",
@@ -692,8 +818,8 @@
     "folderAssociation": {
       "title": "Associer à un dossier",
       "description": "Utilisez un dossier personnalisé pour classer vos téléchargements.",
-      "descriptionWithItem": "Sélectionnez un dossier pour « {{title}} ». Les dossiers personnalisés facilitent l’organisation de vos téléchargements.",
-      "descriptionWithItems": "Sélectionnez un dossier pour {{count}} éléments.",
+      "descriptionWithItem": "Choisis un dossier pour « {{title}} ».",
+      "descriptionWithItems": "Choisis un dossier pour les {{count}} éléments sélectionnés.",
       "searchPlaceholder": "Rechercher un dossier",
       "defaultOption": "Dossier par défaut",
       "emptyMessage": "Aucun dossier compatible. Créez un dossier pour commencer.",
@@ -750,7 +876,7 @@
       "actions": {
         "open": "Ouvrir le dossier",
         "edit": "Modifier le dossier",
-        "delete": "Supprimer le dossier"
+        "delete": "Retirer le dossier de Kava"
       },
       "kind": {
         "audio": "Audio",
@@ -766,8 +892,8 @@
         "browseFailed": "Sélection du dossier impossible."
       },
       "delete": {
-        "title": "Supprimer ce dossier ?",
-        "description": "Tous les médias associés seront retirés de la bibliothèque. Les fichiers présents sur votre disque resteront intacts."
+        "title": "Retirer ce dossier de Kava ?",
+        "description": "Kava cessera de parcourir ce dossier. Le dossier et tous ses fichiers resteront sur le disque."
       }
     },
     "playlistManager": {
@@ -820,12 +946,12 @@
   "platforms": {
     "modal": {
       "title": "Principales plateformes disponibles",
-      "subtitle": "Vérifiez rapidement si votre service préféré est pris en charge par le moteur de téléchargement.",
+      "subtitle": "Recherche un service par nom ou par adresse. La disponibilité peut varier selon le contenu.",
       "searchTitle": "Envie de voir ce qui est disponible ?",
       "searchSubtitle": "Saisissez quelques lettres pour parcourir les centaines de plateformes prises en charge.",
-      "searchPlaceholder": "Rechercher une plateforme (YouTube, Twitch, RSS, etc.)",
+      "searchPlaceholder": "Rechercher une plateforme",
       "noResults": "Aucun résultat pour « {{query}} ».",
-      "noResultsHint": "Essayez un autre mot-clé ou une partie de nom de domaine.",
+      "noResultsHint": "Essaie un autre nom ou une partie du domaine.",
       "emptySearch": "Commencez à saisir pour afficher les plateformes correspondantes.",
       "badge": {
         "broken": "Temporairement indisponible"
@@ -853,7 +979,7 @@
         "description": "Reels, publications et stories publiques"
       },
       "twitter": {
-        "label": "Twitter / X",
+        "label": "X (Twitter)",
         "title": "Twitter / X",
         "description": "Vidéos publiques MP4/WebM"
       },
@@ -881,7 +1007,7 @@
   },
   "conversion": {
     "dialog": {
-      "title": "Convertir le média",
+      "title": "Convertir un média",
       "subtitle": "Choisissez le format de sortie pour {{title}}.",
       "unknownTitle": "ce média",
       "loading": "Préparation en cours…",
@@ -904,21 +1030,21 @@
         "unknown": "Inconnu"
       },
       "suggestions": {
-        "title": "Formats proposés"
+        "title": "Format de sortie"
       },
       "parameters": {
         "title": "Paramètres",
         "audio": {
-          "bitrate": "Débit (kb/s)",
+          "bitrate": "Débit audio",
           "loudnorm": "Normalisation audio"
         },
         "video": {
-          "crf": "CRF",
-          "preset": "Preset",
-          "maxResolution": "Résolution max",
-          "fps": "FPS",
+          "crf": "Qualité CRF",
+          "preset": "Préréglage",
+          "maxResolution": "Définition max.",
+          "fps": "Images par seconde",
           "source": "Source",
-          "remux": "Remux (copie sans ré-encodage)"
+          "remux": "Copier les flux sans réencodage"
         },
         "common": {
           "copySubs": "Copier les sous-titres",
@@ -928,10 +1054,10 @@
       },
       "output": {
         "title": "Sortie",
-        "directory": "Dossier de sortie",
+        "directory": "Destination",
         "directoryPlaceholder": "C:\\Utilisateurs\\Moi\\Videos",
-        "template": "Modèle de nommage",
-        "templateHint": "Variables : %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
+        "template": "Nom du fichier",
+        "templateHint": "Variables disponibles  %(title)s, %(uploader)s, %(id)s, %(fmt)s, %(ext)s",
         "preview": "Aperçu : {{path}}"
       },
       "actions": {
@@ -940,10 +1066,10 @@
     },
     "progress": {
       "title": "Conversions en cours",
-      "description": "Suivez la progression de vos conversions et annulez-les si nécessaire.",
+      "description": "Extrais le son d’une vidéo, réduis sa taille ou change de format. L’original reste dans ta bibliothèque.",
       "empty": {
         "title": "Aucune conversion active.",
-        "subtitle": "Relancez une conversion depuis la bibliothèque pour la suivre ici."
+        "subtitle": "Choisis un fichier dans ta bibliothèque pour démarrer."
       },
       "time": {
         "seconds_one": "{{count}} s restantes",
@@ -965,6 +1091,41 @@
       "stage": {
         "encode": "Encodage"
       }
+    },
+    "tools": {
+      "operation": "Type de conversion",
+      "extract": "Extraire l’audio",
+      "copy": "Copie rapide",
+      "copyNote": "Change de conteneur sans réencoder l’image ni le son. La qualité d’origine est conservée.",
+      "quality": "Qualité vidéo",
+      "compact": "Taille réduite",
+      "balanced": "Équilibrée",
+      "high": "Haute qualité",
+      "custom": "Personnalisée",
+      "track": "Piste audio",
+      "allTracks": "Toutes les pistes",
+      "advanced": "Réglages avancés",
+      "crfNote": "Un CRF plus bas préserve davantage les détails et produit généralement un fichier plus lourd.",
+      "crfInvalid": "Choisis un CRF entier de 0 à 51.",
+      "nameInvalid": "Raccourcis le nom du fichier.",
+      "resetName": "Rétablir le nom automatique",
+      "safe": "Si le nom existe déjà, Kava ajoute un numéro à la copie.",
+      "replace": "Si la conversion réussit, le fichier de même nom sera remplacé.",
+      "sameFile": "Ce chemin correspond à l’original. Change le nom ou le dossier.",
+      "changed": "Le fichier ou ses pistes ont changé. Relance l’analyse pour actualiser les formats.",
+      "noTrack": "Aucune piste audio ou vidéo exploitable dans ce fichier.",
+      "hint": {
+        "mp4": "Un bon choix pour partager une vidéo et la lire sur la plupart des appareils.",
+        "mkv": "Pratique pour réunir plusieurs pistes audio et des sous-titres dans un seul fichier.",
+        "webm": "Pensé pour la lecture sur le web. L’encodage VP9 peut prendre plus de temps.",
+        "mp3": "Compatible avec la plupart des lecteurs. Un débit plus faible réduit la taille du fichier.",
+        "m4a": "L’audio AAC offre un bon équilibre entre qualité et poids sur mobile.",
+        "opus": "Utile pour la voix et les podcasts quand l’espace est limité.",
+        "flac": "Compression sans perte. Les détails déjà perdus dans un MP3 ne seront pas restaurés.",
+        "wav": "Audio PCM 16 bits non compressé, pratique pour le montage. Prévois plus d’espace."
+      },
+      "play": "Lire le résultat",
+      "noAudio": "Cette vidéo ne contient aucune piste audio. Choisis une autre vidéo."
     }
   },
   "playbackBar": {
@@ -977,11 +1138,213 @@
     "unpinWindow": "Retirer l'épingle",
     "pinWindow": "Garder au premier plan",
     "restoreWindow": "Restaurer la fenêtre",
-    "expandWindow": "Quitter le mini-player",
+    "expandWindow": "Quitter le mini-lecteur",
     "shuffle": "Lecture aléatoire",
     "repeat": "Répéter",
-    "miniPlayer": "Activer le mini-player",
+    "miniPlayer": "Activer le mini-lecteur",
     "unmute": "Réactiver le son",
     "mute": "Couper le son"
+  },
+  "workspace": {
+    "navigation": "Navigation principale",
+    "collapse": "Réduire le panneau de navigation",
+    "expand": "Déployer le panneau de navigation",
+    "folders": "Dossiers",
+    "createPlaylist": "Créer une playlist",
+    "listening": "Lecture en cours",
+    "back": "Retour à la bibliothèque",
+    "mini": "Mini-lecteur",
+    "noPlaylist": "Sans playlist",
+    "filters": "Filtres",
+    "favoriteMedia": "Médias favoris",
+    "results": "Résultats",
+    "clearSearch": "Effacer la recherche",
+    "trash": "Corbeille",
+    "empty": "Ta bibliothèque est vide",
+    "emptyFavorites": "Aucun favori pour le moment",
+    "emptyCollection": "Aucun média dans cette sélection",
+    "playlistIntro": "Retrouve tes sélections sans déplacer les fichiers.",
+    "folderIntro": "Organise les fichiers sur ton disque et choisis où les enregistrer.",
+    "findPlaylist": "Rechercher une playlist",
+    "findFolder": "Rechercher un dossier",
+    "playlistHelp": "Les fichiers restent en place. Un média peut changer de playlist à tout moment.",
+    "folderHelp": "La destination est affichée avant le déplacement. Retirer un dossier de Kava conserve les fichiers sur le disque.",
+    "folderEdit": "Changer le nom ou le type laisse les fichiers en place. Un nouveau chemin modifie le dossier suivi.",
+    "invalidName": "Utilise un nom de dossier valide sous Windows.",
+    "destination": "Emplacement final",
+    "nativeBrowse": "Dans cet aperçu, saisis le chemin du dossier.",
+    "newConversion": "Nouvelle conversion",
+    "history": "Historique",
+    "convert": {
+      "audio": "Convertir un audio",
+      "video": "Convertir une vidéo",
+      "change": "Changer de média",
+      "history": "Suivre les conversions"
+    },
+    "idle": "Choisis un titre",
+    "video": {
+      "settings": "Réglages de lecture",
+      "keys": "Raccourcis clavier",
+      "toggle": "Lire ou mettre en pause",
+      "mute": "Couper ou rétablir le son",
+      "return": "Retour au lecteur"
+    },
+    "resizeSidebar": "Largeur de navigation · Glisse pour ajuster, double-clique pour réinitialiser"
+  },
+  "transfer": {
+    "remaining": "{{time}} restantes",
+    "canResume": "Reprise disponible",
+    "folder": "Dossier",
+    "details": "Détails du transfert",
+    "active": "Téléchargements actifs",
+    "choose": "Choisis un format",
+    "downloadAs": "Télécharger en {{format}}",
+    "playlistLink": "Lien de playlist",
+    "playlistHelp": "Colle le lien de la playlist dans le champ ci-dessus. Pour une vidéo YouTube avec une radio, seul le titre choisi est ajouté."
+  },
+  "preferences": {
+    "downloads": "Préférences de téléchargement",
+    "paths": "Dossiers par défaut",
+    "formatHint": "Sélection initiale après analyse.",
+    "parallelHint": "Limite les transferts actifs pour ménager la connexion.",
+    "create": "Créer",
+    "language": "Choix de la langue",
+    "tools": "Outils multimédias",
+    "updates": "Mises à jour de Kava",
+    "os": "Système",
+    "toolPaths": "Emplacement des outils",
+    "ytDlp": "Analyse et téléchargement",
+    "ffmpeg": "Conversion et assemblage",
+    "ffprobe": "Identification des pistes",
+    "mpv": "Lecture audio",
+    "transfer": "Téléchargement de Kava",
+    "verified": "Installateur vérifié",
+    "integrity": "Kava contrôle l’intégrité du fichier avant toute utilisation.",
+    "manual": "L’installation ne démarre pas automatiquement. Ouvre le fichier une fois la vérification terminée.",
+    "independent": "Kava met à jour yt-dlp séparément. Tu peux annuler le transfert avant la vérification.",
+    "background": "Continuer en arrière-plan",
+    "preview": "La recherche de nouvelles versions de Kava est disponible dans l’application Windows."
+  },
+  "organize": {
+    "trash": "Les fichiers ne seront plus dans leur dossier actuel.",
+    "unassign": "Retirer le classement actuel",
+    "moving": "Déplacement en cours",
+    "confirm": "Confirmer le déplacement ({{count}})",
+    "review": "Tu pourras vérifier les fichiers et leur destination avant de les déplacer.",
+    "continue": "Continuer"
+  },
+  "maintenance": {
+    "summary": "Au démarrage, Kava vérifie les versions tous les sept jours. Les outils sont prêts dès la fin du téléchargement. Les versions signées de Kava s’installent à la fermeture.",
+    "off": "Les vérifications et les téléchargements automatiques sont désactivés.",
+    "next": "Prochain contrôle à partir du {{date}}",
+    "install": "Mettre à jour maintenant",
+    "downloading": "Téléchargement en cours…",
+    "done": "Outils mis à jour · {{names}}",
+    "ready": "Kava {{version}} est prêt. La mise à jour s’installera à la fermeture.",
+    "paused": "Kava {{version}} est prêt. L’installation automatique est désactivée.",
+    "installFailed": "L’installation automatique n’a pas abouti. Tu peux réessayer ou télécharger l’installateur.",
+    "signature": "Signature non valide. L’installation a été bloquée."
+  },
+  "panels": {
+    "queueHelp": "Dans la bibliothèque, clique sur les trois points d’un titre pour l’ajouter à la file.",
+    "pick": "Ajouter des médias",
+    "emptyPlaylist": "Tu peux aussi créer une playlist vide.",
+    "reassign": "Les titres déjà classés quitteront leur playlist actuelle.",
+    "playlistExample": "Soleil couchant",
+    "folderKind": "Contenu du dossier",
+    "defaultPath": "Rétablir le chemin par défaut",
+    "invalidPath": "Saisis un chemin complet ou choisis un dossier.",
+    "line": "Ligne {{n}}",
+    "duplicate": "Doublon",
+    "queued": "Déjà dans la file",
+    "invalid": "Lien invalide",
+    "playlist": "Playlist à ajouter séparément",
+    "cleanup": "Retirer les lignes ignorées",
+    "undo": "Annuler le nettoyage",
+    "over": "La limite de 50 liens est dépassée de {{count}}."
+  },
+  "directory": {
+    "all": "Tous",
+    "tested": "Tests réussis sur ce PC",
+    "watch": "À surveiller",
+    "down": "Indisponibles",
+    "featured": "Les incontournables",
+    "more": "Autres plateformes",
+    "search": "Rechercher un nom ou coller un lien",
+    "update": "Actualiser l’état",
+    "checking": "Vérification en cours…",
+    "checked": "Vérifié le {{date}}",
+    "local": "Catalogue intégré",
+    "offline": "Vérification incomplète. Dernières données disponibles.",
+    "info": "yt-dlp vérifie les types de liens sans contacter chaque site. L’accès dépend du média.",
+    "download": "Téléchargement réussi",
+    "analysis": "Analyse réussie",
+    "known": "Pris en charge par yt-dlp",
+    "failure": "Échec récent sur ce service",
+    "partial": "Certains liens sont affectés",
+    "unavailable": "Indisponible selon yt-dlp",
+    "missing": "Absent du moteur installé",
+    "warning": "Ce téléchargement risque d’échouer.",
+    "use": "Analyser ce lien",
+    "types": "Types de liens",
+    "other": "Autres services",
+    "unlisted": "Service non répertorié. L’analyse peut tout de même réussir.",
+    "profile": "Profil",
+    "story": "Stories",
+    "tag": "Hashtags",
+    "sound": "Sons",
+    "live": "Direct",
+    "standard": "Liens directs",
+    "unsupported": "Ce service n’est pas pris en charge par le moteur de téléchargement.",
+    "protected": "Ce service utilise des contenus protégés. Le téléchargement peut être impossible.",
+    "probe": "Formats détectés",
+    "quick": "Essais vidéo",
+    "probeInfo": "Kava vérifie les formats d’une vidéo publique sur YouTube, X et Instagram, sans télécharger de fichier ni utiliser ton compte.",
+    "autoProbe": "Tester aussi à l’ouverture, une fois par jour au maximum",
+    "startProbe": "Tester les 3 vidéos",
+    "inconclusive": "Résultat non concluant",
+    "labels": {
+      "channel": "Chaîne",
+      "embed": "Lecteur intégré",
+      "series": "Série",
+      "season": "Saison",
+      "episode": "Épisode",
+      "program": "Émission",
+      "article": "Article",
+      "radio": "Radio",
+      "album": "Album",
+      "podcast": "Podcast",
+      "track": "Morceau",
+      "clips": "Extraits",
+      "collections": "Collections",
+      "vod": "Vidéo à la demande",
+      "event": "Événements",
+      "group": "Groupe",
+      "course": "Cours",
+      "videoPage": "Page vidéo",
+      "movie": "Film",
+      "effect": "Effets",
+      "ads": "Publicités",
+      "likes": "Mentions J’aime",
+      "subscriptions": "Abonnements",
+      "watchLater": "À regarder plus tard",
+      "recommended": "Recommandations",
+      "notices": "Notifications",
+      "tab": "Onglets de chaîne",
+      "consent": "Page de consentement",
+      "redirect": "Lien de redirection",
+      "weekly": "Sélection hebdomadaire",
+      "category": "Catégorie",
+      "link": "Lien permanent",
+      "review": "Lien de révision",
+      "searchUrl": "Lien de recherche"
+    },
+    "supported": "Sans incident signalé",
+    "verifyAll": "Vérifier les {{total}} plateformes",
+    "coverage": "{{matched}} exemples de liens reconnus · {{embedded}} lecteurs intégrés",
+    "patternChanged": "Format de lien à vérifier",
+    "probeScore": "{{passed}} sur {{total}} réussis",
+    "probeScope": "{{total}} vidéos publiques",
+    "instagramProfiles": "Les liens vers les profils Instagram sont indisponibles. Les publications sont testées séparément."
   }
 }

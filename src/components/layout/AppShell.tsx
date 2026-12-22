@@ -1,108 +1,114 @@
-import { ReactNode } from "react";
-import { PanelRightClose, PanelRightOpen } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/cn";
-import type { AppView } from "@/types/app";
-import { SidebarNav } from "./SidebarNav";
+import {
+  useCallback,
+  useEffect,
+  useState,
+  type ReactNode,
+  type CSSProperties
+} from 'react';
+import { cn } from '@/lib/cn';
+import { useShortcut } from '@/hooks/useShortcut';
+import {
+  readDisplaySetting,
+  saveDisplaySetting
+} from '@/pages/Library/libraryView';
+import type { AppView } from '@/types/app';
+import { SidebarNav } from './SidebarNav';
+import { initialRailWidth, RailResize } from './RailResize';
+import './shell.css';
 
 type AppShellProps = {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
   content: ReactNode;
-  supplement?: ReactNode;
-  footerPlayer?: ReactNode;
-  contentBare?: boolean;
-  sidebarCollapsed?: boolean;
-  supplementCollapsed?: boolean;
-  onToggleSupplement?: () => void;
+  footerPlayer: ReactNode;
+  videoForeground: boolean;
+  mini: boolean;
 };
 
 export function AppShell({
   activeView,
   onNavigate,
   content,
-  supplement,
   footerPlayer,
-  contentBare = false,
-  sidebarCollapsed = false,
-  supplementCollapsed = false,
-  onToggleSupplement
+  videoForeground,
+  mini
 }: AppShellProps) {
-  const { t } = useTranslation();
-  const hasSupplement = Boolean(supplement);
-
+  const [compact, setCompact] = useState(() => {
+    const preference = readDisplaySetting('sidebar');
+    return preference ? preference === 'compact' : window.innerWidth < 1000;
+  });
+  const [narrow, setNarrow] = useState(
+    () => window.matchMedia('(max-width:760px)').matches
+  );
+  const [width, resize] = useState(initialRailWidth);
+  const [expanded, setExpanded] = useState(false);
+  useEffect(() => {
+    const breakpoint = window.matchMedia('(max-width:760px)');
+    const resize = () => {
+      setExpanded(false);
+      setNarrow(breakpoint.matches);
+    };
+    breakpoint.addEventListener('change', resize);
+    return () => breakpoint.removeEventListener('change', resize);
+  }, []);
+  const collapsed = narrow ? !expanded : compact;
+  const overlay = narrow && expanded;
+  const navigate = useCallback(
+    (target: AppView) => {
+      setExpanded(false);
+      onNavigate(target);
+    },
+    [onNavigate]
+  );
+  useEffect(() => {
+    setExpanded(false);
+  }, [activeView, mini]);
+  const toggle = useCallback(() => {
+    if (mini) return;
+    if (narrow) {
+      setExpanded((value) => !value);
+      return;
+    }
+    setCompact(!collapsed);
+    saveDisplaySetting('sidebar', collapsed ? 'expanded' : 'compact');
+  }, [collapsed, mini, narrow]);
+  useShortcut('ctrl+b', toggle);
+  useShortcut('escape', () => {
+    if (overlay) setExpanded(false);
+  });
   return (
-    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden px-2.5 py-2.5 sm:px-3">
-      <div
-        className={cn(
-          "grid min-h-0 flex-1 gap-2.5",
-          sidebarCollapsed
-            ? "grid-cols-[68px_minmax(0,1fr)]"
-            : "xl:grid-cols-[224px_minmax(0,1fr)]"
+    <div
+      style={
+        !narrow && width !== null
+          ? ({ '--preferred-rail': width + 'px' } as CSSProperties)
+          : undefined
+      }
+      className={cn('kava-shell', collapsed && 'is-compact', mini && 'is-mini')}
+    >
+      <div className="kava-workspace" inert={mini}>
+        {overlay && (
+          <div
+            aria-hidden
+            className="rail-shade"
+            onClick={() => setExpanded(false)}
+          />
         )}
-      >
         <SidebarNav
           activeView={activeView}
-          onNavigate={onNavigate}
-          collapsed={sidebarCollapsed}
+          onNavigate={navigate}
+          collapsed={collapsed}
+          onToggle={toggle}
+          separator={
+            !collapsed && !narrow && !mini ? (
+              <RailResize width={width} resize={resize} collapse={toggle} />
+            ) : null
+          }
         />
-
-        <div
-          className={cn(
-            "grid min-h-0 gap-2.5",
-            hasSupplement
-              ? supplementCollapsed
-                ? "lg:grid-cols-[minmax(0,1fr)_48px]"
-                : "lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_344px]"
-              : "grid-cols-1"
-          )}
-        >
-          {contentBare ? (
-            <main className="min-h-0 min-w-0 overflow-y-auto rounded-[28px] border border-white/45 bg-[var(--surface-1)] text-ink shadow-shell backdrop-blur-xl">
-              {content}
-            </main>
-          ) : (
-            <main className="min-h-0 min-w-0 overflow-hidden rounded-[28px] border border-white/45 bg-[var(--surface-1)] text-ink shadow-shell backdrop-blur-xl">
-              <div className="flex h-full min-h-0 flex-col overflow-hidden px-5 py-5 xl:px-6 xl:py-5">
-                {content}
-              </div>
-            </main>
-          )}
-
-          {hasSupplement ? (
-            supplementCollapsed ? (
-              <aside className="flex min-h-0 min-w-0 items-start justify-center overflow-hidden rounded-[26px] border border-white/45 bg-[var(--surface-1)] p-2 text-ink shadow-soft backdrop-blur-xl">
-                <button
-                  type="button"
-                  onClick={onToggleSupplement}
-                  className="mt-2 flex h-10 w-10 items-center justify-center rounded-full border border-emerald/15 bg-white/85 text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                  aria-label={t("appShell.supplement.show")}
-                >
-                  <PanelRightOpen className="h-4 w-4" strokeWidth={2.2} />
-                </button>
-              </aside>
-            ) : (
-              <aside className="relative min-h-0 min-w-0 overflow-hidden rounded-[26px] border border-white/45 bg-[var(--surface-1)] p-3.5 text-ink shadow-soft backdrop-blur-xl">
-                {onToggleSupplement ? (
-                  <button
-                    type="button"
-                    onClick={onToggleSupplement}
-                    className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-emerald/15 bg-white/85 text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                    aria-label={t("appShell.supplement.hide")}
-                  >
-                    <PanelRightClose className="h-4 w-4" strokeWidth={2.2} />
-                  </button>
-                ) : null}
-                <div className="h-full min-h-0 overflow-hidden pt-7">
-                  {supplement}
-                </div>
-              </aside>
-            )
-          ) : null}
-        </div>
+        <main inert={overlay}>{content}</main>
       </div>
-
-      {footerPlayer ? <div className="mt-2.5 shrink-0">{footerPlayer}</div> : null}
+      <footer hidden={videoForeground} inert={videoForeground}>
+        {footerPlayer}
+      </footer>
     </div>
   );
 }

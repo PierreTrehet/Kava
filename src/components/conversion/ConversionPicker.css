@@ -1,0 +1,326 @@
+.k-panel.modal.conversion-picker {
+  width: min(94vw, 738px);
+  --pick-limit: min(86dvh, 798px);
+  top: calc((100dvh - var(--pick-limit)) / 2);
+  max-height: var(--pick-limit);
+  transform: translateX(-50%);
+  animation-name: k-shade-in;
+  padding-bottom: 12px;
+  --panel-gap: clamp(11px, 1.95vh, 17px);
+}
+.pick-search {
+  display: grid;
+  flex: none;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.pick-search .k-search {
+  min-height: 40px;
+  background: white;
+}
+.pick-filters {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1fr;
+  gap: 10px;
+}
+.conversion-picker .pick-filter {
+  padding-inline-start: 0.83em;
+  gap: 0.54em;
+  font-size: 0.92em;
+  font-weight: 650;
+  background: var(--sheet);
+}
+.conversion-picker .pick-filter > select {
+  min-width: 0;
+  width: 0;
+  min-height: 37px;
+  padding-inline-end: 0.92em;
+  text-overflow: ellipsis;
+}
+.conversion-picker .pick-filter[data-active='true'] {
+  background: #edf5e5;
+  color: #10482e;
+  border-color: #84a589;
+}
+.conversion-picker .pick-filter[data-active='true'] > svg {
+  color: var(--green);
+}
+.pick-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+  margin-block: -3px calc(5px - var(--panel-gap));
+  flex: none;
+}
+.pick-videos {
+  display: flex;
+  align-items: center;
+  gap: 0.56em;
+  font-weight: 700;
+  font-size: 0.93em;
+  color: var(--green);
+  padding-block: 7px 11px;
+}
+.pick-videos svg {
+  width: 1.15em;
+  height: 1.15em;
+}
+.pick-videos b {
+  font-size: 0.9em;
+  background: #e3efd9;
+  border-radius: 16px;
+  padding: 0.16em 0.56em;
+}
+.pick-tools .k-tabs {
+  gap: clamp(13px, 2vw, 22px);
+}
+.pick-tools .k-tabs button {
+  display: flex;
+  align-items: center;
+  gap: 0.46em;
+  font-size: 0.96em;
+  padding: 8px 1px 12px;
+  font-weight: 650;
+}
+.pick-tools .k-tabs button[aria-pressed='true'] {
+  color: var(--green);
+  font-weight: 790;
+}
+.pick-tools .k-tabs svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.pick-tools .k-tabs button span {
+  border-radius: 18px;
+  padding: 0.15em 0.52em;
+  background: #f2f0e7;
+  font-size: 0.85em;
+  font-weight: 730;
+  min-width: 1.75em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.pick-tools .k-tabs button[aria-pressed='true'] span {
+  background: #e3efd9;
+}
+.pick-tools .k-button {
+  min-height: 32px;
+  padding: 0.4em 0.66em;
+  margin-bottom: 4px;
+  font-size: 0.88em;
+}
+.conversion-picker .pick-results {
+  flex: 0 1 auto;
+  min-height: 70px;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #bdcbb5 transparent;
+}
+.k-pick-file {
+  display: grid;
+  grid-template-columns:
+    70px minmax(0, 1fr) minmax(88px, 18%) minmax(3.9em, auto)
+    4.2em 18px;
+  gap: clamp(9px, 1vw, 15px);
+  width: 100%;
+  align-items: center;
+  padding: 9px 10px 9px 6px;
+  border-radius: 12px;
+  min-height: 64px;
+  text-align: start;
+}
+.k-pick-file:is(:hover, :focus-visible) {
+  background: var(--soft);
+  outline-offset: -2px;
+}
+.pick-image {
+  display: grid;
+  place-items: center;
+}
+.k-pick-file .convert-cover {
+  width: 70px;
+  height: 46px;
+  border-radius: 9px;
+}
+.k-pick-file .convert-cover[data-kind='audio'] {
+  width: 46px;
+}
+.pick-name {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.pick-name strong {
+  font-size: 0.98em;
+  font-weight: 775;
+}
+.pick-name small {
+  font-size: 0.87em;
+  font-weight: 560;
+}
+.pick-provider {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.57em;
+  color: var(--muted-ink);
+  font-size: 0.87em;
+  font-weight: 620;
+}
+.pick-provider .source-mark,
+.pick-filter .source-mark {
+  width: 1.22em;
+  height: 1.22em;
+  flex: none;
+}
+.pick-duration {
+  text-align: end;
+  font-size: 0.89em;
+  color: var(--muted-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 610;
+}
+.pick-format {
+  font-weight: 745;
+  text-align: center;
+  border-radius: 7px;
+  background: #f5f2e9;
+  color: #486052;
+  letter-spacing: 0.015em;
+  font-size: 0.77em;
+  padding: 0.37em 0.63em;
+  min-width: 3.9em;
+  max-width: 5.2em;
+}
+.pick-next {
+  width: 1.24em;
+  height: 1.24em;
+  color: #536c5f;
+  justify-self: end;
+}
+.pick-next:dir(rtl) {
+  transform: scaleX(-1);
+}
+.conversion-picker .pick-empty {
+  flex: 1;
+  min-height: 134px;
+  gap: 10px;
+}
+@media (max-width: 730px) {
+  .pick-filters {
+    gap: 7px;
+  }
+  .conversion-picker .pick-filter {
+    padding-inline-start: 0.68em;
+    font-size: 0.88em;
+    gap: 0.45em;
+  }
+  .k-pick-file {
+    grid-template-columns: 62px minmax(0, 1fr) 19px 3.8em 3.8em 16px;
+    gap: 10px;
+  }
+  .k-pick-file .convert-cover[data-kind='video'] {
+    width: 62px;
+    height: 42px;
+  }
+  .pick-provider bdi {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 615px) {
+  .pick-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .pick-filter:last-child {
+    grid-column: 1/-1;
+  }
+  .pick-tools .k-tabs {
+    gap: 13px;
+  }
+  .pick-tools .k-tabs button {
+    font-size: 0.91em;
+    gap: 0.32em;
+  }
+  .pick-tools .k-tabs svg {
+    display: none;
+  }
+  .pick-tools .k-button {
+    padding-inline: 0.42em;
+  }
+}
+@media (max-width: 470px) {
+  .k-panel.modal.conversion-picker {
+    --pick-limit: calc(100dvh - 24px);
+  }
+  .k-pick-file {
+    grid-template-columns: 46px minmax(0, 1fr) 18px 3.3em 3.6em;
+    gap: 7px;
+    padding-inline: 3px;
+  }
+  .pick-next {
+    display: none;
+  }
+  .k-pick-file .convert-cover[data-kind='video'] {
+    width: 46px;
+    height: 40px;
+  }
+  .k-pick-file .convert-cover[data-kind='audio'] {
+    width: 40px;
+    height: 40px;
+  }
+  .pick-tools .k-tabs {
+    gap: 9px;
+  }
+}
+@media (max-height: 585px) {
+  .k-panel.modal.conversion-picker {
+    --pick-limit: calc(100dvh - 20px);
+  }
+  .pick-search {
+    gap: 8px;
+  }
+  .k-pick-file {
+    min-height: 56px;
+    padding-block: 5px;
+  }
+}
+
+@supports (appearance: base-select) and selector(::picker(select)) {
+  @media (max-width: 445px) {
+    /* The open menu keeps the full “All playlists / All folders” options. */
+    .pick-filter[data-active='false']:not(:last-child)
+      select:has(selectedcontent)::before {
+      content: attr(aria-label);
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1;
+    }
+    .pick-filter[data-active='false']:not(:last-child)
+      select
+      > button:has(selectedcontent) {
+      display: none;
+    }
+  }
+  /* Numbers belong to the open list only. The built-in selectedcontent
+     mirror doesn't re-clone its option when a different filter changes. */
+  .pick-filter select:not([multiple]) option[data-count]::before {
+    content: attr(data-count);
+    order: 1;
+    margin-inline-start: auto;
+    font-size: 0.88em;
+    font-variant-numeric: tabular-nums;
+    font-weight: 670;
+  }
+  .pick-filter select:not([multiple]) option[data-count]::after {
+    order: 2;
+    margin-inline-start: 0;
+  }
+}

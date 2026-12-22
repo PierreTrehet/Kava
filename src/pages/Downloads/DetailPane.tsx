@@ -1,233 +1,224 @@
-import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
-import type { AnalyzeMeta, AnalysisStatus, DownloadState, QueueItem } from "./types";
+import { PanelContent } from '@/components/dialogs/PanelContent';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  ArrowDownToLine,
+  CalendarDays,
+  Copy,
+  Folder,
+  FolderPlus,
+  ListMusic,
+  ListX,
+  Wrench,
+  X
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { MediaArtwork } from '@/components/media/MediaArtwork';
+import { SourceLabel } from '@/components/icons/SourceLabel';
+import { formatDuration, formatBytes } from '@/lib/mediaFormat';
+import type { QueueItem } from './types';
+import {
+  PrimaryAction,
+  runAction,
+  TransferStatus,
+  copyTransferLink,
+  isClosed,
+  type TransferCommands
+} from './TransferStatus';
 
-const STATE_KEYS: Record<DownloadState, string> = {
-  queued: "downloads.detail.state.queued",
-  analyzing: "downloads.detail.state.analyzing",
-  ready: "downloads.detail.state.ready",
-  downloading: "downloads.detail.state.downloading",
-  postprocessing: "downloads.detail.state.postprocessing",
-  completed: "downloads.detail.state.completed",
-  paused: "downloads.detail.state.paused",
-  canceled: "downloads.detail.state.canceled",
-  error: "downloads.detail.state.error"
+type Props = {
+  item: QueueItem;
+  onClose: () => void;
+  actions: TransferCommands;
 };
-
-const formatDuration = (seconds?: number) => {
-  if (!seconds) {
-    return "--";
-  }
-  const minutes = Math.floor(seconds / 60);
-  const remaining = seconds % 60;
-  return `${minutes}:${remaining.toString().padStart(2, "0")}`;
-};
-
-type DetailPaneProps = {
-  item: QueueItem | null;
-  analysis?: {
-    status: AnalysisStatus;
-    meta: AnalyzeMeta | null;
-    error?: string | null;
-    url?: string;
-  };
-};
-
-export function DetailPane({ item, analysis }: DetailPaneProps) {
-  const { t } = useTranslation();
-
-  const stateLabel = useMemo(() => {
-    const stateKey = item?.state ? STATE_KEYS[item.state] ?? STATE_KEYS.queued : STATE_KEYS.queued;
-    return t(stateKey);
-  }, [item?.state, t]);
-
-  const formatLabel = item?.format ? item.format.toUpperCase() : "--";
-  const durationLabel = formatDuration(item?.meta?.duration);
-
-  const infoRows = useMemo(
-    () => [
-      { label: t("downloads.detail.info.state"), value: stateLabel },
-      { label: t("downloads.detail.info.format"), value: formatLabel },
-      { label: t("downloads.detail.info.duration"), value: durationLabel }
+export default function DetailPane({ item, onClose, actions }: Props) {
+  const { t, i18n } = useTranslation();
+  const title = item.meta?.title || item.url;
+  const done = item.state === 'completed';
+  const destination = item.outPath || item.folderPath;
+  const facts = [
+    [
+      t('downloads.detail.info.format'),
+      t('common.labels.' + item.kind) + ' ' + item.format.toUpperCase()
     ],
-    [durationLabel, formatLabel, stateLabel, t]
-  );
-
-  if (!item) {
-    return <AnalysisPreview analysis={analysis} />;
+    [t('downloads.detail.info.duration'), formatDuration(item.meta?.duration)],
+    [
+      t('manager.size'),
+      item.sizeBytes ? formatBytes(item.sizeBytes, i18n.language) : null
+    ]
+  ];
+  function show(open: () => void) {
+    onClose();
+    open();
   }
-
-  const { meta } = item;
-  const uploaderLabel = meta?.uploader ?? t("downloads.detail.meta.unknownUploader");
-
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto pr-1">
-      <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
-        <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-mint/25 p-3">
-          {meta?.thumbUrl ? (
-            <img
-              src={meta.thumbUrl}
-              alt={meta.title}
-              className="h-full w-full rounded-xl object-contain"
-              loading="lazy"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-4xl font-semibold text-emerald/80">
-              {meta?.title?.slice(0, 1).toUpperCase() ?? "?"}
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="k-shade subtle" />
+        <PanelContent className="k-panel drawer transfer-detail">
+          <header>
+            <Dialog.Title className="k-subtitle">
+              <ArrowDownToLine aria-hidden />
+              {t('transfer.details')}
+            </Dialog.Title>
+            <Dialog.Close
+              className="k-icon"
+              aria-label={t('common.actions.close')}
+            >
+              <X />
+            </Dialog.Close>
+          </header>
+          <div className="detail-body k-scroll">
+            <div className="detail-media" data-kind={item.kind}>
+              <div className="transfer-preview">
+                <MediaArtwork
+                  large
+                  source={item.meta?.thumbUrl}
+                  title={title}
+                  kind={item.kind}
+                  mediaPath={item.outPath}
+                  revision={item.sizeBytes}
+                />
+              </div>
+              <div className="min-w-0">
+                <h3
+                  dir="auto"
+                  className="k-subtitle line-clamp-3 wrap-anywhere"
+                  title={title}
+                >
+                  {title}
+                </h3>
+                <Dialog.Description className="k-muted k-wrap mt-1">
+                  <SourceLabel source={item.sourceLabel} />
+                  {item.meta?.uploader && (
+                    <>
+                      <span aria-hidden>·</span>
+                      <bdi className="truncate">{item.meta.uploader}</bdi>
+                    </>
+                  )}
+                </Dialog.Description>
+              </div>
             </div>
-          )}
-        </div>
-        <h3 className="mt-4 text-2xl font-semibold text-ink">{meta?.title ?? item.url}</h3>
-        <p className="text-sm text-ink/70">{uploaderLabel}</p>
-
-        <dl className="mt-5 space-y-3 text-sm text-ink/70">
-          {infoRows.map((row) => (
-            <div key={row.label} className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-              <dt className="font-medium text-emerald/70">{row.label}</dt>
-              <dd className="text-emerald">{row.value}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-
-    </div>
-  );
-}
-
-type AnalysisPreviewProps = {
-  analysis?: {
-    status: AnalysisStatus;
-    meta: AnalyzeMeta | null;
-    error?: string | null;
-    url?: string;
-  };
-};
-
-function AnalysisPreview({ analysis }: AnalysisPreviewProps) {
-  const { t } = useTranslation();
-  const status = analysis?.status ?? "idle";
-
-  if (status === "loading") {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-emerald/70 shadow-innerSoft">
-        <div className="flex items-end gap-1.5">
-          {[0, 150, 300].map((delay) => (
-            <span
-              key={delay}
-              className="h-4 w-1 rounded-full bg-emerald/80 animate-[kava-eq_1s_ease-in-out_infinite]"
-              style={{ animationDelay: `${delay}ms` }}
-            />
-          ))}
-        </div>
-        <p className="text-sm font-medium text-emerald">{t("downloads.detail.preview.loading.title")}</p>
-        <p className="text-xs text-emerald/60 break-all">
-          {t("downloads.detail.preview.loading.subtitle", {
-            url: analysis?.url ?? t("downloads.detail.preview.loading.defaultUrl")
-          })}
-        </p>
-      </div>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl bg-white/60 p-6 text-center text-coral shadow-innerSoft">
-        <p className="text-sm font-semibold">{t("downloads.detail.preview.error.title")}</p>
-        <p className="text-xs text-coral/70 break-all">
-          {analysis?.error ?? t("downloads.detail.preview.error.subtitle")}
-        </p>
-      </div>
-    );
-  }
-
-  if (status === "success" && analysis?.meta) {
-    const meta = analysis.meta;
-    const displayThumb = meta.thumbUrl ?? meta.playlist?.thumbUrl;
-    return (
-      <div className="flex h-full flex-col gap-6">
-        <div className="rounded-[24px] bg-white/80 p-5 shadow-soft">
-          <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-mint/25 p-3">
-            {displayThumb ? (
-              <img
-                src={displayThumb}
-                alt={meta.title}
-                className="h-full w-full rounded-xl object-contain"
-                loading="lazy"
-              />
-            ) : (
-              <div className="flex h-full w-full items-center justify-center text-4xl font-semibold text-emerald/80">
-                {meta.title.slice(0, 1).toUpperCase()}
+            <section
+              className="transfer-live"
+              data-state={item.state}
+              aria-label={t('downloads.detail.info.state')}
+            >
+              <TransferStatus item={item} expanded />
+              <div className="k-wrap">
+                <PrimaryAction item={item} actions={actions} expanded />
+                {item.state === 'error' && (
+                  <button
+                    className="k-button"
+                    onClick={() => show(actions.onOpenTools)}
+                  >
+                    <Wrench />
+                    {t('manager.tools')}
+                  </button>
+                )}
+                {!isClosed(item) && item.state !== 'postprocessing' && (
+                  <button
+                    className="k-button"
+                    onClick={() =>
+                      void runAction(() => actions.onCancel(item.id))
+                    }
+                  >
+                    <X />
+                    {t('downloads.queue.actions.cancel')}
+                  </button>
+                )}
+              </div>
+            </section>
+            <dl className="transfer-facts">
+              {facts.map(([label, value]) =>
+                value ? (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ) : null
+              )}
+            </dl>
+            <dl className="detail-properties">
+              {Number.isFinite(item.createdAt) && (
+                <div>
+                  <CalendarDays aria-hidden />
+                  <dt>{t('downloads.queue.columns.added')}</dt>
+                  <dd>
+                    {new Intl.DateTimeFormat(i18n.language, {
+                      dateStyle: 'medium',
+                      timeStyle: 'short'
+                    }).format(item.createdAt)}
+                  </dd>
+                </div>
+              )}
+              {(destination || item.folderName) && (
+                <div>
+                  <Folder aria-hidden />
+                  <dt>{t('workspace.destination')}</dt>
+                  <dd>
+                    <bdi>{item.folderName}</bdi>
+                    {destination && (
+                      <span dir="ltr" className="block select-text">
+                        {destination}
+                      </span>
+                    )}
+                  </dd>
+                </div>
+              )}
+              {item.playlistName && (
+                <div>
+                  <ListMusic aria-hidden />
+                  <dt>{t('downloads.labels.playlist')}</dt>
+                  <dd dir="auto">{item.playlistName}</dd>
+                </div>
+              )}
+            </dl>
+            {done && (
+              <div className="detail-organize k-wrap">
+                <button
+                  className="k-button"
+                  onClick={() => show(() => actions.onPlaylist(item))}
+                >
+                  <ListMusic />
+                  {t('downloads.queue.actions.associatePlaylist')}
+                </button>
+                <button
+                  className="k-button"
+                  onClick={() => show(() => actions.onFolder(item))}
+                >
+                  <FolderPlus />
+                  {t('downloads.queue.actions.associateFolder')}
+                </button>
               </div>
             )}
           </div>
-          <h3 className="mt-4 text-2xl font-semibold text-ink">{meta.title}</h3>
-          <p className="text-sm text-ink/70">{meta.uploader}</p>
-
-          <dl className="mt-5 space-y-3 text-sm text-ink/70">
-            <div className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-              <dt className="font-medium text-emerald/70">{t("downloads.detail.info.duration")}</dt>
-              <dd className="text-emerald">{formatDuration(meta.duration)}</dd>
-            </div>
-            <div className="flex items-center justify-between rounded-xl bg-mint/20 px-3 py-2">
-              <dt className="font-medium text-emerald/70">{t("downloads.detail.preview.license")}</dt>
-              <dd className="text-emerald">{meta.license}</dd>
-            </div>
-          </dl>
-        </div>
-
-        {meta.kind === "playlist" && meta.playlist ? (
-          <div className="rounded-2xl bg-white/70 p-4 text-sm text-ink shadow-innerSoft">
-            <header className="mb-3 flex items-center justify-between">
-              <h4 className="text-base font-semibold text-ink">{t("downloads.detail.preview.playlist.title")}</h4>
-              <span className="rounded-full bg-mint/30 px-3 py-1 text-xs font-semibold text-emerald">
-                {t("downloads.detail.preview.playlist.badge", { count: meta.playlist.count })}
-              </span>
-            </header>
-            {meta.playlist.entries.length === 0 ? (
-              <p className="text-xs text-ink/60">{t("downloads.detail.preview.playlist.empty")}</p>
-            ) : (
-              <>
-                <ol className="space-y-2">
-                  {meta.playlist.entries.slice(0, 6).map((entry, index) => (
-                    <li
-                      key={entry.videoId}
-                      className="flex items-start justify-between gap-3 rounded-xl bg-mint/15 px-3 py-2"
-                    >
-                      <span className="text-xs font-semibold text-emerald/70">{index + 1}</span>
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-ink">{entry.title}</p>
-                        <p className="truncate text-xs text-ink/60">{entry.uploader ?? meta.uploader}</p>
-                      </div>
-                      <span className="text-xs text-emerald/70">{formatDuration(entry.duration)}</span>
-                    </li>
-                  ))}
-                </ol>
-                {meta.playlist.entries.length > 6 ? (
-                  <p className="mt-3 text-xs text-ink/60">
-                    {t("downloads.detail.preview.playlist.more", {
-                      count: meta.playlist.entries.length - 6
-                    })}
-                  </p>
-                ) : null}
-              </>
+          <footer>
+            {item.url && (
+              <button
+                className="k-button"
+                onClick={() => void runAction(() => copyTransferLink(item))}
+              >
+                <Copy />
+                {t('manager.copyLink')}
+              </button>
             )}
-          </div>
-        ) : null}
-
-        <div className="rounded-2xl bg-mint/20 p-4 text-sm text-emerald/80 shadow-innerSoft">
-          <p className="font-semibold text-emerald">{t("downloads.detail.ready.title")}</p>
-          <p className="mt-2 leading-relaxed">
-            {t("downloads.detail.ready.description", { action: t("common.actions.download") })}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-4 rounded-2xl bg-white/60 p-6 text-center text-ink/70 shadow-innerSoft">
-      <p className="text-lg font-semibold">{t("downloads.detail.empty.title")}</p>
-      <p className="text-sm leading-relaxed">{t("downloads.detail.empty.description")}</p>
-    </div>
+            {isClosed(item) && (
+              <button
+                className="k-button danger"
+                onClick={() => void runAction(() => actions.onClean(item.id))}
+              >
+                <ListX />
+                {t('manager.removeQueue')}
+              </button>
+            )}
+          </footer>
+        </PanelContent>
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }

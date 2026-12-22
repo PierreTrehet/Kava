@@ -1,91 +1,96 @@
-# Windows packaging snapshot
+# Kava pour Windows x64
 
-This document describes the Windows packaging and runtime behavior that is actually present in the repository today. It is not a production release checklist.
+La version publiée est `0.2.0`. L’identité Tauri reste `com.kava.desktop`. Les commandes suivantes préparent un poste de développement. La génération de l’installateur constitue une étape distincte.
 
-## Current Tauri bundle configuration
+La [version 0.2.0](https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0) est disponible en MSI et en EXE. Elle est distribuée sans signature Authenticode ni signature de mise à jour Tauri. L’installation des versions suivantes de Kava se fait manuellement. Les mises à jour automatiques des outils multimédias restent disponibles.
 
-`src-tauri/tauri.conf.json` currently defines:
+## Préparer les outils
 
-- `productName`: `Kava`
-- `identifier`: `com.kava.desktop`
-- `version`: `0.1.0`
-- bundle targets: `nsis` and `msi`
-- bundle resources:
-  - `resources/bin/**/*`
-  - `resources/lib/**/*`
-- WiX language: `fr-FR`
+Depuis la racine du dépôt dans PowerShell, utiliser Node.js 24, npm, Rust stable, WebView2 et les [prérequis Windows de Tauri](https://v2.tauri.app/start/prerequisites/).
 
-The main window is configured to open maximized and remains resizable.
-
-## Runtime tools actually used
-
-The active Windows application depends on these tools:
-
-- `yt-dlp` for analysis and downloading
-- `ffmpeg` and `ffprobe` for post-processing, probing, thumbnail work, and conversion
-- `mpv` for integrated audio playback
-
-Important nuance:
-
-- the active player implementation is `mpv`
-- residual `libVLC` resources may still exist in local packaging layouts, but the mounted product is not built around a live `libVLC` player
-
-## Repository state for packaged binaries
-
-The repository currently keeps placeholders under:
-
-- `src-tauri/resources/bin/`
-- `src-tauri/bin/`
-
-Heavy runtime executables are intentionally not tracked in Git by default. Local builds or packaging runs are expected to provide the actual Windows binaries outside the repository history.
-
-## Data, logs, and local state
-
-The backend stores app data under the directory returned by:
-
-```rust
-ProjectDirs::from("com", "Kava", "Kava").data_dir()
+```powershell
+npm.cmd ci
+npm.cmd run runtime:windows
+npm.cmd run test:platforms:offline
+npm.cmd run lint
+npm.cmd test
+npm.cmd run test:browser
+npm.cmd run test:library
+npm.cmd run test:download
+npm.cmd run test:audio
+cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-Fallback when that lookup fails:
+`scripts/prepare-windows-runtime.mjs` vérifie les sommes SHA-256 des archives et des exécutables, puis lance chaque outil avec son argument de version. Il conserve les téléchargements dans `target/runtime-cache` et les outils dans `src-tauri/resources/bin/win-x64`. Un exécutable local qui diffère provoque un arrêt. Sauvegarder la copie concernée et vérifier sa provenance avant d’utiliser l’option explicite `npm.cmd run runtime:windows -- --replace` dans le dépôt.
 
-- `./.kava`
+| Composant | Version épinglée | Rôle |
+| --- | --- | --- |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12) | 2026.12.12 | Analyse, choix des flux, téléchargement et post-traitement |
+| [FFmpeg et FFprobe](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) | 9.1 essentials | Conversion, métadonnées, images et adaptation vidéo |
+| [mpv](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210) | 20261210 | Audio natif avec canal local |
 
-Important files and folders:
+Seuls ces quatre fichiers figurent dans `src-tauri/tauri.windows.conf.json`. Tauri fusionne cette [configuration spécifique à Windows](https://v2.tauri.app/reference/config/) avec `tauri.conf.json`. Une préparation WSL ne doit pas ajouter de binaire Linux dans le paquet Windows.
 
-- SQLite database: `kava.db`
-- logs directory: `<data_dir>/logs`
+## Vérifier le catalogue de plateformes
 
-`system_open_logs` opens that logs directory for the user.
+Les commandes de création des installateurs, avec ou sans signature, vérifient automatiquement le yt-dlp préparé via `scripts/verify-platforms.mjs --offline` avant d’appeler Tauri. Cette vérification fonctionne sans consulter les sites. Les exemples de liens de `platform-cases.json` sont incorporés au programme Rust. Aucun script Node ni fichier de test séparé n’est requis sur le poste de l’utilisateur.
 
-## Windows-specific runtime behavior already implemented
+Après installation, ouvrir **Téléchargements → Plateformes compatibles** et cliquer sur **Vérifier les 1 031 plateformes**. Contrôler la mise à jour de l’heure, le nombre d’exemples et de lecteurs intégrés, puis vérifier que les trois catégories totalisent le nombre de services. Les incidents peuvent évoluer. L’option **Essais vidéo** utilise des publications publiques et affiche un résultat distinct. Vérifier également la sélection d’un MP4 direct et d’une vidéo avec piste audio en mode expert. Le [guide des plateformes](plateformes.md) détaille les résultats et leurs limites.
 
-The current codebase already includes several Windows-specific fixes:
+## Tester sans modifier la bibliothèque habituelle
 
-- the release executable uses `windows_subsystem = "windows"` so a console window does not appear on launch
-- release logging is redirected to a local log file instead of stdout/stderr
-- non-interactive child processes are launched with `CREATE_NO_WINDOW`
-- the main window opens maximized
-- compact mini-player chrome changes are handled through native window style updates, not only CSS
-- mini-player restore behavior is explicitly handled so standard window controls come back correctly
+Pour un lancement de développement, donner à `KAVA_TEST_DATA_DIR` un chemin absolu vers un dossier neuf. Le mode de débogage utilise ce dossier pour SQLite, les téléchargements par défaut et les outils installés à la volée. Ce réglage ne redirige pas le profil WebView2. Pour une isolation complète du navigateur et du stockage local, utiliser un profil de test séparé.
 
-## Installer and build helpers
+```powershell
+$env:KAVA_TEST_DATA_DIR = Join-Path $PWD "target\test-kava\$([guid]::NewGuid())"
+try {
+    npm.cmd run tauri -- dev
+} finally {
+    Remove-Item Env:KAVA_TEST_DATA_DIR
+}
+```
 
-The repository includes a WSL-oriented helper:
+Contrôler le démarrage maximisé, les téléchargements audio et vidéo, la pause et la reprise, le mode expert, les playlists et les erreurs réseau. Tester aussi le retour dans une bibliothèque déjà parcourue, les coins et bords du mini-lecteur, le glisser de fenêtre, les boutons et la restauration de la taille. Réserver les essais de Corbeille et de conversion avec remplacement à des données jetables.
 
-- `npm run build:windows-installer`
+## Données et récupération
 
-This script runs `npx tauri build` from the Windows checkout and copies the latest generated NSIS installer back to the repository root.
+Le profil principal suit `ProjectDirs::from("com", "Kava", "Kava")`. Sous Windows, le chemin habituel est `%APPDATA%\Kava\Kava\data`. La base s’appelle `kava.db`. Les fichiers audio et vidéo sont dans les destinations choisies. La sauvegarde SQLite ne les contient pas.
 
-## What is not production-complete yet
+- Avant le passage d’une base historique de version 0 à 1, Kava crée `backups/kava-before-v1-*.db` avec [VACUUM INTO](https://www.sqlite.org/lang_vacuum.html). La copie est contrôlée par `PRAGMA quick_check` avant la migration transactionnelle.
+- Pour restaurer une base, quitter entièrement Kava, conserver une copie du dossier de données actuel, puis tester une **copie** de la sauvegarde dans un profil isolé. Ne jamais combiner une base restaurée avec les journaux `-wal` ou `-shm` d’une autre base.
+- Les images se trouvent dans `artwork`. Le dossier `bin/win-x64` contient les outils locaux historiques et les versions gérées dans `managed`. Un FFmpeg isolé y est écarté quand la version fournie possède la paire FFmpeg et FFprobe.
+- La version Windows de diffusion écrit ses journaux dans `logs/daily` et limite la rotation à sept fichiers. Les journaux plus anciens déjà présents dans `logs` restent en place.
 
-These items should not be described as fully finished:
+## Calendrier et outils
 
-- Authenticode signing is not configured as a completed in-repo release pipeline
-- application auto-update is not wired end to end; `system_check_update` currently returns `up_to_date`
-- there is no documented public CI/CD pipeline for signed Windows releases in the repository
-- ARM64 packaging should not be assumed to be ready from the current repository state
+**Réglages → Système et diagnostics** permet de désactiver l’automatisation, de lancer un contrôle immédiat et de suivre ou d’annuler un transfert. Une désactivation enregistrée interrompt un transfert automatique et suspend aussi l’installation à la fermeture. Les commandes manuelles restent disponibles.
 
-## Practical implication
+- Kava relit les dates à chaque ouverture. Un succès repousse le prochain contrôle de la source de sept jours. Un échec autorise une nouvelle tentative après une heure. En cas de coupure, le prochain contrôle peut retirer les seuls fichiers temporaires reconnus dans l’espace de préparation. Les dates futures sont ignorées en cas de correction de l’horloge. Une vérification manuelle qui découvre une mise à jour disponible laisse son installation automatique possible à la prochaine ouverture.
+- Les sources sont indépendantes. Sous Windows x64, Kava consulte le [dépôt Kava](https://github.com/PierreTrehet/Kava/releases), [yt-dlp](https://github.com/yt-dlp/yt-dlp/releases), [GyanD](https://github.com/GyanD/codexffmpeg/releases) pour le couple FFmpeg/FFprobe et [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake/releases) pour mpv. Les composants npm et Rust sont intégrés à la compilation. Ils évoluent avec Kava.
+- Les transferts automatiques des paquets se succèdent et visent un débit moyen de 6 Mio/s. Ce plafond descend à 768 Kio/s quand un téléchargement de média est actif. Les outils sont récupérés en HTTPS et comparés aux [empreintes publiées pour les fichiers GitHub](https://docs.github.com/en/rest/releases/assets). Pour yt-dlp, la liste SHA2-256SUMS est contrôlée. Ces empreintes dépendent de la confiance accordée aux dépôts amont.
+- Chaque archive est traitée en lecture seule par le `tar.exe` du répertoire système Windows. Kava écrit les seuls fichiers attendus dans un dossier temporaire et vérifie leurs versions. L’activation des fichiers validés passe par `bin/win-x64/managed/maintenance-v1.json`. Les tâches en cours conservent les exécutables ouverts. Une paire FFmpeg/FFprobe incomplète est écartée. La génération précédente reste disponible.
+- Si Windows refuse un binaire ou si le serveur change de convention de nommage, la version active reste en place. Vérifier l’erreur dans les réglages avant de relancer. L’absence de réponse réseau ne doit pas bloquer la lecture locale.
 
-The project is clearly set up for Windows desktop delivery through Tauri, but the repository should be described as a Windows-first application with a partially manual packaging process, not as a fully automated and production-locked Windows release pipeline.
+## Génération et distribution
+
+Pour la dernière étape, `npm.cmd run build:windows-installer` appelle le script local de préparation des outils puis Tauri avec le verrouillage Cargo. Le résultat NSIS et MSI se trouve habituellement dans `src-tauri/target/release/bundle`. Depuis WSL, `scripts/build-windows-installer.sh` délègue la commande au poste Windows. Utiliser les dépendances npm de la plateforme qui exécute Vite.
+
+### Préparer les versions signées
+
+1. Utiliser la paire de clés de diffusion de l’éditeur, créée ou conservée hors du dépôt suivant le [guide de signature Tauri](https://v2.tauri.app/plugin/updater/). Configurer `KAVA_UPDATER_PUBLIC_KEY` avec **le contenu du fichier .pub**. Fournir la clé privée au processus Tauri par `TAURI_SIGNING_PRIVATE_KEY` et, le cas échéant, son mot de passe par `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Conserver la même clé publique dans les versions installées et les publications ultérieures.
+2. Exécuter `npm.cmd run build:windows-signed` pour exiger la signature. Le script refuse une configuration incomplète et active `bundle.createUpdaterArtifacts`. Vérifier l’absence d’avertissement de discordance entre clé privée et clé publique. L’application compilée inclut la clé publique. La clé privée reste hors du paquet et du dépôt.
+3. Tester une montée de version sur un profil Windows dédié. Pour une publication stable numérotée `X.Y.Z`, joindre `Kava_X.Y.Z_x64-setup.exe` et `Kava_X.Y.Z_x64-setup.exe.sig` à la même publication GitHub, sous le tag `vX.Y.Z`. Le serveur doit fournir l’empreinte SHA-256 de chaque fichier. Vérifier que la signature lie le nom et la version. Les préversions et les brouillons sont écartés par le canal stable.
+4. Lors de la première adoption, installer explicitement une version contenant cette clé et le service de maintenance. Une ancienne installation dépourvue du service ne peut pas l’activer d’elle-même.
+
+### Activation de Kava
+
+L’activation silencieuse nécessite une installation NSIS par utilisateur dans le profil local, le mécanisme activé et une publication **plus récente**, stable et signée. Une signature Tauri est vérifiée en flux après téléchargement, puis de nouveau à la fermeture normale. Le [contrôle préalable NSIS](https://v2.tauri.app/reference/config/#installerhooks) attend la libération du fichier de session et abandonne si un autre exemplaire garde ce fichier ouvert. L’installateur ne reçoit aucune instruction de relance. La version suivante devient visible à la prochaine ouverture volontaire.
+
+Sans signature admissible, en développement, en mode portable ou pour MSI, le parcours de téléchargement manuel reste disponible lorsque le nom, l’URL et l’empreinte de l’installateur sont valides. Il laisse le fichier dans Téléchargements, évite d’écraser un fichier existant et ouvre son dossier. Il n’exécute aucun installateur. Une signature Tauri ne remplace pas Authenticode.
+
+### Recette Windows après compilation
+
+- Lancer deux fois la même version, vérifier l’absence de seconde requête automatique avant échéance et la disponibilité du bouton manuel.
+- Simuler une panne d’une seule source, une coupure réseau, un fichier corrompu, un antivirus qui refuse le nouveau fichier et une annulation. Vérifier les anciennes versions et l’intégrité de la bibliothèque.
+- Laisser un téléchargement et une lecture actifs pendant un changement de version des outils. Confirmer que la nouvelle tâche voit les nouveaux chemins et que les précédentes finissent normalement.
+- Exercer deux vraies versions stables signées dans un profil de recette. Vérifier le comportement à la fermeture de la dernière instance, le refus d’une signature invalide, le mode désactivé et le démarrage suivant. La préparation locale n’a pas exécuté cette installation.

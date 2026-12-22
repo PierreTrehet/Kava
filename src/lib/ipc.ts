@@ -1,19 +1,5 @@
-import { invoke } from "@tauri-apps/api/tauri";
-import {
-  getBrowserAnalyzeUrlResponse,
-  getBrowserCommandStatus,
-  getBrowserConversionJobs,
-  getBrowserDefaultDownloadPaths,
-  getBrowserDiagnostics,
-  getBrowserFolderAssociation,
-  getBrowserLibraryFolders,
-  getBrowserPlaylistAssociation,
-  getBrowserPreferences,
-  getBrowserQueueSnapshot,
-  getBrowserRuntimeHealth,
-  updateBrowserPreferences
-} from "@/lib/browserMocks";
-import { isTauriApp } from "@/lib/tauri";
+import { Channel, isTauri } from '@tauri-apps/api/core';
+import { invokeCommand } from '@/lib/invokeCommand';
 
 export type AnalyzeUrlPayload = {
   url: string;
@@ -28,11 +14,7 @@ export type AnalyzeUrlResponse = {
 };
 
 export type MediaFormatKind =
-  | 'audio'
-  | 'video'
-  | 'progressive'
-  | 'subtitle'
-  | 'other';
+  'audio' | 'video' | 'progressive' | 'subtitle' | 'other';
 
 export type MediaFormat = {
   formatId: string;
@@ -96,25 +78,11 @@ export type PlaylistEntryMeta = {
   index?: number;
 };
 
-const invokeCommand = async <T>(
-  command: string,
-  args?: Record<string, unknown>,
-  browserFallback?: () => T | Promise<T>
-) => {
-  if (isTauriApp()) {
-    return invoke<T>(command, args);
-  }
-  if (browserFallback) {
-    return browserFallback();
-  }
-  throw new Error(`TAURI_UNAVAILABLE:${command}`);
-};
-
-const nowIsoForMocks = () => new Date().toISOString();
-
 export async function analyzeUrl(payload: AnalyzeUrlPayload) {
-  return invokeCommand<AnalyzeUrlResponse>("analyze_url", { payload }, () =>
-    getBrowserAnalyzeUrlResponse(payload.url)
+  return invokeCommand<AnalyzeUrlResponse>(
+    'analyze_url',
+    { payload },
+    (mocks) => mocks.getBrowserAnalyzeUrlResponse(payload.url)
   );
 }
 
@@ -160,12 +128,9 @@ export type EnqueueDownloadPlaylistEntry = {
 
 export async function enqueueDownload(payload: EnqueueDownloadPayload) {
   return invokeCommand<{ id: string; ids: string[] }>(
-    "enqueue_download",
+    'enqueue_download',
     { payload },
-    () => {
-      const id = `browser-job-${Date.now()}`;
-      return { id, ids: [id] };
-    }
+    (mocks) => mocks.enqueueBrowserJob(payload)
   );
 }
 
@@ -181,6 +146,14 @@ export type JobState =
 export type JobError =
   | 'LICENSE_UNKNOWN'
   | 'YTDLP_ERROR'
+  | 'FFMPEG_BLOCKED'
+  | 'FFPROBE_MISSING'
+  | 'YTDLP_MISSING'
+  | 'SOURCE_REFUSED'
+  | 'SERVICE_UNAVAILABLE'
+  | 'FORMAT_UNAVAILABLE'
+  | 'PLAYLIST_INCOMPLETE'
+  | 'POSTPROCESSING_FAILED'
   | 'NETWORK_ERROR'
   | 'DISK_FULL'
   | 'FFMPEG_MISSING'
@@ -189,6 +162,8 @@ export type JobError =
   | 'PERMISSION_DENIED'
   | 'PATH_INVALID'
   | 'INTERRUPTED'
+  | 'RECOVERED'
+  | 'SAVE_FAILED'
   | 'AUTH_REQUIRED';
 
 export type Source = MediaMeta['source'] | 'unknown';
@@ -198,8 +173,8 @@ export type DownloadJob = {
   url: string;
   source: Source;
   target: 'audio' | 'video';
-  audio_fmt?: 'mp3' | 'flac' | 'aac' | 'ogg' | 'wav';
-  video_fmt?: 'mp4' | 'webm';
+  audio_fmt?: EnqueueDownloadPayload['audioFmt'];
+  video_fmt?: EnqueueDownloadPayload['videoFmt'];
   state: JobState;
   progress: number;
   rate_bps?: number;
@@ -235,13 +210,16 @@ export type CommandStatus = {
   ok: boolean;
 };
 
-export type QueueEventPayload = {
-  job: DownloadJob;
+export type QueueEventPayload = (
+  { job: DownloadJob } | { jobs: DownloadJob[] }
+) & {
   removed: boolean;
 };
 
 export type ConversionProbeStream = {
   index: number;
+  is_default?: boolean;
+  label?: string;
   kind: string;
   codec?: string;
   codec_long?: string;
@@ -263,6 +241,8 @@ export type ConversionProbeMeta = {
   artist?: string;
   album?: string;
   streams: ConversionProbeStream[];
+  chapter_count?: number;
+  cover_stream?: number | null;
 };
 
 export type ConversionSuggestion = {
@@ -273,6 +253,8 @@ export type ConversionSuggestion = {
   video_codec?: string;
   audio_codec?: string;
   mode: 'encode' | 'remux';
+  supports_subtitles?: boolean;
+  supports_chapters?: boolean;
 };
 
 export type ConversionPreparation = {
@@ -303,6 +285,7 @@ export type ConversionOptionsPayload = {
   loudnorm?: boolean;
   copySubs?: boolean;
   copyChapters?: boolean;
+  audioStream?: number;
   maxHeight?: number;
   fps?: number;
   crf?: number;
@@ -359,16 +342,14 @@ export type DiagnosticsInfo = {
   os: string;
   yt_dlp: string;
   ffmpeg: string;
+  ffprobe: string;
   mpv: string;
 };
 
 export type RuntimeBinarySource = 'runtime' | 'bundled' | 'system' | 'missing';
 
 export type RuntimeHealthStatus =
-  | 'ok'
-  | 'missing'
-  | 'update_available'
-  | 'error';
+  'ok' | 'missing' | 'update_available' | 'error';
 
 export type RuntimeBinaryHealth = {
   present: boolean;
@@ -390,12 +371,24 @@ export type RuntimeHealthSnapshot = {
   remoteError?: string | null;
   ytDlp: RuntimeYtDlpHealth;
   ffmpeg: RuntimeBinaryHealth;
+  ffprobe: RuntimeBinaryHealth;
   mpv: RuntimeBinaryHealth;
 };
 
+export type SystemInfo = Pick<
+  DiagnosticsInfo,
+  'app_version' | 'tauri_version' | 'os'
+>;
+
+export async function getSystemInfo() {
+  return invokeCommand<SystemInfo>('system_info', undefined, (mocks) =>
+    mocks.getBrowserDiagnostics()
+  );
+}
+
 export async function getDiagnostics() {
-  return invokeCommand<DiagnosticsInfo>("diagnostics_get", undefined, () =>
-    getBrowserDiagnostics()
+  return invokeCommand<DiagnosticsInfo>('diagnostics_get', undefined, (mocks) =>
+    mocks.getBrowserDiagnostics()
   );
 }
 
@@ -403,44 +396,101 @@ export async function checkRuntimeHealth(payload?: {
   includeRemote?: boolean;
 }) {
   return invokeCommand<RuntimeHealthSnapshot>(
-    "system_check_runtime",
+    'system_check_runtime',
     {
       payload: { includeRemote: payload?.includeRemote ?? false }
     },
-    () => getBrowserRuntimeHealth(payload?.includeRemote ?? false)
+    (mocks) => mocks.getBrowserRuntimeHealth(payload?.includeRemote ?? false)
   );
 }
 
-export async function updateYtdlpRuntime() {
+export type UpdateProgress = {
+  bytes: number;
+  total: number | null;
+  verifying: boolean;
+};
+
+export type PackageKey = 'ytDlp' | 'ffmpeg' | 'mpv' | 'kava';
+export type MaintenanceMode = 'automatic' | 'check' | 'install' | 'status';
+export type MaintenanceEvent = {
+  group: PackageKey;
+  phase: 'checking' | 'downloading' | 'verifying';
+  progress: UpdateProgress | null;
+};
+export type MaintenanceReport = {
+  packages: Partial<
+    Record<
+      PackageKey,
+      {
+        checkedAt: number | null;
+        available: boolean;
+        latest: string | null;
+        error: string | null;
+      }
+    >
+  >;
+  nextCheckAt: number | null;
+  pendingVersion: string | null;
+  installFailed: boolean;
+  canStageApp: boolean;
+  appUpdate: UpdateStatusSnapshot | null;
+  updated: PackageKey[];
+  checked: PackageKey[];
+};
+export function maintainPackages(
+  mode: MaintenanceMode,
+  onProgress: (value: MaintenanceEvent) => void
+) {
+  return invokeCommand<MaintenanceReport>('system_maintenance', {
+    mode,
+    onProgress: new Channel(onProgress)
+  });
+}
+
+export function cancelUpdate() {
+  return invokeCommand<boolean>('system_cancel_update');
+}
+
+export async function updateYtdlpRuntime(
+  onProgress: (value: UpdateProgress) => void
+) {
   return invokeCommand<RuntimeHealthSnapshot>(
-    "system_update_ytdlp",
-    undefined,
-    () => getBrowserRuntimeHealth(true)
+    'system_update_ytdlp',
+    isTauri() ? { onProgress: new Channel(onProgress) } : undefined,
+    (mocks) => mocks.getBrowserRuntimeHealth(true)
   );
 }
 
 export async function getQueueSnapshot() {
-  return invokeCommand<QueueSnapshot>("get_queue_snapshot", undefined, () =>
-    getBrowserQueueSnapshot()
+  return invokeCommand<QueueSnapshot>(
+    'get_queue_snapshot',
+    undefined,
+    (mocks) => mocks.getBrowserQueueSnapshot()
   );
 }
 
 export async function openPath(path: string) {
-  return invokeCommand<CommandStatus>("shell_open_path", { path }, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('shell_open_path', { path }, (mocks) =>
+    mocks.getBrowserCommandStatus()
   );
 }
 
 export async function convertPrepare(path: string) {
-  return invokeCommand<ConversionPreparation>("convert_prepare", {
-    payload: { path }
-  });
+  return invokeCommand<ConversionPreparation>(
+    'convert_prepare',
+    {
+      payload: { path }
+    },
+    (mocks) => mocks.prepareBrowserConversion(path)
+  );
 }
 
 export async function convertEnqueue(plan: ConversionPlanPayload) {
-  return invokeCommand<{ jobId: string }>("convert_enqueue", { plan }, () => ({
-    jobId: `conversion-browser-${Date.now()}`
-  }));
+  return invokeCommand<{ jobId: string }>(
+    'convert_enqueue',
+    { plan },
+    (mocks) => mocks.enqueueBrowserConversion(plan)
+  );
 }
 
 export async function convertControl(
@@ -448,52 +498,53 @@ export async function convertControl(
   cmd: 'pause' | 'resume' | 'cancel'
 ) {
   return invokeCommand<CommandStatus>(
-    "convert_control",
+    'convert_control',
     { payload: { jobId, cmd } },
-    () => getBrowserCommandStatus()
+    (mocks) => mocks.controlBrowserConversion(jobId, false)
   );
 }
 
 export async function convertRemove(jobId: string) {
   return invokeCommand<CommandStatus>(
-    "convert_remove",
+    'convert_remove',
     { payload: { jobId } },
-    () => getBrowserCommandStatus()
+    (mocks) => mocks.controlBrowserConversion(jobId, true)
   );
 }
 
 export async function convertList() {
-  return invokeCommand<ConversionJob[]>("convert_list", undefined, () =>
-    getBrowserConversionJobs()
+  return invokeCommand<ConversionJob[]>('convert_list', undefined, (mocks) =>
+    mocks.getBrowserConversionJobs()
   );
 }
 
 export async function pauseJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("pause_job", { payload }, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('pause_job', { payload }, (mocks) =>
+    mocks.controlBrowserJob(payload.id, 'pause')
   );
 }
 
 export async function resumeJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("resume_job", { payload }, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('resume_job', { payload }, (mocks) =>
+    mocks.controlBrowserJob(payload.id, 'resume')
   );
 }
 
 export async function cancelJob(payload: { id: string }) {
-  return invokeCommand<CommandStatus>("cancel_job", { payload }, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('cancel_job', { payload }, (mocks) =>
+    mocks.controlBrowserJob(payload.id, 'cancel')
   );
 }
 
 export async function removeJob(payload: { id: string; deleteFile?: boolean }) {
-  return invokeCommand<CommandStatus>("remove_job", { payload }, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('remove_job', { payload }, (mocks) =>
+    mocks.controlBrowserJob(payload.id, 'remove')
   );
 }
 
-export type DownloadsSetPlaylistPayload = {
-  id: string;
+export type DownloadsSetPlaylistPayload = (
+  { id: string } | { ids: string[] }
+) & {
   playlistId?: string | null;
 };
 
@@ -506,9 +557,13 @@ export async function setDownloadPlaylist(
   payload: DownloadsSetPlaylistPayload
 ) {
   return invokeCommand<PlaylistAssociationResponse>(
-    "downloads_set_playlist",
+    'downloads_set_playlist',
     { payload },
-    () => getBrowserPlaylistAssociation(payload.playlistId)
+    (mocks) =>
+      mocks.getBrowserPlaylistAssociation(
+        payload.playlistId,
+        'ids' in payload ? payload.ids : [payload.id]
+      )
   );
 }
 
@@ -531,9 +586,9 @@ export type FolderAssociationResponse = {
 
 export async function setDownloadFolder(payload: DownloadsSetFolderPayload) {
   return invokeCommand<FolderAssociationResponse>(
-    "downloads_set_folder",
+    'downloads_set_folder',
     { payload },
-    () => getBrowserFolderAssociation(payload.folderId)
+    (mocks) => mocks.getBrowserFolderAssociation(payload)
   );
 }
 
@@ -547,8 +602,10 @@ export type LibraryFolder = {
 };
 
 export async function fetchLibraryFolders() {
-  return invokeCommand<LibraryFolder[]>("library_get_folders", undefined, () =>
-    getBrowserLibraryFolders()
+  return invokeCommand<LibraryFolder[]>(
+    'library_get_folders',
+    undefined,
+    (mocks) => mocks.getBrowserLibraryFolders()
   );
 }
 
@@ -560,14 +617,9 @@ export type CreateLibraryFolderPayload = {
 
 export async function createLibraryFolder(payload: CreateLibraryFolderPayload) {
   return invokeCommand<LibraryFolder>(
-    "library_create_folder",
+    'library_create_folder',
     { payload },
-    () => ({
-      id: `browser-folder-${Date.now()}`,
-      createdAt: nowIsoForMocks(),
-      updatedAt: nowIsoForMocks(),
-      ...payload
-    })
+    (mocks) => mocks.saveBrowserFolder(payload)
   );
 }
 
@@ -580,21 +632,17 @@ export type UpdateLibraryFolderPayload = {
 
 export async function updateLibraryFolder(payload: UpdateLibraryFolderPayload) {
   return invokeCommand<LibraryFolder>(
-    "library_update_folder",
+    'library_update_folder',
     { payload },
-    () => ({
-      ...payload,
-      createdAt: nowIsoForMocks(),
-      updatedAt: nowIsoForMocks()
-    })
+    (mocks) => mocks.saveBrowserFolder(payload)
   );
 }
 
 export async function deleteLibraryFolder(payload: { id: string }) {
   return invokeCommand<CommandStatus>(
-    "library_delete_folder",
+    'library_delete_folder',
     { payload },
-    () => getBrowserCommandStatus()
+    (mocks) => mocks.deleteBrowserFolder(payload.id)
   );
 }
 
@@ -605,9 +653,9 @@ export type DefaultDownloadPaths = {
 
 export async function getDefaultDownloadPaths() {
   return invokeCommand<DefaultDownloadPaths>(
-    "library_get_default_paths",
+    'library_get_default_paths',
     undefined,
-    () => getBrowserDefaultDownloadPaths()
+    (mocks) => mocks.getBrowserDefaultDownloadPaths()
   );
 }
 
@@ -619,6 +667,7 @@ export type PreferencesSnapshot = {
   audioDefault?: string | null;
   videoDefault?: string | null;
   downloadQuality: string;
+  parallelDownloads: number;
   theme?: string | null;
   language: string;
   languageAuto: boolean;
@@ -636,6 +685,7 @@ export type PreferencesUpdatePayload = {
   audioDefault?: string;
   videoDefault?: string;
   downloadQuality?: string;
+  parallelDownloads?: number;
   theme?: string;
   lang?: string;
   langAuto?: boolean;
@@ -646,14 +696,14 @@ export type PreferencesUpdatePayload = {
 };
 
 export async function getPreferences() {
-  return invokeCommand<PreferencesSnapshot>("prefs_get", undefined, () =>
-    getBrowserPreferences()
+  return invokeCommand<PreferencesSnapshot>('prefs_get', undefined, (mocks) =>
+    mocks.getBrowserPreferences()
   );
 }
 
 export async function updatePreferences(payload: PreferencesUpdatePayload) {
-  return invokeCommand<PreferencesSnapshot>("prefs_set", { payload }, () =>
-    updateBrowserPreferences(payload)
+  return invokeCommand<PreferencesSnapshot>('prefs_set', { payload }, (mocks) =>
+    mocks.updateBrowserPreferences(payload)
   );
 }
 
@@ -676,57 +726,85 @@ export type LicenseActivatePayload = {
 };
 
 export async function getLicenseStatus() {
-  return invokeCommand<LicenseStatusSnapshot>("license_status", undefined, () => ({
-    status: "mock",
-    plan: "free",
-    tokenPresent: false,
-    quotaRemaining: 10,
-    quotaLimit: 10
-  }));
-}
-
-export async function activateLicense(payload: LicenseActivatePayload) {
-  return invokeCommand<LicenseStatusSnapshot>("license_activate", { payload }, () => ({
-    status: "active",
-    plan: payload.key.startsWith("LIFE-") ? "lifetime" : "monthly",
-    tokenPresent: true,
-    email: payload.email ?? "demo@kava.app"
-  }));
-}
-
-export async function verifyLicense() {
-  return invokeCommand<LicenseStatusSnapshot>("license_verify", undefined, () => ({
-    status: "mock",
-    plan: "free",
-    tokenPresent: false,
-    quotaRemaining: 10,
-    quotaLimit: 10
-  }));
-}
-
-export async function removeLicense() {
-  return invokeCommand<LicenseStatusSnapshot>("license_remove", undefined, () => ({
-    status: "removed",
-    plan: "free",
-    tokenPresent: false
-  }));
-}
-
-export type UpdateStatusSnapshot = {
-  status: 'update_available' | 'up_to_date' | string;
-  availableVersion?: string | null;
-};
-
-export async function checkForUpdatesNow() {
-  return invokeCommand<UpdateStatusSnapshot>(
-    "system_check_update",
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_status',
     undefined,
-    () => ({ status: "up_to_date", availableVersion: null })
+    () => ({
+      status: 'mock',
+      plan: 'free',
+      tokenPresent: false,
+      quotaRemaining: 10,
+      quotaLimit: 10
+    })
   );
 }
 
+export async function activateLicense(payload: LicenseActivatePayload) {
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_activate',
+    { payload },
+    () => ({
+      status: 'active',
+      plan: payload.key.startsWith('LIFE-') ? 'lifetime' : 'monthly',
+      tokenPresent: true,
+      email: payload.email ?? 'demo@kava.app'
+    })
+  );
+}
+
+export async function verifyLicense() {
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_verify',
+    undefined,
+    () => ({
+      status: 'mock',
+      plan: 'free',
+      tokenPresent: false,
+      quotaRemaining: 10,
+      quotaLimit: 10
+    })
+  );
+}
+
+export async function removeLicense() {
+  return invokeCommand<LicenseStatusSnapshot>(
+    'license_remove',
+    undefined,
+    () => ({
+      status: 'removed',
+      plan: 'free',
+      tokenPresent: false
+    })
+  );
+}
+
+export type UpdateStatusSnapshot = {
+  status: 'update_available' | 'up_to_date';
+  currentVersion: string;
+  availableVersion: string;
+  canDownload: boolean;
+};
+
+export function checkForUpdatesNow() {
+  return invokeCommand<UpdateStatusSnapshot>('system_check_update');
+}
+
+export function downloadAppUpdate(
+  version: string,
+  onProgress: (value: UpdateProgress) => void
+) {
+  return invokeCommand<string>('system_download_update', {
+    version,
+    onProgress: new Channel(onProgress)
+  });
+}
+
+export function showReleases() {
+  return invokeCommand<void>('system_show_releases');
+}
+
 export async function openLogsFolder() {
-  return invokeCommand<CommandStatus>("system_open_logs", undefined, () =>
-    getBrowserCommandStatus()
+  return invokeCommand<CommandStatus>('system_open_logs', undefined, (mocks) =>
+    mocks.getBrowserCommandStatus()
   );
 }

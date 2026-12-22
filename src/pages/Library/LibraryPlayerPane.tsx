@@ -1,5 +1,7 @@
+import { formatTime } from "@/lib/mediaFormat";
+import { useShallow } from "zustand/react/shallow";
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { convertFileSrc } from "@tauri-apps/api/tauri";
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import type { LibraryEntry } from "@/store/libraryStore";
@@ -14,14 +16,6 @@ type LibraryPlayerPaneProps = {
   onRequestPlay: (entry: LibraryEntry) => void | Promise<void>;
 };
 
-const formatTime = (value: number) => {
-  if (!Number.isFinite(value) || value <= 0) {
-    return "0:00";
-  }
-  const minutes = Math.floor(value / 60);
-  const seconds = Math.floor(value % 60);
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-};
 
 const resolveArtwork = (entry: LibraryEntry | null) => {
   if (!entry?.artworkPath) {
@@ -76,7 +70,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     next,
     previous,
     applySnapshot
-  } = usePlayerStore((state) => ({
+  } = usePlayerStore(useShallow((state) => ({
     currentId: state.currentId,
     status: state.status,
     engine: state.engine,
@@ -96,7 +90,7 @@ export function LibraryPlayerPane({ items, selectedId = null, onRequestPlay }: L
     next: state.next,
     previous: state.previous,
     applySnapshot: state.applySnapshot
-  }));
+  })));
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const lastLoadedIdRef = useRef<string | null>(null);

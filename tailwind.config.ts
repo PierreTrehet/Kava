@@ -1,13 +1,12 @@
 import type { Config } from "tailwindcss";
 
 const config: Config = {
-  darkMode: ["class"],
-  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  darkMode: "class",
   theme: {
     extend: {
       fontFamily: {
-        sans: ["Manrope", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
-        display: ["Manrope", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"]
+        sans: ["Manrope Variable", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+        display: ["Manrope Variable", "Segoe UI", "system-ui", "-apple-system", "BlinkMacSystemFont", "sans-serif"]
       },
       colors: {
         background: "hsl(var(--background))",
@@ -22,17 +21,17 @@ const config: Config = {
           DEFAULT: "hsl(var(--secondary))",
           foreground: "hsl(var(--secondary-foreground))"
         },
-        cream: "#F8F3E7",
-        mint: "#E7F3EC",
+        cream: "#FBF5EB",
+        mint: "#E9EFDD",
         sage: "#A9D2B3",
-        emerald: "#1D6B4F",
-        coral: "#D98238",
+        emerald: "#125B32",
+        coral: "#A6371D",
         sand: "#E9D8A6",
-        ink: "#17352A",
-        deep: "#0F241E",
-        lagoon: "#2A7B62",
+        ink: "#092E24",
+        deep: "#092E24",
+        lagoon: "#17603C",
         mist: "#F3F8F4",
-        sun: "#E6B34A"
+        sun: "#FFCD45"
       },
       borderRadius: {
         lg: "var(--radius)",

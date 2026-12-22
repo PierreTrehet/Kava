@@ -1,74 +1,54 @@
-import { create } from "zustand";
-import { getPreferences, updatePreferences, type PreferencesSnapshot } from "@/lib/ipc";
-import { DEFAULT_LANGUAGE, isSupportedLanguage, type SupportedLanguage } from "@/data/languages";
+import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
+import {
+  getPreferences,
+  updatePreferences,
+  type PreferencesSnapshot
+} from '@/lib/ipc';
+import {
+  DEFAULT_LANGUAGE,
+  normalizeLanguage,
+  type SupportedLanguage
+} from '@/data/languages';
 
-export type DownloadQuality = "low" | "medium" | "high";
+export type DownloadQuality = 'low' | 'medium' | 'high';
 
 type PreferencesState = {
   hydrated: boolean;
   hydrating: boolean;
+  audioDir: string;
+  videoDir: string;
   downloadQuality: DownloadQuality;
+  audioDefault: string;
+  parallelDownloads: number;
   language: SupportedLanguage;
   languageAuto: boolean;
   updatesAuto: boolean;
   hydrate: () => Promise<void>;
   setDownloadQuality: (quality: DownloadQuality) => Promise<void>;
   setLanguage: (language: SupportedLanguage) => Promise<void>;
-  setLanguageAuto: (value: boolean, systemLanguage?: SupportedLanguage) => Promise<void>;
+  setLanguageAuto: (
+    value: boolean,
+    systemLanguage?: SupportedLanguage
+  ) => Promise<void>;
   setUpdatesAuto: (value: boolean) => Promise<void>;
 };
 
-const normalizeQuality = (value: string | null | undefined): DownloadQuality => {
-  if (value === "low" || value === "medium") {
+const normalizeQuality = (
+  value: string | null | undefined
+): DownloadQuality => {
+  if (value === 'low' || value === 'medium') {
     return value;
   }
-  return "high";
-};
-
-const normalizeLanguage = (value: string | null | undefined): SupportedLanguage => {
-  if (!value) {
-    return DEFAULT_LANGUAGE;
-  }
-  if (isSupportedLanguage(value)) {
-    return value;
-  }
-  const lower = value.toLowerCase();
-  switch (lower) {
-    case "pt":
-    case "pt-br":
-    case "pt_br":
-      return "pt-BR";
-    case "zh":
-    case "zh-cn":
-    case "zh_cn":
-    case "zh-hans":
-    case "zh_hans":
-    case "zh-sg":
-    case "zh_sg":
-      return "zh-Hans";
-    case "en":
-      return "en";
-    case "fr":
-      return "fr";
-    case "es":
-      return "es";
-    case "de":
-      return "de";
-    case "it":
-      return "it";
-    case "id":
-      return "id";
-    case "ar":
-      return "ar";
-    case "tr":
-      return "tr";
-    default:
-      return DEFAULT_LANGUAGE;
-  }
+  return 'high';
 };
 
 const applySnapshot = (snapshot: PreferencesSnapshot) => ({
+  audioDir: snapshot.audioDir,
+  videoDir: snapshot.videoDir,
   downloadQuality: normalizeQuality(snapshot.downloadQuality),
+  audioDefault: snapshot.audioDefault || 'mp3',
+  parallelDownloads: snapshot.parallelDownloads ?? 2,
   language: normalizeLanguage(snapshot.language),
   languageAuto: Boolean(snapshot.languageAuto),
   updatesAuto: snapshot.updatesAuto ?? true
@@ -77,7 +57,11 @@ const applySnapshot = (snapshot: PreferencesSnapshot) => ({
 export const usePreferencesStore = create<PreferencesState>((set, get) => ({
   hydrated: false,
   hydrating: false,
-  downloadQuality: "high",
+  audioDir: '',
+  videoDir: '',
+  downloadQuality: 'high',
+  audioDefault: 'mp3',
+  parallelDownloads: 2,
   language: DEFAULT_LANGUAGE,
   languageAuto: true,
   updatesAuto: true,
@@ -110,21 +94,31 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     }
   },
   setLanguage: async (language) => {
-    const previous = get().language;
+    const previous = {
+      language: get().language,
+      languageAuto: get().languageAuto
+    };
     set({ language, languageAuto: false });
     try {
       await updatePreferences({ lang: language, langAuto: false });
     } catch (error) {
-      set({ language: previous });
+      set(previous);
       throw error instanceof Error ? error : new Error(String(error));
     }
   },
   setLanguageAuto: async (value, systemLanguage) => {
-    const previous = { languageAuto: get().languageAuto, language: get().language };
-    const nextLanguage = value && systemLanguage ? systemLanguage : get().language;
+    const previous = {
+      languageAuto: get().languageAuto,
+      language: get().language
+    };
+    const nextLanguage =
+      value && systemLanguage ? systemLanguage : get().language;
     set({ languageAuto: value, language: nextLanguage });
     try {
-      await updatePreferences({ langAuto: value, lang: systemLanguage ?? undefined });
+      await updatePreferences({
+        langAuto: value,
+        lang: systemLanguage ?? undefined
+      });
       if (value && systemLanguage) {
         set({ language: systemLanguage });
       }
@@ -144,3 +138,13 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     }
   }
 }));
+
+// The active destinations are already part of the preferences snapshot.
+// Keep the same object during unrelated changes to avoid resetting dialogs.
+export function useDownloadPaths() {
+  return usePreferencesStore(
+    useShallow(({ audioDir, videoDir }) =>
+      audioDir && videoDir ? { audio: audioDir, video: videoDir } : null
+    )
+  );
+}

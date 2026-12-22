@@ -1,369 +1,632 @@
 import {
-  ArrowLeftRight,
-  FolderPlus,
-  ListMusic,
-  Pause,
-  Play,
-  Trash2
-} from "lucide-react";
-import { memo, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { Virtuoso } from "react-virtuoso";
-import { useTranslation } from "react-i18next";
-import type { LibraryEntry } from "@/store/libraryStore";
-import { cn } from "@/lib/cn";
-import { useArtworkSource } from "@/lib/mediaAssets";
-import { deriveMediaLabels } from "./mediaDisplay";
+  memo,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode
+} from 'react';
+import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
+import { useTranslation } from 'react-i18next';
 import {
-  resolveSourceLabel as resolveSourceDisplay,
-  UNKNOWN_SOURCE_LABEL
-} from "@/lib/sourceLabels";
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Ellipsis,
+  Film,
+  Heart,
+  Pause,
+  Play
+} from 'lucide-react';
+import { formatBytes, formatDuration } from '@/lib/mediaFormat';
+import { cn } from '@/lib/cn';
+import { MediaArtwork } from '@/components/media/MediaArtwork';
+import { SourceLabel, sourceText } from '@/components/icons/SourceLabel';
+import { SourceIcon } from '@/components/icons/SourceIcon';
+import type { LibraryEntry } from '@/store/libraryStore';
+import { deriveMediaLabels } from './mediaDisplay';
+import { resolveSourceLabel, UNKNOWN_SOURCE_LABEL } from '@/lib/sourceLabels';
 
-type LibraryListProps = {
+type Actions = {
+  onItemContextMenu: (
+    entry: LibraryEntry,
+    event: MouseEvent<HTMLElement>
+  ) => void;
+  onPlay: (entry: LibraryEntry, resume?: boolean) => void;
+  onPause: () => void;
+};
+type RowActions = Actions & {
+  onItemClick: (
+    entry: LibraryEntry,
+    event: MouseEvent<HTMLElement>,
+    additive?: boolean
+  ) => void;
+  onFavorite: (id: string, next: boolean) => Promise<void>;
+};
+type Props = RowActions & {
+  anchor?: string;
+  grid: boolean;
+  compact: boolean;
+  positions: Map<string, number>;
+  favorites: Set<string>;
   items: LibraryEntry[];
-  hasAnyItems: boolean;
   selectedIds: string[];
   primarySelectedId?: string | null;
   activeId?: string | null;
   isPlaying: boolean;
-  onItemClick: (
-    entry: LibraryEntry,
-    event: ReactMouseEvent<HTMLDivElement>
-  ) => void;
-  onItemContextMenu: (
-    entry: LibraryEntry,
-    event: ReactMouseEvent<HTMLDivElement>
-  ) => void;
-  onPlay: (entry: LibraryEntry) => void | Promise<void>;
-  onPause: () => void | Promise<void>;
-  onRequestPlaylist: (entry: LibraryEntry) => void;
-  onRequestFolder: (entry: LibraryEntry) => void;
-  onRequestConvert: (entry: LibraryEntry) => void;
-  onDeleteEntry: (entry: LibraryEntry) => void | Promise<void>;
+  header: ReactNode;
+  choosing: boolean;
+  onSelectAll: () => void;
 };
 
-const formatDuration = (seconds?: number) => {
-  if (!seconds || Number.isNaN(seconds)) {
-    return "--";
-  }
-  const wholeSeconds = Math.max(0, Math.floor(seconds));
-  const minutes = Math.floor(wholeSeconds / 60);
-  const remaining = wholeSeconds % 60;
-  return `${minutes}:${remaining.toString().padStart(2, "0")}`;
-};
+function sourceName(entry: LibraryEntry) {
+  return entry.source === 'unknown' && entry.sourceLabel
+    ? entry.sourceLabel
+    : resolveSourceLabel(entry.source, entry.webpageUrl);
+}
 
-const extractFormat = (entry: LibraryEntry) => {
-  const extension = entry.path.split(".").pop();
-  if (extension) {
-    return extension.toLowerCase();
-  }
-  return entry.kind === "video" ? "mp4" : "mp3";
-};
-
-type ArtworkVisualProps = {
-  entry: LibraryEntry;
-  displayTitle: string;
-  isEntryPlaying: boolean;
-  onPause: () => void | Promise<void>;
-  onPlay: (entry: LibraryEntry) => void | Promise<void>;
-  t: ReturnType<typeof useTranslation>["t"];
-};
-
-function ArtworkVisual({
+function Artwork({
   entry,
-  displayTitle,
-  isEntryPlaying,
-  onPause,
-  onPlay,
-  t
-}: ArtworkVisualProps) {
-  const artworkUrl = useArtworkSource(entry.artworkPath) ?? undefined;
-  const [showFallback, setShowFallback] = useState(!artworkUrl);
-
-  useEffect(() => {
-    setShowFallback(!artworkUrl);
-  }, [artworkUrl, entry.id]);
-
+  progress = 0
+}: {
+  entry: LibraryEntry;
+  progress?: number;
+}) {
   return (
-    <div className="group/cover relative h-14 w-14 shrink-0 overflow-hidden rounded-[18px] bg-mint/40">
-      {!showFallback && artworkUrl ? (
-        <img
-          src={artworkUrl}
-          alt={displayTitle}
-          className="h-full w-full object-cover"
-          onError={() => {
-            setShowFallback(true);
-          }}
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center text-2xl font-bold text-emerald/55">
-          {displayTitle.slice(0, 2).trim().padEnd(2, ".")}
-        </div>
+    <>
+      <MediaArtwork
+        title={entry.title}
+        kind={entry.kind}
+        mediaPath={entry.path}
+        source={entry.artworkPath}
+        revision={entry.sizeBytes}
+      />
+      {progress > 0 && (
+        <span className="media-progress">
+          <span style={{ width: Math.min(100, progress * 100) + '%' }} />
+        </span>
       )}
-      <button
-        type="button"
-        onClick={async (event) => {
-          event.stopPropagation();
-          if (isEntryPlaying) {
-            await onPause();
-          } else {
-            await onPlay(entry);
-          }
-        }}
-        className="absolute inset-0 flex items-center justify-center bg-deep/70 text-white opacity-0 transition group-hover/cover:opacity-100 focus:opacity-100"
-        aria-label={isEntryPlaying ? t("library.actions.pause") : t("library.actions.play")}
-      >
-        {isEntryPlaying ? (
-          <Pause className="h-6 w-6" strokeWidth={2.2} />
-        ) : (
-          <Play className="h-6 w-6 pl-0.5" strokeWidth={2.2} />
-        )}
-      </button>
-    </div>
+    </>
   );
 }
 
-type LibraryListRowProps = {
-  entry: LibraryEntry;
-  isSelected: boolean;
-  isPrimary: boolean;
-  isActive: boolean;
-  isEntryPlaying: boolean;
-  onItemClick: (
-    entry: LibraryEntry,
-    event: ReactMouseEvent<HTMLDivElement>
-  ) => void;
-  onItemContextMenu: (
-    entry: LibraryEntry,
-    event: ReactMouseEvent<HTMLDivElement>
-  ) => void;
-  onPlay: (entry: LibraryEntry) => void | Promise<void>;
-  onPause: () => void | Promise<void>;
-  onRequestPlaylist: (entry: LibraryEntry) => void;
-  onRequestFolder: (entry: LibraryEntry) => void;
-  onRequestConvert: (entry: LibraryEntry) => void;
-  onDeleteEntry: (entry: LibraryEntry) => void | Promise<void>;
-};
+function PlayIcon({ playing }: { playing: boolean }) {
+  const Icon = playing ? Pause : Play;
+  return (
+    <span className="media-play-icon">
+      <Icon fill="currentColor" aria-hidden="true" />
+    </span>
+  );
+}
 
-const LibraryListRow = memo(function LibraryListRow({
+function More({
   entry,
-  isSelected,
-  isPrimary,
-  isActive,
-  isEntryPlaying,
+  onItemContextMenu
+}: Pick<Actions, 'onItemContextMenu'> & { entry: LibraryEntry }) {
+  const { t } = useTranslation();
+  return (
+    <button
+      className="k-icon media-more"
+      type="button"
+      title={t('manager.more')}
+      aria-label={t('manager.more')}
+      aria-haspopup="menu"
+      onClick={(event) => onItemContextMenu(entry, event)}
+    >
+      <Ellipsis />
+    </button>
+  );
+}
+
+export function ResumeShelf({
+  entries,
+  positions,
+  playingId,
+  onPlay,
+  onPause,
+  onItemContextMenu,
+  showAll
+}: Actions & {
+  entries: LibraryEntry[];
+  positions: Map<string, number>;
+  playingId: string | null;
+  showAll: () => void;
+}) {
+  const { t } = useTranslation();
+  const row = useRef<HTMLDivElement>(null);
+  function move(direction: 1 | -1) {
+    const strip = row.current;
+    const first = strip?.firstElementChild;
+    if (!strip || !first) return;
+    const css = getComputedStyle(strip);
+    const sign = css.direction === 'rtl' ? -1 : 1;
+    const max = strip.scrollWidth - strip.clientWidth;
+    const position = Math.abs(strip.scrollLeft);
+    const step =
+      first.getBoundingClientRect().width + parseFloat(css.columnGap);
+    const next =
+      direction > 0 && position >= max - 1
+        ? 0
+        : direction < 0 && position < 1
+          ? max
+          : position + direction * step;
+    strip.scrollTo({
+      left: sign * next,
+      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 'instant'
+        : 'smooth'
+    });
+  }
+  if (!entries.length) return null;
+  return (
+    <section className="resume-shelf">
+      <div className="k-line shelf-heading">
+        <h2 className="k-subtitle">{t('manager.continueWatching')}</h2>
+        {entries.length > 3 && (
+          <button className="k-button quiet" onClick={showAll}>
+            {t('manager.showMore')} ({entries.length})
+          </button>
+        )}
+        {entries.length > 1 && (
+          <div
+            className="shelf-arrows"
+            role="group"
+            aria-label={t('manager.continueWatching')}
+          >
+            <button
+              type="button"
+              className="k-icon"
+              aria-label={t('playbackBar.previous')}
+              onClick={() => move(-1)}
+            >
+              <ChevronLeft />
+            </button>
+            <button
+              type="button"
+              className="k-icon"
+              aria-label={t('playbackBar.next')}
+              onClick={() => move(1)}
+            >
+              <ChevronRight />
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="resume-items" ref={row}>
+        {entries.slice(0, 3).map((entry) => {
+          const source = sourceName(entry);
+          const active = entry.id === playingId;
+          const toggle = () => (active ? onPause() : onPlay(entry, true));
+          return (
+            <div
+              key={entry.id}
+              className="resume-entry"
+              role="article"
+              aria-label={entry.title}
+              onContextMenu={(e) => onItemContextMenu(entry, e)}
+            >
+              <button
+                type="button"
+                onClick={toggle}
+                aria-label={t(
+                  active ? 'library.actions.pause' : 'manager.resume'
+                )}
+                className="resume-cover"
+                title={entry.title}
+              >
+                <Artwork entry={entry} progress={positions.get(entry.id)} />
+                <PlayIcon playing={active} />
+                {entry.durationSec && (
+                  <small className="media-duration" dir="ltr">
+                    {formatDuration(entry.durationSec)}
+                  </small>
+                )}
+              </button>
+              <div className="k-line media-name">
+                <button
+                  className="truncate text-start"
+                  type="button"
+                  onClick={toggle}
+                  title={entry.title}
+                >
+                  {entry.title}
+                </button>
+                <More entry={entry} onItemContextMenu={onItemContextMenu} />
+              </div>
+              <p className="resume-source">
+                <span className="truncate" title={entry.uploader}>
+                  {entry.uploader}
+                </span>
+                {source !== UNKNOWN_SOURCE_LABEL && (
+                  <>
+                    {entry.uploader && <span aria-hidden="true">·</span>}
+                    <SourceLabel source={source} />
+                  </>
+                )}
+              </p>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const MediaRow = memo(function MediaRow({
+  entry,
+  grid,
+  current,
+  playing,
+  primary,
+  selected,
+  progress,
+  favorite,
+  choosing,
   onItemClick,
   onItemContextMenu,
   onPlay,
   onPause,
-  onRequestPlaylist,
-  onRequestFolder,
-  onRequestConvert,
-  onDeleteEntry
-}: LibraryListRowProps) {
-  const { t } = useTranslation();
-  const formatLabel = extractFormat(entry);
-  const durationLabel = formatDuration(entry.durationSec);
-  const { title: displayTitle, subtitle: displaySubtitle } = deriveMediaLabels(entry);
-  const rawBadgeLabel =
-    entry.sourceLabel ?? resolveSourceDisplay(entry.source, entry.webpageUrl ?? null);
-  const badgeLabel =
-    rawBadgeLabel === UNKNOWN_SOURCE_LABEL
-      ? t("library.sources.unknown")
-      : rawBadgeLabel;
-
+  onFavorite
+}: RowActions & {
+  entry: LibraryEntry;
+  grid: boolean;
+  current: boolean;
+  playing: boolean;
+  primary: boolean;
+  selected: boolean;
+  progress: number;
+  favorite: boolean;
+  choosing: boolean;
+}) {
+  const { t, i18n } = useTranslation();
+  const { title, subtitle } = deriveMediaLabels(entry);
+  const source = sourceName(entry);
+  const format =
+    entry.path.split('.').pop()?.toUpperCase() ||
+    (entry.kind === 'audio' ? 'MP3' : 'MP4');
+  const duration = formatDuration(entry.durationSec);
+  const toggle = () => (playing ? onPause() : onPlay(entry));
+  const favoriteLabel = t(favorite ? 'manager.unfavorite' : 'manager.favorite');
+  const cover = (
+    <button
+      className="media-cover"
+      type="button"
+      aria-label={
+        grid && choosing
+          ? t('manager.select') + ' · ' + title
+          : t(playing ? 'library.actions.pause' : 'library.actions.play')
+      }
+      aria-pressed={grid && choosing ? selected : undefined}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (
+          event.shiftKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          (grid && choosing)
+        )
+          onItemClick(entry, event, true);
+        else toggle();
+      }}
+    >
+      <Artwork entry={entry} progress={progress} />
+      <PlayIcon playing={playing} />
+      {grid && entry.kind === 'video' && (
+        <small className="media-duration" dir="ltr">
+          <Film size={14} />
+          {duration}
+        </small>
+      )}
+    </button>
+  );
+  const choose = (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={selected}
+      className="media-check"
+      aria-label={t('manager.select') + ' · ' + title}
+      onClick={(event) => {
+        event.stopPropagation();
+        onItemClick(entry, event, true);
+      }}
+    >
+      {selected && <Check aria-hidden="true" />}
+    </button>
+  );
+  const heart = (
+    <button
+      className="k-icon media-heart"
+      type="button"
+      title={favoriteLabel}
+      aria-label={favoriteLabel}
+      aria-pressed={favorite}
+      onClick={(e) => {
+        e.stopPropagation();
+        void onFavorite(entry.id, !favorite);
+      }}
+    >
+      <Heart fill={favorite ? 'currentColor' : 'none'} />
+    </button>
+  );
+  const more = <More entry={entry} onItemContextMenu={onItemContextMenu} />;
   return (
-    <div className="px-1 pb-2">
-      <div
-        role="button"
-        tabIndex={0}
-        onClick={(event) => onItemClick(entry, event)}
-        onContextMenu={(event) => onItemContextMenu(entry, event)}
-        className={cn(
-          "group rounded-[24px] border p-3 text-ink transition shadow-card",
-          "border-emerald/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.96),rgba(231,243,236,0.84))] hover:border-emerald/20 hover:bg-white",
-          isSelected && "border-emerald/25 ring-2 ring-emerald/15",
-          isPrimary && "shadow-soft",
-          isActive && "bg-[linear-gradient(180deg,rgba(248,243,231,0.98),rgba(231,243,236,0.92))]"
-        )}
-      >
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <ArtworkVisual
-              entry={entry}
-              displayTitle={displayTitle}
-              isEntryPlaying={isEntryPlaying}
-              onPause={onPause}
-              onPlay={onPlay}
-              t={t}
-            />
-
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide">
-                <span className="rounded-full border border-emerald/15 bg-white/80 px-2.5 py-1 text-emerald/75">
-                  {badgeLabel}
-                </span>
-                <span className="rounded-full border border-emerald/10 bg-mint/50 px-2.5 py-1 text-ink/55">
-                  {formatLabel}
-                </span>
-                <span className="rounded-full border border-emerald/10 bg-mint/50 px-2.5 py-1 text-ink/55">
-                  {durationLabel}
-                </span>
-                {entry.playlistName ? (
-                  <span className="rounded-full border border-emerald/12 bg-emerald/10 px-2.5 py-1 text-emerald/80">
-                    {entry.playlistName}
-                  </span>
-                ) : null}
-                {entry.folderName ? (
-                  <span className="rounded-full border border-ink/10 bg-ink/5 px-2.5 py-1 text-ink/60">
-                    {entry.folderName}
-                  </span>
-                ) : null}
-              </div>
-
-              <h3 className="mt-2 truncate text-base font-semibold text-ink">
-                {displayTitle}
+    <div
+      role="group"
+      aria-label={title}
+      data-media-id={entry.id}
+      aria-current={primary || undefined}
+      data-selected={selected}
+      data-current={current}
+      data-playing={playing}
+      tabIndex={0}
+      className={cn(
+        grid ? 'media-tile' : 'media-table-row',
+        choosing && 'is-choosing'
+      )}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (event.key === ' ') {
+          event.preventDefault();
+          event.currentTarget
+            .querySelector<HTMLButtonElement>('.media-check')
+            ?.click();
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          toggle();
+        } else if (
+          event.key === 'ContextMenu' ||
+          (event.key === 'F10' && event.shiftKey)
+        ) {
+          event.preventDefault();
+          event.currentTarget
+            .querySelector<HTMLButtonElement>('.media-more')
+            ?.click();
+        }
+      }}
+      onContextMenu={(event) => onItemContextMenu(entry, event)}
+      onDoubleClick={(event) => {
+        if (!(event.target as HTMLElement).closest('button')) toggle();
+      }}
+      onClick={(event) => onItemClick(entry, event, choosing)}
+    >
+      {grid ? (
+        <>
+          <div className="tile-art">
+            {cover}
+            {choose}
+            {heart}
+          </div>
+          <div className="media-name">
+            <h3 title={title} className="truncate">
+              {title}
+            </h3>
+            {more}
+          </div>
+          <p
+            className="truncate media-by"
+            title={[subtitle, sourceText(source, t), format, duration]
+              .filter(Boolean)
+              .join(' · ')}
+          >
+            <SourceIcon source={source} className="me-1.5" />
+            {subtitle || sourceText(source, t)}
+          </p>
+        </>
+      ) : (
+        <>
+          {choose}
+          <div className="table-media">
+            {cover}
+            <div className="min-w-0">
+              <h3 className="truncate" title={title}>
+                {title}
               </h3>
-              {displaySubtitle ? (
-                <p className="truncate text-xs text-ink/58">
-                  {displaySubtitle}
-                </p>
-              ) : null}
-              <div
-                className={cn(
-                  "mt-2 inline-flex h-4 items-end gap-1 transition-opacity",
-                  isEntryPlaying ? "opacity-100" : "opacity-0"
-                )}
-                aria-hidden={!isEntryPlaying}
-              >
-                <div className="inline-flex items-end gap-1">
-                  {[0, 140, 280].map((delay) => (
-                    <span
-                      key={delay}
-                      className="h-4 w-1 rounded-full bg-emerald/90 animate-[kava-eq_1s_ease-in-out_infinite]"
-                      style={{ animationDelay: `${delay}ms` }}
-                    />
-                  ))}
-                  <span className="ml-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-emerald/70">
-                    {t("library.list.playingBadge")}
-                  </span>
-                </div>
-              </div>
-              {entry.licenseLabel ? (
-                <p className="mt-1 truncate text-[10px] uppercase tracking-[0.18em] text-emerald/45">
-                  {entry.licenseLabel}
-                </p>
-              ) : null}
+              <p className="truncate media-by" title={subtitle}>
+                {subtitle}
+              </p>
             </div>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2 xl:w-[192px] xl:justify-end">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onRequestFolder(entry);
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/15 bg-white/80 text-emerald transition hover:border-emerald/30 hover:bg-mint/20"
-              aria-label={t("library.actions.associateFolder")}
-            >
-              <FolderPlus className="h-4 w-4" strokeWidth={2.2} />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onRequestPlaylist(entry);
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/15 bg-white/80 text-emerald transition hover:border-emerald/30 hover:bg-mint/20"
-              aria-label={t("library.actions.associatePlaylist")}
-            >
-              <ListMusic className="h-4 w-4" strokeWidth={2.2} />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onRequestConvert(entry);
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-emerald/15 bg-white/80 text-emerald transition hover:border-emerald/30 hover:bg-mint/20"
-              aria-label={t("library.actions.convert")}
-            >
-              <ArrowLeftRight className="h-4 w-4" strokeWidth={2.2} />
-            </button>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                void onDeleteEntry(entry);
-              }}
-              className="flex h-9 w-9 items-center justify-center rounded-full bg-coral/10 text-coral transition hover:bg-coral/20"
-              aria-label={t("library.actions.delete")}
-            >
-              <Trash2 className="h-4 w-4" strokeWidth={2.2} />
-            </button>
+          <span className="media-length" dir="ltr">
+            {duration}
+          </span>
+          <span className="media-format truncate" title={format}>
+            {format}
+          </span>
+          <span className="media-source truncate">
+            <SourceLabel source={source} />
+          </span>
+          <div className="media-location truncate">
+            <span title={entry.playlistName}>
+              {entry.playlistName || t('workspace.noPlaylist')}
+            </span>
+            <small title={entry.folderPath || entry.folderName}>
+              {entry.folderName || t('library.filters.folder.none')}
+            </small>
           </div>
-        </div>
-      </div>
+          <span className="media-size truncate">
+            {entry.sizeBytes
+              ? formatBytes(entry.sizeBytes, i18n.language)
+              : '—'}
+          </span>
+          {heart}
+          {more}
+        </>
+      )}
     </div>
   );
 });
 
+// The resume shelf scrolls with the grid. A stable header keeps Virtuoso's
+// measurements, keyboard focus and scroll offset through playback updates.
+function GridHeader({ context }: { context?: ReactNode }) {
+  return <>{context}</>;
+}
+const gridParts = { Header: GridHeader };
+
 export function LibraryList({
+  anchor,
+  grid,
+  compact,
   items,
-  hasAnyItems,
+  positions,
+  favorites,
   selectedIds,
-  primarySelectedId,
   activeId,
   isPlaying,
-  onItemClick,
-  onItemContextMenu,
-  onPlay,
-  onPause,
-  onRequestPlaylist,
-  onRequestFolder,
-  onRequestConvert,
-  onDeleteEntry
-}: LibraryListProps) {
+  primarySelectedId,
+  header,
+  choosing,
+  onSelectAll,
+  ...actions
+}: Props) {
   const { t } = useTranslation();
-  const selectionSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-
-  if (items.length === 0) {
+  const host = useRef<HTMLDivElement>(null);
+  const scroller = useRef<VirtuosoHandle>(null);
+  const [columns, setColumns] = useState(0);
+  const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const [start] = useState(() =>
+    anchor
+      ? Math.max(
+          0,
+          items.findIndex((item) => item.id === anchor)
+        )
+      : 0
+  );
+  const pendingIndex = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!host.current || !grid) return;
+    const element = host.current;
+    let previous = 0;
+    const measure = () => {
+      const width = element.clientWidth;
+      if (!width) return;
+      // Include the gap in the stride and keep covers legible on short screens.
+      const stride = Math.min(
+        width >= 1060 ? 166 : width >= 560 ? 154 : 138,
+        window.innerHeight < 720 ? 144 : 166
+      );
+      const next = Math.max(1, Math.floor((width + 12) / stride));
+      if (next === previous) return;
+      const list = element.querySelector<HTMLElement>(
+        '[data-virtuoso-scroller]'
+      );
+      if (previous && list && list.scrollTop > 4) {
+        const top = element.getBoundingClientRect().top;
+        const row = Array.from(
+          element.querySelectorAll<HTMLElement>('[data-row-start]')
+        ).find((el) => el.getBoundingClientRect().bottom > top + 3);
+        if (row)
+          pendingIndex.current = Math.floor(
+            Number(row.dataset.rowStart) / next
+          );
+      }
+      previous = next;
+      setColumns(next);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [grid]);
+  useLayoutEffect(() => {
+    if (pendingIndex.current !== null && columns) {
+      const index = pendingIndex.current;
+      pendingIndex.current = null;
+      const frame = requestAnimationFrame(() =>
+        scroller.current?.scrollToIndex({ index, align: 'start' })
+      );
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [columns]);
+  const row = (entry: LibraryEntry) => (
+    <MediaRow
+      key={entry.id}
+      {...actions}
+      entry={entry}
+      grid={grid}
+      choosing={choosing}
+      current={entry.id === activeId}
+      playing={entry.id === activeId && isPlaying}
+      primary={entry.id === primarySelectedId}
+      selected={selected.has(entry.id)}
+      progress={positions.get(entry.id) ?? 0}
+      favorite={favorites.has(entry.id)}
+    />
+  );
+  if (grid)
     return (
-      <div className="rounded-[28px] border border-dashed border-emerald/20 bg-mint/15 px-6 py-14 text-center text-sm text-emerald/70">
-        <p>{t("library.list.empty.title")}</p>
-        {!hasAnyItems ? (
-          <p className="mt-2 text-xs text-emerald/50">
-            {t("library.list.empty.subtitle")}
-          </p>
-        ) : null}
+      <div className="library-grid h-full min-h-0" ref={host}>
+        {columns > 0 && (
+          <Virtuoso
+            ref={scroller}
+            style={{ height: '100%' }}
+            context={header}
+            components={gridParts}
+            totalCount={Math.ceil(items.length / columns)}
+            initialTopMostItemIndex={
+              start ? Math.floor(start / columns) : undefined
+            }
+            computeItemKey={(index) =>
+              columns + '-' + (items[index * columns]?.id ?? index)
+            }
+            increaseViewportBy={{ top: 180, bottom: 360 }}
+            overscan={110}
+            itemContent={(index) => {
+              const first = index * columns;
+              return (
+                <div
+                  className="library-grid-row"
+                  data-row-start={first}
+                  style={{
+                    gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))'
+                  }}
+                >
+                  {items.slice(first, first + columns).map(row)}
+                </div>
+              );
+            }}
+          />
+        )}
       </div>
     );
-  }
-
+  const all = selected.size === items.length;
   return (
-    <Virtuoso
-      className="h-full min-h-0"
-      style={{ height: "100%" }}
-      data={items}
-      computeItemKey={(_, entry) => entry.id}
-      increaseViewportBy={{ top: 320, bottom: 960 }}
-      overscan={480}
-      itemContent={(index, entry) => (
-        <LibraryListRow
-          entry={entry}
-          isSelected={selectionSet.has(entry.id)}
-          isPrimary={primarySelectedId === entry.id}
-          isActive={entry.id === activeId}
-          isEntryPlaying={entry.id === activeId && isPlaying}
-          onItemClick={onItemClick}
-          onItemContextMenu={onItemContextMenu}
-          onPlay={onPlay}
-          onPause={onPause}
-          onRequestPlaylist={onRequestPlaylist}
-          onRequestFolder={onRequestFolder}
-          onRequestConvert={onRequestConvert}
-          onDeleteEntry={onDeleteEntry}
-        />
-      )}
-    />
+    <div className={cn('media-table', compact && 'is-dense')}>
+      {header}
+      <div className="media-table-row media-table-head">
+        <button
+          type="button"
+          className="media-check"
+          role="checkbox"
+          aria-label={t('common.actions.selectAll')}
+          aria-checked={all || (selected.size > 0 ? 'mixed' : false)}
+          onClick={onSelectAll}
+        >
+          {all && <Check aria-hidden="true" />}
+        </button>
+        <span>{t('manager.media')}</span>
+        <span>{t('manager.length')}</span>
+        <span className="media-format">
+          {t('library.filters.formatPlaceholder')}
+        </span>
+        <span className="media-source">{t('manager.source')}</span>
+        <span className="media-location">
+          {t('library.page.labels.playlist')} /{' '}
+          {t('library.page.labels.folder')}
+        </span>
+        <span className="media-size">{t('manager.size')}</span>
+      </div>
+      <Virtuoso
+        className="min-h-0 flex-1"
+        data={items}
+        initialTopMostItemIndex={start}
+        computeItemKey={(_, entry) => entry.id}
+        increaseViewportBy={{ top: 180, bottom: 340 }}
+        overscan={110}
+        itemContent={(_, entry) => row(entry)}
+      />
+    </div>
   );
 }

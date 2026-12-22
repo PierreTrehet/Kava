@@ -1,6 +1,7 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { create } from "zustand";
-import { isTauriApp } from "@/lib/tauri";
+import { createJobFeed, type JobFeed } from './jobFeed';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { create } from 'zustand';
+import { isTauriApp } from '@/lib/tauri';
 
 import {
   cancelJob,
@@ -12,27 +13,29 @@ import {
   resumeJob,
   DownloadJob,
   QueueEventPayload
-} from "@/lib/ipc";
-import { QUEUE_EVENT } from "@/lib/events";
+} from '@/lib/ipc';
+import { invokeCommand } from '@/lib/invokeCommand';
+import { recordServiceUse, restoreCompletedChecks } from '@/lib/platformChecks';
+import { QUEUE_EVENT } from '@/lib/events';
 
 const toMessage = (input: unknown) => {
   if (input instanceof Error) {
     return input.message;
   }
-  if (typeof input === "string") {
+  if (typeof input === 'string') {
     return input;
   }
   try {
     return JSON.stringify(input);
-  } catch (error) {
-    return "Unexpected error";
+  } catch {
+    return 'Unexpected error';
   }
 };
 
-type QueueStore = {
-  jobs: DownloadJob[];
-  loading: boolean;
-  error?: string;
+export type BatchAction = 'pause' | 'resume' | 'retry' | 'clear';
+
+type QueueStore = JobFeed<DownloadJob> & {
+  controlBatch: (ids: string[], action: BatchAction) => Promise<void>;
   refresh: () => Promise<void>;
   enqueue: (payload: EnqueueDownloadPayload) => Promise<string | undefined>;
   pause: (id: string) => Promise<void>;
@@ -43,52 +46,83 @@ type QueueStore = {
 
 let queueEventListener: Promise<UnlistenFn> | null = null;
 
-export const useQueueStore = create<QueueStore>((set) => {
+export const useQueueStore = create<QueueStore>((set, get) => {
+  const feed = createJobFeed<DownloadJob>(set, (job) => job.state === 'done');
   if (isTauriApp() && !queueEventListener) {
     const listenerPromise = listen<QueueEventPayload>(QUEUE_EVENT, (event) => {
-      const { job, removed } = event.payload;
-      set((state) => {
-        const nextJobs = [...state.jobs];
-        const index = nextJobs.findIndex((existing) => existing.id === job.id);
-        if (removed) {
-          if (index >= 0) {
-            nextJobs.splice(index, 1);
-          }
-        } else if (index >= 0) {
-          nextJobs[index] = job;
-        } else {
-          nextJobs.push(job);
-        }
-        return { ...state, jobs: nextJobs };
-      });
+      const payload = event.payload;
+      const before = get().jobs;
+      feed.apply(payload);
+      if (payload.removed) return;
+      // A metadata edit can also emit a finished job. Only count an actual
+      // transition into a terminal state, never a move or playlist change.
+      const changed = 'jobs' in payload ? payload.jobs : [payload.job];
+      const prior =
+        changed.length > 1
+          ? new Map(before.map((job) => [job.id, job.state]))
+          : undefined;
+      for (const job of changed) {
+        if (
+          job.state !== 'done' &&
+          !(job.state === 'error' && job.error === 'SERVICE_UNAVAILABLE')
+        )
+          continue;
+        const previous = prior
+          ? prior.get(job.id)
+          : before.find((item) => item.id === job.id)?.state;
+        if (!previous || previous === job.state) continue;
+        recordServiceUse(
+          job.webpage_url || job.url,
+          job.state === 'done' ? 'download' : 'transferFailure'
+        );
+      }
     });
-
     queueEventListener = listenerPromise;
 
     listenerPromise.catch((error) => {
-      console.error("Unable to attach queue listener", error);
+      console.error('Unable to attach queue listener', error);
       queueEventListener = null;
     });
   }
 
   return {
     jobs: [],
+    completed: null,
     loading: false,
-    error: undefined,
-    async refresh() {
-      set((state) => ({ ...state, loading: true, error: undefined }));
-      try {
-        const snapshot = await getQueueSnapshot();
-        set((state) => ({ ...state, jobs: snapshot.jobs, loading: false, error: undefined }));
-      } catch (error) {
-        set((state) => ({ ...state, loading: false, error: toMessage(error) }));
-      }
+    refresh: () =>
+      feed.refresh(async () => {
+        await queueEventListener?.catch(() => undefined);
+        const { jobs } = await getQueueSnapshot();
+        restoreCompletedChecks(jobs);
+        return jobs;
+      }),
+    async controlBatch(ids, action) {
+      if (!ids.length) return;
+      await invokeCommand<number>(
+        'queue_control_batch',
+        { ids, action },
+        (mocks) => {
+          for (const id of ids) {
+            mocks.controlBrowserJob(
+              id,
+              action === 'clear'
+                ? 'remove'
+                : action === 'retry'
+                  ? 'resume'
+                  : action
+            );
+          }
+          return ids.length;
+        }
+      );
+      // One read after all writes. Wait out an older in-flight snapshot first.
+      await feed.wait();
+      await get().refresh();
     },
     async enqueue(payload) {
       try {
-        console.log("[queue] enqueue", payload);
         const response = await enqueueDownload(payload);
-        console.log("[queue] enqueue success", response);
+        if (!isTauriApp()) await get().refresh();
         return response.ids?.[0] ?? response.id;
       } catch (error) {
         const message = toMessage(error);
@@ -99,6 +133,7 @@ export const useQueueStore = create<QueueStore>((set) => {
     async pause(id) {
       try {
         await pauseJob({ id });
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));
@@ -108,6 +143,7 @@ export const useQueueStore = create<QueueStore>((set) => {
     async resume(id) {
       try {
         await resumeJob({ id });
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));
@@ -117,6 +153,7 @@ export const useQueueStore = create<QueueStore>((set) => {
     async cancel(id) {
       try {
         await cancelJob({ id });
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));
@@ -126,6 +163,7 @@ export const useQueueStore = create<QueueStore>((set) => {
     async remove(id, deleteFile = false) {
       try {
         await removeJob({ id, deleteFile });
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));

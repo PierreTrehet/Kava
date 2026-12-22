@@ -1,3 +1,4 @@
+import { Select } from '@/components/ui/Select';
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type { SortKey } from "./state";
@@ -27,7 +28,7 @@ export function SortMenu({ value, onChange }: SortMenuProps) {
   return (
     <label className="inline-flex items-center gap-2 rounded-xl bg-mint/40 px-3 py-2 text-sm text-emerald/80 shadow-innerSoft">
       <span className="text-xs uppercase tracking-[0.2em] text-emerald/60">{t("downloads.sort.label")}</span>
-      <select
+      <Select
         value={value}
         onChange={(event) => onChange(event.target.value as SortKey)}
         className="bg-transparent text-sm font-medium text-emerald focus:outline-none"
@@ -37,7 +38,7 @@ export function SortMenu({ value, onChange }: SortMenuProps) {
             {option.label}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 }

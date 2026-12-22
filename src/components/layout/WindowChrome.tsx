@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { appWindow } from "@tauri-apps/api/window";
+import { isTauriApp as isTauriWindow } from "@/lib/tauri";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Maximize2, Minimize2, Minus, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/cn";
@@ -10,9 +11,6 @@ type WindowChromeProps = {
   title: string;
   subtitle: string;
 };
-
-const isTauriWindow = () =>
-  typeof window !== "undefined" && "__TAURI_IPC__" in window;
 
 export function WindowChrome({
   activeView,
@@ -33,7 +31,7 @@ export function WindowChrome({
 
     const syncMaximized = async () => {
       try {
-        const value = await appWindow.isMaximized();
+        const value = await getCurrentWindow().isMaximized();
         if (mounted) {
           setIsMaximized(value);
         }
@@ -54,7 +52,7 @@ export function WindowChrome({
     };
 
     syncMaximized();
-    appWindow
+    getCurrentWindow()
       .onResized(() => {
         scheduleSyncMaximized();
       })
@@ -78,15 +76,15 @@ export function WindowChrome({
     if (!isTauriWindow()) {
       return;
     }
-    void appWindow.minimize();
+    void getCurrentWindow().minimize();
   };
 
   const handleToggleMaximize = () => {
     if (!isTauriWindow()) {
       return;
     }
-    void appWindow.toggleMaximize().then(async () => {
-      setIsMaximized(await appWindow.isMaximized());
+    void getCurrentWindow().toggleMaximize().then(async () => {
+      setIsMaximized(await getCurrentWindow().isMaximized());
     });
   };
 
@@ -94,7 +92,7 @@ export function WindowChrome({
     if (!isTauriWindow()) {
       return;
     }
-    void appWindow.close();
+    void getCurrentWindow().close();
   };
 
   return (

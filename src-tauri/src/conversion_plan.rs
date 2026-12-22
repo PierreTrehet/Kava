@@ -41,6 +41,8 @@ pub struct ConversionOptions {
     pub copy_subs: Option<bool>,
     #[serde(rename = "copyChapters")]
     pub copy_chapters: Option<bool>,
+    #[serde(rename = "audioStream")]
+    pub audio_stream: Option<u32>,
     #[serde(rename = "maxHeight")]
     pub max_height: Option<u32>,
     #[serde(rename = "fps")]

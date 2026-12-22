@@ -1,3 +1,4 @@
+import { formatDuration } from "@/lib/mediaFormat";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "@/lib/cn";
@@ -25,14 +26,6 @@ type LibraryItemCardProps = {
   onDelete: () => void | Promise<void>;
 };
 
-const formatDuration = (seconds?: number) => {
-  if (!seconds) {
-    return "--";
-  }
-  const minutes = Math.floor(seconds / 60);
-  const remaining = seconds % 60;
-  return `${minutes}:${remaining.toString().padStart(2, "0")}`;
-};
 
 const extractFormat = (entry: LibraryEntry) => {
   const extension = entry.path.split(".").pop();
@@ -212,7 +205,7 @@ export function LibraryItemCard({
               {badgeText}
             </span>
           </div>
-          {entry.licenseLabel ? (
+          {entry.licenseLabel && entry.licenseLabel.toLowerCase() !== "unknown" ? (
             <p className="truncate text-[11px] font-medium uppercase tracking-wide text-emerald/50">
               {entry.licenseLabel}
             </p>

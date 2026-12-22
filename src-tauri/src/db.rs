@@ -1,11 +1,11 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
 use directories::ProjectDirs;
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json;
+use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{
     media::normalize_source,
@@ -17,6 +17,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 pub struct LibraryRecord {
+    pub meta: Option<DownloadMetaRecord>,
     pub id: String,
     pub video_id: Option<String>,
     pub source: Source,
@@ -73,7 +74,7 @@ pub struct FolderRecord {
     pub updated_at: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryCacheRecord {
     pub id: String,
     pub video_id: Option<String>,
@@ -106,6 +107,7 @@ pub struct PreferencesRecord {
     pub audio_default: Option<String>,
     pub video_default: Option<String>,
     pub download_quality: Option<String>,
+    pub parallel_downloads: u8,
     pub theme: Option<String>,
     pub lang: Option<String>,
     pub lang_auto: bool,
@@ -125,6 +127,7 @@ impl Default for PreferencesRecord {
             audio_default: None,
             video_default: None,
             download_quality: None,
+            parallel_downloads: 2,
             theme: None,
             lang: None,
             lang_auto: true,
@@ -161,8 +164,6 @@ pub struct ConversionRecord {
     pub status: String,
     pub stage: Option<String>,
     pub progress: f32,
-    pub rate_bps: Option<u64>,
-    pub eta_sec: Option<u64>,
     pub log_excerpt: Option<String>,
     pub created_at: String,
     pub updated_at: String,
@@ -234,10 +235,42 @@ impl Database {
     pub fn new() -> Result<Self> {
         let base_dir = resolve_data_dir()?;
         std::fs::create_dir_all(&base_dir).context("unable to create data directory")?;
-        let db_path = base_dir.join("kava.db");
-        let conn = Connection::open(db_path).context("failed to open sqlite connection")?;
+        Self::open_in(&base_dir)
+    }
+
+    fn open_in(base_dir: &std::path::Path) -> Result<Self> {
+        let path = base_dir.join("kava.db");
+        let conn = Connection::open(path).context("failed to open sqlite connection")?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.pragma_update(None, "trusted_schema", false)?;
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if version == 0 && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='downloads')",[],|row|row.get::<_,bool>(0))? {
+            // Only back up an existing library. VACUUM INTO includes committed
+            // changes even when an older installation used a WAL.
+            let backups = base_dir.join("backups");
+            std::fs::create_dir_all(&backups)?;
+            anyhow::ensure!(!backups.is_symlink(), "Invalid backup directory");
+            let backup = tempfile::NamedTempFile::new_in(&backups)?;
+            conn.execute("VACUUM INTO ?1", params![backup.path().to_str().context("Invalid backup path")?])
+                .context("Could not back up the previous library")?;
+            backup.as_file().sync_all()?;
+            let check = Connection::open_with_flags(backup.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            anyhow::ensure!(check.query_row("PRAGMA quick_check",[],|r|r.get::<_,String>(0))? == "ok", "Backup verification failed");
+            drop(check);
+            backup.persist_noclobber(backups.join(format!("kava-before-v1-{}.db", uuid::Uuid::new_v4())))?;
+        }
         let db = Self {
             conn: Mutex::new(conn),
+        };
+        db.ensure_schema()?;
+        Ok(db)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn memory() -> Result<Self> {
+        let db = Self {
+            conn: Mutex::new(Connection::open_in_memory()?),
         };
         db.ensure_schema()?;
         Ok(db)
@@ -258,6 +291,7 @@ impl Database {
                 webpage_url TEXT,
                 audio_fmt TEXT,
                 video_fmt TEXT,
+                queue_hidden INTEGER NOT NULL DEFAULT 0,
                 status TEXT CHECK(status IN ('queued','probing','downloading','postproc','paused','done','error')),
                 progress REAL,
                 rate_bps INTEGER,
@@ -310,6 +344,7 @@ impl Database {
                 audio_default TEXT,
                 video_default TEXT,
                 download_quality TEXT,
+                parallel_downloads INTEGER NOT NULL DEFAULT 2,
                 theme TEXT,
                 lang TEXT,
                 lang_auto INTEGER,
@@ -350,6 +385,9 @@ impl Database {
                 path TEXT UNIQUE NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_favorites (
+                id TEXT PRIMARY KEY NOT NULL
             );"#,
             r#"CREATE TABLE IF NOT EXISTS library_cache (
                 id TEXT PRIMARY KEY,
@@ -397,65 +435,135 @@ impl Database {
             );"#,
         ];
 
-        let conn = self.conn.lock();
-        for statement in &statements {
-            conn.execute(statement, [])
-                .with_context(|| format!("failed to execute schema statement: {statement}"))?;
+        let mut conn = self.conn.lock();
+        let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        anyhow::ensure!(
+            version <= 1,
+            "This library requires a newer version of Kava"
+        );
+        if version == 1 {
+            return Ok(());
         }
-        // Ensure new columns exist on older schemas (ignore errors when already present).
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN url TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN audio_fmt TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN video_fmt TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN progress REAL", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN rate_bps INTEGER", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN eta_sec INTEGER", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN thumb_url TEXT", []);
-        let _ = conn.execute(
-            "ALTER TABLE downloads ADD COLUMN playlist_total INTEGER",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE downloads ADD COLUMN playlist_completed INTEGER",
-            [],
-        );
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_items TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_id TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN playlist_name TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_id TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_name TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_path TEXT", []);
-        let _ = conn.execute("ALTER TABLE downloads ADD COLUMN folder_kind TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN desired_path TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN source_kind TEXT", []);
-        let _ = conn.execute(
-            "ALTER TABLE conversions ADD COLUMN target_container TEXT",
-            [],
-        );
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN target_path TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN params_json TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN status TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN stage TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN progress REAL", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN rate_bps INTEGER", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN eta_sec INTEGER", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN log_excerpt TEXT", []);
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN error_message TEXT", []);
-        let _ = conn.execute(
-            "ALTER TABLE conversions ADD COLUMN duration_sec INTEGER",
-            [],
-        );
-        let _ = conn.execute("ALTER TABLE conversions ADD COLUMN size_bytes INTEGER", []);
-        let _ = conn.execute(
-            "ALTER TABLE conversions ADD COLUMN overwrite INTEGER DEFAULT 0",
-            [],
-        );
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN audio_dir TEXT", []);
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN video_dir TEXT", []);
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN download_quality TEXT", []);
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN lang_auto INTEGER", []);
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN updates_auto INTEGER", []);
-        let _ = conn.execute("ALTER TABLE prefs ADD COLUMN saved_at TEXT", []);
-        let _ = conn.execute("ALTER TABLE license ADD COLUMN email TEXT", []);
+        let tx = conn.transaction()?;
+        for statement in &statements {
+            tx.execute(statement, [])
+                .context("failed to create library tables")?;
+        }
+        // Column names and types are compile-time migration definitions. A
+        // failed ALTER rolls back the entire migration, including its version.
+        for (table, columns) in [
+            (
+                "downloads",
+                &[
+                    "url TEXT",
+                    "audio_fmt TEXT",
+                    "video_fmt TEXT",
+                    "progress REAL",
+                    "rate_bps INTEGER",
+                    "eta_sec INTEGER",
+                    "thumb_url TEXT",
+                    "playlist_total INTEGER",
+                    "playlist_completed INTEGER",
+                    "playlist_items TEXT",
+                    "playlist_id TEXT",
+                    "playlist_name TEXT",
+                    "folder_id TEXT",
+                    "folder_name TEXT",
+                    "folder_path TEXT",
+                    "folder_kind TEXT",
+                    "queue_hidden INTEGER NOT NULL DEFAULT 0",
+                ][..],
+            ),
+            (
+                "conversions",
+                &[
+                    "desired_path TEXT",
+                    "source_kind TEXT",
+                    "target_container TEXT",
+                    "target_path TEXT",
+                    "params_json TEXT",
+                    "status TEXT",
+                    "stage TEXT",
+                    "progress REAL",
+                    "rate_bps INTEGER",
+                    "eta_sec INTEGER",
+                    "log_excerpt TEXT",
+                    "error_message TEXT",
+                    "duration_sec INTEGER",
+                    "size_bytes INTEGER",
+                    "overwrite INTEGER DEFAULT 0",
+                ][..],
+            ),
+            (
+                "prefs",
+                &[
+                    "audio_dir TEXT",
+                    "video_dir TEXT",
+                    "download_quality TEXT",
+                    "parallel_downloads INTEGER NOT NULL DEFAULT 2",
+                    "lang_auto INTEGER",
+                    "updates_auto INTEGER",
+                    "saved_at TEXT",
+                ][..],
+            ),
+            ("license", &["email TEXT"][..]),
+        ] {
+            let existing = tx
+                .prepare("SELECT name FROM pragma_table_info(?1)")?
+                .query_map([table], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+            for &column in columns {
+                let (name, _) = column.split_once(' ').expect("declared column type");
+                if !existing.contains(name) {
+                    tx.execute(&format!("ALTER TABLE {table} ADD COLUMN {column}"), [])?;
+                }
+            }
+        }
+        // library_cache.path is already indexed by its UNIQUE constraint.
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS downloads_status_created ON downloads(status, created_at DESC);
+            CREATE INDEX IF NOT EXISTS downloads_path ON downloads(path);
+            CREATE INDEX IF NOT EXISTS library_cache_path_nocase ON library_cache(path COLLATE NOCASE);
+            CREATE INDEX IF NOT EXISTS active_queue_time ON downloads(datetime(created_at), datetime(updated_at)) WHERE queue_hidden=0;")?;
+        tx.pragma_update(None, "user_version", 1)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn apply_queue_batch(&self, jobs: &[DownloadJob], hide: bool) -> Result<()> {
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE downloads SET status=?2, progress=?3, rate_bps=NULL, eta_sec=NULL,
+                 error_code=?6, updated_at=?4, queue_hidden=?5 WHERE id=?1 AND queue_hidden=0",
+            )?;
+            for job in jobs {
+                if stmt.execute(params![
+                    &job.id,
+                    job.state.as_str(),
+                    job.progress,
+                    &job.updated_at,
+                    hide,
+                    job.error.as_ref().map(JobError::as_str)
+                ])? != 1
+                {
+                    anyhow::bail!("stale queue entry");
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn update_progress(&self, job: &DownloadJob) -> Result<()> {
+        self.conn.lock().prepare_cached(
+            "UPDATE downloads SET status=?2, progress=?3, rate_bps=?4, eta_sec=?5, updated_at=?6 WHERE id=?1"
+        )?.execute(params![job.id, job.state.as_str(), job.progress,
+            job.rate_bps.and_then(|v| i64::try_from(v).ok()),
+            job.eta_sec.and_then(|v| i64::try_from(v).ok()), job.updated_at])?;
         Ok(())
     }
 
@@ -585,65 +693,20 @@ impl Database {
         Ok(())
     }
 
-    pub fn get_download_meta(&self, id: &str) -> Result<Option<DownloadMetaRecord>> {
-        let conn = self.conn.lock();
-        let mut stmt = conn
-            .prepare(
-                r#"SELECT
-                    id,
-                    video_id,
-                    source,
-                    webpage_url,
-                    thumb_url,
-                    license_label,
-                    title,
-                    uploader,
-                    duration_sec,
-                    size_bytes,
-                    created_at,
-                    updated_at
-                FROM download_meta
-                WHERE id = ?1
-                LIMIT 1"#,
-            )
-            .context("failed to prepare download meta lookup")?;
-
-        let record = stmt
-            .query_row(params![id], |row| {
-                let duration_opt: Option<i64> = row.get(8)?;
-                let size_opt: Option<i64> = row.get(9)?;
-                Ok(DownloadMetaRecord {
-                    id: row.get(0)?,
-                    video_id: row.get(1)?,
-                    source: row.get(2)?,
-                    webpage_url: row.get(3)?,
-                    thumb_url: row.get(4)?,
-                    license_label: row.get(5)?,
-                    title: row.get(6)?,
-                    uploader: row.get(7)?,
-                    duration_sec: duration_opt.map(|value| value.max(0) as u64),
-                    size_bytes: size_opt.map(|value| value.max(0) as u64),
-                    created_at: row.get(10)?,
-                    updated_at: row.get(11)?,
-                })
-            })
-            .optional()
-            .context("failed to execute download meta lookup")?;
-
-        Ok(record)
-    }
-
-    pub fn delete_download_meta(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM download_meta WHERE id = ?1", params![id])
-            .context("failed to delete download metadata record")?;
+    pub fn hide_completed(&self, id: &str) -> Result<()> {
+        self.conn.lock().execute(
+            "UPDATE downloads SET queue_hidden=1 WHERE id=?1 AND status='done'",
+            params![id],
+        )?;
         Ok(())
     }
 
     pub fn delete_download(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM downloads WHERE id = ?1", params![id])
-            .context("failed to delete download")?;
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM download_meta WHERE id = ?1", params![id])?;
+        tx.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -684,7 +747,7 @@ impl Database {
                     folder_name,
                     folder_path,
                     folder_kind
-                FROM downloads
+                FROM downloads WHERE queue_hidden = 0
                 ORDER BY datetime(created_at) ASC, datetime(updated_at) ASC"#,
             )
             .context("failed to prepare download listing statement")?;
@@ -755,10 +818,10 @@ impl Database {
                 job.playlist_items = row.get(22)?;
                 job.created_at = row
                     .get::<_, Option<String>>(23)?
-                    .unwrap_or_else(|| Utc::now().to_rfc3339());
+                    .unwrap_or_else(utc_now_string);
                 job.updated_at = row
                     .get::<_, Option<String>>(24)?
-                    .unwrap_or_else(|| Utc::now().to_rfc3339());
+                    .unwrap_or_else(utc_now_string);
                 job.error = row
                     .get::<_, Option<String>>(25)?
                     .and_then(|value| JobError::from_str(&value));
@@ -778,6 +841,25 @@ impl Database {
             jobs.push(row?);
         }
         Ok(jobs)
+    }
+
+    pub fn cached_media_path(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock();
+        Ok(conn
+            .query_row("SELECT path FROM library_cache WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
+    pub fn is_known_media(&self, path: &str) -> Result<bool> {
+        let conn = self.conn.lock();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM downloads WHERE path = ?1 AND status = 'done')
+            OR EXISTS(SELECT 1 FROM library_cache WHERE path = ?1)",
+            [path],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, String)>> {
@@ -807,16 +889,6 @@ impl Database {
             params![id, path, utc_now_string()],
         )
         .context("failed to update download path")?;
-        Ok(())
-    }
-
-    pub fn clear_all_playlist_assignments(&self) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE downloads SET playlist_id = NULL, playlist_name = NULL",
-            [],
-        )
-        .context("failed to clear playlist assignments")?;
         Ok(())
     }
 
@@ -889,8 +961,6 @@ impl Database {
                 status,
                 stage,
                 progress,
-                rate_bps,
-                eta_sec,
                 log_excerpt,
                 created_at,
                 updated_at,
@@ -914,15 +984,13 @@ impl Database {
                 status: row.get(7)?,
                 stage: row.get(8)?,
                 progress: row.get::<_, Option<f64>>(9)?.unwrap_or(0.0) as f32,
-                rate_bps: row.get::<_, Option<i64>>(10)?.map(|v| v.max(0) as u64),
-                eta_sec: row.get::<_, Option<i64>>(11)?.map(|v| v.max(0) as u64),
-                log_excerpt: row.get(12)?,
-                created_at: row.get(13)?,
-                updated_at: row.get(14)?,
-                error_message: row.get(15)?,
-                duration_sec: row.get::<_, Option<i64>>(16)?.map(|v| v.max(0) as u64),
-                size_bytes: row.get::<_, Option<i64>>(17)?.map(|v| v.max(0) as u64),
-                overwrite: row.get::<_, Option<i64>>(18)?.unwrap_or(0) != 0,
+                log_excerpt: row.get(10)?,
+                created_at: row.get(11)?,
+                updated_at: row.get(12)?,
+                error_message: row.get(13)?,
+                duration_sec: row.get::<_, Option<i64>>(14)?.map(|v| v.max(0) as u64),
+                size_bytes: row.get::<_, Option<i64>>(15)?.map(|v| v.max(0) as u64),
+                overwrite: row.get::<_, Option<i64>>(16)?.unwrap_or(0) != 0,
             })
         })?;
 
@@ -945,40 +1013,39 @@ impl Database {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
             r#"
-            SELECT
-                id,
-                video_id,
-                source,
-                kind,
-                title,
-                uploader,
-                license_label,
-                thumb_url,
-                webpage_url,
-                path,
-                duration_sec,
-                size_bytes,
-                created_at,
-                status,
-                playlist_id,
-                playlist_name,
-                folder_id,
-                folder_name,
-                folder_path,
-                folder_kind
-            FROM downloads
-            ORDER BY datetime(created_at) DESC
+            SELECT d.id, d.video_id, d.source, d.kind, d.title, d.uploader, d.license_label,
+                d.thumb_url, d.webpage_url, d.path, d.duration_sec, d.size_bytes, d.created_at,
+                d.status, d.playlist_id, d.playlist_name, d.folder_id, d.folder_name, d.folder_path, d.folder_kind,
+                m.id, m.video_id, m.source, m.webpage_url, m.thumb_url, m.license_label, m.title,
+                m.uploader, m.duration_sec, m.size_bytes, m.created_at, m.updated_at
+            FROM downloads d LEFT JOIN download_meta m ON m.id = d.id
+            WHERE d.status = 'done'
+            ORDER BY d.created_at DESC
             "#,
         )?;
 
         let rows = stmt.query_map([], |row| {
             let duration_opt: Option<i64> = row.get(10)?;
             let size_opt: Option<i64> = row.get(11)?;
-            let status: String = row.get(13)?;
-            if !status.eq_ignore_ascii_case("done") {
-                return Ok(None);
-            }
-            Ok(Some(LibraryRecord {
+            let meta = match row.get::<_, Option<String>>(20)? {
+                None => None,
+                Some(id) => Some(DownloadMetaRecord {
+                    id,
+                    video_id: row.get(21)?,
+                    source: row.get(22)?,
+                    webpage_url: row.get(23)?,
+                    thumb_url: row.get(24)?,
+                    license_label: row.get(25)?,
+                    title: row.get(26)?,
+                    uploader: row.get(27)?,
+                    duration_sec: row.get::<_, Option<i64>>(28)?.map(|n| n.max(0) as u64),
+                    size_bytes: row.get::<_, Option<i64>>(29)?.map(|n| n.max(0) as u64),
+                    created_at: row.get(30)?,
+                    updated_at: row.get(31)?,
+                }),
+            };
+            Ok(LibraryRecord {
+                meta,
                 id: row.get(0)?,
                 video_id: row.get(1)?,
                 source: Source::from_str(row.get::<_, String>(2)?.as_str()),
@@ -998,17 +1065,9 @@ impl Database {
                 folder_name: row.get(17)?,
                 folder_path: row.get(18)?,
                 folder_kind: row.get(19)?,
-            }))
+            })
         })?;
-
-        let mut records = Vec::new();
-        for row in rows {
-            if let Some(record) = row? {
-                records.push(record);
-            }
-        }
-
-        Ok(records)
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
     pub fn list_library_cache(&self) -> Result<Vec<LibraryCacheRecord>> {
@@ -1038,7 +1097,6 @@ impl Database {
                 folder_kind,
                 updated_at
             FROM library_cache
-            ORDER BY datetime(created_at) DESC, datetime(updated_at) DESC
             "#,
         )?;
 
@@ -1078,19 +1136,31 @@ impl Database {
         Ok(records)
     }
 
-    pub fn replace_library_cache(&self, items: &[LibraryCacheRecord]) -> Result<()> {
+    pub fn sync_library_cache(
+        &self,
+        items: &[LibraryCacheRecord],
+        removed: &[String],
+    ) -> Result<()> {
+        if items.is_empty() && removed.is_empty() {
+            return Ok(());
+        }
         let mut conn = self.conn.lock();
         let tx = conn
             .transaction()
             .context("failed to open library cache transaction")?;
 
-        tx.execute("DELETE FROM library_cache", [])
-            .context("failed to clear library cache")?;
+        // Only the delta is written. A failed upsert also rolls back removals.
+        if !removed.is_empty() {
+            let mut stmt = tx.prepare_cached("DELETE FROM library_cache WHERE id=?1")?;
+            for id in removed {
+                stmt.execute([id])?;
+            }
+        }
 
         {
             let mut stmt = tx
-                .prepare(
-                    r#"INSERT INTO library_cache (
+                .prepare_cached(
+                    r#"INSERT OR REPLACE INTO library_cache (
                         id,
                         video_id,
                         source,
@@ -1152,42 +1222,94 @@ impl Database {
         Ok(())
     }
 
-    pub fn delete_library_cache_entries(
+    // Resolve selected paths in one indexed query. The UI supplies IDs, never
+    // authority to delete a path. A stale or incomplete selection fails as a unit.
+    pub fn selected_media_paths(
         &self,
-        ids: &[String],
+        ids: &HashSet<String>,
+    ) -> Result<Vec<(String, Option<String>)>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT selected.value,COALESCE(d.path,c.path)
+             FROM json_each(?1) AS selected
+             LEFT JOIN downloads d ON d.id=selected.value
+             LEFT JOIN library_cache c ON c.id=selected.value
+             WHERE d.status='done' OR (d.id IS NULL AND c.id IS NOT NULL)",
+        )?;
+        let rows = stmt
+            .query_map([serde_json::to_string(ids)?], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        anyhow::ensure!(rows.len() == ids.len(), "Media selection changed");
+        Ok(rows)
+    }
+
+    pub fn remove_library_media(
+        &self,
+        ids: &HashSet<String>,
         paths: &[String],
+        playlists: &[PlaylistRecord],
     ) -> Result<()> {
-        if ids.is_empty() && paths.is_empty() {
+        if ids.is_empty() {
             return Ok(());
         }
-
         let mut conn = self.conn.lock();
-        let tx = conn
-            .transaction()
-            .context("failed to open library cache delete transaction")?;
-
-        if !ids.is_empty() {
-            let mut stmt = tx
-                .prepare("DELETE FROM library_cache WHERE id = ?1")
-                .context("failed to prepare library cache delete by id")?;
-            for id in ids {
-                stmt.execute(params![id])
-                    .context("failed to delete library cache row by id")?;
-            }
+        let tx = conn.transaction()?;
+        let requested = serde_json::to_string(ids)?;
+        let active: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM downloads WHERE id IN (SELECT value FROM json_each(?1)) AND status!='done')",
+            [&requested],|row|row.get(0))?;
+        anyhow::ensure!(!active, "Media selection changed");
+        for query in [
+            "DELETE FROM library_favorites WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM download_meta WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM downloads WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM library_cache WHERE id IN (SELECT value FROM json_each(?1))",
+        ] {
+            tx.execute(query, [&requested])?;
         }
-
         if !paths.is_empty() {
-            let mut stmt = tx
-                .prepare("DELETE FROM library_cache WHERE lower(path) = lower(?1)")
-                .context("failed to prepare library cache delete by path")?;
-            for path in paths {
-                stmt.execute(params![path])
-                    .context("failed to delete library cache row by path")?;
+            tx.execute("DELETE FROM library_cache WHERE path COLLATE NOCASE IN (SELECT value FROM json_each(?1))",
+                [serde_json::to_string(paths)?])?;
+        }
+        {
+            let mut update =
+                tx.prepare("UPDATE library_playlists SET item_ids=?1, updated_at=?2 WHERE id=?3")?;
+            for playlist in playlists {
+                let count = update.execute(params![
+                    serde_json::to_string(&playlist.item_ids)?,
+                    playlist.updated_at,
+                    playlist.id
+                ])?;
+                anyhow::ensure!(count == 1, "Playlist changed");
             }
         }
+        tx.commit()?;
+        Ok(())
+    }
 
-        tx.commit()
-            .context("failed to commit library cache delete transaction")?;
+    pub fn list_favorites(&self) -> Result<Vec<String>> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT id FROM library_favorites ORDER BY id")?;
+        let items = stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(items)
+    }
+
+    pub fn set_favorite(&self, id: &str, favorite: bool) -> Result<()> {
+        anyhow::ensure!(!id.is_empty() && id.len() <= 512, "Invalid media id");
+        if favorite {
+            self.conn.lock().execute(
+                "INSERT OR IGNORE INTO library_favorites(id) VALUES (?1)",
+                params![id],
+            )?;
+        } else {
+            self.conn
+                .lock()
+                .execute("DELETE FROM library_favorites WHERE id=?1", params![id])?;
+        }
         Ok(())
     }
 
@@ -1220,37 +1342,77 @@ impl Database {
         Ok(results)
     }
 
-    pub fn replace_playlists(&self, playlists: &[PlaylistRecord]) -> Result<()> {
+    // Persist the list order, cached badges and download associations together.
+    // Unchanged associations never touch a media row or its scan timestamp.
+    pub fn replace_playlists(
+        &self,
+        playlists: &[PlaylistRecord],
+        assignments: &std::collections::HashMap<&str, (&str, &str)>,
+    ) -> Result<()> {
         let mut conn = self.conn.lock();
-        let tx = conn
-            .transaction()
-            .context("failed to open playlist transaction")?;
-
-        tx.execute("DELETE FROM library_playlists", [])
-            .context("failed to clear playlists")?;
-
+        let tx = conn.transaction()?;
         {
-            let mut stmt = tx
-                .prepare(
-                    "INSERT INTO library_playlists (id, name, item_ids, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                )
-                .context("failed to prepare playlist insert")?;
+            let mut old = tx
+                .prepare("SELECT id FROM library_playlists")?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
+            let mut ids = std::collections::HashSet::new();
+            let mut stmt = tx.prepare(
+                "INSERT INTO library_playlists (id,name,item_ids,created_at,updated_at)
+                 VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(id) DO UPDATE SET name=excluded.name,item_ids=excluded.item_ids,
+                 created_at=excluded.created_at,updated_at=excluded.updated_at
+                 WHERE (name,item_ids,created_at,updated_at) IS NOT (?2,?3,?4,?5)",
+            )?;
             for playlist in playlists {
-                let item_ids_json = serde_json::to_string(&playlist.item_ids)
-                    .context("failed to serialize playlist items")?;
+                anyhow::ensure!(
+                    !playlist.id.trim().is_empty() && ids.insert(&playlist.id),
+                    "Invalid or repeated playlist id"
+                );
+                old.remove(&playlist.id);
                 stmt.execute(params![
-                    &playlist.id,
-                    &playlist.name,
-                    item_ids_json,
-                    &playlist.created_at,
-                    &playlist.updated_at
-                ])
-                .context("failed to insert playlist")?;
+                    playlist.id,
+                    playlist.name,
+                    serde_json::to_string(&playlist.item_ids)?,
+                    playlist.created_at,
+                    playlist.updated_at
+                ])?;
+            }
+            for id in old {
+                tx.execute("DELETE FROM library_playlists WHERE id=?1", params![id])?;
             }
         }
-
-        tx.commit()
-            .context("failed to commit playlist transaction")?;
+        // Read only the columns used in the comparison, never the artwork or URL.
+        for (query, update) in [
+            (
+                "SELECT id, playlist_id, playlist_name FROM downloads",
+                "UPDATE downloads SET playlist_id=?2, playlist_name=?3 WHERE id=?1",
+            ),
+            (
+                "SELECT id, playlist_id, playlist_name FROM library_cache",
+                "UPDATE library_cache SET playlist_id=?2, playlist_name=?3 WHERE id=?1",
+            ),
+        ] {
+            let mut changed = Vec::new();
+            {
+                let mut stmt = tx.prepare(query)?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    let id = row.get_ref(0)?.as_str()?;
+                    let (playlist, name) = assignments.get(id).copied().unzip();
+                    if row.get_ref(1)?.as_str_or_null()? != playlist
+                        || row.get_ref(2)?.as_str_or_null()? != name
+                    {
+                        changed.push((id.to_owned(), playlist, name));
+                    }
+                }
+            }
+            let mut stmt = tx.prepare(update)?;
+            for (item, playlist, name) in changed {
+                stmt.execute(params![item, playlist, name])?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -1277,7 +1439,8 @@ impl Database {
     }
 
     pub fn upsert_folder(&self, folder: &FolderRecord) -> Result<()> {
-        let conn = self.conn.lock();
+        let mut db = self.conn.lock();
+        let conn = db.transaction()?;
         conn.execute(
             r#"INSERT INTO library_folders (id, name, kind, path, created_at, updated_at)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
@@ -1297,23 +1460,24 @@ impl Database {
             ],
         )
         .context("failed to insert or update folder")?;
+        conn.execute("UPDATE downloads SET folder_name=?2, folder_path=?3, folder_kind=?4 WHERE folder_id=?1",
+            params![folder.id, folder.name, folder.path, folder.kind])?;
+        conn.execute("UPDATE library_cache SET folder_name=?2, folder_path=?3, folder_kind=?4 WHERE folder_id=?1",
+            params![folder.id, folder.name, folder.path, folder.kind])?;
+        conn.commit()?;
         Ok(())
     }
 
     pub fn delete_folder(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute("DELETE FROM library_folders WHERE id = ?1", params![id])
-            .context("failed to delete folder")?;
-        Ok(())
-    }
-
-    pub fn clear_folder_references(&self, id: &str) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE downloads SET folder_id = NULL, folder_name = NULL, folder_path = NULL, folder_kind = NULL WHERE folder_id = ?1",
-            params![id],
-        )
-        .context("failed to clear folder references")?;
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        anyhow::ensure!(
+            tx.execute("DELETE FROM library_folders WHERE id = ?1", [id])? == 1,
+            "Dossier introuvable"
+        );
+        tx.execute("UPDATE downloads SET folder_id = NULL, folder_name = NULL, folder_path = NULL, folder_kind = NULL WHERE folder_id = ?1", [id])?;
+        tx.execute("UPDATE library_cache SET folder_id = NULL, folder_name = NULL, folder_path = NULL, folder_kind = NULL WHERE folder_id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1367,49 +1531,33 @@ impl Database {
         }
     }
 
-    pub fn update_download_playlist(
+    pub fn associate_media(
         &self,
         id: &str,
-        playlist_id: Option<&str>,
-        playlist_name: Option<&str>,
-    ) -> Result<bool> {
-        let conn = self.conn.lock();
-        let updated_at = utc_now_string();
-        let rows = conn
-            .execute(
-                "UPDATE downloads SET playlist_id = ?2, playlist_name = ?3, updated_at = ?4 WHERE id = ?1",
-                params![id, playlist_id, playlist_name, updated_at],
-            )
-            .context("failed to update download playlist association")?;
-        Ok(rows > 0)
-    }
-
-    pub fn update_download_folder(&self, id: &str, folder: Option<&FolderRecord>) -> Result<bool> {
-        let conn = self.conn.lock();
-        let updated_at = utc_now_string();
-        let (folder_id, folder_name, folder_path, folder_kind) = match folder {
-            Some(record) => (
-                Some(record.id.as_str()),
-                Some(record.name.as_str()),
-                Some(record.path.as_str()),
-                Some(record.kind.as_str()),
-            ),
+        folder: Option<&FolderRecord>,
+        path: Option<&str>,
+    ) -> Result<()> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        let (folder_id, name, folder_path, kind) = match folder {
+            Some(f) => (Some(&f.id), Some(&f.name), Some(&f.path), Some(&f.kind)),
             None => (None, None, None, None),
         };
-
-        let rows = conn
-            .execute(
-                "UPDATE downloads SET folder_id = ?2, folder_name = ?3, folder_path = ?4, folder_kind = ?5, updated_at = ?6 WHERE id = ?1",
-                params![id, folder_id, folder_name, folder_path, folder_kind, updated_at],
-            )
-            .context("failed to update download folder association")?;
-        Ok(rows > 0)
+        let downloads = tx.execute(
+            "UPDATE downloads SET folder_id=?2, folder_name=?3, folder_path=?4, folder_kind=?5, path=COALESCE(?6,path), updated_at=?7 WHERE id=?1",
+            params![id, folder_id, name, folder_path, kind, path, utc_now_string()])?;
+        let cached = tx.execute(
+            "UPDATE library_cache SET folder_id=?2, folder_name=?3, folder_path=?4, folder_kind=?5, path=COALESCE(?6,path) WHERE id=?1",
+            params![id, folder_id, name, folder_path, kind, path])?;
+        anyhow::ensure!(downloads + cached > 0, "Média introuvable");
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn get_preferences(&self) -> Result<Option<PreferencesRecord>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT out_dir, audio_dir, video_dir, audio_default, video_default, download_quality, theme, lang, lang_auto, updates_auto, filename_tpl, norm_loudness, telemetry, saved_at FROM prefs WHERE id = 1 LIMIT 1",
+            "SELECT out_dir, audio_dir, video_dir, audio_default, video_default, download_quality, theme, lang, lang_auto, updates_auto, filename_tpl, norm_loudness, telemetry, saved_at, parallel_downloads FROM prefs WHERE id = 1 LIMIT 1",
         )?;
         let record = stmt
             .query_row([], |row| {
@@ -1430,6 +1578,7 @@ impl Database {
                     norm_loudness: row.get::<_, Option<i64>>(11)?,
                     telemetry: row.get::<_, Option<i64>>(12)?,
                     saved_at: row.get(13)?,
+                    parallel_downloads: row.get::<_, i64>(14)?.clamp(1, 4) as u8,
                 })
             })
             .optional()?;
@@ -1455,7 +1604,8 @@ impl Database {
                 filename_tpl,
                 norm_loudness,
                 telemetry,
-                saved_at
+                saved_at,
+                parallel_downloads
             ) VALUES (
                 1,
                 ?1,
@@ -1471,7 +1621,8 @@ impl Database {
                 ?11,
                 ?12,
                 ?13,
-                ?14
+                ?14,
+                ?15
             )
             ON CONFLICT(id) DO UPDATE SET
                 out_dir = excluded.out_dir,
@@ -1487,7 +1638,8 @@ impl Database {
                 filename_tpl = excluded.filename_tpl,
                 norm_loudness = excluded.norm_loudness,
                 telemetry = excluded.telemetry,
-                saved_at = excluded.saved_at
+                saved_at = excluded.saved_at,
+                parallel_downloads = excluded.parallel_downloads
             "#,
             params![
                 prefs.out_dir.as_deref(),
@@ -1503,7 +1655,8 @@ impl Database {
                 prefs.filename_tpl.as_deref(),
                 prefs.norm_loudness,
                 prefs.telemetry,
-                saved_at
+                saved_at,
+                prefs.parallel_downloads.clamp(1, 4)
             ],
         )
         .context("failed to upsert preferences")?;
@@ -1602,8 +1755,14 @@ impl Database {
 }
 
 pub fn resolve_data_dir() -> Result<PathBuf> {
-    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
+    #[cfg(debug_assertions)]
+    if let Some(root) = std::env::var_os("KAVA_TEST_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
     {
+        return Ok(root);
+    }
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava") {
         return Ok(project_dirs.data_dir().to_path_buf());
     }
 
@@ -1614,5 +1773,54 @@ pub fn resolve_data_dir() -> Result<PathBuf> {
 }
 
 pub fn utc_now_string() -> String {
-    Utc::now().to_rfc3339()
+    OffsetDateTime::now_utc()
+        .format(&Rfc3339)
+        .expect("current UTC date fits RFC3339")
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn migration_keeps_data_and_a_verified_copy_and_runs_only_once() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let current = Database::open_in(root.path())?;
+        assert!(!root.path().join("backups").exists());
+        {
+            let conn = current.conn.lock();
+            conn.execute_batch("DROP INDEX active_queue_time;
+                ALTER TABLE downloads DROP COLUMN queue_hidden;
+                ALTER TABLE prefs DROP COLUMN parallel_downloads;
+                DROP TABLE library_favorites;
+                INSERT INTO prefs (id, lang, audio_dir) VALUES (1,'fr','D:/Musique');
+                INSERT INTO downloads (id, title, kind, status, source, url, created_at, updated_at)
+                    VALUES ('one','Été','audio','done','youtube','https://example.org','2026-01-01','2026-01-01');
+                INSERT INTO library_playlists VALUES ('list','Favoris','[\"one\"]','2026-01-01','2026-01-01');
+                PRAGMA user_version=0;")?;
+        }
+        drop(current);
+        for _ in 0..2 {
+            let db = Database::open_in(root.path())?;
+            assert_eq!(db.list_downloads()?[0].title.as_deref(), Some("Été"));
+            assert_eq!(db.list_playlists()?[0].item_ids, vec!["one"]);
+            let prefs = db.get_preferences()?.unwrap();
+            assert_eq!(prefs.parallel_downloads, 2);
+            assert_eq!(prefs.audio_dir.as_deref(), Some("D:/Musique"));
+            assert!(db.list_favorites()?.is_empty());
+            let backups = std::fs::read_dir(root.path().join("backups"))?
+                .collect::<std::io::Result<Vec<_>>>()?;
+            assert_eq!(backups.len(), 1);
+            let backup = Connection::open(backups[0].path())?;
+            assert_eq!(
+                backup.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
+                0
+            );
+            assert_eq!(
+                backup.query_row("SELECT title FROM downloads", [], |r| r.get::<_, String>(0))?,
+                "Été"
+            );
+        }
+        Ok(())
+    }
 }

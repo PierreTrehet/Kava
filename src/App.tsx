@@ -1,28 +1,53 @@
-import { startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState
+} from 'react';
 import { toast } from 'sonner';
+import { useLibraryNavigation } from '@/store/libraryNavigation';
+import { useFavoriteStore } from '@/store/favoriteStore';
 import { AppShell } from '@/components/layout/AppShell';
 import { PlaybackBar } from '@/components/player/PlaybackBar';
+import { useMiniPlayer } from '@/hooks/useMiniPlayer';
 import { useShortcut } from '@/hooks/useShortcut';
 import type { AppView } from '@/types/app';
 import { DownloadsPage } from '@/pages/Downloads/DownloadsPage';
-import { LibraryPage } from '@/pages/Library/LibraryPage';
-import { SettingsPage } from '@/pages/Settings/SettingsPage';
-import type { QueueItem } from '@/pages/Downloads/types';
 import type { DownloadJob } from '@/lib/ipc';
 import { useConversionStore } from '@/store/conversionStore';
 import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { usePlayerStore } from '@/store/playerStore';
+import { useVideoStore } from '@/store/videoStore';
+import {
+  hasPlatformEngine,
+  checkPlatforms,
+  probeOnStartup
+} from '@/lib/platformChecks';
 import { useQueueStore } from '@/store/queueStore';
 import { useRuntimeHealthStore } from '@/store/runtimeHealthStore';
-import { i18n } from '@/lib/i18n';
-import { resolveSourceLabel as resolveSourceDisplay } from '@/lib/sourceLabels';
-import {
-  isTauriApp,
-  setMiniPlayerWindow,
-  setWindowAlwaysOnTop,
-  setWindowTransitionsDisabled
-} from '@/lib/tauri';
+import { i18n, setAppLanguage } from '@/lib/i18n';
+import { librarySource } from '@/lib/sourceLabels';
+import { isTauriApp, setWindowTransitionsDisabled } from '@/lib/tauri';
+
+const QueueDrawer = lazy(() =>
+  import('@/components/player/NowPlayingPanel').then((m) => ({
+    default: m.QueueDrawer
+  }))
+);
+const VideoPlayer = lazy(() => import('@/components/player/VideoPlayer'));
+const LibraryPage = lazy(() =>
+  import('@/pages/Library/LibraryPage').then((m) => ({
+    default: m.LibraryPage
+  }))
+);
+const SettingsPage = lazy(() =>
+  import('@/pages/Settings/SettingsPage').then((m) => ({
+    default: m.SettingsPage
+  }))
+);
 
 const resolveBrowserView = (hash: string): AppView => {
   switch (hash.replace(/^#/, '').trim()) {
@@ -36,28 +61,11 @@ const resolveBrowserView = (hash: string): AppView => {
   }
 };
 
-const normalizeLibrarySource = (
-  value?: DownloadJob['source']
-): LibraryEntry['source'] => {
-  switch ((value ?? '').toLowerCase().trim()) {
-    case 'youtube':
-    case 'soundcloud':
-    case 'tiktok':
-    case 'twitch':
-    case 'instagram':
-    case 'twitter':
-    case 'rss':
-      return (value ?? '').toLowerCase().trim() as LibraryEntry['source'];
-    default:
-      return 'unknown';
-  }
-};
-
 const fallbackTitleFromPath = (path: string) => {
   const normalized = path.replace(/\\/g, '/');
   const filename = normalized.split('/').pop() ?? '';
   const stem = filename.replace(/\.[^.]+$/, '').trim();
-  return stem || 'Sans titre';
+  return stem || i18n.t('common.labels.untitled');
 };
 
 const createLibraryEntryFromDownloadJob = (
@@ -67,17 +75,15 @@ const createLibraryEntryFromDownloadJob = (
     return null;
   }
 
-  const source = normalizeLibrarySource(job.source);
   const webpageUrl = job.webpage_url ?? job.url ?? undefined;
 
   return {
     id: job.id,
     videoId: job.video_id ?? job.id,
-    source,
-    sourceLabel: resolveSourceDisplay(source, webpageUrl ?? null),
+    ...librarySource(job.source, webpageUrl),
     kind: job.target,
     title: job.title?.trim() || fallbackTitleFromPath(job.path),
-    uploader: job.uploader?.trim() || 'Inconnu',
+    uploader: job.uploader?.trim() || '',
     licenseLabel: job.license_label ?? undefined,
     path: job.path,
     artworkPath: job.thumb_url ?? undefined,
@@ -95,34 +101,61 @@ const createLibraryEntryFromDownloadJob = (
 };
 
 function App() {
-  const getViewport = () => ({
-    width: typeof window === 'undefined' ? 1280 : window.innerWidth,
-    height: typeof window === 'undefined' ? 800 : window.innerHeight
-  });
-
-  const initialViewport = getViewport();
-
   const [activeView, setActiveView] = useState<AppView>(() =>
     isTauriApp() ? 'downloads' : resolveBrowserView(window.location.hash)
   );
-  const [supplementCollapsed, setSupplementCollapsed] = useState(false);
-  const [miniPlayerPinned, setMiniPlayerPinned] = useState(false);
-  const [miniPlayerAlwaysOnTop, setMiniPlayerAlwaysOnTop] = useState(false);
-  const [viewport, setViewport] = useState(initialViewport);
-  const appliedMiniModeRef = useRef(false);
-  const viewportRef = useRef(initialViewport);
-  const resizeFrameRef = useRef<number | null>(null);
-  const [selectedQueueItem, setSelectedQueueItem] = useState<QueueItem | null>(null);
-  const [librarySupplementPane, setLibrarySupplementPane] = useState<ReactNode | null>(null);
-  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(null);
+  const [queueOpen, setQueueOpen] = useState(false);
+  const showQueue = useCallback(() => setQueueOpen(true), []);
+  const showCurrent = useCallback(() => {
+    useLibraryNavigation.getState().go({ type: 'listening' });
+    setActiveView('library');
+    setQueueOpen(false);
+  }, []);
+  const goToDownloads = useCallback(() => setActiveView('downloads'), []);
+  useEffect(() => {
+    void useFavoriteStore
+      .getState()
+      .hydrate()
+      .catch(() => toast.error(i18n.t('library.page.errors.loadFailed')));
+  }, []);
+  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(
+    null
+  );
   const [libraryVisited, setLibraryVisited] = useState(false);
+  const [settingsVisited, setSettingsVisited] = useState(false);
+  const [systemRequest, setSystemRequest] = useState(0);
+  const [downloadsRequest, setDownloadsRequest] = useState(0);
+  const openDownloadSettings = useCallback(() => {
+    setActiveView('settings');
+    setDownloadsRequest((value) => value + 1);
+  }, []);
+  const openTools = useCallback(() => {
+    setActiveView('settings');
+    setSystemRequest((value) => value + 1);
+  }, []);
   const completedDownloadIdsRef = useRef<Set<string> | null>(null);
   const completedConversionIdsRef = useRef<Set<string> | null>(null);
 
+  const videoOpen = useVideoStore((state) => Boolean(state.current));
+  const videoForeground = useVideoStore(
+    (state) => Boolean(state.current) && !state.floating
+  );
+  const navigate = useCallback((view: AppView) => {
+    const video = useVideoStore.getState();
+    if (video.current && !video.floating) video.close();
+    setActiveView(view);
+  }, []);
   const currentPlaybackId = usePlayerStore((state) => state.currentId);
-  const playbackQueueLength = usePlayerStore((state) => state.queue.length);
+  const mini = useMiniPlayer(
+    Boolean(currentPlaybackId),
+    videoOpen,
+    videoForeground
+  );
   const hydrateLibrary = useLibraryStore((state) => state.hydrate);
-  const refreshLibrarySnapshot = useLibraryStore((state) => state.refreshSnapshot);
+  const libraryReady = useLibraryStore((state) => state.hydrated);
+  const needsRescan = useLibraryStore((state) => state.needsRescan);
+  const rescanLibrary = useLibraryStore((state) => state.rescanInBackground);
+  const initialScan = useRef(false);
   const upsertLibraryEntry = useLibraryStore((state) => state.upsert);
   const markLibraryRescanNeeded = useLibraryStore(
     (state) => state.markRescanNeeded
@@ -131,87 +164,86 @@ function App() {
   const updatesAuto = usePreferencesStore((state) => state.updatesAuto);
   const hydratePreferences = usePreferencesStore((state) => state.hydrate);
   const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
-  const queueJobs = useQueueStore((state) => state.jobs);
-  const conversionJobs = useConversionStore((state) => state.jobs);
-  const runtimeSnapshot = useRuntimeHealthStore((state) => state.snapshot);
-  const checkRuntime = useRuntimeHealthStore((state) => state.check);
-  const startupToastShown = useRuntimeHealthStore(
-    (state) => state.startupToastShown
-  );
-  const markStartupToastShown = useRuntimeHealthStore(
-    (state) => state.markStartupToastShown
-  );
-  const resetStartupToast = useRuntimeHealthStore(
-    (state) => state.resetStartupToast
-  );
-  const hasPlaybackContext = Boolean(currentPlaybackId) || playbackQueueLength > 0;
-  const autoMiniPlayer =
-    hasPlaybackContext && (viewport.width < 980 || viewport.height < 580);
-  const miniPlayerMode = miniPlayerPinned || autoMiniPlayer;
-  const miniPlayerCompact = miniPlayerMode && viewport.width < 430;
+  const queueJobs = useQueueStore((state) => state.completed);
+  const conversionJobs = useConversionStore((state) => state.completed);
+  const maintain = useRuntimeHealthStore((state) => state.maintain);
+  useShortcut('ctrl+j', () => navigate('downloads'));
+  useShortcut('ctrl+l', () => {
+    useLibraryNavigation.getState().go({ type: 'media' });
+    navigate('library');
+  });
+  useShortcut(['ctrl+;', 'ctrl+,'], () => navigate('settings'));
 
-  useShortcut('ctrl+j', () => setActiveView('downloads'));
-  useShortcut('ctrl+l', () => setActiveView('library'));
-  useShortcut(['ctrl+;', 'ctrl+,'], () => setActiveView('settings'));
-
-  const handleNavigate = (view: AppView) => {
-    setActiveView(view);
-    if (view !== 'downloads') {
-      setSelectedQueueItem(null);
-    }
-  };
-
-  const shouldRenderLibrary = libraryVisited || activeView === 'library';
-
-  let content: JSX.Element = <div />;
-  let supplement: ReactNode | undefined;
-
-  if (activeView === 'settings') {
-    content = <SettingsPage />;
-  } else {
-    content = (
-      <div className="relative flex h-full min-h-0 flex-1">
-        {activeView === 'downloads' ? (
-          <div className="absolute inset-0 min-h-0">
-            <DownloadsPage
-              selectedItem={selectedQueueItem}
-              onSelectItem={setSelectedQueueItem}
-            />
-          </div>
-        ) : null}
-        {shouldRenderLibrary ? (
-          <div
-            className={
-              activeView === 'library'
-                ? 'absolute inset-0 min-h-0'
-                : 'pointer-events-none invisible absolute inset-0 min-h-0'
-            }
-            aria-hidden={activeView !== 'library'}
-          >
+  const panelClass = (view: AppView) =>
+    !videoForeground && activeView === view
+      ? 'absolute inset-0 flex min-h-0 flex-col'
+      : 'invisible pointer-events-none absolute inset-0 flex min-h-0 flex-col';
+  const fallback = <p role="status">{i18n.t('common.states.loading')}</p>;
+  const content = (
+    <div className="relative flex h-full min-h-0 flex-1">
+      <div
+        className={panelClass('downloads')}
+        inert={videoForeground || activeView !== 'downloads'}
+      >
+        <DownloadsPage
+          onOpenTools={openTools}
+          active={activeView === 'downloads'}
+          onOpenSettings={openDownloadSettings}
+        />
+      </div>
+      {(libraryVisited || activeView === 'library') && (
+        <div
+          className={panelClass('library')}
+          inert={videoForeground || activeView !== 'library'}
+        >
+          <Suspense fallback={fallback}>
             <LibraryPage
-              onRightPaneChange={setLibrarySupplementPane}
+              onOpenQueue={showQueue}
+              onDownloads={goToDownloads}
+              onMiniPlayer={mini.toggle}
               onPrimarySelectionChange={setLibrarySelectedId}
             />
-          </div>
-        ) : null}
-      </div>
-    );
-
-    if (activeView === 'library') {
-      supplement = librarySupplementPane ?? undefined;
-    }
-  }
+          </Suspense>
+        </div>
+      )}
+      {(settingsVisited || activeView === 'settings') && (
+        <div
+          className={panelClass('settings')}
+          inert={videoForeground || activeView !== 'settings'}
+        >
+          <Suspense fallback={fallback}>
+            <SettingsPage
+              active={activeView === 'settings'}
+              onManageFolders={() => {
+                useLibraryNavigation.getState().go({ type: 'folders' });
+                setActiveView('library');
+              }}
+              systemRequest={systemRequest}
+              downloadsRequest={downloadsRequest}
+            />
+          </Suspense>
+        </div>
+      )}
+      {videoOpen && (
+        <Suspense fallback={fallback}>
+          <VideoPlayer />
+        </Suspense>
+      )}
+    </div>
+  );
 
   useEffect(() => {
     if (activeView === 'library') {
       setLibraryVisited(true);
+    } else if (activeView === 'settings') {
+      setSettingsVisited(true);
     }
   }, [activeView]);
 
   useEffect(() => {
-    if (i18n.language !== language) {
-      void i18n.changeLanguage(language);
-    }
+    void setAppLanguage(language).catch((error) =>
+      console.error('Language unavailable', error)
+    );
   }, [language]);
 
   useEffect(() => {
@@ -221,48 +253,6 @@ function App() {
 
     void setWindowTransitionsDisabled(true);
   }, []);
-
-  useEffect(() => {
-    const handleResize = () => {
-      if (resizeFrameRef.current !== null) {
-        window.cancelAnimationFrame(resizeFrameRef.current);
-      }
-
-      resizeFrameRef.current = window.requestAnimationFrame(() => {
-        resizeFrameRef.current = null;
-        const nextViewport = getViewport();
-        const previousViewport = viewportRef.current;
-        if (
-          previousViewport.width === nextViewport.width &&
-          previousViewport.height === nextViewport.height
-        ) {
-          return;
-        }
-        viewportRef.current = nextViewport;
-        startTransition(() => {
-          setViewport(nextViewport);
-        });
-      });
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => {
-      if (resizeFrameRef.current !== null) {
-        window.cancelAnimationFrame(resizeFrameRef.current);
-      }
-      window.removeEventListener('resize', handleResize);
-    };
-  }, []);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('kava-mini-player', miniPlayerMode);
-    document.body.classList.toggle('kava-mini-player', miniPlayerMode);
-
-    return () => {
-      document.documentElement.classList.remove('kava-mini-player');
-      document.body.classList.remove('kava-mini-player');
-    };
-  }, [miniPlayerMode]);
 
   useEffect(() => {
     if (isTauriApp()) {
@@ -291,12 +281,6 @@ function App() {
   }, [activeView]);
 
   useEffect(() => {
-    if (activeView !== 'library') {
-      setSupplementCollapsed(false);
-    }
-  }, [activeView]);
-
-  useEffect(() => {
     if (!preferencesHydrated) {
       hydratePreferences().catch((error) => {
         console.error('app: failed to hydrate preferences', error);
@@ -317,9 +301,19 @@ function App() {
   }, [hydrateLibrary]);
 
   useEffect(() => {
-    const completedIds = new Set(
-      queueJobs.filter((job) => job.state === 'done').map((job) => job.id)
-    );
+    if (!libraryReady || (initialScan.current && !needsRescan)) return;
+    // Coalesce completions that arrive in quick succession. Keep first paint
+    // independent of folder enumeration and delay disk work until hydration.
+    const timer = window.setTimeout(() => {
+      initialScan.current = true;
+      void rescanLibrary({ force: true });
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [libraryReady, needsRescan, rescanLibrary]);
+
+  useEffect(() => {
+    if (!queueJobs) return;
+    const completedIds = new Set(queueJobs.map((job) => job.id));
     if (completedDownloadIdsRef.current === null) {
       completedDownloadIdsRef.current = completedIds;
       return;
@@ -327,45 +321,24 @@ function App() {
 
     const previousCompletedIds = completedDownloadIdsRef.current;
     const newCompletedJobs = queueJobs.filter(
-      (job) => job.state === 'done' && !previousCompletedIds?.has(job.id)
+      (job) => !previousCompletedIds.has(job.id)
     );
     completedDownloadIdsRef.current = completedIds;
     if (newCompletedJobs.length > 0) {
-      let needsSnapshotRefresh = false;
-
       for (const job of newCompletedJobs) {
         const entry = createLibraryEntryFromDownloadJob(job);
-        if (!entry) {
-          needsSnapshotRefresh = true;
-          continue;
-        }
-        upsertLibraryEntry(entry);
-        needsSnapshotRefresh = true;
-      }
-
-      if (needsSnapshotRefresh) {
-        refreshLibrarySnapshot().catch((error) => {
-          console.error(
-            'app: failed to refresh library snapshot after download completion',
-            error
-          );
-          markLibraryRescanNeeded();
-        });
+        // A single completed download already carries every display field.
+        // Playlist jobs have multiple files and need one coalesced disk scan.
+        if (entry && libraryReady) upsertLibraryEntry(entry);
+        else markLibraryRescanNeeded();
+        if (job.playlist_total) markLibraryRescanNeeded();
       }
     }
-  }, [
-    markLibraryRescanNeeded,
-    queueJobs,
-    refreshLibrarySnapshot,
-    upsertLibraryEntry
-  ]);
+  }, [libraryReady, markLibraryRescanNeeded, queueJobs, upsertLibraryEntry]);
 
   useEffect(() => {
-    const completedIds = new Set(
-      conversionJobs
-        .filter((job) => job.status === 'done')
-        .map((job) => job.id)
-    );
+    if (!conversionJobs) return;
+    const completedIds = new Set(conversionJobs.map((job) => job.id));
     if (completedConversionIdsRef.current === null) {
       completedConversionIdsRef.current = completedIds;
       return;
@@ -381,157 +354,85 @@ function App() {
   }, [conversionJobs, markLibraryRescanNeeded]);
 
   useEffect(() => {
-    if (!preferencesHydrated) {
-      return;
-    }
+    if (!preferencesHydrated || !hasPlatformEngine()) return;
+    // One local check per launch. Only refresh public notices automatically
+    // when the user accepts background updates.
+    const id = window.setTimeout(() => checkPlatforms(updatesAuto), 1250);
+    // Additional sample URLs are only contacted when explicitly opted in.
+    const samples = window.setTimeout(probeOnStartup, 15000);
+    return () => {
+      window.clearTimeout(id);
+      window.clearTimeout(samples);
+    };
+  }, [preferencesHydrated, updatesAuto]);
+
+  useEffect(() => {
+    if (!preferencesHydrated || !isTauriApp()) return;
     if (!updatesAuto) {
-      resetStartupToast();
+      void maintain('status').catch(() => undefined);
       return;
     }
-    const runtimeTimer = window.setTimeout(() => {
-      checkRuntime(true).catch((error) => {
-        console.error('app: failed to check runtime dependencies', error);
-      });
-    }, 4500);
-
-    return () => {
-      window.clearTimeout(runtimeTimer);
-    };
-  }, [checkRuntime, preferencesHydrated, resetStartupToast, updatesAuto]);
-
-  useEffect(() => {
-    if (!updatesAuto || startupToastShown || !runtimeSnapshot?.remoteChecked) {
-      return;
-    }
-
-    const issues: string[] = [];
-    if (!runtimeSnapshot.ytDlp.present) {
-      issues.push(i18n.t('settings.system.startupIssues.ytdlpMissing'));
-    } else if (runtimeSnapshot.ytDlp.updateAvailable) {
-      issues.push(
-        i18n.t('settings.system.startupIssues.ytdlpOutdated', {
-          version: runtimeSnapshot.ytDlp.latestVersion ?? 'latest'
-        })
-      );
-    }
-    if (!runtimeSnapshot.ffmpeg.present) {
-      issues.push(i18n.t('settings.system.startupIssues.ffmpegMissing'));
-    }
-    if (!runtimeSnapshot.mpv.present) {
-      issues.push(i18n.t('settings.system.startupIssues.mpvMissing'));
-    }
-
-    if (issues.length === 0) {
-      return;
-    }
-
-    toast.warning(i18n.t('settings.system.startupIssues.title'), {
-      id: 'runtime-startup-health',
-      description: issues.join(' ')
-    });
-    markStartupToastShown();
-  }, [markStartupToastShown, runtimeSnapshot, startupToastShown, updatesAuto]);
-
-  const handleToggleMiniPlayer = async () => {
-    const previousPinned = miniPlayerPinned;
-    const nextMiniState = !miniPlayerMode;
-    appliedMiniModeRef.current = nextMiniState;
-    startTransition(() => {
-      setMiniPlayerPinned(nextMiniState);
-    });
-
-    const success = await setMiniPlayerWindow(nextMiniState);
-    if (!success) {
-      appliedMiniModeRef.current = miniPlayerMode;
-      startTransition(() => {
-        setMiniPlayerPinned(previousPinned);
-      });
-      toast.error(i18n.t('playbackBar.windowToggleFailed'));
-      return;
-    }
-  };
-
-  const handleToggleMiniPlayerAlwaysOnTop = async () => {
-    const nextValue = !miniPlayerAlwaysOnTop;
-    const success = await setWindowAlwaysOnTop(nextValue);
-    if (!success) {
-      toast.error(i18n.t('playbackBar.pinToggleFailed'));
-      return;
-    }
-    setMiniPlayerAlwaysOnTop(nextValue);
-  };
-
-  useEffect(() => {
-    if (!isTauriApp()) {
-      return;
-    }
-    if (appliedMiniModeRef.current === miniPlayerMode) {
-      return;
-    }
-
-    let cancelled = false;
-    const syncMiniPlayerWindow = async () => {
-      const success = await setMiniPlayerWindow(miniPlayerMode);
-      if (!success) {
-        toast.error(i18n.t('playbackBar.windowToggleFailed'));
-        return;
-      }
-      if (!cancelled) {
-        appliedMiniModeRef.current = miniPlayerMode;
+    let stopped = false;
+    let timer: number;
+    const run = async () => {
+      if (stopped) return;
+      try {
+        const result = await maintain('automatic');
+        if (stopped) return;
+        // Rust owns eligibility, including the one-hour retry for an offline source.
+        const next = result.nextCheckAt;
+        if (next)
+          timer = window.setTimeout(
+            run,
+            Math.min(
+              7 * 86400000,
+              Math.max(60000, next * 1000 - Date.now() + 1000)
+            )
+          );
+      } catch (error) {
+        if (!stopped && (error as Error).message !== 'UPDATE_CANCELLED')
+          timer = window.setTimeout(run, 3600000);
       }
     };
-
-    void syncMiniPlayerWindow();
+    timer = window.setTimeout(run, 4500);
     return () => {
-      cancelled = true;
+      stopped = true;
+      window.clearTimeout(timer);
     };
-  }, [miniPlayerMode]);
-
-  useEffect(() => {
-    if (!isTauriApp()) {
-      return;
-    }
-    void setWindowAlwaysOnTop(miniPlayerMode && miniPlayerAlwaysOnTop);
-  }, [miniPlayerAlwaysOnTop, miniPlayerMode]);
-
-  if (miniPlayerMode) {
-    return (
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[#194f3d]">
-        <PlaybackBar
-          miniMode
-          miniCompact={miniPlayerCompact}
-          miniModeForced={miniPlayerPinned}
-          onToggleMiniMode={handleToggleMiniPlayer}
-          miniPlayerAlwaysOnTop={miniPlayerAlwaysOnTop}
-          onToggleMiniPlayerAlwaysOnTop={handleToggleMiniPlayerAlwaysOnTop}
-          preferredEntryId={activeView === 'library' ? librarySelectedId : null}
-        />
-      </div>
-    );
-  }
+  }, [maintain, preferencesHydrated, updatesAuto]);
 
   return (
-    <AppShell
-      activeView={activeView}
-      onNavigate={handleNavigate}
-      content={content}
-      supplement={supplement}
-      footerPlayer={
-        <PlaybackBar
-          miniMode={false}
-          miniCompact={false}
-          miniModeForced={miniPlayerPinned}
-          onToggleMiniMode={handleToggleMiniPlayer}
-          miniPlayerAlwaysOnTop={miniPlayerAlwaysOnTop}
-          onToggleMiniPlayerAlwaysOnTop={handleToggleMiniPlayerAlwaysOnTop}
-          preferredEntryId={activeView === 'library' ? librarySelectedId : null}
-        />
-      }
-      contentBare={activeView === 'settings'}
-      sidebarCollapsed
-      supplementCollapsed={supplementCollapsed}
-      onToggleSupplement={() => setSupplementCollapsed((value) => !value)}
-    />
+    <>
+      <AppShell
+        activeView={activeView}
+        onNavigate={navigate}
+        videoForeground={videoForeground}
+        mini={mini.useNativeFrame}
+        content={content}
+        footerPlayer={
+          <PlaybackBar
+            onOpenQueue={showQueue}
+            onListen={showCurrent}
+            miniMode={mini.active}
+            miniModeForced={mini.requested}
+            onToggleMiniMode={mini.toggle}
+            miniPlayerAlwaysOnTop={mini.pinned}
+            onToggleMiniPlayerAlwaysOnTop={mini.togglePin}
+            preferredEntryId={
+              activeView === 'library' ? librarySelectedId : null
+            }
+          />
+        }
+      />
+      {queueOpen && !videoForeground && !mini.useNativeFrame && (
+        <Suspense fallback={null}>
+          <QueueDrawer
+            onClose={() => setQueueOpen(false)}
+            onListen={showCurrent}
+          />
+        </Suspense>
+      )}
+    </>
   );
 }
 

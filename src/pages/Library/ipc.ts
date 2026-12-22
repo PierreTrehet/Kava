@@ -1,18 +1,12 @@
-import { invoke } from "@tauri-apps/api/tauri";
-import {
-  getBrowserCommandStatus,
-  getBrowserLibraryItems,
-  getBrowserLibraryPlaylists,
-  saveBrowserLibraryPlaylists
-} from "@/lib/browserMocks";
-import { isTauriApp } from "@/lib/tauri";
+import type { PlaylistEdit, PlaylistReceipt } from '@/lib/playlistChanges';
+import { invokeCommand } from '@/lib/invokeCommand';
 
 export type LibraryItemDTO = {
   id: string;
   videoId?: string | null;
   source: string;
   sourceLabel?: string | null;
-  kind: "audio" | "video";
+  kind: 'audio' | 'video';
   title: string;
   uploader: string;
   licenseLabel?: string | null;
@@ -27,7 +21,7 @@ export type LibraryItemDTO = {
   folderId?: string | null;
   folderName?: string | null;
   folderPath?: string | null;
-  folderKind?: "audio" | "video" | "mixed" | null;
+  folderKind?: 'audio' | 'video' | 'mixed' | null;
 };
 
 export type LibraryPlaylistDTO = {
@@ -38,41 +32,20 @@ export type LibraryPlaylistDTO = {
   updatedAt: string;
 };
 
-export type LibraryRescanEventPayload = {
-  status: "started" | "completed" | "error";
+type LibrarySnapshot = {
+  revision: string;
+  // Omitted means unchanged. An empty array explicitly clears the library.
   items?: LibraryItemDTO[];
-  error?: string | null;
 };
 
-const invokeCommand = async <T>(
-  command: string,
-  args?: Record<string, unknown>,
-  browserFallback?: () => T | Promise<T>
-) => {
-  if (isTauriApp()) {
-    return invoke<T>(command, args);
-  }
-  if (browserFallback) {
-    return browserFallback();
-  }
-  throw new Error(`TAURI_UNAVAILABLE:${command}`);
-};
-
-export async function fetchLibraryItems(): Promise<LibraryItemDTO[]> {
-  return invokeCommand<LibraryItemDTO[]>("library_get_items", undefined, () =>
-    getBrowserLibraryItems()
-  );
-}
-
-export async function rescanLibraryItems(): Promise<LibraryItemDTO[]> {
-  return invokeCommand<LibraryItemDTO[]>("library_rescan_items", undefined, () =>
-    getBrowserLibraryItems()
-  );
-}
-
-export async function requestLibraryRescan(): Promise<{ ok: boolean }> {
-  return invokeCommand<{ ok: boolean }>("library_request_rescan", undefined, () =>
-    getBrowserCommandStatus()
+export async function syncLibrary(scan: boolean, knownRevision?: string) {
+  return invokeCommand<LibrarySnapshot>(
+    'library_sync',
+    { scan, knownRevision },
+    (mocks) => ({
+      revision: 'browser',
+      items: mocks.getBrowserLibraryItems()
+    })
   );
 }
 
@@ -91,23 +64,35 @@ export async function removeLibraryItems(
     }
   }
   await invokeCommand(
-    "library_remove_items",
+    'library_remove_items',
     { payload: { ids, paths, deleteFiles } },
-    () => getBrowserCommandStatus()
+    (mocks) => mocks.removeBrowserItems(ids)
   );
 }
 
 export async function fetchLibraryPlaylists(): Promise<LibraryPlaylistDTO[]> {
   return invokeCommand<LibraryPlaylistDTO[]>(
-    "library_get_playlists",
+    'library_get_playlists',
     undefined,
-    () => getBrowserLibraryPlaylists()
+    (mocks) => mocks.getBrowserLibraryPlaylists()
   );
 }
 
-export async function saveLibraryPlaylists(playlists: LibraryPlaylistDTO[]): Promise<void> {
-  await invokeCommand("library_save_playlists", { payload: { playlists } }, () => {
-    saveBrowserLibraryPlaylists(playlists);
-    return getBrowserCommandStatus();
-  });
+export function editLibraryPlaylist(payload: PlaylistEdit) {
+  return invokeCommand<PlaylistReceipt>(
+    'library_edit_playlist',
+    { payload },
+    (mocks) => mocks.editBrowserPlaylist(payload)
+  );
 }
+
+export const fetchFavorites = () =>
+  invokeCommand<string[]>('library_get_favorites', undefined, (mocks) => [
+    ...mocks.browserFavorites
+  ]);
+
+export const setFavorite = (id: string, favorite: boolean) =>
+  invokeCommand<void>('library_set_favorite', { id, favorite }, (mocks) => {
+    if (favorite) mocks.browserFavorites.add(id);
+    else mocks.browserFavorites.delete(id);
+  });

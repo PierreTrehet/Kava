@@ -1,20 +1,20 @@
 {
-  "$schema": "https://raw.githubusercontent.com/tauri-apps/tauri/v1/schema.json",
-  "package": {
-    "productName": "Kava",
-    "version": "0.1.0"
-  },
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kava",
+  "version": "0.2.0",
+  "identifier": "com.kava.desktop",
   "build": {
     "beforeBuildCommand": "npm run build",
     "beforeDevCommand": "npm run dev",
-    "devPath": "http://localhost:1420",
-    "distDir": "../dist"
+    "devUrl": "http://127.0.0.1:1420",
+    "frontendDist": "../dist"
   },
-  "tauri": {
+  "app": {
     "windows": [
       {
         "label": "main",
         "title": "Kava",
+        "dragDropEnabled": false,
         "fullscreen": false,
         "maximized": true,
         "transparent": true,
@@ -26,55 +26,31 @@
         "resizable": true
       }
     ],
-    "bundle": {
-      "active": true,
-      "targets": [
-        "nsis",
-        "msi"
-      ],
-      "resources": [
-        "resources/bin/**/*",
-        "resources/lib/**/*"
-      ],
-      "identifier": "com.kava.desktop",
-      "icon": [
-        "icons/icon.ico",
-        "icons/icon.png"
-      ],
-      "windows": {
-        "wix": {
-          "language": "fr-FR"
-        }
-
-      }
-    },
     "security": {
-      "csp": null
-    },
-    "allowlist": {
-      "window": {
-        "all": true
-      },
-      "fs": {
-        "all": true
-      },
-      "path": {
-        "all": true
-      },
-      "dialog": {
-        "all": true
-      },
-      "shell": {
-        "scope": [
-          {
-            "name": "yt-dlp",
-            "cmd": "yt-dlp"
-          },
-          {
-            "name": "ffmpeg",
-            "cmd": "ffmpeg"
-          }
-        ]
+      "capabilities": [
+        "main"
+      ],
+      "csp": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' asset: http://asset.localhost https: data: blob:; font-src 'self'; media-src 'self' asset: http://asset.localhost blob:",
+      "devCsp": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ws://127.0.0.1:1420 ipc: http://ipc.localhost 'self'; img-src 'self' asset: http://asset.localhost https: data: blob:; font-src 'self'; media-src 'self' asset: http://asset.localhost blob:",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "windows": {
+      "wix": {
+        "language": "fr-FR"
       }
     }
   }

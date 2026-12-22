@@ -7,7 +7,7 @@
 .DS_Store
 pnpm-lock.yaml
 yarn.lock
-package-lock.json
+/src-tauri/gen/schemas/
 *.tsbuildinfo
 # Platform binaries packaged per release; exclude heavy executables from Git.
 /src-tauri/resources/bin/
@@ -22,6 +22,12 @@ package-lock.json
 /npm.cmd
 /tauri*.log
 /vite*.log
+
+# Keep release secrets outside the repository
+*.key
+*.key.pub
+.env
+.env.local
 
 # Generated Windows installers published through Releases
 /Kava_*_x64-setup.exe

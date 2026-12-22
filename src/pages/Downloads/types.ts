@@ -1,6 +1,6 @@
-import type { MediaFormat } from "@/lib/ipc";
+import type { MediaFormat } from '@/lib/ipc';
 
-export type LicenseLabel = "Creative Commons" | "Standard" | "Unknown";
+export type LicenseLabel = 'Creative Commons' | 'Standard' | 'Unknown';
 
 export interface PlaylistEntrySummary {
   videoId: string;
@@ -24,7 +24,7 @@ export interface PlaylistSummary {
 }
 
 export interface AnalyzeMeta {
-  kind: "single" | "playlist";
+  kind: 'single' | 'playlist';
   videoId: string;
   source: string;
   url: string;
@@ -37,38 +37,39 @@ export interface AnalyzeMeta {
   formats: MediaFormat[];
 }
 
-export type AnalysisStatus = "idle" | "loading" | "success" | "error";
+export type AnalysisStatus = 'idle' | 'loading' | 'success' | 'error';
 
 export type DownloadFormat =
-  | "mp3"
-  | "m4a"
-  | "opus"
-  | "mp4"
-  | "webm"
-  | "mkv"
-  | "flac"
-  | "aac"
-  | "ogg"
-  | "wav";
+  | 'mp3'
+  | 'm4a'
+  | 'opus'
+  | 'mp4'
+  | 'webm'
+  | 'mkv'
+  | 'flac'
+  | 'aac'
+  | 'ogg'
+  | 'wav';
 
 export type DownloadState =
-  | "queued"
-  | "analyzing"
-  | "ready"
-  | "downloading"
-  | "postprocessing"
-  | "completed"
-  | "paused"
-  | "canceled"
-  | "error";
+  | 'queued'
+  | 'analyzing'
+  | 'ready'
+  | 'downloading'
+  | 'postprocessing'
+  | 'completed'
+  | 'paused'
+  | 'canceled'
+  | 'error';
 
 export interface QueueItem {
   id: string;
   url: string;
   meta?: AnalyzeMeta;
   format: DownloadFormat;
-  kind: "audio" | "video";
+  kind: 'audio' | 'video';
   outPath?: string;
+  sizeBytes?: number;
   progress?: number;
   rateKBps?: number;
   etaSec?: number;
@@ -85,5 +86,21 @@ export interface QueueItem {
   folderId?: string;
   folderName?: string;
   folderPath?: string;
-  folderKind?: "audio" | "video" | "mixed";
+  folderKind?: 'audio' | 'video' | 'mixed';
 }
+
+export type DownloadPlan = {
+  format: MediaFormat;
+  audioId?: string | null;
+  videoOnly?: boolean;
+  formatSelector?: string;
+  audioOutputFormat?: 'mp3' | 'flac' | 'aac' | 'ogg' | 'wav' | 'opus';
+  isConversion?: boolean;
+};
+
+export type StandardChoice = {
+  id: string;
+  label: string;
+  plan: DownloadPlan;
+  kind: 'audio' | 'video';
+};

@@ -1,28 +1,17 @@
 #!/usr/bin/env bash
-
+# Optional WSL entry point for the Windows checkout. Keep generated files under target.
 set -euo pipefail
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-windows_repo_root="$(wslpath -w "$repo_root")"
-bundle_dir="$repo_root/src-tauri/target/release/bundle/nsis"
-
-cmd.exe /C "cd /d ${windows_repo_root} && npx tauri build"
-
-installer_path="$(
-  find "$bundle_dir" -maxdepth 1 -type f -name '*.exe' -printf '%T@ %p\n' \
-    | sort -nr \
-    | head -n1 \
-    | cut -d' ' -f2-
-)"
-
-if [[ -z "$installer_path" ]]; then
-  echo "No NSIS installer was generated in $bundle_dir" >&2
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$repo_root"
+if [[ ! -f package.json || ! -f src-tauri/tauri.windows.conf.json ]]; then
+  echo "Kava repository required" >&2
+  exit 1
+fi
+if [[ "$(wslpath -w "$repo_root")" != [A-Za-z]:* ]]; then
+  echo "Run this helper from the Windows checkout mounted in WSL" >&2
   exit 1
 fi
 
-installer_name="$(basename "$installer_path")"
-destination_path="$repo_root/$installer_name"
-
-cp -f "$installer_path" "$destination_path"
-
-printf 'Windows installer copied to %s\n' "$destination_path"
+powershell.exe -NoProfile -NonInteractive -Command 'npm.cmd run build:windows-installer
+exit $LASTEXITCODE'

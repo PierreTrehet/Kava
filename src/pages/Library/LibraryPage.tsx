@@ -1,67 +1,175 @@
-import { useCallback, useDeferredValue, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { toast } from "sonner";
-import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/cn";
-import { PlaylistFilterButton } from "@/components/library/PlaylistFilterButton";
-import { FolderFilterButton } from "@/components/library/FolderFilterButton";
-import { NowPlayingPanel } from "@/components/player/NowPlayingPanel";
-import { LibraryList } from "./LibraryList";
-import { PlaylistManagerDialog } from "./PlaylistManagerDialog";
-import { PlaylistAssociationDialog } from "@/components/associations/PlaylistAssociationDialog";
-import { FolderAssociationDialog } from "@/components/associations/FolderAssociationDialog";
-import { FolderManagerDialog } from "@/components/associations/FolderManagerDialog";
-import { ConversionDialog } from "@/components/conversion/ConversionDialog";
-import { ConversionProgressDialog } from "@/components/conversion/ConversionProgressDialog";
+import { Select } from '@/components/ui/Select';
+import { useDownloadPaths } from '@/store/preferencesStore';
+import { useShallow } from 'zustand/react/shallow';
 import {
-  fetchLibraryPlaylists,
-  removeLibraryItems,
-  saveLibraryPlaylists,
-  type LibraryPlaylistDTO
-} from "./ipc";
-import { useLibraryStore, type LibraryEntry } from "@/store/libraryStore";
-import { usePlayerStore } from "@/store/playerStore";
-import { usePlaylistStore, type Playlist } from "@/store/playlistStore";
-import { useFolderStore } from "@/store/folderStore";
-import { useConversionStore } from "@/store/conversionStore";
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent
+} from 'react';
+import { createPortal } from 'react-dom';
+import { toast } from 'sonner';
+import { useTranslation } from 'react-i18next';
+import { cn } from '@/lib/cn';
+import { NowPlayingPanel } from '@/components/player/NowPlayingPanel';
+import { LibraryList, ResumeShelf } from './LibraryList';
 import {
+  LibraryFilters,
+  byCollection,
+  initialFilters,
+  type Filters
+} from './LibraryFilters';
+import {
+  CollectionBrowser,
+  CollectionHeader,
+  type CollectionEditor
+} from './CollectionBrowser';
+import { formatBytes, formatTotalDuration } from '@/lib/mediaFormat';
+import {
+  LIBRARY_SORTS,
+  libraryResults,
+  readDisplaySetting,
+  saveDisplaySetting,
+  similarTitles,
+  type LibrarySort
+} from './libraryView';
+import { RemoveMediaDialog } from './RemoveMediaDialog';
+import { PlaylistManagerDialog } from './PlaylistManagerDialog';
+import { PlaylistAssociationDialog } from '@/components/associations/PlaylistAssociationDialog';
+import { FolderAssociationDialog } from '@/components/associations/FolderAssociationDialog';
+import { FolderManagerDialog } from '@/components/associations/FolderManagerDialog';
+import { ConversionEditor } from '@/components/conversion/ConversionEditor';
+import { ConversionsPage } from '@/components/conversion/ConversionsPage';
+import type { PickerContext } from '@/lib/conversionPicker';
+import { removeLibraryItems } from './ipc';
+import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import { useLibraryNavigation } from '@/store/libraryNavigation';
+import { useFavoriteStore } from '@/store/favoriteStore';
+import { usePlayerStore } from '@/store/playerStore';
+import { usePlaylistStore } from '@/store/playlistStore';
+import { useFolderStore } from '@/store/folderStore';
+import { useConversionStore } from '@/store/conversionStore';
+import {
+  openPath,
   createLibraryFolder,
   deleteLibraryFolder,
-  openPath,
   setDownloadFolder,
-  setDownloadPlaylist,
   updateLibraryFolder,
-  type LibraryFolder
-} from "@/lib/ipc";
-import type { DownloadJob } from "@/lib/ipc";
-import { playerLoad, playerPlay, playerPause } from "./player-ipc";
-import { FolderPlus, ListMusic, Loader2, RefreshCw, Search, Trash2 } from "lucide-react";
-import { resolveSourceLabel as resolveSourceDisplay } from "@/lib/sourceLabels";
-import { useQueueStore } from "@/store/queueStore";
+  type LibraryFolder,
+  type DownloadJob
+} from '@/lib/ipc';
+import { pauseAudio, startAudio, releaseAudio } from '@/lib/audioPlayback';
+import { useVideoStore } from '@/store/videoStore';
+import { usePlaybackPositions } from '@/store/playbackPositions';
+import {
+  FolderPlus,
+  ListMusic,
+  Loader2,
+  RefreshCw,
+  Search,
+  Trash2,
+  Heart,
+  List,
+  X,
+  SlidersHorizontal,
+  CheckSquare,
+  LayoutGrid,
+  Rows3,
+  ListPlus,
+  ListStart,
+  FolderOpen,
+  ArrowLeftRight,
+  Link,
+  Download,
+  ArrowDownWideNarrow,
+  ChevronDown,
+  ListChecks,
+  Library,
+  Play
+} from 'lucide-react';
+import { librarySource } from '@/lib/sourceLabels';
+import { useQueueStore } from '@/store/queueStore';
+import './library.css';
 
-const normalizeSource = (value?: string | null): LibraryEntry["source"] => {
-  switch ((value ?? "").toLowerCase().trim()) {
-    case "youtube":
-    case "soundcloud":
-    case "tiktok":
-    case "twitch":
-    case "instagram":
-    case "twitter":
-    case "rss":
-      return (value ?? "").toLowerCase().trim() as LibraryEntry["source"];
-    default:
-      return "unknown";
+const libraryViews = [
+  { mode: 'listView', Icon: List },
+  { mode: 'compact', Icon: Rows3 },
+  { mode: 'grid', Icon: LayoutGrid }
+] as const;
+type LibraryView = (typeof libraryViews)[number]['mode'];
+
+// Only inspect mounted rows on explicit view changes, never on scroll.
+function visibleAnchor(viewport: HTMLElement | null) {
+  if (!viewport) return;
+  if (!viewport.querySelector('[data-virtuoso-scroller]')?.scrollTop) return;
+  const box = viewport.getBoundingClientRect();
+  let first: string | undefined;
+  for (const card of viewport.querySelectorAll<HTMLElement>(
+    '[data-media-id]'
+  )) {
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom <= box.top + 1 || rect.top >= box.bottom - 1) continue;
+    if (card.getAttribute('aria-current') === 'true')
+      return card.dataset.mediaId;
+    first ??= card.dataset.mediaId;
   }
-};
+  return first;
+}
 
-const mergeEntryWithJob = (entry: LibraryEntry, job: DownloadJob): LibraryEntry => {
-  const mergedSource = entry.source !== "unknown" ? entry.source : normalizeSource(job.source);
-  const mergedWebpage = entry.webpageUrl ?? job.webpage_url ?? job.url ?? undefined;
+function useLibraryLayout() {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const [layout, setLayout] = useState<{ mode: LibraryView; anchor?: string }>(
+    () => {
+      const saved = readDisplaySetting('layout');
+      const mode = libraryViews.find((v) => v.mode === saved)?.mode;
+      if (mode) return { mode };
+      if (
+        readDisplaySetting('grid') !== 'false' &&
+        readDisplaySetting('compact') !== 'true'
+      )
+        return { mode: 'grid' };
+      return {
+        mode: readDisplaySetting('compact') === 'true' ? 'compact' : 'listView'
+      };
+    }
+  );
+  const changeLayout = (mode: LibraryView) => {
+    if (layout.mode === mode) return;
+    const anchor = visibleAnchor(viewportRef.current);
+    saveDisplaySetting('layout', mode);
+    setLayout({ mode, anchor });
+  };
+  const resetScroll = useCallback(() => {
+    setLayout((previous) =>
+      previous.anchor ? { mode: previous.mode } : previous
+    );
+    viewportRef.current
+      ?.querySelector('[data-virtuoso-scroller]')
+      ?.scrollTo({ top: 0 });
+  }, []);
+  return { layout, changeLayout, viewportRef, resetScroll };
+}
+
+const mergeEntryWithJob = (
+  entry: LibraryEntry,
+  job: DownloadJob
+): LibraryEntry => {
+  const mergedWebpage =
+    entry.webpageUrl ?? job.webpage_url ?? job.url ?? undefined;
   const mergedLicense = entry.licenseLabel ?? job.license_label ?? undefined;
   const mergedDuration = entry.durationSec ?? job.duration_sec ?? undefined;
   const mergedSize = entry.sizeBytes ?? job.size_bytes ?? undefined;
   const mergedArtwork = entry.artworkPath ?? job.thumb_url ?? undefined;
-  const mergedSourceLabel = resolveSourceDisplay(mergedSource, mergedWebpage ?? null);
+  const { source: mergedSource, sourceLabel: mergedSourceLabel } =
+    librarySource(
+      entry.source !== 'unknown' ? entry.source : job.source,
+      mergedWebpage,
+      entry.sourceLabel
+    );
 
   const unchanged =
     mergedSource === entry.source &&
@@ -88,166 +196,186 @@ const mergeEntryWithJob = (entry: LibraryEntry, job: DownloadJob): LibraryEntry 
   };
 };
 
-const mapPlaylistDtoToEntry = (playlist: LibraryPlaylistDTO): Playlist => ({
-  id: playlist.id,
-  name: playlist.name,
-  itemIds: playlist.itemIds,
-  createdAt: playlist.createdAt,
-  updatedAt: playlist.updatedAt
-});
-
 type LibraryPageProps = {
-  onRightPaneChange?: (node: ReactNode | null) => void;
-  onPrimarySelectionChange?: (id: string | null) => void;
+  onPrimarySelectionChange: (id: string | null) => void;
+  onOpenQueue: () => void;
+  onDownloads: () => void;
+  onMiniPlayer: () => void;
 };
-
-type CompactFilterSelectProps = {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-  allLabel: string;
-  options: Array<{ value: string; label: string }>;
-};
-
-function CompactFilterSelect({
-  value,
-  onChange,
-  placeholder,
-  allLabel,
-  options
-}: CompactFilterSelectProps) {
-  return (
-    <div className="relative">
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        className={cn(
-          "h-10 min-w-[118px] rounded-full border border-emerald/15 bg-white/85 px-4 pr-9 text-sm text-ink outline-none transition focus:border-emerald/35 focus:ring-2 focus:ring-emerald/15",
-          value === "all" && "text-transparent [text-shadow:0_0_0_transparent]"
-        )}
-      >
-        <option
-          value="all"
-          style={{ color: "rgb(33 61 54)", backgroundColor: "#ffffff" }}
-        >
-          {allLabel}
-        </option>
-        {options.map((option) => (
-          <option
-            key={option.value}
-            value={option.value}
-            style={{ color: "rgb(33 61 54)", backgroundColor: "#ffffff" }}
-          >
-            {option.label}
-          </option>
-        ))}
-      </select>
-      {value === "all" ? (
-        <span className="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm text-ink/58">
-          {placeholder}
-        </span>
-      ) : null}
-    </div>
-  );
-}
 
 export function LibraryPage({
-  onRightPaneChange,
-  onPrimarySelectionChange
+  onOpenQueue,
+  onPrimarySelectionChange,
+  onDownloads,
+  onMiniPlayer
 }: LibraryPageProps) {
-  const { t } = useTranslation();
+  const {
+    section,
+    creator,
+    activePlaylistId,
+    activeFolderId,
+    onlyFavorites,
+    filter,
+    go,
+    closeCreator,
+    revision
+  } = useLibraryNavigation();
+  const [editor, setEditor] = useState<CollectionEditor | null>(null);
+  const closeEditor = () => {
+    setEditor(null);
+    closeCreator();
+  };
+  const { t, i18n } = useTranslation();
   const {
     items,
-    defaultPaths,
     loading,
     backgroundRefreshing,
     needsRescan,
     error,
-    applySnapshot: applyLibrarySnapshot,
-    markRescanNeeded,
     rescanInBackground,
     removeMany,
-    upsert: upsertEntry,
     clearFolder: clearFolderAssociations
-  } = useLibraryStore((state) => ({
-    items: state.items,
-    defaultPaths: state.defaultPaths,
-    loading: state.loading,
-    backgroundRefreshing: state.backgroundRefreshing,
-    needsRescan: state.needsRescan,
-    error: state.error,
-    applySnapshot: state.applySnapshot,
-    markRescanNeeded: state.markRescanNeeded,
-    rescanInBackground: state.rescanInBackground,
-    removeMany: state.removeMany,
-    upsert: state.upsert,
-    clearFolder: state.clearFolder
-  }));
+  } = useLibraryStore(
+    useShallow((state) => ({
+      items: state.items,
+      loading: state.loading,
+      backgroundRefreshing: state.backgroundRefreshing,
+      needsRescan: state.needsRescan,
+      error: state.error,
+      applySnapshot: state.applySnapshot,
+      rescanInBackground: state.rescanInBackground,
+      removeMany: state.removeMany,
+      clearFolder: state.clearFolder
+    }))
+  );
+
+  const playlists = usePlaylistStore((s) => s.playlists);
+  const editPlaylist = usePlaylistStore((s) => s.edit);
+  const assignPlaylist = usePlaylistStore((s) => s.assign);
+  const removeItemsFromPlaylists = usePlaylistStore((s) => s.removeItems);
 
   const {
-    playlists,
-    setAll: setPlaylists,
-    create: createPlaylist,
-    rename: renamePlaylist,
-    remove: deletePlaylist,
-    addItem: addPlaylistItem,
-    removeItems: removeItemsFromPlaylists
-  } = usePlaylistStore((state) => ({
-    playlists: state.playlists,
-    setAll: state.setAll,
-    create: state.create,
-    rename: state.rename,
-    remove: state.remove,
-    addItem: state.addItem,
-    removeItems: state.removeItems
-  }));
+    folders,
+    upsert: upsertFolder,
+    remove: removeFolder
+  } = useFolderStore(
+    useShallow((state) => ({
+      folders: state.folders,
+      upsert: state.upsert,
+      remove: state.remove
+    }))
+  );
 
-  const { folders, upsert: upsertFolder, remove: removeFolder } = useFolderStore((state) => ({
-    folders: state.folders,
-    upsert: state.upsert,
-    remove: state.remove
-  }));
-
-  const conversionJobs = useConversionStore((state) => state.jobs);
   const refreshConversions = useConversionStore((state) => state.refresh);
-  const cancelConversion = useConversionStore((state) => state.cancel);
-  const queueJobs = useQueueStore((state) => state.jobs);
-  const refreshQueue = useQueueStore((state) => state.refresh);
+  const queueJobs = useQueueStore((state) => state.completed);
+  const defaultPaths = useDownloadPaths();
+  const setLibraryItems = useLibraryStore((state) => state.setItems);
 
-  const { currentId, status, engine, load, setQueue, play, pause, applySnapshot: applyPlayerSnapshot } = usePlayerStore((state) => ({
-    currentId: state.currentId,
-    status: state.status,
-    engine: state.engine,
-    load: state.load,
-    setQueue: state.setQueue,
-    play: state.play,
-    pause: state.pause,
-    applySnapshot: state.applySnapshot
-  }));
+  const currentId = usePlayerStore((s) => s.currentId);
+  const status = usePlayerStore((s) => s.status);
+  const openVideo = useVideoStore((s) => s.open);
 
-  const [search, setSearch] = useState("");
-  const [activePlaylistId, setActivePlaylistId] = useState<string | null>(null);
-  const [activeFolderId, setActiveFolderId] = useState<string>("all");
+  const [search, setSearch] = useState('');
+  const searchField = useRef<HTMLInputElement>(null);
+  const favorites = useFavoriteStore((s) => s.ids);
+  const toggleFavorite = useFavoriteStore((s) => s.toggle);
+  const [confirmRemoval, setConfirmRemoval] = useState<LibraryEntry[]>([]);
+  const { layout, changeLayout, viewportRef, resetScroll } = useLibraryLayout();
+  const [extra, setExtra] = useState(initialFilters);
+  const filters = useMemo(
+    () => ({ ...extra, onlyFavorites, activePlaylistId, activeFolderId }),
+    [extra, onlyFavorites, activePlaylistId, activeFolderId]
+  );
+  const { onlySimilar, onlyStarted, source, format } = filters;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [primarySelectedId, setPrimarySelectedId] = useState<string | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
-  const [showPlaylistDialog, setShowPlaylistDialog] = useState(false);
-  const [showFolderDialog, setShowFolderDialog] = useState(false);
-  const [formatFilter, setFormatFilter] = useState<string>("all");
-  const [sourceFilter, setSourceFilter] = useState<string>("all");
-  const [kindFilter, setKindFilter] = useState<"all" | "audio" | "video">("all");
-
-  const [playlistDialogSelection, setPlaylistDialogSelection] = useState<string[] | null>(null);
-  const [folderDialogSelection, setFolderDialogSelection] = useState<string[] | null>(null);
-  const [convertDialogEntry, setConvertDialogEntry] = useState<LibraryEntry | null>(null);
-  const [showConversionProgress, setShowConversionProgress] = useState(false);
-
+  const [primarySelectedId, setPrimarySelectedId] = useState<string | null>(
+    null
+  );
+  const [choosing, setChoosing] = useState(false);
+  const [kindFilter, setKindFilter] = useState<'all' | 'audio' | 'video'>(
+    'all'
+  );
+  const applyFilters = (next: Filters) => {
+    filter({
+      onlyFavorites: next.onlyFavorites,
+      activeFolderId: next.activeFolderId,
+      activePlaylistId: next.activePlaylistId
+    });
+    setExtra(next);
+    setFiltersOpen(false);
+  };
+  const resetFilters = () => {
+    setSearch('');
+    setKindFilter('all');
+    applyFilters(initialFilters);
+  };
+  const lastRevision = useRef(revision);
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    setSearch('');
+    setExtra(initialFilters);
+    setKindFilter('all');
+    setChoosing(false);
+    setSelectedIds([]);
+    setPrimarySelectedId(null);
+  }, [revision]);
+  const positions = usePlaybackPositions((s) => s.records);
+  const watched = useMemo(
+    () => new Map(positions.map((r) => [r.id, r.position / r.duration])),
+    [positions]
+  );
+  const [order, setOrder] = useState<LibrarySort>(() => {
+    const saved = readDisplaySetting('order');
+    return LIBRARY_SORTS.find((sort) => sort === saved) ?? 'recent';
+  });
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        !(event.ctrlKey || event.metaKey) ||
+        event.key.toLowerCase() !== 'f' ||
+        !searchField.current?.offsetParent ||
+        searchField.current.closest('[inert]') ||
+        document.querySelector('[role="dialog"]')
+      )
+        return;
+      event.preventDefault();
+      searchField.current.focus();
+      searchField.current.select();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [playlistDialogSelection, setPlaylistDialogSelection] = useState<
+    string[] | null
+  >(null);
+  const [folderDialogSelection, setFolderDialogSelection] = useState<
+    string[] | null
+  >(null);
+  const [converting, setConverting] = useState<{
+    entry: LibraryEntry;
+    picker?: PickerContext;
+  } | null>(null);
+  const conversionReturn = useRef<'back' | 'listening' | 'conversions'>(
+    'conversions'
+  );
+  useEffect(() => {
+    if (section !== 'conversions') setConverting(null);
+  }, [section]);
   useEffect(() => {
     if (!playlistDialogSelection) {
       return;
     }
     const existingIds = new Set(items.map((entry) => entry.id));
-    const filtered = playlistDialogSelection.filter((id) => existingIds.has(id));
+    const filtered = playlistDialogSelection.filter((id) =>
+      existingIds.has(id)
+    );
     if (filtered.length === 0) {
       setPlaylistDialogSelection(null);
     } else if (filtered.length !== playlistDialogSelection.length) {
@@ -268,210 +396,194 @@ export function LibraryPage({
     }
   }, [items, folderDialogSelection]);
 
-  const isPlaying = status === "playing";
-
-  const deriveFormat = useCallback((entry: LibraryEntry) => {
-    if (!entry.path) {
-      return entry.kind === "video" ? "mp4" : "mp3";
-    }
-    const extension = entry.path.split(".").pop();
-    if (extension && extension.trim().length > 0) {
-      return extension.toLowerCase();
-    }
-    return entry.kind === "video" ? "mp4" : "mp3";
-  }, []);
+  const isPlaying = status === 'playing';
 
   useEffect(() => {
-    refreshQueue().catch((err) => {
-      console.error("library: unable to refresh queue snapshot", err);
-    });
-  }, [refreshQueue]);
-
-  useEffect(() => {
-    if (items.length === 0 || queueJobs.length === 0) {
-      return;
-    }
+    if (!items.length || !queueJobs?.length) return;
     const queueLookup = new Map(queueJobs.map((job) => [job.id, job]));
-    items.forEach((entry) => {
+    const merged = items.map((entry) => {
       const job = queueLookup.get(entry.id);
-      if (!job) {
-        return;
-      }
-      const merged = mergeEntryWithJob(entry, job);
-      if (merged !== entry) {
-        upsertEntry(merged);
-      }
+      return job ? mergeEntryWithJob(entry, job) : entry;
     });
-  }, [items, queueJobs, upsertEntry]);
+    if (merged.some((entry, i) => entry !== items[i])) setLibraryItems(merged);
+  }, [items, queueJobs, setLibraryItems]);
 
-  const filteredByPlaylist = useMemo(() => {
-    if (!activePlaylistId) {
-      return items;
-    }
-    return items.filter((entry) => entry.playlistId === activePlaylistId);
-  }, [items, activePlaylistId]);
-
-  const filteredByFolder = useMemo(() => {
-    if (activeFolderId === "all") {
-      return filteredByPlaylist;
-    }
-    if (activeFolderId === "__none") {
-      return filteredByPlaylist.filter((entry) => !entry.folderId);
-    }
-    return filteredByPlaylist.filter((entry) => entry.folderId === activeFolderId);
-  }, [filteredByPlaylist, activeFolderId]);
-
-  const formatOptions = useMemo(() => {
-    const formats = new Set<string>();
-    filteredByFolder.forEach((entry) => formats.add(deriveFormat(entry)));
-    return Array.from(formats).sort();
-  }, [filteredByFolder, deriveFormat]);
-
-  const sourceOptions = useMemo(() => {
-    const sources = new Set<string>();
-    filteredByFolder.forEach((entry) => sources.add(entry.source));
-    return Array.from(sources).sort();
-  }, [filteredByFolder]);
-
-  useEffect(() => {
-    if (formatFilter !== "all" && !formatOptions.includes(formatFilter)) {
-      setFormatFilter("all");
-    }
-  }, [formatFilter, formatOptions]);
-
-  useEffect(() => {
-    if (sourceFilter !== "all" && !sourceOptions.includes(sourceFilter)) {
-      setSourceFilter("all");
-    }
-  }, [sourceFilter, sourceOptions]);
-
-  useEffect(() => {
-    if (activeFolderId !== "all" && activeFolderId !== "__none") {
-      const exists = folders.some((folder) => folder.id === activeFolderId);
-      if (!exists) {
-        setActiveFolderId("all");
-      }
-    }
-  }, [activeFolderId, folders]);
-
-  useEffect(() => {
-    refreshConversions().catch((err) => {
-      console.error("library: unable to refresh conversions", err);
-    });
-  }, [refreshConversions]);
-
-  const deferredSearch = useDeferredValue(search.trim().toLowerCase());
-
-  const filteredByCriteria = useMemo(
-    () =>
-      filteredByFolder.filter((entry) => {
-        const formatKey = deriveFormat(entry);
-        const matchesFormat = formatFilter === "all" || formatKey === formatFilter;
-        const matchesSource = sourceFilter === "all" || entry.source === sourceFilter;
-        return matchesFormat && matchesSource;
-      }),
-    [filteredByFolder, formatFilter, sourceFilter, deriveFormat]
+  const collectionPlaylist = playlists.find(
+    (list) => list.id === activePlaylistId
   );
-
-  const filteredByKind = useMemo(() => {
-    if (kindFilter === "all") {
-      return filteredByCriteria;
+  const collectionFolder = folders.find(
+    (folder) => folder.id === activeFolderId
+  );
+  useEffect(() => {
+    if (activePlaylistId && !collectionPlaylist)
+      filter({ activePlaylistId: null });
+    if (
+      activeFolderId !== 'all' &&
+      activeFolderId !== '__none' &&
+      !collectionFolder
+    )
+      filter({ activeFolderId: 'all' });
+  }, [
+    activePlaylistId,
+    collectionPlaylist,
+    activeFolderId,
+    collectionFolder,
+    filter
+  ]);
+  useEffect(() => {
+    void refreshConversions().catch((error) =>
+      console.error('library: unable to refresh conversions', error)
+    );
+  }, [refreshConversions]);
+  const deferredSearch = useDeferredValue(search);
+  // A new result set starts at its first entry. Hiding the library or switching
+  // layout within the same results should keep the prior scroll position.
+  useLayoutEffect(resetScroll, [
+    resetScroll,
+    filters,
+    kindFilter,
+    order,
+    deferredSearch
+  ]);
+  const byKind = useMemo(
+    () =>
+      kindFilter === 'all'
+        ? items
+        : items.filter((entry) => entry.kind === kindFilter),
+    [items, kindFilter]
+  );
+  const filteredByKind = useMemo(
+    () => byCollection(byKind, filters),
+    [byKind, filters]
+  );
+  const favoriteFilter = onlyFavorites ? favorites : null;
+  const collator = useMemo(
+    () =>
+      new Intl.Collator(i18n.language, { sensitivity: 'base', numeric: true }),
+    [i18n.language]
+  );
+  const similar = useMemo(
+    () => (onlySimilar ? similarTitles(items) : null),
+    [items, onlySimilar]
+  );
+  const sortedItems = useMemo(
+    () =>
+      libraryResults(
+        filteredByKind,
+        deferredSearch,
+        favoriteFilter,
+        similar,
+        order,
+        collator
+      ),
+    [filteredByKind, deferredSearch, favoriteFilter, similar, order, collator]
+  );
+  // Bookmarks are already in last-played order. Never re-sort the full collection on a time tick.
+  const sortedMap = useMemo(
+    () => new Map(sortedItems.map((item) => [item.id, item])),
+    [sortedItems]
+  );
+  const started = useMemo(
+    () =>
+      positions
+        .map((position) => sortedMap.get(position.id))
+        .filter((item): item is LibraryEntry => Boolean(item)),
+    [positions, sortedMap]
+  );
+  const visibleItems = onlyStarted ? started : sortedItems;
+  const language = i18n.language;
+  const summary = useMemo(() => {
+    let bytes = 0;
+    let seconds = 0;
+    for (const entry of visibleItems) {
+      seconds += entry.durationSec || 0;
+      bytes += entry.sizeBytes || 0;
     }
-    return filteredByCriteria.filter((entry) => entry.kind === kindFilter);
-  }, [filteredByCriteria, kindFilter]);
-
-  const visibleItems = useMemo(() => {
-    if (!deferredSearch) {
-      return filteredByKind;
-    }
-    return filteredByKind.filter((entry) => {
-      const haystack = `${entry.title} ${entry.uploader}`.toLowerCase();
-      return haystack.includes(deferredSearch);
-    });
-  }, [deferredSearch, filteredByKind]);
-
+    return [
+      seconds && formatTotalDuration(seconds, language),
+      bytes && formatBytes(bytes, language)
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  }, [visibleItems, language]);
+  const advancedCount = [
+    Boolean(activePlaylistId),
+    activeFolderId !== 'all',
+    format !== 'all',
+    source !== 'all',
+    onlySimilar,
+    onlyStarted
+  ].filter(Boolean).length;
+  const filtered = Boolean(
+    search || advancedCount || onlyFavorites || kindFilter !== 'all'
+  );
+  const currentCollection = collectionPlaylist ?? collectionFolder;
+  const isGrid = layout.mode === 'grid';
+  const showStarted =
+    isGrid &&
+    !onlyStarted &&
+    !onlySimilar &&
+    !search &&
+    !currentCollection &&
+    !onlyFavorites;
   const audioQueueIds = useMemo(
-    () => visibleItems.filter((entry) => entry.kind === "audio").map((entry) => entry.id),
+    () =>
+      visibleItems
+        .filter((entry) => entry.kind === 'audio')
+        .map((entry) => entry.id),
     [visibleItems]
   );
-
-  const activeConversions = useMemo(
-    () => conversionJobs.filter((job) => job.status === "queued" || job.status === "running"),
-    [conversionJobs]
-  );
-
-  useEffect(() => {
-    if (showConversionProgress) {
-      refreshConversions().catch((err) => {
-        console.error("library: unable to refresh conversions", err);
-      });
-    }
-  }, [showConversionProgress, refreshConversions]);
-
-  useEffect(() => {
-    if (showConversionProgress && activeConversions.length === 0) {
-      setShowConversionProgress(false);
-    }
-  }, [showConversionProgress, activeConversions.length]);
 
   useEffect(() => {
     if (!contextMenu) {
       return;
     }
 
+    document.querySelector<HTMLButtonElement>('[role="menu"] button')?.focus();
     const handlePointer = () => setContextMenu(null);
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === 'Escape') {
         setContextMenu(null);
       }
     };
 
-    document.addEventListener("click", handlePointer);
-    document.addEventListener("keydown", handleEscape);
+    document.addEventListener('click', handlePointer);
+    document.addEventListener('keydown', handleEscape);
 
     return () => {
-      document.removeEventListener("click", handlePointer);
-      document.removeEventListener("keydown", handleEscape);
+      document.removeEventListener('click', handlePointer);
+      document.removeEventListener('keydown', handleEscape);
     };
   }, [contextMenu]);
 
-  const persistPlaylists = useCallback(async () => {
-    const snapshot = usePlaylistStore.getState().playlists;
-    const payload: LibraryPlaylistDTO[] = snapshot.map((playlist) => ({
-      id: playlist.id,
-      name: playlist.name,
-      itemIds: playlist.itemIds,
-      createdAt: playlist.createdAt,
-      updatedAt: playlist.updatedAt
-    }));
-    await saveLibraryPlaylists(payload);
-  }, []);
-
-  const syncPlaylists = useCallback(async () => {
-    try {
-      await persistPlaylists();
-    } catch (error) {
-      console.error("library: persist playlists failed", error);
-      toast.error(t("library.page.toasts.playlistSaveFailed"));
-    }
-  }, [persistPlaylists, t]);
-
-
   const handleSelect = useCallback(
-    (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => {
+    (
+      entry: LibraryEntry,
+      event: ReactMouseEvent<HTMLElement>,
+      additive = false
+    ) => {
       if (event.button !== 0) {
         return;
       }
-      const isCtrlPressed = event.metaKey || event.ctrlKey;
+      const isCtrlPressed = additive || event.metaKey || event.ctrlKey;
       const isShiftPressed = event.shiftKey;
 
       let nextSelected: string[] = [];
       if (isShiftPressed && primarySelectedId) {
-        const anchorIndex = visibleItems.findIndex((item) => item.id === primarySelectedId);
-        const currentIndex = visibleItems.findIndex((item) => item.id === entry.id);
+        const anchorIndex = visibleItems.findIndex(
+          (item) => item.id === primarySelectedId
+        );
+        const currentIndex = visibleItems.findIndex(
+          (item) => item.id === entry.id
+        );
         if (anchorIndex !== -1 && currentIndex !== -1) {
-          const [start, end] = anchorIndex <= currentIndex ? [anchorIndex, currentIndex] : [currentIndex, anchorIndex];
-          nextSelected = visibleItems.slice(start, end + 1).map((item) => item.id);
+          const [start, end] =
+            anchorIndex <= currentIndex
+              ? [anchorIndex, currentIndex]
+              : [currentIndex, anchorIndex];
+          nextSelected = visibleItems
+            .slice(start, end + 1)
+            .map((item) => item.id);
         } else {
           nextSelected = [entry.id];
         }
@@ -494,7 +606,10 @@ export function LibraryPage({
         if (selectedIds.includes(entry.id)) {
           if (nextSelected.length === 0) {
             nextPrimary = null;
-          } else if (primarySelectedId === entry.id && !nextSelected.includes(entry.id)) {
+          } else if (
+            primarySelectedId === entry.id &&
+            !nextSelected.includes(entry.id)
+          ) {
             nextPrimary = nextSelected[nextSelected.length - 1] ?? null;
           }
         } else {
@@ -512,102 +627,61 @@ export function LibraryPage({
   );
 
   const handleContextMenu = useCallback(
-    (entry: LibraryEntry, event: ReactMouseEvent<HTMLDivElement>) => {
+    (entry: LibraryEntry, event: ReactMouseEvent<HTMLElement>) => {
       event.preventDefault();
       event.stopPropagation();
-      if ("nativeEvent" in event && typeof event.nativeEvent.stopImmediatePropagation === "function") {
+      if (
+        'nativeEvent' in event &&
+        typeof event.nativeEvent.stopImmediatePropagation === 'function'
+      ) {
         event.nativeEvent.stopImmediatePropagation();
       }
-      const alreadySelected = selectedIds.includes(entry.id);
+      const alreadySelected =
+        section === 'media' && selectedIds.includes(entry.id);
       if (!alreadySelected) {
         setSelectedIds([entry.id]);
         setPrimarySelectedId(entry.id);
       }
       setContextMenu({
-        x: event.clientX,
-        y: event.clientY
+        x: event.clientX || event.currentTarget.getBoundingClientRect().left,
+        y: event.clientY || event.currentTarget.getBoundingClientRect().bottom
       });
     },
-    [selectedIds]
+    [selectedIds, section]
   );
 
-  const markSelection = useCallback(
-    (entry: LibraryEntry) => {
-      setPrimarySelectedId(entry.id);
-      setSelectedIds([entry.id]);
-    },
-    []
-  );
+  const markSelection = useCallback((entry: LibraryEntry) => {
+    setPrimarySelectedId(entry.id);
+    setSelectedIds([]);
+    setChoosing(false);
+  }, []);
 
   const handlePlay = useCallback(
-    (entry: LibraryEntry) => {
+    (entry: LibraryEntry, resume = false) => {
       if (!entry.path) {
-        toast.error(t("library.page.toasts.fileMissing"), {
-          description: t("library.page.toasts.fileMissingDescription")
+        toast.error(t('library.page.toasts.fileMissing'), {
+          description: t('library.page.toasts.fileMissingDescription')
         });
         return;
       }
 
-      if (entry.kind === "video") {
-        void openPath(entry.path)
-          .then((result) => {
-            if (!result.ok) {
-              throw new Error("OPEN_FAILED");
-            }
-            markSelection(entry);
-          })
-          .catch((error) => {
-            console.error("library: external video playback failed", error);
-            toast.error(t("library.player.errors.openExternal"));
-          });
-        return;
-      }
-
-      const baseQueue = audioQueueIds.includes(entry.id) ? [...audioQueueIds] : [...audioQueueIds, entry.id];
-      const queue = baseQueue.length > 0 ? baseQueue : [entry.id];
-      const fallbackToHtml = () => {
-        load(entry.id, queue, "mediaElement");
-        play();
-        toast.error(t("library.page.toasts.playbackFailed"), {
-          description: t("library.page.toasts.playbackFailedHtml5")
-        });
-      };
-
-      setQueue(queue);
-      load(entry.id, queue, "mpv");
       markSelection(entry);
-
-      void playerLoad(entry.path, entry.kind)
-        .then(async (snapshot) => {
-          applyPlayerSnapshot(snapshot);
-          try {
-            const playSnapshot = await playerPlay();
-            applyPlayerSnapshot(playSnapshot);
-          } catch (error) {
-            console.error("library: player play failed", error);
-            fallbackToHtml();
-          }
-        })
-        .catch((error) => {
-          console.error("library: player load failed", error);
-          fallbackToHtml();
-        });
+      if (entry.kind === 'video') {
+        openVideo(entry, visibleItems);
+        return;
+      }
+      const offset =
+        resume || onlyStarted
+          ? usePlaybackPositions
+              .getState()
+              .records.find((r) => r.id === entry.id)?.position
+          : undefined;
+      void startAudio(entry, audioQueueIds, offset);
     },
-    [applyPlayerSnapshot, audioQueueIds, load, markSelection, play, setQueue, t]
+    [audioQueueIds, markSelection, onlyStarted, openVideo, t, visibleItems]
   );
 
-  const handlePause = useCallback(() => {
-    if (engine === "mediaElement") {
-      pause();
-      return;
-    }
-    void playerPause()
-      .then(applyPlayerSnapshot)
-      .catch((error) => {
-        console.error("library: player pause failed", error);
-        toast.error(t("library.player.errors.playFailedTitle"));
-      });
-  }, [applyPlayerSnapshot, engine, pause, t]);
+  const handlePause = pauseAudio;
 
   const entriesById = useMemo(() => {
     return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
@@ -630,10 +704,14 @@ export function LibraryPage({
       return null;
     }
     const candidate = playlistDialogEntries[0].playlistId ?? null;
-    if (playlistDialogEntries.every((entry) => (entry.playlistId ?? null) === candidate)) {
+    if (
+      playlistDialogEntries.every(
+        (entry) => (entry.playlistId ?? null) === candidate
+      )
+    ) {
       return candidate;
     }
-    return null;
+    return undefined;
   }, [playlistDialogEntries]);
 
   const playlistDialogItemTitle = useMemo(() => {
@@ -658,22 +736,28 @@ export function LibraryPage({
       return null;
     }
     const candidate = folderDialogEntries[0].folderId ?? null;
-    if (folderDialogEntries.every((entry) => (entry.folderId ?? null) === candidate)) {
+    if (
+      folderDialogEntries.every(
+        (entry) => (entry.folderId ?? null) === candidate
+      )
+    ) {
       return candidate;
     }
-    return null;
+    return undefined;
   }, [folderDialogEntries]);
 
-  const folderDialogKind = useMemo<"audio" | "video" | "mixed">(() => {
+  const folderDialogKind = useMemo<'audio' | 'video' | 'mixed'>(() => {
     if (folderDialogEntries.length === 0) {
-      return "audio";
+      return 'audio';
     }
     const firstKind = folderDialogEntries[0].kind;
-    const uniform = folderDialogEntries.every((entry) => entry.kind === firstKind);
+    const uniform = folderDialogEntries.every(
+      (entry) => entry.kind === firstKind
+    );
     if (uniform) {
       return firstKind;
     }
-    return "mixed";
+    return 'mixed';
   }, [folderDialogEntries]);
 
   const folderDialogItemTitle = useMemo(() => {
@@ -685,52 +769,38 @@ export function LibraryPage({
   }, [folderDialogEntries]);
 
   const handleDelete = useCallback(
-    async (ids: string[]) => {
+    async (confirmed: LibraryEntry[]) => {
+      const ids = confirmed.map((entry) => entry.id);
       if (ids.length === 0) {
         return;
       }
 
-      const previousItems = items;
-      const previousPlaylists = playlists;
-      const previousSelectedIds = selectedIds;
-      const previousPrimarySelectedId = primarySelectedId;
-
-      removeMany(ids);
-      removeItemsFromPlaylists(ids);
-      setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
-      if (primarySelectedId && ids.includes(primarySelectedId)) {
-        setPrimarySelectedId(null);
-      }
-
+      const removing = new Set(ids);
       try {
-        const payload = ids.map((id) => ({
-          id,
-          path: entriesById[id]?.path ?? null
-        }));
-        await removeLibraryItems(payload, true);
+        await releaseAudio(removing);
+        await removeLibraryItems(
+          confirmed.map(({ id, path }) => ({ id, path })),
+          true
+        );
+        usePlayerStore.getState().discard(removing);
+        removeMany(ids);
+        removeItemsFromPlaylists(ids);
+        setSelectedIds((prev) => prev.filter((id) => !removing.has(id)));
+        if (primarySelectedId && removing.has(primarySelectedId))
+          setPrimarySelectedId(null);
+        usePlaybackPositions.getState().remove(confirmed.map((e) => e.id));
+        useFavoriteStore.getState().forget(ids);
       } catch (err) {
-        console.error("library: delete failed", err);
-        applyLibrarySnapshot(previousItems, {
-          backgroundRefreshing: false,
-          loading: false,
-          error: undefined
-        });
-        setPlaylists(previousPlaylists);
-        setSelectedIds(previousSelectedIds);
-        setPrimarySelectedId(previousPrimarySelectedId);
-        toast.error(t("library.page.toasts.deleteFailed"));
+        console.error('library: delete failed', err);
+        toast.error(t('library.page.toasts.deleteFailed'));
+        void rescanInBackground({ force: true });
       }
     },
     [
-      applyLibrarySnapshot,
-      items,
-      entriesById,
-      playlists,
+      rescanInBackground,
       primarySelectedId,
       removeItemsFromPlaylists,
       removeMany,
-      selectedIds,
-      setPlaylists,
       t
     ]
   );
@@ -739,88 +809,125 @@ export function LibraryPage({
     async (name: string) => {
       const trimmed = name.trim();
       if (!trimmed) {
-        throw new Error(t("library.page.errors.playlistNameRequired"));
+        throw new Error(t('library.page.errors.playlistNameRequired'));
       }
-      const id = createPlaylist(trimmed);
       try {
-        await syncPlaylists();
-        toast.success(t("library.page.toasts.playlistCreated", { name: trimmed }));
-        return { id, name: trimmed };
+        const created = await editPlaylist({
+          action: 'create',
+          name: trimmed,
+          ids: []
+        });
+        toast.success(
+          t('library.page.toasts.playlistCreated', { name: created.name })
+        );
+        return created;
       } catch (err) {
-        deletePlaylist(id);
-        const message = err instanceof Error ? err.message : t("library.page.toasts.playlistCreateFailedMessage");
-        toast.error(t("library.page.toasts.playlistCreateFailedTitle"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.playlistCreateFailedMessage');
+        toast.error(t('library.page.toasts.playlistCreateFailedTitle'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [createPlaylist, deletePlaylist, syncPlaylists, t]
+    [editPlaylist, t]
   );
 
   const handlePlaylistAssociation = useCallback(
     async (playlistId: string | null) => {
       if (playlistDialogEntries.length === 0) {
-        throw new Error(t("library.page.errors.noSelection"));
+        throw new Error(t('library.page.errors.noSelection'));
       }
       try {
-        for (const entry of playlistDialogEntries) {
-          const response = await setDownloadPlaylist({ id: entry.id, playlistId: playlistId ?? null });
-          upsertEntry({
-            ...entry,
-            playlistId: response.playlistId ?? undefined,
-            playlistName: response.playlistName ?? undefined
-          });
-        }
-        const label = playlistId
-          ? playlists.find((playlist) => playlist.id === playlistId)?.name ??
-            playlistDialogEntries[0]?.playlistName ??
-            t("library.page.labels.playlist")
-          : null;
+        const ids = playlistDialogEntries.map((entry) => entry.id);
+        const label = await assignPlaylist(ids, playlistId);
         toast.success(
           playlistId
-            ? t("library.page.toasts.playlistAssociationSuccess", { name: label ?? t("library.page.labels.playlist") })
-            : t("library.page.toasts.playlistDissociated")
+            ? t('library.page.toasts.playlistAssociationSuccess', {
+                name: label ?? t('library.page.labels.playlist')
+              })
+            : t('library.page.toasts.playlistDissociated')
         );
-        const latest = await fetchLibraryPlaylists();
-        setPlaylists(latest.map(mapPlaylistDtoToEntry));
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.playlistAssociationFailedMessage");
-        toast.error(t("library.page.toasts.genericAssociationError"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.playlistAssociationFailedMessage');
+        toast.error(t('library.page.toasts.genericAssociationError'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [playlistDialogEntries, playlists, setPlaylists, t, upsertEntry]
+    [playlistDialogEntries, assignPlaylist, t]
   );
 
   const handleCreateFolder = useCallback(
-    async ({ name, kind, path }: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => {
+    async ({
+      name,
+      kind,
+      path
+    }: {
+      name: string;
+      kind: 'audio' | 'video' | 'mixed';
+      path: string;
+    }) => {
       try {
         const record = await createLibraryFolder({ name, kind, path });
         upsertFolder(record);
-        toast.success(t("library.page.toasts.folderCreated", { name: record.name }));
+        void rescanInBackground({ force: true });
+        toast.success(
+          t('library.page.toasts.folderCreated', { name: record.name })
+        );
         return record;
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.folderCreateFailedMessage");
-        toast.error(t("library.page.toasts.folderCreateFailedTitle"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.folderCreateFailedMessage');
+        toast.error(t('library.page.toasts.folderCreateFailedTitle'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [t, upsertFolder]
+    [rescanInBackground, t, upsertFolder]
   );
 
   const handleUpdateFolder = useCallback(
-    async ({ id, name, kind, path }: { id: string; name: string; kind: "audio" | "video" | "mixed"; path: string }) => {
+    async ({
+      id,
+      name,
+      kind,
+      path
+    }: {
+      id: string;
+      name: string;
+      kind: 'audio' | 'video' | 'mixed';
+      path: string;
+    }) => {
       try {
         const record = await updateLibraryFolder({ id, name, kind, path });
         upsertFolder(record);
-        toast.success(t("library.page.toasts.folderUpdated", { name: record.name }));
+        void rescanInBackground({ force: true });
+        toast.success(
+          t('library.page.toasts.folderUpdated', { name: record.name })
+        );
         return record;
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.folderUpdateFailedMessage");
-        toast.error(t("library.page.toasts.folderUpdateFailedTitle"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.folderUpdateFailedMessage');
+        toast.error(t('library.page.toasts.folderUpdateFailedTitle'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [t, upsertFolder]
+    [rescanInBackground, t, upsertFolder]
   );
 
   const handleDeleteFolder = useCallback(
@@ -829,24 +936,47 @@ export function LibraryPage({
         await deleteLibraryFolder({ id });
         removeFolder(id);
         clearFolderAssociations(id);
+        void rescanInBackground({ force: true });
         if (activeFolderId === id) {
-          setActiveFolderId("all");
+          filter({ activeFolderId: 'all' });
         }
-        toast.success(t("library.page.toasts.folderDeleted"));
+        toast.success(t('library.page.toasts.folderDeleted'));
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.folderDeleteFailedMessage");
-        toast.error(t("library.page.toasts.folderDeleteFailedTitle"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.folderDeleteFailedMessage');
+        toast.error(t('library.page.toasts.folderDeleteFailedTitle'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [activeFolderId, clearFolderAssociations, removeFolder, t]
+    [
+      activeFolderId,
+      filter,
+      clearFolderAssociations,
+      removeFolder,
+      rescanInBackground,
+      t
+    ]
   );
 
   const handleFolderAssociation = useCallback(
-    async (folderId: string | null) => {
+    async (
+      folderId: string | null,
+      reportProgress: (count: number) => void
+    ) => {
       if (folderDialogEntries.length === 0) {
-        throw new Error(t("library.page.errors.noSelection"));
+        throw new Error(t('library.page.errors.noSelection'));
       }
+      const moved = new Map<
+        string,
+        Pick<
+          LibraryEntry,
+          'path' | 'folderId' | 'folderName' | 'folderPath' | 'folderKind'
+        >
+      >();
       try {
         let lastSuccessName: string | null = null;
         for (const entry of folderDialogEntries) {
@@ -857,20 +987,22 @@ export function LibraryPage({
             kind: entry.kind
           });
           if (response.folderId && response.folderName) {
-            const rawKind = response.folderKind ?? "mixed";
-            const resolvedKind: LibraryFolder["kind"] =
-              rawKind === "audio" || rawKind === "video" || rawKind === "mixed" ? rawKind : "mixed";
+            const rawKind = response.folderKind ?? 'mixed';
+            const resolvedKind: LibraryFolder['kind'] =
+              rawKind === 'audio' || rawKind === 'video' || rawKind === 'mixed'
+                ? rawKind
+                : 'mixed';
             const timestamp = new Date().toISOString();
-            upsertFolder({
-              id: response.folderId,
-              name: response.folderName,
-              path: response.folderPath ?? "",
-              kind: resolvedKind,
-              createdAt: response.folderCreatedAt ?? timestamp,
-              updatedAt: response.folderUpdatedAt ?? timestamp
-            });
-            upsertEntry({
-              ...entry,
+            if (!lastSuccessName)
+              upsertFolder({
+                id: response.folderId,
+                name: response.folderName,
+                path: response.folderPath ?? '',
+                kind: resolvedKind,
+                createdAt: response.folderCreatedAt ?? timestamp,
+                updatedAt: response.folderUpdatedAt ?? timestamp
+              });
+            moved.set(entry.id, {
               path: response.resolvedPath ?? entry.path,
               folderId: response.folderId ?? undefined,
               folderName: response.folderName ?? undefined,
@@ -879,8 +1011,7 @@ export function LibraryPage({
             });
             lastSuccessName = response.folderName ?? null;
           } else {
-            upsertEntry({
-              ...entry,
+            moved.set(entry.id, {
               path: response.resolvedPath ?? entry.path,
               folderId: undefined,
               folderName: undefined,
@@ -888,41 +1019,40 @@ export function LibraryPage({
               folderKind: undefined
             });
           }
+          reportProgress(moved.size);
         }
 
         toast.success(
           folderId
-            ? t("library.page.toasts.folderAssociationSuccess", {
-                name: lastSuccessName ?? t("library.page.labels.folder")
+            ? t('library.page.toasts.folderAssociationSuccess', {
+                name: lastSuccessName ?? t('library.page.labels.folder')
               })
-            : t("library.page.toasts.folderDetached")
+            : t('library.page.toasts.folderDetached')
         );
       } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.folderAssociationFailedMessage");
-        toast.error(t("library.page.toasts.folderAssociationFailedTitle"), { description: message });
+        const message =
+          err instanceof Error
+            ? err.message
+            : t('library.page.toasts.folderAssociationFailedMessage');
+        toast.error(t('library.page.toasts.folderAssociationFailedTitle'), {
+          description: message
+        });
         throw err instanceof Error ? err : new Error(message);
+      } finally {
+        // A disk can go offline mid-selection. Apply just the successful moves,
+        // preserving independent metadata edits and skipped/removed items.
+        if (moved.size > 0) {
+          const library = useLibraryStore.getState();
+          library.setItems(
+            library.items.map((entry) => {
+              const update = moved.get(entry.id);
+              return update ? { ...entry, ...update } : entry;
+            })
+          );
+        }
       }
     },
-    [folderDialogEntries, t, upsertEntry, upsertFolder]
-  );
-
-  const handleOpenPlaylistDialog = useCallback(
-    (entry: LibraryEntry) => {
-      const nextSelection =
-        selectedIds.includes(entry.id) && selectedIds.length > 1
-          ? Array.from(new Set(selectedIds))
-          : [entry.id];
-      const nextPrimary =
-        primarySelectedId && nextSelection.includes(primarySelectedId)
-          ? primarySelectedId
-          : entry.id;
-
-      setSelectedIds(nextSelection);
-      setPrimarySelectedId(nextPrimary);
-      setPlaylistDialogSelection(nextSelection);
-      setContextMenu(null);
-    },
-    [primarySelectedId, selectedIds]
+    [folderDialogEntries, t, upsertFolder]
   );
 
   const handleOpenPlaylistDialogForSelection = useCallback(() => {
@@ -934,25 +1064,6 @@ export function LibraryPage({
     setContextMenu(null);
   }, [selectedIds]);
 
-  const handleOpenFolderDialog = useCallback(
-    (entry: LibraryEntry) => {
-      const nextSelection =
-        selectedIds.includes(entry.id) && selectedIds.length > 1
-          ? Array.from(new Set(selectedIds))
-          : [entry.id];
-      const nextPrimary =
-        primarySelectedId && nextSelection.includes(primarySelectedId)
-          ? primarySelectedId
-          : entry.id;
-
-      setSelectedIds(nextSelection);
-      setPrimarySelectedId(nextPrimary);
-      setFolderDialogSelection(nextSelection);
-      setContextMenu(null);
-    },
-    [primarySelectedId, selectedIds]
-  );
-
   const handleOpenFolderDialogForSelection = useCallback(() => {
     if (selectedIds.length === 0) {
       return;
@@ -962,96 +1073,83 @@ export function LibraryPage({
     setContextMenu(null);
   }, [selectedIds]);
 
-  const handleOpenConvertDialog = useCallback((entry: LibraryEntry) => {
-    setConvertDialogEntry(entry);
-  }, []);
-
-  const handleCancelConversion = useCallback(
-    async (id: string) => {
-      try {
-        await cancelConversion(id);
-      } catch (err) {
-        const message = err instanceof Error ? err.message : t("library.page.toasts.cancelFailedMessage");
-        toast.error(t("library.page.toasts.cancelFailed"), { description: message });
-        throw err instanceof Error ? err : new Error(message);
-      }
+  const startConversion = useCallback(
+    (entry: LibraryEntry, picker?: PickerContext) => {
+      conversionReturn.current =
+        section === 'listening' || section === 'conversions' ? section : 'back';
+      setConverting({ entry, picker });
+      go({ type: 'conversions' });
     },
-    [cancelConversion, t]
+    [go, section]
   );
 
-  const handleCreatePlaylist = useCallback(
-    (name: string) => {
-      const id = createPlaylist(name);
-      if (primarySelectedId) {
-        addPlaylistItem(id, primarySelectedId);
-      }
-      void syncPlaylists();
-    },
-    [addPlaylistItem, createPlaylist, primarySelectedId, syncPlaylists]
-  );
-
-  const handleRenamePlaylist = useCallback(
-    (id: string, name: string) => {
-      renamePlaylist(id, name);
-      void syncPlaylists();
-    },
-    [renamePlaylist, syncPlaylists]
-  );
-
-  const handleDeletePlaylist = useCallback(
-    (id: string) => {
-      deletePlaylist(id);
-      void syncPlaylists();
-    },
-    [deletePlaylist, syncPlaylists]
-  );
-
-  const hasAnyItems = items.length > 0 || loading;
   const activeId = currentId ?? null;
-
-  useEffect(() => {
-    if (!onRightPaneChange) {
-      return;
-    }
-    const pane = (
-      <NowPlayingPanel
-        items={items}
-        selectedId={primarySelectedId}
-        onRequestPlay={handlePlay}
-        onPause={handlePause}
-      />
-    );
-    onRightPaneChange(pane);
-    return () => onRightPaneChange(null);
-  }, [handlePause, handlePlay, items, onRightPaneChange, primarySelectedId]);
 
   useEffect(() => {
     onPrimarySelectionChange?.(primarySelectedId);
   }, [onPrimarySelectionChange, primarySelectedId]);
 
   const selectionCount = selectedIds.length;
+  const selectVisible = () => {
+    const ids = visibleItems.map((item) => item.id);
+    setSelectedIds(ids);
+    setPrimarySelectedId(ids[0] ?? null);
+  };
+  const unselect = () => {
+    setChoosing(false);
+    setSelectedIds([]);
+    setPrimarySelectedId(null);
+    setContextMenu(null);
+  };
+  useEffect(() => {
+    if (!selectedIds.length || section !== 'media') return;
+    const visible = new Set(visibleItems.map((item) => item.id));
+    if (selectedIds.some((id) => !visible.has(id))) {
+      const next = selectedIds.filter((id) => visible.has(id));
+      setSelectedIds(next);
+      if (primarySelectedId && !visible.has(primarySelectedId))
+        setPrimarySelectedId(next[0] ?? null);
+    }
+  }, [visibleItems, selectedIds, primarySelectedId, section]);
+  const enqueueSelection = (next: boolean) => {
+    const ids = selectedIds.filter((id) => entriesById[id]?.kind === 'audio');
+    usePlayerStore.getState().enqueue(ids, next);
+    setContextMenu(null);
+    toast.success(t('manager.inQueue'));
+  };
   const contextMenuNode =
-    contextMenu && typeof document !== "undefined"
+    contextMenu && typeof document !== 'undefined'
       ? (() => {
-          const estimatedWidth = 224;
-          const estimatedHeight = 160;
+          const single =
+            selectedIds.length === 1 ? entriesById[selectedIds[0]] : null;
+          const audios = selectedIds.some(
+            (id) => entriesById[id]?.kind === 'audio'
+          );
+          const estimatedWidth = 275;
+          const estimatedHeight = 452;
           const padding = 12;
           let posX = contextMenu.x;
           let posY = contextMenu.y;
-          if (typeof window !== "undefined") {
+          if (typeof window !== 'undefined') {
             const viewportWidth = window.innerWidth;
             const viewportHeight = window.innerHeight;
             if (posX + estimatedWidth > viewportWidth - padding) {
-              posX = Math.max(padding, viewportWidth - estimatedWidth - padding);
+              posX = Math.max(
+                padding,
+                viewportWidth - estimatedWidth - padding
+              );
             }
             if (posY + estimatedHeight > viewportHeight - padding) {
-              posY = Math.max(padding, viewportHeight - estimatedHeight - padding);
+              posY = Math.max(
+                padding,
+                viewportHeight - estimatedHeight - padding
+              );
             }
           }
           const selectionLabel =
             selectionCount === 1
-              ? t("library.page.context.singleSelection")
-              : t("library.page.context.multiSelection", {
+              ? t('library.page.context.singleSelection')
+              : t('library.page.context.multiSelection', {
                   count: selectionCount
                 });
           return createPortal(
@@ -1062,14 +1160,145 @@ export function LibraryPage({
             >
               <div
                 role="menu"
-                className="absolute min-w-[220px] rounded-2xl border border-emerald/20 bg-white/95 p-2 text-sm text-ink shadow-2xl backdrop-blur"
+                onKeyDown={(e) => {
+                  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key))
+                    return;
+                  e.preventDefault();
+                  const options = Array.from(
+                    e.currentTarget.querySelectorAll('button')
+                  );
+                  const current = options.indexOf(
+                    document.activeElement as HTMLButtonElement
+                  );
+                  const index =
+                    e.key === 'Home'
+                      ? 0
+                      : e.key === 'End'
+                        ? options.length - 1
+                        : (current +
+                            (e.key === 'ArrowDown' ? 1 : -1) +
+                            options.length) %
+                          options.length;
+                  options[index]?.focus();
+                }}
+                className="absolute k-media-menu"
                 style={{ top: posY, left: posX }}
                 onClick={(event) => event.stopPropagation()}
               >
                 <p className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-emerald/60">
                   {selectionLabel}
                 </p>
+                {single && (
+                  <>
+                    <button
+                      className="kava-menu-action"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null);
+                        handlePlay(single);
+                      }}
+                    >
+                      <Play size={16} />
+                      {t('library.actions.play')}
+                    </button>
+                    <button
+                      className="kava-menu-action"
+                      role="menuitem"
+                      onClick={() => {
+                        setContextMenu(null);
+                        void toggleFavorite(
+                          single.id,
+                          !favorites.has(single.id)
+                        );
+                      }}
+                    >
+                      <Heart size={16} />
+                      {t(
+                        favorites.has(single.id)
+                          ? 'manager.unfavorite'
+                          : 'manager.favorite'
+                      )}
+                    </button>
+                  </>
+                )}
+                {audios && (
+                  <>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => enqueueSelection(true)}
+                      className="kava-menu-action"
+                    >
+                      <ListStart size={16} />
+                      {t('manager.listenNext')}
+                    </button>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={() => enqueueSelection(false)}
+                      className="kava-menu-action"
+                    >
+                      <ListPlus size={16} />
+                      {t('manager.addQueue')}
+                    </button>
+                  </>
+                )}
+                {single && (
+                  <>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="kava-menu-action"
+                      onClick={() => {
+                        setContextMenu(null);
+                        startConversion(single);
+                      }}
+                    >
+                      <ArrowLeftRight size={16} />
+                      {t('library.actions.convert')}
+                    </button>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      className="kava-menu-action"
+                      onClick={() => {
+                        setContextMenu(null);
+                        void openPath(
+                          single.path.replace(/[^/\\]+$/, '')
+                        ).catch(() =>
+                          toast.error(t('settings.downloads.errors.openFolder'))
+                        );
+                      }}
+                    >
+                      <FolderOpen size={16} />
+                      {t('manager.openFolder')}
+                    </button>
+                    {single.webpageUrl && (
+                      <button
+                        role="menuitem"
+                        type="button"
+                        className="kava-menu-action"
+                        onClick={async () => {
+                          setContextMenu(null);
+                          try {
+                            await navigator.clipboard.writeText(
+                              single.webpageUrl!
+                            );
+                            toast.success(t('manager.copied'));
+                          } catch {
+                            toast.error(t('manager.actionFailed'));
+                          }
+                        }}
+                      >
+                        <Link size={16} />
+                        {t('manager.copyLink')}
+                      </button>
+                    )}
+                  </>
+                )}
+
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -1077,10 +1306,14 @@ export function LibraryPage({
                   }}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
                 >
-                  <ListMusic className="h-4 w-4 text-emerald/80" strokeWidth={2.2} />
-                  {t("library.actions.associatePlaylist")}
+                  <ListMusic
+                    className="h-4 w-4 text-emerald/80"
+                    strokeWidth={2.2}
+                  />
+                  {t('library.actions.associatePlaylist')}
                 </button>
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
@@ -1088,20 +1321,26 @@ export function LibraryPage({
                   }}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
                 >
-                  <FolderPlus className="h-4 w-4 text-emerald/80" strokeWidth={2.2} />
-                  {t("library.actions.associateFolder")}
+                  <FolderPlus
+                    className="h-4 w-4 text-emerald/80"
+                    strokeWidth={2.2}
+                  />
+                  {t('library.actions.associateFolder')}
                 </button>
                 <button
+                  role="menuitem"
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
-                    void handleDelete(selectedIds);
+                    setConfirmRemoval(
+                      selectedIds.map((id) => entriesById[id]).filter(Boolean)
+                    );
                     setContextMenu(null);
                   }}
                   className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-coral transition hover:bg-coral/10"
                 >
                   <Trash2 className="h-4 w-4" strokeWidth={2.2} />
-                  {t("library.actions.delete")}
+                  {t('library.actions.delete')}
                 </button>
               </div>
             </div>,
@@ -1110,207 +1349,473 @@ export function LibraryPage({
         })()
       : null;
 
+  const listTitle = onlyStarted
+    ? t('manager.continueWatching')
+    : onlySimilar
+      ? t('manager.similar')
+      : onlyFavorites
+        ? t('workspace.favoriteMedia')
+        : search
+          ? t('workspace.results')
+          : isGrid && order === 'recent' && !currentCollection
+            ? t('manager.recent')
+            : t('manager.libraryAll');
+  const layoutButtons = (
+    <div
+      role="group"
+      aria-label={t('manager.layout')}
+      className="k-choices layout-switch"
+    >
+      {libraryViews.map(({ mode, Icon }) => (
+        <button
+          key={mode}
+          className="k-choice"
+          type="button"
+          aria-pressed={layout.mode === mode}
+          title={t('manager.' + mode)}
+          aria-label={t('manager.' + mode)}
+          onClick={() => changeLayout(mode)}
+        >
+          <Icon />
+        </button>
+      ))}
+    </div>
+  );
+  const sortButton = (
+    <label className="k-button sort-button">
+      {!isGrid && <ArrowDownWideNarrow />}
+      <span className="truncate">
+        {t(isGrid && order === 'recent' ? 'manager.sort' : 'manager.' + order)}
+      </span>
+      <ChevronDown />
+      <Select
+        value={order}
+        aria-label={t('manager.sort')}
+        onChange={(e) => {
+          const value = e.target.value as LibrarySort;
+          setOrder(value);
+          saveDisplaySetting('order', value);
+        }}
+      >
+        {LIBRARY_SORTS.map((sort) => (
+          <option key={sort} value={sort}>
+            {t('manager.' + sort)}
+          </option>
+        ))}
+      </Select>
+    </label>
+  );
+  const tableHeader = (
+    <>
+      {showStarted && (
+        <ResumeShelf
+          entries={started}
+          positions={watched}
+          onPlay={handlePlay}
+          onPause={handlePause}
+          onItemContextMenu={handleContextMenu}
+          playingId={isPlaying ? activeId : null}
+          showAll={() => setExtra({ ...extra, onlyStarted: true })}
+        />
+      )}
+      <div className="k-line media-header">
+        <div className="k-wrap min-w-0" title={summary}>
+          <h2 className="k-subtitle">{listTitle}</h2>
+          {(!isGrid || filtered) && (
+            <small className="k-muted">
+              {visibleItems.length.toLocaleString(language)}
+            </small>
+          )}
+          {!isGrid && summary && (
+            <small className="media-summary k-muted">{summary}</small>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {!selectionCount && (
+            <button
+              className="k-button quiet"
+              aria-pressed={choosing}
+              aria-label={t('manager.select')}
+              title={t('manager.select')}
+              onClick={() => setChoosing(!choosing)}
+            >
+              <ListChecks />
+              <span className="wide-label">{t('manager.select')}</span>
+            </button>
+          )}
+          {sortButton}
+        </div>
+      </div>
+    </>
+  );
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col">
-      <div className="flex flex-1 min-h-0 flex-col pb-0">
-        <header className="sticky top-0 z-10 shrink-0 space-y-3 rounded-[26px] border border-white/40 bg-[linear-gradient(180deg,rgba(255,255,255,0.88),rgba(248,243,231,0.75))] p-4 shadow-card backdrop-blur-xl">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {([
-                ["all", t("library.filters.kind.all")],
-                ["audio", t("library.filters.kind.audio")],
-                ["video", t("library.filters.kind.video")]
-              ] as Array<[typeof kindFilter, string]>).map(([value, label]) => (
+    <div
+      className="flex h-full min-h-0 flex-1 flex-col"
+      onKeyDown={(event) => {
+        if (
+          section !== 'media' ||
+          !(event.target instanceof HTMLElement) ||
+          event.target.closest(
+            'input,select,textarea,[contenteditable],[role=dialog]'
+          )
+        )
+          return;
+        if (
+          (event.ctrlKey || event.metaKey) &&
+          event.key.toLowerCase() === 'a'
+        ) {
+          event.preventDefault();
+          selectVisible();
+        } else if (event.key === 'Escape' && !contextMenu) unselect();
+      }}
+    >
+      {section === 'listening' && (
+        <NowPlayingPanel
+          preview={entriesById[primarySelectedId ?? ''] ?? visibleItems[0]}
+          onRequestPlay={handlePlay}
+          onOpenQueue={onOpenQueue}
+          onMiniPlayer={onMiniPlayer}
+          onMore={handleContextMenu}
+        />
+      )}
+      {section === 'conversions' &&
+        (converting ? (
+          <ConversionEditor
+            key={converting.entry.path}
+            entry={converting.entry}
+            picker={converting.picker}
+            items={items}
+            defaultPaths={defaultPaths}
+            onChange={(entry, picker) => setConverting({ entry, picker })}
+            onCancel={() => {
+              setConverting(null);
+              go({ type: conversionReturn.current });
+            }}
+            onHistory={() => setConverting(null)}
+            onSuccess={() => {
+              setConverting((current) =>
+                current === converting ? null : current
+              );
+              void refreshConversions().catch(() =>
+                toast.error(t('manager.actionFailed'))
+              );
+            }}
+          />
+        ) : (
+          <ConversionsPage items={items} onConvert={startConversion} onPlay={handlePlay} />
+        ))}
+      {(section === 'playlists' || section === 'folders') && (
+        <CollectionBrowser
+          key={section}
+          type={section}
+          items={items}
+          onEdit={setEditor}
+          onDownloads={onDownloads}
+        />
+      )}
+      <div
+        className="k-page kava-library"
+        hidden={section !== 'media'}
+        inert={section !== 'media'}
+      >
+        <header className="library-top">
+          <div className="k-line library-heading">
+            <h1 className="k-heading truncate" title={currentCollection?.name}>
+              {currentCollection?.name ??
+                t(onlyFavorites ? 'manager.favorites' : 'library.page.title')}
+            </h1>
+            <label className="k-search library-search">
+              <Search />
+              <input
+                type="search"
+                ref={searchField}
+                aria-label={t('library.list.search.ariaLabel')}
+                placeholder={t('manager.searchShort')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setSearch('');
+                }}
+              />
+              {search ? (
                 <button
-                  key={value}
+                  className="k-icon"
                   type="button"
-                  onClick={() => setKindFilter(value)}
-                  className={cn(
-                    "rounded-full border px-4 py-2 text-sm font-semibold transition",
-                    kindFilter === value
-                      ? "border-emerald bg-emerald text-white"
-                      : "border-emerald/15 bg-white/85 text-emerald hover:border-emerald/30 hover:bg-mint/25"
-                  )}
+                  onClick={() => {
+                    setSearch('');
+                    searchField.current?.focus();
+                  }}
+                  aria-label={t('workspace.clearSearch')}
                 >
-                  {label}
+                  <X />
+                </button>
+              ) : (
+                <kbd>Ctrl F</kbd>
+              )}
+            </label>
+          </div>
+          <div className="k-line library-controls">
+            <div className="k-tabs">
+              {(['all', 'audio', 'video'] as const).map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-pressed={kindFilter === kind}
+                  onClick={() => setKindFilter(kind)}
+                >
+                  {t('library.filters.kind.' + kind)}
                 </button>
               ))}
             </div>
-            <div className="flex min-w-[240px] flex-1 items-center gap-3 rounded-[22px] border border-emerald/15 bg-white/85 px-4 py-2.5 sm:max-w-[360px]">
-              <Search className="h-4 w-4 shrink-0 text-emerald/55" strokeWidth={2.2} />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                type="search"
-                placeholder={t("library.list.search.placeholder")}
-                className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-ink/35"
-                aria-label={t("library.list.search.ariaLabel")}
-              />
-            </div>
-
-            {loading ? (
-              <div className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-emerald/25 bg-white/85 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-emerald/80">
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
-                Loading
-              </div>
-            ) : null}
-
-            {activeConversions.length > 0 ? (
+            <div className="library-tools">
               <button
                 type="button"
-                onClick={() => setShowConversionProgress(true)}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border border-emerald/30 bg-mint/40 px-4 text-xs font-semibold uppercase tracking-[0.16em] text-emerald transition hover:border-emerald/50 hover:bg-mint/55"
+                title={t('manager.sync')}
+                aria-label={t('manager.sync')}
+                className={cn('k-icon', needsRescan && 'text-emerald')}
+                disabled={loading || backgroundRefreshing}
+                onClick={() => void rescanInBackground({ force: true })}
               >
-                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2.4} />
-                {t("library.page.actions.activeConversions")}
-                <span className="rounded-full bg-emerald px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                  {activeConversions.length}
-                </span>
+                <RefreshCw
+                  className={cn(
+                    (loading || backgroundRefreshing) && 'animate-spin'
+                  )}
+                />
               </button>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            <PlaylistFilterButton
-              playlists={playlists}
-              activePlaylistId={activePlaylistId}
-              onChange={setActivePlaylistId}
-            />
-            <FolderFilterButton
-              folders={folders}
-              activeFolderId={activeFolderId}
-              onChange={setActiveFolderId}
-            />
-            <CompactFilterSelect
-              value={formatFilter}
-              onChange={setFormatFilter}
-              placeholder={t("library.filters.formatPlaceholder")}
-              allLabel={t("library.list.filters.formatAll")}
-              options={formatOptions.map((option) => ({
-                value: option,
-                label: option.toUpperCase()
-              }))}
-            />
-            <CompactFilterSelect
-              value={sourceFilter}
-              onChange={setSourceFilter}
-              placeholder={t("library.filters.sourcePlaceholder")}
-              allLabel={t("library.list.filters.sourceAll")}
-              options={sourceOptions.map((option) => ({
-                value: option,
-                label: resolveSourceDisplay(option as LibraryEntry["source"], null)
-              }))}
-            />
-            <button
-              type="button"
-              onClick={() => setShowPlaylistDialog(true)}
-              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/20 bg-white/85 px-4 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-            >
-              {t("library.page.actions.managePlaylists")}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowFolderDialog(true)}
-              className="inline-flex h-10 shrink-0 items-center justify-center rounded-full border border-emerald/20 bg-white/85 px-4 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-            >
-              {t("library.page.actions.manageFolders")}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                void rescanInBackground({ force: true });
-              }}
-              disabled={backgroundRefreshing}
-              className={cn(
-                "inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-full border px-4 text-sm font-semibold transition",
-                needsRescan
-                  ? "border-emerald/35 bg-mint/45 text-emerald hover:border-emerald/50 hover:bg-mint/60"
-                  : "border-emerald/20 bg-white/85 text-emerald hover:border-emerald/35 hover:bg-mint/25",
-                backgroundRefreshing && "cursor-wait opacity-70"
+              <span className="tool-divider" />
+              <button
+                type="button"
+                className={cn(
+                  'k-button library-filter',
+                  advancedCount > 0 && 'soft'
+                )}
+                onClick={() => setFiltersOpen(true)}
+                aria-label={t('manager.filters')}
+                title={t('manager.filters')}
+              >
+                <SlidersHorizontal />
+                <span className="wide-label">{t('workspace.filters')}</span>
+                {advancedCount > 0 && <b>{advancedCount}</b>}
+              </button>
+              {advancedCount > 0 && (
+                <button
+                  type="button"
+                  className="k-icon"
+                  title={t('manager.clear')}
+                  aria-label={t('manager.clear')}
+                  onClick={resetFilters}
+                >
+                  <X />
+                </button>
               )}
-            >
-              <RefreshCw
-                className={cn("h-4 w-4", backgroundRefreshing && "animate-spin")}
-                strokeWidth={2.2}
-              />
-              Sync
-            </button>
+              <span className="tool-divider" />
+              {layoutButtons}
+            </div>
           </div>
         </header>
 
-        <div className="mt-4 flex flex-1 min-h-0 flex-col space-y-4">
-          {error ? (
-            <div className="shrink-0 rounded-[24px] border border-coral/30 bg-coral/10 px-4 py-3 text-sm text-coral">
-              {t("library.page.errors.loadFailed")}
-            </div>
-          ) : null}
-          <div className="flex-1 min-h-0 overflow-hidden">
+        {filtersOpen && (
+          <LibraryFilters
+            value={filters}
+            items={items}
+            base={byKind}
+            search={search}
+            started={watched}
+            favorites={favorites}
+            onClose={() => setFiltersOpen(false)}
+            onApply={applyFilters}
+          />
+        )}
+        {currentCollection && !selectionCount && (
+          <CollectionHeader
+            entry={currentCollection}
+            first={visibleItems[0]}
+            summary={summary}
+            count={visibleItems.length}
+            onPlay={handlePlay}
+            onEdit={setEditor}
+          />
+        )}
+        {Boolean(selectionCount || choosing) && (
+          <div className="k-wrap media-selection">
+            <button
+              type="button"
+              className="k-icon"
+              onClick={unselect}
+              aria-label={t('common.actions.close')}
+            >
+              <X />
+            </button>
+            <strong className="me-auto" role="status">
+              {selectionCount === 1
+                ? t('library.page.context.singleSelection')
+                : t('library.page.context.multiSelection', {
+                    count: selectionCount
+                  })}
+            </strong>
+            {selectionCount < visibleItems.length && (
+              <button
+                type="button"
+                className="k-button quiet"
+                onClick={selectVisible}
+                aria-label={t('common.actions.selectAll')}
+                title={t('common.actions.selectAll')}
+              >
+                <CheckSquare />
+                <span>{t('common.actions.selectAll')}</span>
+              </button>
+            )}
+            {Boolean(selectionCount) && (
+              <>
+                <button
+                  type="button"
+                  className="k-button"
+                  onClick={handleOpenPlaylistDialogForSelection}
+                  aria-label={t('library.actions.associatePlaylist')}
+                  title={t('library.actions.associatePlaylist')}
+                >
+                  <ListMusic />
+                  <span>{t('library.page.labels.playlist')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="k-button"
+                  onClick={handleOpenFolderDialogForSelection}
+                  aria-label={t('library.actions.associateFolder')}
+                  title={t('library.actions.associateFolder')}
+                >
+                  <FolderPlus />
+                  <span>{t('manager.moveFile')}</span>
+                </button>
+                <button
+                  type="button"
+                  className="k-button danger"
+                  onClick={() =>
+                    setConfirmRemoval(
+                      selectedIds.map((id) => entriesById[id]).filter(Boolean)
+                    )
+                  }
+                  aria-label={t('library.actions.delete')}
+                  title={t('library.actions.delete')}
+                >
+                  <Trash2 />
+                  <span>{t('workspace.trash')}</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {error && (
+          <div role="alert" className="k-info text-coral">
+            {t('library.page.errors.loadFailed')}
+          </div>
+        )}
+        <div ref={viewportRef} className="library-viewport">
+          {visibleItems.length ? (
             <LibraryList
+              key={layout.mode}
+              anchor={layout.anchor}
+              grid={isGrid}
+              compact={layout.mode === 'compact'}
+              positions={watched}
+              favorites={favorites}
+              onFavorite={toggleFavorite}
               items={visibleItems}
-              hasAnyItems={hasAnyItems}
               selectedIds={selectedIds}
               primarySelectedId={primarySelectedId}
-              activeId={activeId}
               isPlaying={isPlaying}
-              onItemClick={(entry, event) => {
-                event.preventDefault();
-                handleSelect(entry, event);
-              }}
+              activeId={activeId}
+              onItemClick={handleSelect}
               onItemContextMenu={handleContextMenu}
               onPlay={handlePlay}
               onPause={handlePause}
-              onRequestPlaylist={handleOpenPlaylistDialog}
-              onRequestFolder={handleOpenFolderDialog}
-              onRequestConvert={handleOpenConvertDialog}
-              onDeleteEntry={(entry) => handleDelete([entry.id])}
+              choosing={choosing}
+              header={tableHeader}
+              onSelectAll={
+                selectionCount === visibleItems.length
+                  ? unselect
+                  : selectVisible
+              }
             />
-          </div>
+          ) : loading ? (
+            <div className="k-empty" role="status">
+              <Loader2 className="animate-spin" />
+              {t('common.states.loading')}
+            </div>
+          ) : (
+            <div className="k-empty">
+              {onlyFavorites ? <Heart /> : <Library />}
+              <strong className="k-subtitle">
+                {t(
+                  !items.length
+                    ? 'workspace.empty'
+                    : onlyFavorites && !search
+                      ? 'workspace.emptyFavorites'
+                      : currentCollection && !search
+                        ? 'workspace.emptyCollection'
+                        : 'manager.noResult'
+                )}
+              </strong>
+              {items.length > 0 && filtered ? (
+                <button
+                  type="button"
+                  className="k-button"
+                  onClick={resetFilters}
+                >
+                  <X />
+                  {t('manager.clear')}
+                </button>
+              ) : (
+                <p>{t('library.list.empty.subtitle')}</p>
+              )}
+              {(!items.length || currentCollection) && (
+                <button
+                  type="button"
+                  className="k-button primary"
+                  onClick={onDownloads}
+                >
+                  <Download />
+                  {t('appShell.nav.downloads.label')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      <PlaylistManagerDialog
-        open={showPlaylistDialog}
-        onOpenChange={setShowPlaylistDialog}
-        playlists={playlists}
-        onCreate={handleCreatePlaylist}
-        onRename={handleRenamePlaylist}
-        onDelete={handleDeletePlaylist}
-      />
-
-      <FolderManagerDialog
-        open={showFolderDialog}
-        onOpenChange={setShowFolderDialog}
-        folders={folders}
-        defaultPaths={defaultPaths}
-        onCreate={handleCreateFolder}
-        onUpdate={handleUpdateFolder}
-        onDelete={handleDeleteFolder}
-      />
-
-      <ConversionDialog
-        open={convertDialogEntry !== null}
-        entry={convertDialogEntry}
-        defaultPaths={defaultPaths ?? undefined}
-        onOpenChange={(value) => {
-          if (!value) {
-            setConvertDialogEntry(null);
-          }
-        }}
-        onSuccess={() => {
-          refreshConversions().catch((err) => console.error("library: conversion refresh failed", err));
-          markRescanNeeded();
-        }}
-      />
-
-      <ConversionProgressDialog
-        open={showConversionProgress}
-        onOpenChange={setShowConversionProgress}
-        jobs={conversionJobs}
-        onCancel={handleCancelConversion}
-      />
+      {(creator === 'playlist' || editor?.kind === 'playlist') && (
+        <PlaylistManagerDialog
+          editor={editor?.kind === 'playlist' ? editor : undefined}
+          selection={selectedIds}
+          onEdit={editPlaylist}
+          onClose={closeEditor}
+        />
+      )}
+      {(creator === 'folder' || editor?.kind === 'folder') && (
+        <FolderManagerDialog
+          editor={editor?.kind === 'folder' ? editor : undefined}
+          onClose={closeEditor}
+          defaultPaths={defaultPaths}
+          onCreate={handleCreateFolder}
+          onUpdate={handleUpdateFolder}
+          onDelete={handleDeleteFolder}
+        />
+      )}
+      {confirmRemoval.length > 0 && (
+        <RemoveMediaDialog
+          entries={confirmRemoval}
+          onClose={() => setConfirmRemoval([])}
+          onConfirm={() => {
+            setConfirmRemoval([]);
+            void handleDelete(confirmRemoval);
+          }}
+        />
+      )}
 
       <PlaylistAssociationDialog
-        open={Boolean(playlistDialogSelection && playlistDialogEntries.length > 0)}
+        open={Boolean(
+          playlistDialogSelection && playlistDialogEntries.length > 0
+        )}
         onOpenChange={(value) => {
           if (!value) {
             setPlaylistDialogSelection(null);
@@ -1336,6 +1841,7 @@ export function LibraryPage({
         itemTitle={folderDialogItemTitle}
         itemCount={folderDialogEntries.length}
         itemKind={folderDialogKind}
+        files={folderDialogEntries}
         defaultPaths={defaultPaths}
         onConfirm={handleFolderAssociation}
         onCreate={handleCreateFolder}

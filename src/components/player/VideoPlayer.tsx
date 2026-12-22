@@ -1,0 +1,1000 @@
+import { Select } from '@/components/ui/Select';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react';
+import { useMediaSession } from '@/hooks/useMediaSession';
+import { useTranslation } from 'react-i18next';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import {
+  ArrowLeft,
+  Keyboard,
+  SlidersHorizontal,
+  Captions,
+  ExternalLink,
+  Expand,
+  LoaderCircle,
+  Minimize,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+  X
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { openPath } from '@/lib/ipc';
+import { formatTime } from '@/lib/mediaFormat';
+import { cn } from '@/lib/cn';
+import { useVideoStore } from '@/store/videoStore';
+import { usePlaybackPositions } from '@/store/playbackPositions';
+import type { LibraryEntry } from '@/store/libraryStore';
+import { usePlayerStore } from '@/store/playerStore';
+import { attachStream, shouldAdapt, type VideoInfo } from './videoStream';
+
+import { sourceText } from '@/components/icons/SourceLabel';
+import { SourceIcon } from '@/components/icons/SourceIcon';
+import { UNKNOWN_SOURCE_LABEL } from '@/lib/sourceLabels';
+import { MediaArtwork } from '@/components/media/MediaArtwork';
+import './video.css';
+
+const control = 'video-control';
+const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const supportedText = new Set([
+  'subrip',
+  'ass',
+  'ssa',
+  'mov_text',
+  'webvtt',
+  'text'
+]);
+
+function VideoSurface({
+  entry,
+  queue
+}: {
+  entry: LibraryEntry;
+  queue: LibraryEntry[];
+}) {
+  const { t } = useTranslation();
+  const close = useVideoStore((s) => s.close);
+  const open = useVideoStore((s) => s.open);
+  const player = useRef<HTMLVideoElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const [portal, setPortal] = useState<HTMLDivElement | null>(null);
+  const attachRoot = useCallback((element: HTMLDivElement | null) => {
+    root.current = element;
+    setPortal(element);
+  }, []);
+  const lastSave = useRef(0);
+  const [resume] = useState(
+    () =>
+      usePlaybackPositions.getState().records.find((r) => r.id === entry.id)
+        ?.position ?? 0
+  );
+  const [info, setInfo] = useState<VideoInfo>();
+  const [prepareAttempt, setPrepareAttempt] = useState(0);
+  const [position, setPosition] = useState(resume);
+  const [duration, setDuration] = useState(entry.durationSec ?? 0);
+  const [speed, setSpeed] = useState(1);
+  const [volume, setVolume] = useState(() => usePlayerStore.getState().volume);
+  const [muted, setMuted] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [awake, setAwake] = useState(true);
+  const [audio, setAudio] = useState(0);
+  const [caption, setCaption] = useState(-1);
+  const [captionsReady, setCaptionsReady] = useState(0);
+  const [drag, setDrag] = useState<number>();
+  const [adapted, setAdapted] = useState(false);
+  const [offset, setOffset] = useState(0);
+  const [reload, setReload] = useState(0);
+  const idle = useRef<number>(0);
+  const time = useRef({ position: resume, duration: entry.durationSec ?? 0 });
+  const wantPlay = useRef(true);
+  const index = queue.findIndex((item) => item.id === entry.id);
+  const previous = queue[index - 1];
+  const next = queue[index + 1];
+  const audioTracks = info?.streams.filter((s) => s.kind === 'audio') ?? [];
+  const subtitles = (info?.streams.filter((s) => s.kind === 'subtitle') ?? [])
+    .map((s, track) => ({ ...s, track }))
+    .filter((s) => supportedText.has(s.codec ?? ''));
+  const videoTrack = info?.streams.find((s) => s.kind === 'video');
+  const floating = useVideoStore((s) => s.floating);
+  const [tools, setTools] = useState<'settings' | 'keys'>();
+  const lastCaption = useRef(0);
+  const show = !fullscreen || awake || !playing || loading || error || !!tools;
+  const toggleCaptions = () => {
+    if (!subtitles.length) return;
+    setCaption(caption < 0 ? lastCaption.current : -1);
+  };
+  const upcoming = queue.slice(index + 1, index + 4);
+  useEffect(() => {
+    const el = player.current;
+    if (!el) return;
+    const { setFloating } = useVideoStore.getState();
+    const enter = () => {
+      setFloating(true);
+      setTools(undefined);
+    };
+    const leave = () => {
+      setFloating(false);
+      root.current?.focus({ preventScroll: true });
+    };
+    el.addEventListener('enterpictureinpicture', enter);
+    el.addEventListener('leavepictureinpicture', leave);
+    root.current?.focus({ preventScroll: true });
+    // After a control disappears (restart or a mode change), keep keyboard support.
+    const restoreFocus = (event: KeyboardEvent) => {
+      if (
+        event.target !== document.body ||
+        event.defaultPrevented ||
+        useVideoStore.getState().floating
+      )
+        return;
+      if (
+        document.querySelector(
+          '[role=dialog]:not([aria-modal="false"]),.rail-shade'
+        )
+      )
+        return;
+      root.current?.focus({ preventScroll: true });
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (document.fullscreenElement)
+          void document.exitFullscreen().catch(() => undefined);
+        else close();
+      }
+    };
+    window.addEventListener('keydown', restoreFocus);
+    const off = usePlayerStore.subscribe((state, previousState) => {
+      if (
+        state.status === 'playing' &&
+        previousState.status !== 'playing' &&
+        useVideoStore.getState().floating
+      )
+        close();
+    });
+    return () => {
+      el.removeEventListener('enterpictureinpicture', enter);
+      el.removeEventListener('leavepictureinpicture', leave);
+      window.removeEventListener('keydown', restoreFocus);
+      off();
+    };
+  }, [close]);
+  const wake = () => {
+    clearTimeout(idle.current);
+    setAwake(true);
+    idle.current = window.setTimeout(() => setAwake(false), 3200);
+  };
+  const savePosition = useCallback(() => {
+    if (time.current.duration > 0)
+      usePlaybackPositions
+        .getState()
+        .save(entry.id, time.current.position, time.current.duration);
+  }, [entry.id]);
+  const fail = () => {
+    setLoading(false);
+    setError(true);
+  };
+  const restartStream = useCallback((at: number) => {
+    setOffset(at);
+    setAdapted(true);
+    setReload((n) => n + 1);
+  }, []);
+  const play = useCallback(() => {
+    wantPlay.current = true;
+    void player.current?.play().catch((error) => {
+      if (error.name === 'NotAllowedError') {
+        setLoading(false);
+        setAwake(true);
+      }
+    });
+  }, []);
+  const toggle = () => {
+    if (!player.current || error) return;
+    if (player.current.paused) {
+      if (player.current.ended && adapted) restartStream(0);
+      play();
+    } else {
+      wantPlay.current = false;
+      player.current.pause();
+    }
+  };
+  const seek = (value: number) => {
+    const el = player.current;
+    if (!el || !info || !duration || !Number.isFinite(value)) return;
+    const at = Math.max(0, Math.min(value, duration - 0.05));
+    setDrag(undefined);
+    setPosition(at);
+    time.current.position = at;
+    if (adapted) {
+      for (let i = 0; i < el.buffered.length; i++) {
+        if (
+          el.buffered.start(i) <= at - offset &&
+          el.buffered.end(i) > at - offset
+        ) {
+          el.currentTime = at - offset;
+          return;
+        }
+      }
+      restartStream(at);
+    } else {
+      el.currentTime = at;
+    }
+  };
+  const full = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await root.current?.requestFullscreen();
+    } catch {
+      toast.error(t('manager.actionFailed'));
+    }
+  };
+  const pip = async () => {
+    if (!player.current) return;
+    try {
+      if (document.pictureInPictureElement)
+        await document.exitPictureInPicture();
+      else await player.current.requestPictureInPicture();
+    } catch {
+      toast.error(t('manager.actionFailed'));
+    }
+  };
+  const external = async () => {
+    try {
+      const result = await openPath(entry.path);
+      if (!result.ok) throw new Error();
+      close();
+    } catch {
+      toast.error(t('library.player.errors.openExternal'));
+    }
+  };
+
+  useEffect(() => {
+    let alive = true;
+    const onFull = () => setFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFull);
+    window.addEventListener('pagehide', savePosition);
+    void invoke<VideoInfo>('video_prepare', { path: entry.path })
+      .then((value) => {
+        if (!alive) return;
+        if (value.durationSec) {
+          setDuration(value.durationSec);
+          time.current.duration = value.durationSec;
+        }
+        const adapt = shouldAdapt(value);
+        if (adapt) {
+          setAdapted(true);
+          setOffset(resume);
+        }
+        setInfo(value);
+      })
+      .catch(() => {
+        if (alive) fail();
+      });
+    return () => {
+      alive = false;
+      document.removeEventListener('fullscreenchange', onFull);
+      window.removeEventListener('pagehide', savePosition);
+      clearTimeout(idle.current);
+      savePosition();
+    };
+  }, [entry.path, resume, savePosition, prepareAttempt]);
+
+  useEffect(() => {
+    const el = player.current;
+    if (!el || !info) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setLoading(true);
+    setError(false);
+    const loaded = () => {
+      if (!adapted && resume && resume < el.duration - 1)
+        el.currentTime = resume;
+      if (wantPlay.current) play();
+      else setLoading(false);
+    };
+    const onFail = () => {
+      if (signal.aborted) return;
+      controller.abort();
+      if (!adapted) restartStream(time.current.position);
+      else fail();
+    };
+    el.addEventListener('loadedmetadata', loaded, { once: true, signal });
+    // WebView2 can accept only the audio stream and silently drop the video.
+    // Wait for actual frame data before deciding the native path is unusable.
+    if (!adapted && info.streams.some((stream) => stream.kind === 'video')) {
+      el.addEventListener(
+        'loadeddata',
+        () => {
+          if (!el.videoWidth || !el.videoHeight) onFail();
+        },
+        { once: true, signal }
+      );
+    }
+    el.addEventListener('error', onFail, { once: true, signal });
+    if (adapted)
+      void attachStream(el, info, offset, audio, signal).catch(onFail);
+    else el.src = convertFileSrc(info.path);
+    return () => {
+      controller.abort();
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    };
+  }, [info, offset, audio, adapted, reload, resume, play, restartStream]);
+
+  useEffect(() => {
+    const el = player.current;
+    if (!el) return;
+    el.playbackRate = speed;
+    el.defaultPlaybackRate = speed;
+    el.volume = volume;
+    el.muted = muted;
+  }, [speed, muted, volume, reload, info]);
+
+  useEffect(() => {
+    const el = player.current;
+    if (!el || !info || caption < 0) return;
+    const track = document.createElement('track');
+    let active = true;
+    let url = '';
+    void invoke<string>('video_captions', { path: entry.path, track: caption })
+      .then((text) => {
+        if (!active) return;
+        url = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
+        track.kind = 'subtitles';
+        track.default = true;
+        track.src = url;
+        track.onload = () => {
+          if (!active) return;
+          if (offset && track.track.cues) {
+            const cues = Array.from(track.track.cues);
+            for (const cue of cues) {
+              if (cue.endTime <= offset) track.track.removeCue(cue);
+              else {
+                cue.startTime = Math.max(0, cue.startTime - offset);
+                cue.endTime -= offset;
+              }
+            }
+          }
+          track.track.mode = 'showing';
+          setCaptionsReady((v) => v + 1);
+        };
+        el.appendChild(track);
+        track.track.mode = 'hidden';
+      })
+      .catch(() => {
+        if (active) {
+          setCaption(-1);
+          toast.error(t('manager.actionFailed'));
+        }
+      });
+    return () => {
+      active = false;
+      track.remove();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [info, caption, entry.path, offset, reload, t]);
+
+  useEffect(() => {
+    const cues = player.current?.textTracks[0]?.cues;
+    if (!cues) return;
+    for (const cue of Array.from(cues)) {
+      if (
+        cue instanceof VTTCue &&
+        cue.snapToLines &&
+        (cue.line === 'auto' || cue.line === -5)
+      ) {
+        cue.line = fullscreen && show ? -5 : 'auto';
+      }
+    }
+  }, [captionsReady, show, fullscreen]);
+
+  useMediaSession({
+    entry,
+    playing,
+    duration,
+    position,
+    speed,
+    toggle,
+    seek,
+    previous: previous ? () => open(previous, queue) : undefined,
+    next: next ? () => open(next, queue) : undefined
+  });
+
+  const keyboard = (event: ReactKeyboardEvent) => {
+    wake();
+    if (tools || floating || event.defaultPrevented) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (document.fullscreenElement) void full();
+      else close();
+      return;
+    }
+    if (
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      (event.target as Element).closest('select,input')
+    )
+      return;
+    if (
+      (event.target as Element).closest('button') &&
+      (event.key === ' ' || event.key === 'Enter')
+    )
+      return;
+    switch (event.key.toLowerCase()) {
+      case ' ':
+      case 'k':
+        toggle();
+        break;
+      case 'arrowright':
+      case 'l':
+        seek(position + 10);
+        break;
+      case 'arrowleft':
+      case 'j':
+        seek(position - 10);
+        break;
+      case 'home':
+        seek(0);
+        break;
+      case 'arrowup':
+        setVolume((v) => Math.min(1, v + 0.05));
+        setMuted(false);
+        break;
+      case 'arrowdown':
+        setVolume((v) => Math.max(0, v - 0.05));
+        break;
+      case '?':
+        setTools('keys');
+        break;
+      case 'c':
+        toggleCaptions();
+        break;
+      case 'f':
+        void full();
+        break;
+      case 'm':
+        setMuted((v) => !v);
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  const closeTools = () => {
+    setTools(undefined);
+    root.current?.focus({ preventScroll: true });
+  };
+  const keyMap = [
+    ['J / ←', t('manager.back10')],
+    ['K', t('workspace.video.toggle')],
+    ['L / →', t('manager.skip10')],
+    ['M', t('workspace.video.mute')],
+    ['↑ / ↓', t('manager.volume')],
+    ['F', t('manager.fullscreen')],
+    ...(subtitles.length ? [['C', t('manager.captions')]] : [])
+  ];
+  return (
+    <div
+      ref={attachRoot}
+      tabIndex={-1}
+      role={floating ? undefined : 'dialog'}
+      aria-modal={floating ? undefined : false}
+      aria-labelledby="video-heading"
+      aria-describedby="video-details"
+      inert={floating}
+      onKeyDown={keyboard}
+      onPointerMove={wake}
+      onPointerDown={wake}
+      onFocus={wake}
+      className={cn(
+        'video-screen',
+        !show && 'video-sleep',
+        floating && 'video-floating'
+      )}
+    >
+      <div className="video-stage">
+        <video
+          ref={player}
+          aria-label={entry.title}
+          playsInline
+          preload="auto"
+          className="kava-video"
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            toggle();
+          }}
+          onDoubleClick={() => void full()}
+          onPlaying={() => {
+            setPlaying(true);
+            setLoading(false);
+            wake();
+          }}
+          onPause={() => {
+            setPlaying(false);
+            savePosition();
+          }}
+          onWaiting={() => setLoading(true)}
+          onCanPlay={() => setLoading(false)}
+          onDurationChange={(e) => {
+            const total = e.currentTarget.duration;
+            if (
+              Number.isFinite(total) &&
+              total > 0 &&
+              (!adapted || !time.current.duration)
+            ) {
+              time.current.duration = total + offset;
+              setDuration(total + offset);
+            }
+          }}
+          onTimeUpdate={(e) => {
+            if (e.currentTarget.readyState === 0) return;
+            const value = offset + e.currentTarget.currentTime;
+            time.current.position = value;
+            setPosition(value);
+            if (Date.now() - lastSave.current >= 5_000) {
+              lastSave.current = Date.now();
+              savePosition();
+            }
+          }}
+          onEnded={() => {
+            time.current.position = 0;
+            savePosition();
+            wantPlay.current = false;
+            setPlaying(false);
+            if (next) open(next, queue);
+          }}
+        />
+        {loading && !error && (
+          <div
+            role="status"
+            aria-label={t('library.page.toasts.videoPreparing')}
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+          >
+            <LoaderCircle
+              size={42}
+              className="animate-spin text-[var(--gold)]"
+            />
+          </div>
+        )}
+        {error && (
+          <div
+            role="alert"
+            className="absolute inset-0 m-auto h-fit max-w-md space-y-3 px-5 text-center"
+          >
+            <p className="text-xl font-bold">
+              {t('library.page.toasts.embeddedUnavailableTitle')}
+            </p>
+            <button
+              className={control + ' gap-2 bg-white/15 px-4'}
+              onClick={() => {
+                wantPlay.current = true;
+                if (info) restartStream(position);
+                else {
+                  setError(false);
+                  setLoading(true);
+                  setPrepareAttempt((attempt) => attempt + 1);
+                }
+              }}
+            >
+              <RotateCw size={17} />
+              {t('common.actions.retry')}
+            </button>
+          </div>
+        )}
+        {resume > 0 && position >= 2 && position < resume + 12 && !error && (
+          <button
+            className="video-restart"
+            onClick={() => {
+              root.current?.focus({ preventScroll: true });
+              seek(0);
+            }}
+          >
+            <RotateCcw size={16} />
+            {t('manager.restart')}
+          </button>
+        )}
+      </div>
+      <header className="video-header">
+        <button
+          className={control}
+          aria-label={t('common.actions.close')}
+          title={t('common.actions.close')}
+          onClick={close}
+        >
+          <ArrowLeft />
+        </button>
+        <div className="min-w-0 flex-1">
+          <h1
+            id="video-heading"
+            className="k-minor truncate"
+            title={entry.title}
+          >
+            {entry.title}
+          </h1>
+          <p id="video-details" className="mt-1 truncate text-white/80">
+            <SourceIcon source={entry.sourceLabel} className="me-1.5" />
+            {[
+              entry.uploader,
+              entry.sourceLabel === UNKNOWN_SOURCE_LABEL
+                ? null
+                : sourceText(entry.sourceLabel, t),
+              entry.path.split('.').pop()?.toUpperCase(),
+              videoTrack?.width && videoTrack?.height
+                ? videoTrack.width + ' × ' + videoTrack.height
+                : null,
+              videoTrack?.codec?.toUpperCase(),
+              adapted ? t('manager.compatible') : null
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
+        <button
+          className="video-external"
+          aria-label={t('manager.external')}
+          title={t('manager.external')}
+          onClick={() => void external()}
+        >
+          <ExternalLink size={17} />
+          <span>{t('manager.external')}</span>
+        </button>
+      </header>
+      <footer className="video-footer">
+        <div className="video-timeline" dir="ltr">
+          <span>{formatTime(drag ?? position)}</span>
+          <input
+            type="range"
+            className="video-position"
+            aria-label={t('manager.seek')}
+            aria-valuetext={formatTime(drag ?? position)}
+            disabled={error || !info || !duration}
+            min={0}
+            max={duration || 1}
+            step={0.1}
+            value={drag ?? Math.min(duration, position)}
+            onChange={(event) => setDrag(Number(event.target.value))}
+            onPointerUp={(event) => seek(Number(event.currentTarget.value))}
+            onPointerCancel={() => setDrag(undefined)}
+            onKeyUp={(event) => seek(Number(event.currentTarget.value))}
+            onBlur={() => {
+              if (drag !== undefined) seek(drag);
+            }}
+          />
+          <span>{formatTime(duration)}</span>
+        </div>
+        <div className="video-controls">
+          <div className="video-transport">
+            {queue.length > 1 && (
+              <button
+                className={control}
+                aria-label={t('playbackBar.previous')}
+                disabled={!previous}
+                onClick={() => open(previous, queue)}
+              >
+                <SkipBack size={19} />
+              </button>
+            )}
+            <button
+              className={control}
+              aria-label={t('manager.back10')}
+              title={t('manager.back10')}
+              onClick={() => seek(position - 10)}
+            >
+              <RotateCcw size={18} />
+            </button>
+            <button
+              disabled={error || !info}
+              aria-label={t(
+                playing ? 'library.actions.pause' : 'library.actions.play'
+              )}
+              onClick={toggle}
+              className="video-primary"
+            >
+              {playing ? (
+                <Pause size={22} fill="currentColor" />
+              ) : (
+                <Play size={22} fill="currentColor" />
+              )}
+            </button>
+            <button
+              className={control}
+              aria-label={t('manager.skip10')}
+              title={t('manager.skip10')}
+              onClick={() => seek(position + 10)}
+            >
+              <RotateCw size={18} />
+            </button>
+            {queue.length > 1 && (
+              <button
+                className={control}
+                aria-label={t('playbackBar.next')}
+                disabled={!next}
+                onClick={() => open(next, queue)}
+              >
+                <SkipForward size={19} />
+              </button>
+            )}
+            <button
+              className={control}
+              aria-label={t(
+                muted || !volume ? 'playbackBar.unmute' : 'playbackBar.mute'
+              )}
+              onClick={() => {
+                if (!volume) {
+                  setVolume(0.5);
+                  setMuted(false);
+                } else setMuted(!muted);
+              }}
+            >
+              {muted || !volume ? <VolumeX size={20} /> : <Volume2 size={20} />}
+            </button>
+            <input
+              className="video-volume"
+              dir="ltr"
+              type="range"
+              aria-label={t('manager.volume')}
+              min={0}
+              max={1}
+              step={0.01}
+              value={muted ? 0 : volume}
+              onChange={(e) => {
+                setVolume(Number(e.target.value));
+                setMuted(false);
+              }}
+            />
+          </div>
+          <div className="video-actions">
+            <Select
+              className="video-speed"
+              aria-label={t('manager.speed')}
+              title={t('manager.speed')}
+              value={speed}
+              onChange={(event) => setSpeed(Number(event.target.value))}
+            >
+              {speeds.map((v) => (
+                <option key={v} value={v}>
+                  {v}×
+                </option>
+              ))}
+            </Select>
+            {subtitles.length > 0 && (
+              <button
+                className={control}
+                title={t('manager.captions')}
+                aria-label={t('manager.captions')}
+                aria-pressed={caption >= 0}
+                onClick={toggleCaptions}
+              >
+                <Captions />
+              </button>
+            )}
+            <button
+              className={control}
+              aria-label={t('workspace.video.settings')}
+              title={t('workspace.video.settings')}
+              onClick={() => setTools('settings')}
+            >
+              <SlidersHorizontal />
+            </button>
+            {document.pictureInPictureEnabled && (
+              <button
+                className={control}
+                title={t('manager.pip')}
+                aria-label={t('manager.pip')}
+                onClick={() => void pip()}
+              >
+                <PictureInPicture2 size={20} />
+              </button>
+            )}
+            <button
+              className={control}
+              aria-label={t(
+                fullscreen ? 'manager.leaveFullscreen' : 'manager.fullscreen'
+              )}
+              title={t('manager.fullscreen')}
+              onClick={() => void full()}
+            >
+              {fullscreen ? <Minimize size={20} /> : <Expand size={21} />}
+            </button>
+          </div>
+        </div>
+        {!fullscreen && (
+          <div className="video-strip">
+            <button
+              className="video-keys"
+              onClick={() => setTools('keys')}
+              title={t('workspace.video.keys') + ' (?)'}
+              aria-label={t('workspace.video.keys')}
+            >
+              <Keyboard size={19} />
+              <span>{t('workspace.video.keys')}</span>
+            </button>
+            {upcoming.length > 0 && (
+              <nav aria-label={t('manager.upNext')}>
+                <strong>{t('manager.upNext')}</strong>
+                {upcoming.map((item) => (
+                  <button
+                    key={item.id}
+                    title={item.title}
+                    onClick={() => open(item, queue)}
+                  >
+                    <span className="video-cover">
+                      <MediaArtwork
+                        title={item.title}
+                        source={item.artworkPath}
+                        kind={item.kind}
+                        mediaPath={item.path}
+                        revision={item.sizeBytes}
+                      />
+                    </span>
+                    <span className="truncate">{item.title}</span>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </div>
+        )}
+      </footer>
+      {tools && (
+        <Dialog.Root
+          open
+          onOpenChange={(visible) => {
+            if (!visible) closeTools();
+          }}
+        >
+          <Dialog.Portal container={portal}>
+            <Dialog.Overlay className="video-shade" />
+            <Dialog.Content
+              className={cn(
+                'k-panel video-tools',
+                tools === 'settings' ? 'video-settings' : 'modal'
+              )}
+              aria-describedby={undefined}
+              onCloseAutoFocus={(e) => {
+                e.preventDefault();
+                root.current?.focus({ preventScroll: true });
+              }}
+            >
+              <header>
+                <Dialog.Title className="k-minor">
+                  {t(
+                    tools === 'settings'
+                      ? 'workspace.video.settings'
+                      : 'workspace.video.keys'
+                  )}
+                </Dialog.Title>
+                <Dialog.Close
+                  className="k-icon"
+                  aria-label={t('common.actions.close')}
+                >
+                  <X />
+                </Dialog.Close>
+              </header>
+              {tools === 'settings' ? (
+                <>
+                  {audioTracks.length > 0 && (
+                    <label>
+                      {t('manager.audioTrack')}
+                      <span className="k-field">
+                        <Volume2 />
+                        <Select
+                          value={audio}
+                          disabled={audioTracks.length === 1}
+                          aria-label={t('manager.audioTrack')}
+                          onChange={(e) => {
+                            setAudio(Number(e.target.value));
+                            restartStream(position);
+                          }}
+                        >
+                          {audioTracks.map((track, i) => (
+                            <option key={track.index} value={i}>
+                              {track.label ||
+                                t('manager.audioTrack') + ' ' + (i + 1)}
+                            </option>
+                          ))}
+                        </Select>
+                      </span>
+                    </label>
+                  )}
+                  {subtitles.length > 0 && (
+                    <label>
+                      {t('manager.captions')}
+                      <span className="k-field">
+                        <Captions />
+                        <Select
+                          value={caption}
+                          aria-label={t('manager.captions')}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (n >= 0) lastCaption.current = n;
+                            setCaption(n);
+                          }}
+                        >
+                          <option value={-1}>{t('manager.disable')}</option>
+                          {subtitles.map((track) => (
+                            <option key={track.track} value={track.track}>
+                              {track.label ||
+                                t('manager.captions') + ' ' + (track.track + 1)}
+                            </option>
+                          ))}
+                        </Select>
+                      </span>
+                    </label>
+                  )}
+                  <label>
+                    {t('manager.speed')}
+                    <span className="k-field">
+                      <Select
+                        value={speed}
+                        aria-label={t('manager.speed')}
+                        onChange={(e) => setSpeed(Number(e.target.value))}
+                      >
+                        {speeds.map((v) => (
+                          <option key={v} value={v}>
+                            {v}×
+                          </option>
+                        ))}
+                      </Select>
+                    </span>
+                  </label>
+                  <button
+                    className="k-button soft"
+                    onClick={() => setTools('keys')}
+                  >
+                    <Keyboard />
+                    {t('workspace.video.keys')}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <dl>
+                    {keyMap.map(([key, action]) => (
+                      <div key={key}>
+                        <dt>
+                          <kbd className="k-key" dir="ltr">
+                            {key}
+                          </kbd>
+                        </dt>
+                        <dd>{action}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <Dialog.Close className="k-button primary self-end">
+                    <ArrowLeft />
+                    {t('workspace.video.return')}
+                  </Dialog.Close>
+                </>
+              )}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+    </div>
+  );
+}
+
+export default function VideoPlayer() {
+  const current = useVideoStore((s) => s.current);
+  const queue = useVideoStore((s) => s.queue);
+  return current ? (
+    <VideoSurface key={current.id} entry={current} queue={queue} />
+  ) : null;
+}

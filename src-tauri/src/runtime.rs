@@ -1,15 +1,43 @@
+pub(crate) mod install;
+pub mod maintenance;
+pub(crate) mod managed;
+pub mod platforms;
+mod release;
+
+use semver::Version;
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
 use std::time::Duration;
+use tauri::ipc::Channel;
+use tokio::io::AsyncWriteExt;
 
-use chrono::Utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 
 use crate::media::{self, BinaryKind, BinarySource, BinaryStatus};
+
+const KAVA_RELEASE_API_URL: &str = "https://api.github.com/repos/PierreTrehet/Kava/releases/latest";
+const MAX_METADATA: usize = 2 * 1024 * 1024;
+static UPDATE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+static TRANSFER_CANCEL: parking_lot::Mutex<Option<tokio::sync::oneshot::Sender<()>>> =
+    parking_lot::Mutex::new(None);
+
+#[derive(Debug, Serialize, Clone)]
+pub struct UpdateProgress {
+    bytes: u64,
+    total: Option<u64>,
+    verifying: bool,
+}
+
+pub fn cancel_transfer() -> bool {
+    TRANSFER_CANCEL
+        .lock()
+        .take()
+        .is_some_and(|sender| sender.send(()).is_ok())
+}
 
 const YTDLP_RELEASE_API_URL: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const YTDLP_CHANNEL_STABLE: &str = "stable";
@@ -56,11 +84,16 @@ pub struct RuntimeHealthSnapshot {
     pub remote_error: Option<String>,
     pub yt_dlp: RuntimeYtDlpHealth,
     pub ffmpeg: RuntimeBinaryHealth,
+    pub ffprobe: RuntimeBinaryHealth,
     pub mpv: RuntimeBinaryHealth,
 }
 
 #[derive(Debug)]
 pub enum RuntimeError {
+    Busy,
+    Signature,
+    Cancelled,
+    AlreadyExists,
     Network,
     InvalidRelease,
     ChecksumFailed,
@@ -70,6 +103,10 @@ pub enum RuntimeError {
 impl RuntimeError {
     pub fn code(&self) -> &'static str {
         match self {
+            RuntimeError::Busy => "QUEUE_BUSY",
+            RuntimeError::Signature => "SIGNATURE_FAILED",
+            RuntimeError::Cancelled => "UPDATE_CANCELLED",
+            RuntimeError::AlreadyExists => "INSTALLER_EXISTS",
             RuntimeError::Network => "NETWORK_FAILED",
             RuntimeError::InvalidRelease => "UPDATE_FAILED",
             RuntimeError::ChecksumFailed => "CHECKSUM_FAILED",
@@ -96,20 +133,291 @@ impl From<io::Error> for RuntimeError {
 struct GitHubReleaseAsset {
     name: String,
     browser_download_url: String,
+    digest: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 struct GitHubRelease {
     tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
     assets: Vec<GitHubReleaseAsset>,
 }
 
 #[derive(Debug, Clone)]
 struct YtDlpReleaseInfo {
     version: String,
-    asset_name: String,
     asset_url: String,
     checksum: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdate {
+    pub current_version: String,
+    pub available_version: String,
+    pub status: &'static str,
+    pub can_download: bool,
+}
+
+fn stable_version(release: &GitHubRelease) -> Result<Version, RuntimeError> {
+    let version = Version::parse(release.tag_name.trim_start_matches('v'))
+        .map_err(|_| RuntimeError::InvalidRelease)?;
+    if release.draft
+        || release.prerelease
+        || !version.pre.is_empty()
+        || !version.build.is_empty()
+        || !(release.tag_name == version.to_string() || release.tag_name == format!("v{version}"))
+    {
+        return Err(RuntimeError::InvalidRelease);
+    }
+    Ok(version)
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn installer(release: &GitHubRelease, version: &Version) -> Option<(String, String, String)> {
+    let name = format!("Kava_{version}_x64-setup.exe");
+    let url = format!(
+        "https://github.com/PierreTrehet/Kava/releases/download/{}/{name}",
+        release.tag_name
+    );
+    let asset = release
+        .assets
+        .iter()
+        .find(|a| a.name == name && a.browser_download_url == url)?;
+    let digest = asset.digest.as_deref()?.strip_prefix("sha256:")?;
+    valid_digest(digest).then(|| (name, url, digest.to_owned()))
+}
+
+fn app_update(release: &GitHubRelease, current: &str) -> Result<AppUpdate, RuntimeError> {
+    let version = stable_version(release)?;
+    let current_version = Version::parse(current).map_err(|_| RuntimeError::InvalidRelease)?;
+    let newer = version.cmp_precedence(&current_version).is_gt();
+    Ok(AppUpdate {
+        current_version: current.to_owned(),
+        available_version: version.to_string(),
+        status: if newer {
+            "update_available"
+        } else {
+            "up_to_date"
+        },
+        can_download: newer
+            && cfg!(all(windows, target_arch = "x86_64"))
+            && installer(release, &version).is_some(),
+    })
+}
+
+pub async fn check_app_update() -> Result<AppUpdate, RuntimeError> {
+    let release = fetch_json(&github_client()?, KAVA_RELEASE_API_URL).await?;
+    app_update(&release, env!("CARGO_PKG_VERSION"))
+}
+
+pub async fn download_installer(
+    expected_version: &str,
+    progress: &Channel<UpdateProgress>,
+) -> Result<String, RuntimeError> {
+    let _update = UPDATE_LOCK.try_lock().map_err(|_| RuntimeError::Io)?;
+    let (file, output, folder) = cancellable(async {
+        let _ = progress.send(UpdateProgress {
+            bytes: 0,
+            total: None,
+            verifying: false,
+        });
+        let client = github_client()?;
+        let release = fetch_json(&client, KAVA_RELEASE_API_URL).await?;
+        let update = app_update(&release, env!("CARGO_PKG_VERSION"))?;
+        if !update.can_download || update.available_version != expected_version {
+            return Err(RuntimeError::InvalidRelease);
+        }
+        let (name, url, digest) =
+            installer(&release, &stable_version(&release)?).ok_or(RuntimeError::InvalidRelease)?;
+        let folder = dirs::download_dir().ok_or(RuntimeError::Io)?;
+        let output = folder.join(name);
+        if output.try_exists()? {
+            return Err(RuntimeError::AlreadyExists);
+        }
+        let file = verified_download(
+            &client,
+            &url,
+            &digest,
+            &folder,
+            512 * 1024 * 1024,
+            Some(progress),
+        )
+        .await?;
+        Ok((file, output, folder))
+    })
+    .await?;
+    // Do not overwrite files or execute unsigned installers. The user reviews and opens it.
+    file.persist_noclobber(&output)
+        .map_err(|_| RuntimeError::Io)?;
+    let _ = open::that_detached(&folder);
+    Ok(output.display().to_string())
+}
+
+// UPDATE_LOCK serializes attempts. Register cancellation before fetching
+// release metadata, and stop accepting it immediately before the atomic commit.
+async fn cancellable<T>(
+    operation: impl std::future::Future<Output = Result<T, RuntimeError>>,
+) -> Result<T, RuntimeError> {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TRANSFER_CANCEL.lock().take();
+        }
+    }
+    let (sender, cancelled) = tokio::sync::oneshot::channel();
+    *TRANSFER_CANCEL.lock() = Some(sender);
+    let _reset = Reset;
+    tokio::select! {
+        biased;
+        _ = cancelled => Err(RuntimeError::Cancelled),
+        result = operation => result,
+    }
+}
+
+trait Progress: Sync {
+    fn report(&self, value: UpdateProgress);
+    fn background(&self) -> bool {
+        false
+    }
+    fn media_busy(&self) -> bool {
+        false
+    }
+}
+impl Progress for Channel<UpdateProgress> {
+    fn report(&self, value: UpdateProgress) {
+        let _ = self.send(value);
+    }
+}
+
+fn background_rate(busy: bool) -> usize {
+    if busy {
+        768 * 1024
+    } else {
+        6 * 1024 * 1024
+    }
+}
+
+// Only retry a transient error before the first byte. Respect rate limiting,
+// Retry-After and permanent errors. Never log a signed asset URL.
+async fn request(
+    client: &Client,
+    url: &str,
+    timeout: u64,
+) -> Result<reqwest::Response, RuntimeError> {
+    for first in [true, false] {
+        let result = client
+            .get(url)
+            .timeout(Duration::from_secs(timeout))
+            .send()
+            .await;
+        match result {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) => {
+                let status = response.status().as_u16();
+                if !first
+                    || !matches!(status, 408 | 500 | 502 | 503 | 504)
+                    || response
+                        .headers()
+                        .contains_key(reqwest::header::RETRY_AFTER)
+                {
+                    tracing::debug!(status, "updater request declined");
+                    return Err(RuntimeError::Network);
+                }
+            }
+            Err(error) if !first || !(error.is_connect() || error.is_timeout()) => {
+                return Err(RuntimeError::Network)
+            }
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(900)).await;
+    }
+    Err(RuntimeError::Network)
+}
+
+async fn verified_download(
+    client: &Client,
+    url: &str,
+    checksum: &str,
+    folder: &std::path::Path,
+    limit: usize,
+    progress: Option<&dyn Progress>,
+) -> Result<tempfile::NamedTempFile, RuntimeError> {
+    if !valid_digest(checksum) {
+        return Err(RuntimeError::InvalidRelease);
+    }
+    let background = progress.is_some_and(Progress::background);
+    let mut response = request(client, url, if background { 1800 } else { 300 }).await?;
+    let total = response.content_length();
+    if total.is_some_and(|n| n > limit as u64) {
+        return Err(RuntimeError::InvalidRelease);
+    }
+    let file = tempfile::Builder::new()
+        .prefix(".kava-update-")
+        .suffix(".part")
+        .tempfile_in(folder)?;
+    let mut writer =
+        tokio::io::BufWriter::with_capacity(256 * 1024, tokio::fs::File::from_std(file.reopen()?));
+    let report = |bytes, verifying| {
+        if let Some(channel) = progress {
+            channel.report(UpdateProgress {
+                bytes,
+                total,
+                verifying,
+            });
+        }
+    };
+    report(0, false);
+    let mut window = std::time::Instant::now();
+    let mut last = window;
+    let mut rate = background_rate(progress.is_some_and(Progress::media_busy));
+    let mut window_bytes = 0;
+
+    let mut hash = Sha256::new();
+    let mut remaining = limit;
+    while let Some(chunk) = response.chunk().await.map_err(|_| RuntimeError::Network)? {
+        remaining = remaining
+            .checked_sub(chunk.len())
+            .ok_or(RuntimeError::InvalidRelease)?;
+        hash.update(&chunk);
+        writer.write_all(&chunk).await?;
+        // One-second windows keep the cap responsive to a media job starting or
+        // ending. Time lost on a slow connection does not buy a later burst.
+        if background {
+            window_bytes += chunk.len();
+            let target = Duration::from_secs_f64(window_bytes as f64 / rate as f64);
+            if let Some(delay) = target
+                .checked_sub(window.elapsed())
+                .filter(|d| *d >= Duration::from_millis(25))
+            {
+                tokio::time::sleep(delay).await;
+            }
+            if window.elapsed() >= Duration::from_secs(1) {
+                rate = background_rate(progress.is_some_and(Progress::media_busy));
+                window_bytes = 0;
+                window = std::time::Instant::now();
+            }
+        }
+        if last.elapsed() >= Duration::from_millis(160) {
+            report((limit - remaining) as u64, false);
+            last = std::time::Instant::now();
+        }
+    }
+    report((limit - remaining) as u64, true);
+    writer.flush().await?;
+    let actual: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if remaining == limit || !actual.eq_ignore_ascii_case(checksum) {
+        return Err(RuntimeError::ChecksumFailed);
+    }
+    writer.get_ref().sync_all().await?;
+    drop(writer);
+    Ok(file)
 }
 
 pub async fn collect_runtime_health(
@@ -133,58 +441,62 @@ pub async fn collect_runtime_health(
         }
     }
 
-    Ok(build_runtime_health(
-        app,
-        release.as_ref(),
-        remote_checked,
-        remote_error,
-    ))
+    Ok(build_runtime_health(app, release.as_ref(), remote_checked, remote_error).await)
 }
 
-pub async fn update_ytdlp(app: &AppHandle) -> Result<RuntimeHealthSnapshot, RuntimeError> {
-    let client = github_client()?;
-    let release = fetch_latest_ytdlp_release(&client).await?;
-    let target_dir = media::runtime_bin_dir();
-    tokio::fs::create_dir_all(&target_dir).await?;
-
-    let asset_bytes = fetch_bytes(&client, &release.asset_url).await?;
-    let actual_checksum = compute_sha256_hex(&asset_bytes);
-    if !actual_checksum.eq_ignore_ascii_case(&release.checksum) {
-        return Err(RuntimeError::ChecksumFailed);
-    }
-
-    let final_path = target_dir.join(&release.asset_name);
-    let temp_path = target_dir.join(format!("{}.download", &release.asset_name));
-    tokio::fs::write(&temp_path, &asset_bytes).await?;
-    ensure_executable_permissions(&temp_path).await?;
-
-    match tokio::fs::remove_file(&final_path).await {
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => return Err(RuntimeError::Io),
-    }
-
-    tokio::fs::rename(&temp_path, &final_path).await?;
-
-    Ok(build_runtime_health(app, Some(&release), true, None))
+pub async fn update_ytdlp(
+    app: &AppHandle,
+    progress: &Channel<UpdateProgress>,
+) -> Result<RuntimeHealthSnapshot, RuntimeError> {
+    let _update = UPDATE_LOCK.try_lock().map_err(|_| RuntimeError::Io)?;
+    let root = managed::root();
+    let _lease = managed::acquire(&root)?;
+    let mut ledger = managed::Ledger::load(&root);
+    let release = cancellable(async {
+        progress.report(UpdateProgress {
+            bytes: 0,
+            total: None,
+            verifying: false,
+        });
+        let client = github_client()?;
+        let tool = release::ToolRelease::fetch(&client, managed::Group::YtDlp).await?;
+        let entry = ledger.entries.entry(tool.group).or_default();
+        if tool.needed(app, entry).await {
+            let set = tool.download(&client, &root, progress).await?;
+            entry.activate(set);
+        }
+        entry.success(maintenance::now(), tool.version.clone(), false);
+        ledger.save(&root)?;
+        Ok(YtDlpReleaseInfo {
+            version: tool.version,
+            asset_url: tool.url,
+            checksum: tool.digest,
+        })
+    })
+    .await?;
+    Ok(build_runtime_health(app, Some(&release), true, None).await)
 }
 
-fn build_runtime_health(
+async fn build_runtime_health(
     app: &AppHandle,
     release: Option<&YtDlpReleaseInfo>,
     remote_checked: bool,
     remote_error: Option<String>,
 ) -> RuntimeHealthSnapshot {
-    let yt_dlp = media::probe_binary(app, BinaryKind::YtDlp);
-    let ffmpeg = media::probe_binary(app, BinaryKind::Ffmpeg);
-    let mpv = media::probe_binary(app, BinaryKind::Mpv);
+    let (yt_dlp, ffmpeg, mpv, ffprobe) = tokio::join!(
+        media::probe_binary(app, BinaryKind::YtDlp),
+        media::probe_binary(app, BinaryKind::Ffmpeg),
+        media::probe_binary(app, BinaryKind::Mpv),
+        media::probe_binary(app, BinaryKind::Ffprobe),
+    );
 
     RuntimeHealthSnapshot {
-        checked_at: Utc::now().to_rfc3339(),
+        checked_at: crate::db::utc_now_string(),
         remote_checked,
         remote_error,
         yt_dlp: build_ytdlp_health(&yt_dlp, release),
         ffmpeg: build_binary_health(&ffmpeg),
+        ffprobe: build_binary_health(&ffprobe),
         mpv: build_binary_health(&mpv),
     }
 }
@@ -263,11 +575,35 @@ fn classify_ytdlp_status(
 }
 
 fn github_client() -> Result<Client, RuntimeError> {
-    Client::builder()
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = Client::builder()
         .timeout(Duration::from_secs(20))
+        .read_timeout(Duration::from_secs(35))
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let host = attempt.url().host_str().unwrap_or_default();
+            if attempt.previous().len() > 5
+                || attempt.url().scheme() != "https"
+                || !matches!(
+                    host,
+                    "api.github.com"
+                        | "github.com"
+                        | "release-assets.githubusercontent.com"
+                        | "objects.githubusercontent.com"
+                )
+            {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
         .user_agent(USER_AGENT)
         .build()
-        .map_err(|_| RuntimeError::Network)
+        .map_err(|_| RuntimeError::Network)?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 async fn fetch_latest_ytdlp_release(client: &Client) -> Result<YtDlpReleaseInfo, RuntimeError> {
@@ -281,8 +617,9 @@ async fn fetch_latest_ytdlp_release(client: &Client) -> Result<YtDlpReleaseInfo,
         .assets
         .iter()
         .find(|asset| asset.name == asset_name)
-        .map(|asset| asset.browser_download_url.clone())
         .ok_or(RuntimeError::InvalidRelease)?;
+    let github_digest = asset_url.digest.as_deref();
+    let asset_url = asset_url.browser_download_url.clone();
 
     let checksums_url = release
         .assets
@@ -291,13 +628,38 @@ async fn fetch_latest_ytdlp_release(client: &Client) -> Result<YtDlpReleaseInfo,
         .map(|asset| asset.browser_download_url.clone())
         .ok_or(RuntimeError::InvalidRelease)?;
 
+    if release.draft
+        || release.prerelease
+        || release.tag_name.len() > 32
+        || release.tag_name.split('.').count() < 3
+        || release.tag_name.split('.').any(|s| s.is_empty())
+        || !release
+            .tag_name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b == b'.')
+    {
+        return Err(RuntimeError::InvalidRelease);
+    }
+    let base = format!(
+        "https://github.com/yt-dlp/yt-dlp/releases/download/{}/",
+        release.tag_name
+    );
+    if asset_url != format!("{base}{asset_name}")
+        || checksums_url != format!("{base}{YTDLP_CHECKSUMS_ASSET}")
+    {
+        return Err(RuntimeError::InvalidRelease);
+    }
     let checksum_body = fetch_text(client, &checksums_url).await?;
     let checksum =
         parse_sha256_sums(&checksum_body, &asset_name).ok_or(RuntimeError::InvalidRelease)?;
 
+    if !valid_digest(&checksum)
+        || github_digest.is_some_and(|d| !d.eq_ignore_ascii_case(&format!("sha256:{checksum}")))
+    {
+        return Err(RuntimeError::InvalidRelease);
+    }
     Ok(YtDlpReleaseInfo {
         version: release.tag_name,
-        asset_name,
         asset_url,
         checksum,
     })
@@ -307,53 +669,20 @@ async fn fetch_json<T: for<'de> Deserialize<'de>>(
     client: &Client,
     url: &str,
 ) -> Result<T, RuntimeError> {
-    let response = client
-        .get(url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-        .map_err(|_| RuntimeError::Network)?;
-
-    if !response.status().is_success() {
-        return Err(RuntimeError::Network);
-    }
-
-    response
-        .json::<T>()
-        .await
-        .map_err(|_| RuntimeError::Network)
+    let body = fetch_text(client, url).await?;
+    serde_json::from_str(&body).map_err(|_| RuntimeError::InvalidRelease)
 }
 
 async fn fetch_text(client: &Client, url: &str) -> Result<String, RuntimeError> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| RuntimeError::Network)?;
-
-    if !response.status().is_success() {
-        return Err(RuntimeError::Network);
+    let mut response = request(client, url, 20).await?;
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| RuntimeError::Network)? {
+        if body.len() + chunk.len() > MAX_METADATA {
+            return Err(RuntimeError::InvalidRelease);
+        }
+        body.extend_from_slice(&chunk);
     }
-
-    response.text().await.map_err(|_| RuntimeError::Network)
-}
-
-async fn fetch_bytes(client: &Client, url: &str) -> Result<Vec<u8>, RuntimeError> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|_| RuntimeError::Network)?;
-
-    if !response.status().is_success() {
-        return Err(RuntimeError::Network);
-    }
-
-    response
-        .bytes()
-        .await
-        .map(|value| value.to_vec())
-        .map_err(|_| RuntimeError::Network)
+    String::from_utf8(body).map_err(|_| RuntimeError::InvalidRelease)
 }
 
 fn preferred_ytdlp_asset_names() -> Vec<String> {
@@ -365,30 +694,15 @@ fn preferred_ytdlp_asset_names() -> Vec<String> {
 }
 
 fn parse_sha256_sums(input: &str, asset_name: &str) -> Option<String> {
-    for line in input.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        let checksum = parts.next()?;
-        let file_name = parts.next()?.trim_start_matches('*');
-        if file_name == asset_name {
-            return Some(checksum.to_string());
-        }
-    }
-
-    None
+    input.lines().find_map(|line| {
+        let mut parts = line.split_whitespace();
+        let digest = parts.next()?;
+        let name = parts.next()?.trim_start_matches('*');
+        (name == asset_name).then(|| digest.to_owned())
+    })
 }
 
-fn compute_sha256_hex(bytes: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    let digest = hasher.finalize();
-    format!("{:x}", digest)
-}
-
-async fn ensure_executable_permissions(path: &PathBuf) -> Result<(), RuntimeError> {
+async fn ensure_executable_permissions(path: &std::path::Path) -> Result<(), RuntimeError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -432,11 +746,14 @@ fn parse_version_parts(value: &str) -> Vec<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        classify_ytdlp_status, compare_version_strings, parse_sha256_sums, GitHubRelease,
-        RuntimeHealthStatus,
-    };
+    use super::*;
     use serde_json::json;
+
+    #[test]
+    fn active_downloads_reduce_only_the_background_budget() {
+        assert_eq!(background_rate(true), 768 * 1024);
+        assert_eq!(background_rate(false), 8 * background_rate(true));
+    }
 
     #[test]
     fn compare_version_strings_orders_numeric_segments() {
@@ -489,5 +806,166 @@ mod tests {
         assert_eq!(release.tag_name, "2026.03.17");
         assert_eq!(release.assets.len(), 2);
         assert_eq!(release.assets[0].name, "yt-dlp.exe");
+    }
+
+    fn fixture_release() -> GitHubRelease {
+        serde_json::from_value(json!({
+            "tag_name": "v1.12.0",
+            "assets": [{
+                "name": "Kava_1.12.0_x64-setup.exe",
+                "browser_download_url": "https://github.com/PierreTrehet/Kava/releases/download/v1.12.0/Kava_1.12.0_x64-setup.exe",
+                "digest": format!("sha256:{}", "ab".repeat(32))
+            }]
+        })).unwrap()
+    }
+
+    #[test]
+    fn does_not_offer_older_or_prerelease_versions() {
+        let mut release = fixture_release();
+        assert_eq!(
+            app_update(&release, "1.9.1").unwrap().status,
+            "update_available"
+        );
+        for current in ["1.12.0", "1.12.0+test", "2.0.0-beta.1"] {
+            let update = app_update(&release, current).unwrap();
+            assert_eq!(update.status, "up_to_date");
+            assert!(!update.can_download);
+        }
+        release.draft = true;
+        assert!(app_update(&release, "1.9.1").is_err());
+        release.draft = false;
+        release.tag_name = "v1.13.0-rc.1".to_owned();
+        assert!(app_update(&release, "1.9.1").is_err());
+    }
+
+    #[test]
+    fn installer_requires_exact_name_origin_and_digest() {
+        let mut release = fixture_release();
+        let version = stable_version(&release).unwrap();
+        assert!(installer(&release, &version).is_some());
+        release.assets[0].digest = Some("sha256:abc".to_owned());
+        assert!(installer(&release, &version).is_none());
+        release.assets[0].digest = None;
+        assert!(installer(&release, &version).is_none());
+        release = fixture_release();
+        release.assets[0].browser_download_url =
+            "https://example.org/Kava_1.12.0_x64-setup.exe".to_owned();
+        assert!(installer(&release, &version).is_none());
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_metadata_and_does_not_affect_the_next_check() {
+        let _guard = UPDATE_LOCK.lock().await;
+        let operation = cancellable(std::future::pending::<Result<(), RuntimeError>>());
+        let (outcome, _) = tokio::join!(biased; operation, async { assert!(cancel_transfer()); });
+        assert_eq!(outcome.unwrap_err().code(), "UPDATE_CANCELLED");
+        assert!(!cancel_transfer());
+        assert_eq!(cancellable(async { Ok(42) }).await.unwrap(), 42);
+        assert!(!cancel_transfer());
+    }
+
+    #[tokio::test]
+    async fn transient_http_retry_is_bounded_and_rate_limits_are_respected() {
+        use std::io::{Read, Write};
+        let client = Client::builder().no_proxy().build().unwrap();
+        for (code, header, retry) in [
+            (503, "", true),
+            (503, "Retry-After: 60\r\n", false),
+            (429, "", false),
+            (404, "", false),
+        ] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", server.local_addr().unwrap());
+            let responder = std::thread::spawn(move || {
+                let (mut socket, _) = server.accept().unwrap();
+                let _ = socket.read(&mut [0u8; 4096]);
+                write!(socket,"HTTP/1.1 {code} Error\r\n{header}Content-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                drop(socket);
+                if retry {
+                    let (mut socket, _) = server.accept().unwrap();
+                    let _ = socket.read(&mut [0u8; 4096]);
+                    socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest").unwrap();
+                }
+            });
+            let start = std::time::Instant::now();
+            let result = fetch_text(&client, &url).await;
+            if retry {
+                assert_eq!(result.unwrap(), "test");
+            } else {
+                assert!(matches!(result, Err(RuntimeError::Network)));
+                assert!(start.elapsed() < Duration::from_millis(850));
+            }
+            responder.join().unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn invalid_transfer_leaves_no_file_or_overwrite() {
+        use std::io::{Read, Write};
+        let client = Client::builder().no_proxy().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("kava.original");
+        std::fs::write(&original, b"keep").unwrap();
+        for limit in [2, 64] {
+            let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", server.local_addr().unwrap());
+            let responder = std::thread::spawn(move || {
+                let (mut socket, _) = server.accept().unwrap();
+                let _ = socket.read(&mut [0u8; 4096]);
+                socket
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest",
+                    )
+                    .unwrap();
+            });
+            let err = verified_download(&client, &url, &"00".repeat(32), dir.path(), limit, None)
+                .await
+                .unwrap_err();
+            responder.join().unwrap();
+            assert_eq!(
+                err.code(),
+                if limit == 2 {
+                    "UPDATE_FAILED"
+                } else {
+                    "CHECKSUM_FAILED"
+                }
+            );
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+            assert_eq!(std::fs::read(&original).unwrap(), b"keep");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires GitHub network access"]
+    async fn live_github_release_checks() -> Result<(), RuntimeError> {
+        let client = github_client()?;
+        let release: GitHubRelease = fetch_json(&client, KAVA_RELEASE_API_URL).await?;
+        let version = stable_version(&release)?;
+        let (name, url, digest) =
+            installer(&release, &version).ok_or(RuntimeError::InvalidRelease)?;
+        let tool = fetch_latest_ytdlp_release(&client).await?;
+        assert!(valid_digest(&digest));
+        assert!(valid_digest(&tool.checksum));
+        if std::env::var_os("KAVA_VERIFY_INSTALLER").is_some() {
+            let scratch = tempfile::tempdir()?;
+            let verified = verified_download(
+                &client,
+                &url,
+                &digest,
+                scratch.path(),
+                512 * 1024 * 1024,
+                None,
+            )
+            .await?;
+            println!(
+                "installer {} verified, {} bytes, no execution",
+                name,
+                verified.as_file().metadata()?.len()
+            );
+        }
+        println!(
+            "{} and yt-dlp {} have valid release metadata",
+            name, tool.version
+        );
+        Ok(())
     }
 }

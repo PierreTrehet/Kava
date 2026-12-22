@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,11 +6,11 @@ use std::time::Duration;
 use anyhow::{anyhow, Context, Result};
 use once_cell::sync::Lazy;
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tauri::{AppHandle, Emitter, Manager};
+use tempfile::TempPath;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command as TokioCommand;
 use tokio::sync::Mutex;
-use tokio::time::sleep;
 
 use crate::conversion_plan::ConversionPlan;
 use crate::media;
@@ -27,7 +27,7 @@ pub struct ConversionEventPayload {
 }
 
 fn emit_conversion_payload(app: &AppHandle, payload: ConversionEventPayload) {
-    if let Err(error) = app.emit_all(CONVERSION_EVENT, payload) {
+    if let Err(error) = app.emit(CONVERSION_EVENT, payload) {
         tracing::warn!(target = "kava", %error, "failed to emit conversion event");
     }
 }
@@ -54,173 +54,374 @@ pub fn emit_conversion_removed(app: &AppHandle, job: &ConversionJob) {
 
 static CONVERSION_GUARD: Lazy<Arc<Mutex<()>>> = Lazy::new(|| Arc::new(Mutex::new(())));
 
-pub fn spawn_conversion_worker(app: AppHandle, job_id: String) {
+pub fn spawn_conversion_worker(app: AppHandle, job_id: String, selection: StreamSelection) {
     tauri::async_runtime::spawn(async move {
-        let state_handle = app.state::<AppState>();
-        let app_state = state_handle.clone();
-        drop(state_handle);
+        let app_state = app.state::<AppState>();
 
-        if let Err(err) = run_conversion_job(&app, &app_state, &job_id).await {
+        if let Err(err) = run_conversion_job(&app, &app_state, &job_id, &selection).await {
             tracing::error!(target = "kava", job_id = %job_id, %err, "conversion worker failed");
             let _ = app_state
-                .update_conversion_error(&job_id, Some(err.to_string()))
+                .update_conversion_error(&job_id, err.to_string())
                 .map_err(|error| tracing::error!(target = "kava", %error, "conversion error persistence failed"))
                 .map(|maybe| maybe.map(|job| emit_conversion_event(&app, &job)));
         }
     });
 }
 
-async fn run_conversion_job(app: &AppHandle, state: &AppState, job_id: &str) -> Result<()> {
+async fn run_conversion_job(
+    app: &AppHandle,
+    state: &AppState,
+    job_id: &str,
+    selection: &StreamSelection,
+) -> Result<()> {
     let guard = CONVERSION_GUARD.clone();
     let _lock = guard.lock().await;
 
-    let job = state
-        .get_conversion(job_id)
-        .ok_or_else(|| anyhow!("conversion job not found"))?;
-
-    state
+    let Some(job) = state
         .update_conversion_status(job_id, ConversionStatus::Running)
-        .context("failed to mark conversion running")?;
+        .context("failed to mark conversion running")?
+    else {
+        // A queued conversion can have been canceled while waiting for the mutex.
+        return Ok(());
+    };
     emit_conversion_event(app, &job);
+    let ffmpeg =
+        media::binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| anyhow!("FFMPEG_MISSING"))?;
+    encode_file(state, &job, &ffmpeg, selection, |updated| {
+        emit_conversion_event(app, updated)
+    })
+    .await
+}
 
-    let plan: ConversionPlan =
-        serde_json::from_str(&job.params_json).context("invalid conversion parameters")?;
+// Built from fresh FFprobe output, never from client-supplied codec names
+// or raw FFmpeg arguments. One real video excludes attached cover art.
+#[derive(Debug, Default)]
+pub struct StreamSelection {
+    video: Option<u32>,
+    audio: Vec<u32>,
+    subtitles: Vec<(u32, &'static str)>,
+    cover: Option<u32>,
+}
 
-    let source_path = PathBuf::from(&job.source_path);
-    if !source_path.is_file() {
-        return Err(anyhow!("source file introuvable"));
+pub fn validate_plan(
+    plan: &ConversionPlan,
+    preparation: &media::ConversionPreparation,
+) -> Result<StreamSelection, String> {
+    let target = &plan.target;
+    let options = &target.params;
+    let Some(choice) = preparation.suggestions.iter().find(|choice| {
+        choice.container == target.container
+            && choice.video_codec == target.video_codec
+            && choice.audio_codec == target.audio_codec
+    }) else {
+        return Err("CONVERSION_CHANGED".into());
+    };
+    let remux = plan.options.remux == Some(true);
+    let video_settings = options.video_preset.is_some()
+        || options.video_crf.is_some()
+        || options.max_height.is_some()
+        || options.fps.is_some();
+    let audio_settings = options.audio_bitrate.is_some()
+        || options.audio_vbr_quality.is_some()
+        || options.sample_rate.is_some()
+        || options.channels.is_some();
+    if (choice.mode == "remux") != remux
+        || (remux && (video_settings || audio_settings || plan.options.loudnorm == Some(true)))
+        || (choice.kind == "audio" && video_settings)
+        || (choice.audio_codec.is_none() && audio_settings)
+        || (choice.video_codec.as_deref() == Some("libvpx-vp9") && options.video_preset.is_some())
+        || (plan.options.copy_subs == Some(true) && !choice.supports_subtitles)
+        || (plan.options.copy_chapters == Some(true) && !choice.supports_chapters)
+        || options.video_preset.as_deref().is_some_and(|preset| {
+            !matches!(
+                preset,
+                "ultrafast"
+                    | "superfast"
+                    | "veryfast"
+                    | "faster"
+                    | "fast"
+                    | "medium"
+                    | "slow"
+                    | "slower"
+                    | "veryslow"
+            )
+        })
+        || options.video_crf.is_some_and(|n| n > 51)
+        || options
+            .max_height
+            .is_some_and(|n| !(2..=8192).contains(&n) || n % 2 != 0)
+        || options.fps.is_some_and(|n| !(1..=240).contains(&n))
+        || options
+            .audio_bitrate
+            .is_some_and(|n| !(8..=1536).contains(&n))
+        || options.audio_vbr_quality.is_some_and(|n| n > 10)
+        || options
+            .sample_rate
+            .is_some_and(|n| !(8000..=384000).contains(&n))
+        || options.channels.is_some_and(|n| !(1..=8).contains(&n))
+        || plan.out.template.len() > 1024
+    {
+        return Err("CONVERSION_CHANGED".into());
     }
-
-    let desired_path = PathBuf::from(&job.desired_path);
-    let output_dir = desired_path
-        .parent()
-        .map(Path::to_path_buf)
-        .ok_or_else(|| anyhow!("chemin de sortie invalide"))?;
-
-    tokio::fs::create_dir_all(&output_dir)
-        .await
-        .context("impossible de créer le dossier de sortie")?;
-
-    let _ = app.fs_scope().allow_file(&source_path);
-    let _ = app.fs_scope().allow_file(&desired_path);
-
-    let mut actual_output = desired_path.clone();
-    if !plan.out.overwrite && actual_output.exists() {
-        actual_output = unique_path(&desired_path).await?;
-    }
-
-    let _ = state
-        .set_conversion_output(job_id, Some(actual_output.display().to_string()), None)
-        .map(|maybe| maybe.map(|updated| emit_conversion_event(app, &updated)));
-
-    let ffmpeg_path =
-        media::binary_path(app, BinaryKind::Ffmpeg).ok_or_else(|| anyhow!("ffmpeg introuvable"))?;
-    let mut command = TokioCommand::new(ffmpeg_path);
-    configure_background_tokio_command(&mut command);
-    if plan.out.overwrite {
-        command.arg("-y");
+    let meta = &preparation.meta;
+    let video = if choice.kind == "video" {
+        Some(
+            meta.streams
+                .iter()
+                .find(|s| s.kind == "video")
+                .ok_or("CONVERSION_CHANGED")?
+                .index,
+        )
     } else {
-        command.arg("-n");
+        None
+    };
+    let mut tracks = meta.streams.iter().filter(|s| s.kind == "audio");
+    let audio = if let Some(index) = plan.options.audio_stream {
+        if !tracks.any(|s| s.index == index) {
+            return Err("CONVERSION_CHANGED".into());
+        }
+        vec![index]
+    } else if video.is_none() {
+        let preferred = tracks
+            .clone()
+            .find(|s| s.is_default)
+            .or_else(|| tracks.next())
+            .ok_or("CONVERSION_CHANGED")?;
+        vec![preferred.index]
+    } else {
+        tracks.map(|s| s.index).collect()
+    };
+    if audio.is_empty() && plan.options.loudnorm == Some(true) {
+        return Err("CONVERSION_CHANGED".into());
     }
-    command.arg("-hide_banner");
-    command.arg("-loglevel").arg("error");
-    command.arg("-i").arg(&job.source_path);
-
-    build_conversion_command(&plan, &mut command, actual_output.as_path())?;
-
-    command.stdout(Stdio::null());
-    command.stderr(Stdio::piped());
-
-    let mut child = command.spawn().context("impossible de lancer ffmpeg")?;
-
-    let stderr = child.stderr.take().map(BufReader::new);
-    if let Some(mut reader) = stderr {
-        let mut line = String::new();
-        loop {
-            tokio::select! {
-                read = reader.read_line(&mut line) => {
-                    if read? == 0 {
-                        break;
-                    }
-                    if let Some(progress) = parse_ffmpeg_progress(&line, job.duration_sec) {
-                        let _ = state.update_conversion_progress(job_id, progress.percent, progress.rate_bps, progress.eta_sec, Some(progress.stage.clone()))
-                            .map(|maybe| maybe.map(|updated| emit_conversion_event(app, &updated)));
-                    }
-                    line.clear();
-                }
-                _ = sleep(Duration::from_secs(1)) => {
-                    if let Some(current) = state.get_conversion(job_id) {
-                        if matches!(current.status, ConversionStatus::Canceled) {
-                            let _ = child.kill().await;
-                            let _ = child.wait().await;
-                            let _ = state.update_conversion_status(job_id, ConversionStatus::Canceled)
-                                .map(|maybe| maybe.map(|updated| emit_conversion_event(app, &updated)));
-                            return Ok(());
-                        }
-                    }
-                }
-            }
+    let mut subtitles = Vec::new();
+    if plan.options.copy_subs == Some(true) {
+        for track in meta.streams.iter().filter(|s| s.kind == "subtitle") {
+            let codec = media::subtitle_codec(
+                &target.container,
+                track.codec.as_deref(),
+                meta.container.as_ref() == Some(&target.container),
+            )
+            .ok_or("CONVERSION_CHANGED")?;
+            subtitles.push((track.index, codec));
         }
     }
+    let cover = meta
+        .cover_stream
+        .filter(|_| video.is_none() && matches!(target.container.as_str(), "mp3" | "m4a" | "flac"));
+    Ok(StreamSelection {
+        video,
+        audio,
+        subtitles,
+        cover,
+    })
+}
 
-    let status = child.wait().await.context("ffmpeg inattendu")?;
-    if !status.success() {
-        return Err(anyhow!("ffmpeg a retourné un code d'erreur"));
+fn publish_conversion(mut pending: TempPath, desired: &Path, overwrite: bool) -> Result<String> {
+    if overwrite {
+        anyhow::ensure!(!desired.is_symlink(), "Destination de conversion invalide");
+        pending.persist(desired).map_err(|err| err.error)?;
+        return Ok(desired.display().to_string());
     }
+    for index in 0..10000 {
+        let candidate = crate::path_utils::numbered_path(desired, index);
+        match pending.persist_noclobber(&candidate) {
+            Ok(()) => return Ok(candidate.display().to_string()),
+            Err(err) if err.error.kind() == std::io::ErrorKind::AlreadyExists => pending = err.path,
+            Err(err) => return Err(err.error.into()),
+        }
+    }
+    Err(anyhow!("Impossible de générer un nom de fichier unique"))
+}
 
-    let size_bytes = tokio::fs::metadata(&actual_output)
+async fn encode_file(
+    state: &AppState,
+    job: &ConversionJob,
+    ffmpeg_path: &Path,
+    selection: &StreamSelection,
+    notify: impl Fn(&ConversionJob),
+) -> Result<()> {
+    let job_id = &job.id;
+    let plan: ConversionPlan =
+        serde_json::from_str(&job.params_json).context("invalid conversion parameters")?;
+    let source = Path::new(&job.source_path);
+    let desired = Path::new(&job.desired_path);
+    anyhow::ensure!(
+        source.is_file() && !source.is_symlink(),
+        "Fichier source introuvable"
+    );
+    if desired.exists() {
+        anyhow::ensure!(
+            !desired.is_symlink() && source.canonicalize()? != desired.canonicalize()?,
+            "Destination de conversion invalide"
+        );
+    }
+    let dir = desired
+        .parent()
+        .ok_or_else(|| anyhow!("Chemin de sortie invalide"))?;
+    tokio::fs::create_dir_all(dir)
         .await
-        .ok()
-        .map(|meta| meta.len());
+        .context("Impossible de créer le dossier de sortie")?;
+    let pending = tempfile::Builder::new()
+        .prefix(".kava-convert-")
+        .suffix(&format!(".{}", plan.target.container))
+        .tempfile_in(dir)?
+        .into_temp_path();
 
-    let final_path = actual_output.display().to_string();
-    let updated_job = state
-        .set_conversion_output(job_id, Some(final_path), size_bytes)
-        .context("impossible de renseigner la sortie")?
-        .ok_or_else(|| anyhow!("conversion introuvable après finalisation"))?;
+    let mut command = TokioCommand::new(ffmpeg_path);
+    configure_background_tokio_command(&mut command);
+    // -y applies only to the fresh staging file. Publish it on success.
+    command
+        .kill_on_drop(true)
+        .args([
+            "-y",
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-nostats",
+            "-progress",
+            "pipe:1",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
+        .arg(source);
+    build_conversion_command(&plan, selection, &mut command, &pending)?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    if !state.conversion_running(job_id) {
+        return Ok(());
+    }
+    let mut child = command.spawn().context("Impossible de lancer FFmpeg")?;
+    #[cfg(windows)]
+    let _tree = crate::process::supervise(&child)?;
 
-    let finalized = state
-        .update_conversion_status(job_id, ConversionStatus::Done)
-        .context("impossible de finaliser le statut")?
-        .unwrap_or(updated_job);
-    emit_conversion_event(app, &finalized);
+    let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let errors = tokio::spawn(async move {
+        let mut message = Vec::new();
+        let _ = (&mut stderr).take(8192).read_to_end(&mut message).await;
+        let _ = tokio::io::copy(&mut stderr, &mut tokio::io::sink()).await;
+        String::from_utf8_lossy(&message).to_ascii_lowercase()
+    });
+    let mut check = tokio::time::interval(Duration::from_millis(200));
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut progress = FfmpegProgress::default();
+    let mut line = Vec::new();
+    let mut reading = true;
+    let status = loop {
+        anyhow::ensure!(line.len() < 8192, "Progression FFmpeg invalide");
+        let mut chunk = (&mut reader).take((8192 - line.len()) as u64);
+        tokio::select! {
+            biased;
+            _ = check.tick() => {
+                if !state.conversion_running(job_id) {
+                    let _ = child.kill().await;
+                    return Ok(());
+                }
+            }
+            read = chunk.read_until(b'\n', &mut line), if reading => {
+                if read? == 0 { reading = false; continue; }
+                if let Some((percent, eta)) = progress.push(&String::from_utf8_lossy(&line), job.duration_sec) {
+                    if let Some(updated) = state.update_conversion_progress(job_id, percent, eta)? {
+                        notify(&updated);
+                    }
+                }
+                line.clear();
+            }
+            status = child.wait() => break status?,
+        }
+    };
+    let errors = errors.await.unwrap_or_default();
+    if !status.success() {
+        if errors.contains("no space left") {
+            return Err(anyhow!("DISK_FULL"));
+        }
+        if errors.contains("permission denied") {
+            return Err(anyhow!("PERMISSION_DENIED"));
+        }
+        return Err(anyhow!("POSTPROCESSING_FAILED"));
+    }
+    let meta = tokio::fs::symlink_metadata(&pending).await?;
+    anyhow::ensure!(meta.is_file() && meta.len() > 0, "POSTPROCESSING_FAILED");
+    if let Some(updated) = state.finish_conversion(job_id, meta.len(), || {
+        publish_conversion(pending, desired, plan.out.overwrite)
+    })? {
+        notify(&updated);
+    }
     Ok(())
 }
 
 fn build_conversion_command(
     plan: &ConversionPlan,
+    selection: &StreamSelection,
     command: &mut TokioCommand,
     output: &Path,
 ) -> Result<()> {
-    if plan.options.remux.unwrap_or(false)
-        && plan.target.video_codec.is_none()
-        && plan.target.audio_codec.is_none()
-    {
-        command.arg("-c").arg("copy");
+    if let Some(index) = selection.video {
+        command.args(["-map", &format!("0:{index}")]);
+    }
+    for index in &selection.audio {
+        command.args(["-map", &format!("0:{index}")]);
+    }
+    if let Some(index) = selection.cover {
+        command.args([
+            "-map",
+            &format!("0:{index}"),
+            "-c:v:0",
+            "copy",
+            "-disposition:v:0",
+            "attached_pic",
+        ]);
+    }
+    if plan.options.remux.unwrap_or(false) {
+        command.args(["-c:v", "copy", "-c:a", "copy"]);
     } else {
         if let Some(vcodec) = plan.target.video_codec.as_deref() {
-            command.arg("-c:v").arg(vcodec);
-            if let Some(preset) = plan.target.params.video_preset.as_deref() {
+            command
+                .arg("-c:v")
+                .arg(vcodec)
+                .args(["-pix_fmt", "yuv420p"]);
+            if vcodec == "libvpx-vp9" {
+                command.args([
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                    "-threads:v",
+                    "4",
+                    "-cpu-used",
+                    "2",
+                ]);
+            } else if let Some(preset) = plan.target.params.video_preset.as_deref() {
                 command.arg("-preset").arg(preset);
             }
             if let Some(crf) = plan.target.params.video_crf {
                 command.arg("-crf").arg(crf.to_string());
             }
-            if let Some(height) = plan.target.params.max_height {
-                command
-                    .arg("-vf")
-                    .arg(format!("scale='min({height},iw)':-2"));
-            }
+            // Keep the aspect ratio, avoid upscaling and make odd source
+            // dimensions encodable using widely supported 4:2:0 formats.
+            let filter = if let Some(height) = plan.target.params.max_height {
+                format!("scale=-2:'min({height},max(2,trunc(ih/2)*2))'")
+            } else {
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2".to_string()
+            };
+            command.args(["-vf", &filter]);
             if let Some(fps) = plan.target.params.fps {
                 command.arg("-r").arg(fps.to_string());
             }
-        } else {
+        } else if selection.cover.is_none() {
             command.arg("-vn");
         }
 
         if let Some(acodec) = plan.target.audio_codec.as_deref() {
             command.arg("-c:a").arg(acodec);
-            if let Some(bitrate) = plan.target.params.audio_bitrate {
+            if let Some(bitrate) = plan
+                .target
+                .params
+                .audio_bitrate
+                .filter(|_| !matches!(acodec, "flac" | "pcm_s16le"))
+            {
                 command.arg("-b:a").arg(format!("{}k", bitrate));
             }
             if let Some(vbr) = plan.target.params.audio_vbr_quality {
@@ -237,15 +438,33 @@ fn build_conversion_command(
         }
     }
 
-    if plan.options.copy_subs.unwrap_or(false) {
-        command.arg("-c:s").arg("copy");
-    } else {
+    for (i, (index, codec)) in selection.subtitles.iter().enumerate() {
+        command.args(["-map", &format!("0:{index}"), &format!("-c:s:{i}"), codec]);
+    }
+    if selection.subtitles.is_empty() {
         command.arg("-sn");
     }
-
-    if plan.options.copy_chapters.unwrap_or(true) {
-        command.arg("-map_metadata").arg("0");
+    // FFmpeg infers a raw MPEG-4 stream for .m4v unless its muxer is explicit.
+    if plan.target.container == "m4v" {
+        command.args(["-f", "mp4"]);
     }
+    if matches!(
+        plan.target.container.as_str(),
+        "mp4" | "m4v" | "m4a" | "mov"
+    ) {
+        command.args(["-movflags", "+faststart"]);
+    }
+
+    command.args([
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        if plan.options.copy_chapters.unwrap_or(false) {
+            "0"
+        } else {
+            "-1"
+        },
+    ]);
 
     if plan.options.loudnorm.unwrap_or(false) {
         command.arg("-af").arg("loudnorm=I=-16:TP=-1.5:LRA=11");
@@ -255,88 +474,149 @@ fn build_conversion_command(
     Ok(())
 }
 
-struct ProgressSnapshot {
-    pub percent: f32,
-    pub rate_bps: Option<u64>,
-    pub eta_sec: Option<u64>,
-    pub stage: String,
+#[derive(Default)]
+struct FfmpegProgress {
+    seconds: Option<f64>,
+    speed: Option<f64>,
 }
 
-fn parse_ffmpeg_progress(line: &str, duration: Option<u64>) -> Option<ProgressSnapshot> {
-    if !line.contains("time=") {
-        return None;
-    }
-
-    let duration_sec = duration?.max(1);
-
-    let mut time_sec: Option<f32> = None;
-    let mut speed: Option<f32> = None;
-
-    for token in line.split_whitespace() {
-        if token.starts_with("time=") {
-            let value = token.trim_start_matches("time=");
-            if let Some(parsed) = parse_timecode(value) {
-                time_sec = Some(parsed);
+impl FfmpegProgress {
+    fn push(&mut self, line: &str, duration: Option<u64>) -> Option<(f32, Option<u64>)> {
+        let (key, value) = line.trim().split_once('=')?;
+        match key {
+            "out_time_us" => {
+                self.seconds = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .map(|n| n.max(0.0) / 1_000_000.0)
             }
-        }
-        if token.starts_with("speed=") {
-            let value = token.trim_start_matches("speed=").trim_end_matches('x');
-            if let Ok(parsed) = value.parse::<f32>() {
-                speed = Some(parsed);
+            "speed" => {
+                self.speed = value
+                    .trim()
+                    .trim_end_matches('x')
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| *n > 0.0 && n.is_finite())
             }
+            "progress" => {
+                let duration = duration?.max(1) as f64;
+                let seconds = self.seconds?;
+                let percent = (seconds / duration * 100.0).clamp(0.0, 99.9) as f32;
+                let eta = self
+                    .speed
+                    .map(|speed| ((duration - seconds).max(0.0) / speed).ceil() as u64);
+                return Some((percent, eta));
+            }
+            _ => (),
         }
+        None
     }
-
-    let progress_time = time_sec?;
-    let percent = ((progress_time / duration_sec as f32) * 100.0).clamp(0.0, 100.0);
-    let remaining = duration_sec as f32 - progress_time;
-    let eta = speed.and_then(|spd| {
-        if spd > 0.0 {
-            Some((remaining / spd).max(0.0) as u64)
-        } else {
-            None
-        }
-    });
-
-    Some(ProgressSnapshot {
-        percent,
-        rate_bps: None,
-        eta_sec: eta,
-        stage: "encode".into(),
-    })
 }
 
-fn parse_timecode(value: &str) -> Option<f32> {
-    let parts: Vec<&str> = value.split(':').collect();
-    if parts.len() != 3 {
-        return None;
-    }
-    let hours = parts[0].parse::<f32>().ok()?;
-    let minutes = parts[1].parse::<f32>().ok()?;
-    let seconds = parts[2].parse::<f32>().ok()?;
-    Some(hours * 3600.0 + minutes * 60.0 + seconds)
-}
+#[cfg(test)]
+mod roundtrip;
 
-async fn unique_path(path: &Path) -> Result<PathBuf> {
-    let mut index = 1;
-    loop {
-        let candidate = match path.file_stem().and_then(|stem| stem.to_str()) {
-            Some(stem) => {
-                let ext = path.extension().and_then(|ext| ext.to_str()).unwrap_or("");
-                if ext.is_empty() {
-                    path.with_file_name(format!("{} ({})", stem, index))
-                } else {
-                    path.with_file_name(format!("{} ({}).{}", stem, index, ext))
-                }
-            }
-            None => path.with_file_name(format!("output-{}", index)),
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::Database;
+    use std::fs;
+
+    #[test]
+    fn ffmpeg_progress_handles_units_and_never_announces_a_finished_file() {
+        let mut value = FfmpegProgress::default();
+        assert_eq!(value.push("out_time_us=1500000", Some(6)), None);
+        value.push("speed= 1.5x", Some(6));
+        assert_eq!(
+            value.push("progress=continue", Some(6)),
+            Some((25.0, Some(3)))
+        );
+        value.push("speed=NaN", Some(6));
+        value.push("out_time_us=6100000", Some(6));
+        assert_eq!(value.push("progress=end", Some(6)), Some((99.9, None)));
+    }
+
+    fn create_job(
+        state: &AppState,
+        source: &Path,
+        output: &Path,
+        overwrite: bool,
+    ) -> Result<ConversionJob> {
+        let params = serde_json::json!({
+            "sourcePath":source,
+            "target":{"container":"mp3","acodec":"libmp3lame","params":{"audioBitrate":192}},
+            "out":{"dir":output.parent(),"template":"song.mp3","overwrite":overwrite}
+        });
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut job = ConversionJob::new(
+            id.clone(),
+            source.display().to_string(),
+            output.display().to_string(),
+            params.to_string(),
+            "audio".into(),
+            "mp3".into(),
+            overwrite,
+        );
+        job.duration_sec = Some(2);
+        state.enqueue_conversion(job)?;
+        Ok(state
+            .update_conversion_status(&id, ConversionStatus::Running)?
+            .unwrap())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs ffmpeg and ffprobe"]
+    async fn real_conversion_preserves_original_and_cleans_staging_files() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let state = AppState::from_database(Database::memory()?);
+        let source = dir.path().join("sound.wav");
+        let output = dir.path().join("song.mp3");
+        fs::write(&output, b"existing")?;
+        let status = TokioCommand::new("ffmpeg")
+            .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=2"])
+            .arg(&source)
+            .status()
+            .await?;
+        assert!(status.success());
+        let job = create_job(&state, &source, &output, false)?;
+        let selection = StreamSelection {
+            audio: vec![0],
+            ..Default::default()
         };
-        if !candidate.exists() {
-            return Ok(candidate);
-        }
-        index += 1;
-        if index > 100 {
-            return Err(anyhow!("Impossible de générer un nom de fichier unique"));
-        }
+        encode_file(&state, &job, Path::new("ffmpeg"), &selection, |_| ()).await?;
+        let done = &state.conversions_snapshot()[0];
+        assert!(matches!(done.status, ConversionStatus::Done));
+        assert_eq!(done.progress, 100.0);
+        assert_eq!(fs::read(&output)?, b"existing");
+        let path = dir.path().join("song (1).mp3");
+        let probe = TokioCommand::new("ffprobe")
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_name",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&path)
+            .output()
+            .await?;
+        assert!(probe.status.success());
+        assert_eq!(String::from_utf8_lossy(&probe.stdout).trim(), "mp3");
+        assert_eq!(done.size_bytes, Some(fs::metadata(&path)?.len()));
+        // Failed encoding with overwrite explicitly requested still preserves the original.
+        fs::write(&source, b"invalid")?;
+        let bad = create_job(&state, &source, &output, true)?;
+        assert!(
+            encode_file(&state, &bad, Path::new("ffmpeg"), &selection, |_| ())
+                .await
+                .is_err()
+        );
+        assert_eq!(fs::read(&output)?, b"existing");
+        assert_eq!(fs::read_dir(dir.path())?.count(), 3);
+        Ok(())
     }
 }

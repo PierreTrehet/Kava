@@ -1,34 +1,32 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { create } from "zustand";
-import { isTauriApp } from "@/lib/tauri";
+import { createJobFeed, type JobFeed } from './jobFeed';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { create } from 'zustand';
+import { isTauriApp } from '@/lib/tauri';
 import {
   convertControl,
   convertList,
   convertRemove,
   type ConversionEventPayload,
   type ConversionJob
-} from "@/lib/ipc";
+} from '@/lib/ipc';
 
-const CONVERSION_EVENT = "conversion://job";
+const CONVERSION_EVENT = 'conversion://job';
 
 const toMessage = (input: unknown) => {
   if (input instanceof Error) {
     return input.message;
   }
-  if (typeof input === "string") {
+  if (typeof input === 'string') {
     return input;
   }
   try {
     return JSON.stringify(input);
-  } catch (error) {
-    return "Unexpected error";
+  } catch {
+    return 'Unexpected error';
   }
 };
 
-type ConversionStore = {
-  jobs: ConversionJob[];
-  loading: boolean;
-  error?: string;
+type ConversionStore = JobFeed<ConversionJob> & {
   refresh: () => Promise<void>;
   cancel: (id: string) => Promise<void>;
   remove: (id: string) => Promise<void>;
@@ -36,48 +34,30 @@ type ConversionStore = {
 
 let conversionListener: Promise<UnlistenFn> | null = null;
 
-export const useConversionStore = create<ConversionStore>((set) => {
+export const useConversionStore = create<ConversionStore>((set, get) => {
+  const feed = createJobFeed<ConversionJob>(set, (job) => job.status === 'done');
   if (isTauriApp() && !conversionListener) {
-    const listener = listen<ConversionEventPayload>(CONVERSION_EVENT, (event) => {
-      const { job, removed } = event.payload;
-      set((state) => {
-        const next = [...state.jobs];
-        const index = next.findIndex((existing) => existing.id === job.id);
-        if (removed) {
-          if (index >= 0) {
-            next.splice(index, 1);
-          }
-        } else if (index >= 0) {
-          next[index] = job;
-        } else {
-          next.push(job);
-        }
-        return { ...state, jobs: next };
-      });
-    });
-
+    const listener = listen<ConversionEventPayload>(CONVERSION_EVENT, (event) => feed.apply(event.payload));
     conversionListener = listener;
     listener.catch((error) => {
-      console.error("Unable to attach conversion listener", error);
+      console.error('Unable to attach conversion listener', error);
       conversionListener = null;
     });
   }
 
   return {
     jobs: [],
+    completed: null,
     loading: false,
-    async refresh() {
-      set((state) => ({ ...state, loading: true, error: undefined }));
-      try {
-        const snapshot = await convertList();
-        set((state) => ({ ...state, jobs: snapshot, loading: false, error: undefined }));
-      } catch (error) {
-        set((state) => ({ ...state, loading: false, error: toMessage(error) }));
-      }
-    },
+    refresh: () =>
+      feed.refresh(async () => {
+        await conversionListener?.catch(() => undefined);
+        return convertList();
+      }),
     async cancel(id) {
       try {
-        await convertControl(id, "cancel");
+        await convertControl(id, 'cancel');
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));
@@ -87,6 +67,7 @@ export const useConversionStore = create<ConversionStore>((set) => {
     async remove(id) {
       try {
         await convertRemove(id);
+        if (!isTauriApp()) await get().refresh();
       } catch (error) {
         const message = toMessage(error);
         set((state) => ({ ...state, error: message }));

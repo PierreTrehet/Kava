@@ -1,6 +1,6 @@
 [package]
 name = "kava"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 
 [features]
@@ -8,32 +8,40 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
-tauri-build = { version = "1.5", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-anyhow = "1.0"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-tauri = { version = "1.5", features = [ "window-all", "dialog-all", "fs-all", "path-all", "shell-open-api", "os-api"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "process"] }
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
-uuid = { version = "1", features = ["v4", "v5"] }
-chrono = { version = "0.4", features = ["serde"] }
-walkdir = "2.5"
-thiserror = "1.0"
-parking_lot = "0.12"
-dirs = "5.0"
-directories = "5.0"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-rusqlite = { version = "0.31", features = ["bundled"] }
-sanitize-filename = "0.5"
-once_cell = "1.18"
-id3 = "1.6"
-base64 = "0.21"
-sha2 = "0.10"
-unicode-normalization = "0.1"
-url = "2.4"
-libloading = "0.8"
-windows-sys = { version = "0.52", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging"] }
+anyhow = "1.0.105"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2.13.1", features = ["protocol-asset"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "process", "time", "fs", "io-util", "sync"] }
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v4", "v5"] }
+time = { version = "0.3.55", features = ["formatting", "parsing"] }
+walkdir = "3.1.1"
+parking_lot = "0.13.0"
+dirs = "7.0.0"
+directories = "6.0.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+sanitize-filename = "0.6.0"
+once_cell = "1.21.4"
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "mp3", "aiff", "flac", "ogg", "isomp4", "mkv", "all-meta"] }
+base64 = "0.23.1"
+sha2 = "0.11.3"
+unicode-normalization = "0.1.26"
+url = "2.5.9"
+
+tauri-plugin-dialog = "2.9.0"
+open = "5.4.5"
+sys-locale = "0.3.2"
+tempfile = "3.27.0"
+semver = "1.0.28"
+minisign-verify = "0.3.2"
+
+[target.'cfg(windows)'.dependencies]
+tracing-appender = "0.2.6"
+windows = { version = "0.101.0", features = ["Win32_System_Com", "Win32_UI_Shell"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_UI_WindowsAndMessaging"] }

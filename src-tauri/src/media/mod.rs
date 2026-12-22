@@ -5,24 +5,64 @@ use std::{
 };
 
 use anyhow::{anyhow, Context, Result};
-use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use base64::Engine;
 use directories::ProjectDirs;
-use dirs;
-use id3::{Tag, TagLike};
 use serde::Serialize;
 use serde_json::{Deserializer, Map, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::fs;
 use tracing::{debug, warn};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::process::configure_background_command;
+use crate::process::bounded_output;
 
 pub const YOUTUBE_EXTRACTOR_ARGS: &str = "";
 
+pub(crate) fn infer_source_from_url(value: &str) -> Option<&'static str> {
+    let url = url::Url::parse(value.trim()).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = url.host_str()?.trim_end_matches('.');
+    let matches_domain = |domain: &str| {
+        host == domain
+            || host
+                .strip_suffix(domain)
+                .is_some_and(|prefix| prefix.ends_with('.'))
+    };
+    for (service, domains) in [
+        (
+            "youtube",
+            &[
+                "youtube.com",
+                "youtube-nocookie.com",
+                "youtu.be",
+                "ytimg.com",
+            ][..],
+        ),
+        ("soundcloud", &["soundcloud.com"]),
+        ("tiktok", &["tiktok.com"]),
+        ("twitch", &["twitch.tv"]),
+        ("instagram", &["instagram.com", "cdninstagram.com"]),
+        ("twitter", &["twitter.com", "x.com"]),
+    ] {
+        if domains.iter().any(|domain| matches_domain(domain)) {
+            return Some(service);
+        }
+    }
+    let path = url.path().to_ascii_lowercase();
+    (path.ends_with(".rss")
+        || path.contains("/feed")
+        || path.contains("podcast")
+        || host.contains("podcast")
+        || host.contains("rssfeed"))
+    .then_some("rss")
+}
+
 pub fn normalize_source(raw: &str) -> &'static str {
-    let lower = raw.to_ascii_lowercase();
+    if raw.contains("://") {
+        return infer_source_from_url(raw).unwrap_or("unknown");
+    }
+    let lower = raw.trim().to_ascii_lowercase();
     if lower.contains("youtube") {
         "youtube"
     } else if lower.contains("soundcloud") {
@@ -33,7 +73,7 @@ pub fn normalize_source(raw: &str) -> &'static str {
         "twitch"
     } else if lower.contains("instagram") {
         "instagram"
-    } else if lower.contains("twitter") || lower.contains("x:") {
+    } else if lower.contains("twitter") || lower == "x" || lower.starts_with("x:") {
         "twitter"
     } else if lower.contains("podcast") || lower.contains("rss") {
         "rss"
@@ -71,7 +111,7 @@ impl BinaryKind {
             BinaryKind::YtDlp => Some(&["--version"]),
             BinaryKind::Ffmpeg => Some(&["-version"]),
             BinaryKind::Ffprobe => Some(&["-version"]),
-            BinaryKind::Mpv => Some(&["--version"]),
+            BinaryKind::Mpv => Some(&["--no-config", "--version"]),
         }
     }
 }
@@ -84,8 +124,6 @@ pub enum BinarySource {
     System,
     Missing,
 }
-
-impl BinarySource {}
 
 #[derive(Debug, Clone)]
 struct ResolvedBinary {
@@ -101,12 +139,12 @@ pub struct BinaryStatus {
     pub source: BinarySource,
 }
 
-pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
+pub async fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
     match resolve_binary_candidate(app, kind) {
         Some(resolved) => BinaryStatus {
             present: resolved.path.exists(),
             path: Some(resolved.path.display().to_string()),
-            version: extract_version(&resolved.path, kind),
+            version: extract_version(&resolved.path, kind).await,
             source: resolved.source,
         },
         None => BinaryStatus {
@@ -119,9 +157,15 @@ pub fn probe_binary(app: &AppHandle, kind: BinaryKind) -> BinaryStatus {
 }
 
 pub fn runtime_bin_dir() -> PathBuf {
-    let platform_dir = platform_dir_name();
-    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava")
+    #[cfg(debug_assertions)]
+    if let Some(root) = std::env::var_os("KAVA_TEST_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
     {
+        return root.join("bin").join(platform_dir_name());
+    }
+    let platform_dir = platform_dir_name();
+    if let Some(project_dirs) = ProjectDirs::from("com", "Kava", "Kava") {
         return project_dirs.data_dir().join("bin").join(platform_dir);
     }
 
@@ -137,56 +181,35 @@ fn resolve_binary(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
 }
 
 fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<ResolvedBinary> {
-    let filenames = candidate_filenames(kind);
-    let runtime_root = runtime_bin_dir();
-
-    if let Some(path) = find_in_roots(&[runtime_root], &filenames) {
-        debug!(
-            target = "kava",
-            path = %path.display(),
-            "selected runtime binary"
-        );
+    if let Some(path) = crate::runtime::managed::selected(kind) {
         return Some(ResolvedBinary {
             path,
             source: BinarySource::Runtime,
         });
     }
+    let runtime_root = runtime_bin_dir();
 
-    if let Some(resource_root) = app.path_resolver().resource_dir() {
-        debug!(
-            target = "kava",
-            root = %resource_root.display(),
-            "resource root"
-        );
-        let resource_roots = candidate_search_roots(&resource_root, kind);
-        if let Some(path) = find_in_roots(&resource_roots, &filenames) {
-            debug!(
-                target = "kava",
-                path = %path.display(),
-                "selected bundled binary"
-            );
-            return Some(ResolvedBinary {
-                path,
-                source: BinarySource::Bundled,
-            });
-        }
+    let bundled = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|root| candidate_search_roots(&root, kind))
+        .unwrap_or_default();
+    #[cfg(debug_assertions)]
+    let bundled = bundled
+        .into_iter()
+        .chain(candidate_search_roots(
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+            kind,
+        ))
+        .collect::<Vec<_>>();
+
+    if let Some(resolved) = select_tool(kind, &runtime_root, &bundled) {
+        debug!(target = "kava", path = %resolved.path.display(), source = ?resolved.source, "selected media tool");
+        return Some(resolved);
     }
 
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let dev_roots = candidate_search_roots(&manifest_dir, kind);
-    if let Some(path) = find_in_roots(&dev_roots, &filenames) {
-        debug!(
-            target = "kava",
-            path = %path.display(),
-            "selected dev binary"
-        );
-        return Some(ResolvedBinary {
-            path,
-            source: BinarySource::Bundled,
-        });
-    }
-
-    if let Some(path) = find_in_path(&filenames) {
+    if let Some(path) = find_in_path(&candidate_filenames(kind)) {
         debug!(
             target = "kava",
             path = %path.display(),
@@ -199,6 +222,54 @@ fn resolve_binary_candidate(app: &AppHandle, kind: BinaryKind) -> Option<Resolve
     }
 
     None
+}
+
+fn select_tool(kind: BinaryKind, runtime: &Path, bundled: &[PathBuf]) -> Option<ResolvedBinary> {
+    // yt-dlp looks for FFprobe beside the selected FFmpeg. Old installations
+    // sometimes contain a lone ffmpeg.exe that would shadow a complete pair.
+    if matches!(kind, BinaryKind::Ffmpeg | BinaryKind::Ffprobe) {
+        let complete = |root: &Path| {
+            [BinaryKind::Ffmpeg, BinaryKind::Ffprobe]
+                .iter()
+                .all(|binary| {
+                    root.join(binary.filename())
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file())
+                })
+        };
+        if complete(runtime) {
+            return Some(ResolvedBinary {
+                path: runtime.join(kind.filename()),
+                source: BinarySource::Runtime,
+            });
+        }
+        if let Some(root) = bundled.iter().find(|root| complete(root)) {
+            return Some(ResolvedBinary {
+                path: root.join(kind.filename()),
+                source: BinarySource::Bundled,
+            });
+        }
+    }
+    let names = candidate_filenames(kind);
+    let legacy = || {
+        find_in_roots(&[runtime.to_path_buf()], &names).map(|path| ResolvedBinary {
+            path,
+            source: BinarySource::Runtime,
+        })
+    };
+    let packaged = || {
+        find_in_roots(bundled, &names).map(|path| ResolvedBinary {
+            path,
+            source: BinarySource::Bundled,
+        })
+    };
+    // Managed updates have already been selected above. An older, unmanaged
+    // mpv in the data directory may no longer run after a Windows update.
+    if matches!(kind, BinaryKind::Mpv) {
+        packaged().or_else(legacy)
+    } else {
+        legacy().or_else(packaged)
+    }
 }
 
 fn platform_dir_name() -> &'static str {
@@ -312,7 +383,7 @@ fn find_in_roots(roots: &[PathBuf], filenames: &[String]) -> Option<PathBuf> {
 fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
     let path_var = env::var_os("PATH")?;
 
-    for dir in env::split_paths(&path_var) {
+    for dir in env::split_paths(&path_var).filter(|dir| dir.is_absolute()) {
         for name in filenames {
             let candidate = dir.join(name);
             if candidate.is_file() {
@@ -324,17 +395,30 @@ fn find_in_path(filenames: &[String]) -> Option<PathBuf> {
     None
 }
 
-fn extract_version(path: &Path, kind: BinaryKind) -> Option<String> {
+pub(crate) async fn extract_version(path: &Path, kind: BinaryKind) -> Option<String> {
+    version_output(path, kind)
+        .await?
+        .lines()
+        .next()
+        .map(|line| line.chars().take(180).collect())
+}
+
+pub(crate) async fn version_output(path: &Path, kind: BinaryKind) -> Option<String> {
     let args = kind.version_args()?;
     let mut command = Command::new(path);
-    configure_background_command(&mut command);
-    let output = command.args(args).output().ok()?;
+    if matches!(kind, BinaryKind::YtDlp) {
+        command.args(["--ignore-config", "--no-plugin-dirs"]);
+    }
+    command.args(args);
+    let output = bounded_output(command, 12, 256 * 1024).await.ok()?;
 
     if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stdout.is_empty() {
-            return Some(stdout);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let text = stdout.trim();
+        if matches!(kind, BinaryKind::YtDlp) && text.lines().count() != 1 {
+            return None;
         }
+        return (!text.is_empty()).then(|| text.to_owned());
     }
     None
 }
@@ -344,28 +428,17 @@ async fn spawn_analyze_command(
     url: &str,
     extra_args: &[&str],
 ) -> Result<std::process::Output> {
-    let binary_clone = binary_path.clone();
-    let url_owned = url.to_string();
-    let args_vec = extra_args
-        .iter()
-        .map(|arg| (*arg).to_string())
-        .collect::<Vec<_>>();
-
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut command = Command::new(binary_clone);
-        configure_background_command(&mut command);
-        for arg in &args_vec {
-            command.arg(arg);
-        }
-        if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
-            command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
-        }
-        command.arg(&url_owned);
-        command.output()
-    })
-    .await
-    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))?
-    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))
+    let mut command = Command::new(binary_path);
+    command.args(extra_args);
+    if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
+        command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
+    }
+    command
+        .args(["--no-plugin-dirs", "--socket-timeout", "15", "--"])
+        .arg(url);
+    bounded_output(command, 60, 16 * 1024 * 1024)
+        .await
+        .context("yt-dlp")
 }
 
 pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
@@ -396,7 +469,6 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
         if stderr.contains("Requested format is not available") {
             warn!(
                 target = "kava",
-                url = %url_owned,
                 "yt-dlp returned unavailable format during analysis, retrying with fallback selector"
             );
             let fallback_args = [
@@ -442,6 +514,13 @@ pub fn binary_path(app: &AppHandle, kind: BinaryKind) -> Option<PathBuf> {
 }
 
 pub fn default_output_dir(target: &str) -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(root) = std::env::var_os("KAVA_TEST_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        return root.join(target);
+    }
     let candidate = if target.eq_ignore_ascii_case("audio") {
         dirs::audio_dir()
             .or_else(|| dirs::home_dir().map(|home| home.join("Music")))
@@ -455,80 +534,95 @@ pub fn default_output_dir(target: &str) -> PathBuf {
     candidate.unwrap_or_else(|| std::env::temp_dir().join("Kava"))
 }
 
-pub async fn discover_downloaded_file(
-    output_dir: &PathBuf,
+pub(crate) const AUDIO_EXTENSIONS: &[&str] = &[
+    "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "aiff", "aif", "alac", "oga", "mka",
+    "m4b",
+];
+pub(crate) const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "mkv", "webm", "mov", "avi", "wmv", "m4v", "flv", "mpg", "mpeg", "ts", "3gp", "ogv",
+];
+
+/// Accept only final paths reported after all yt-dlp postprocessors. An
+/// unrelated file, intermediate stream or leftover from a retry is never
+/// selected by guessing the largest file in the download folder.
+pub async fn completed_output(
+    output_dir: &Path,
     job_id: &str,
-) -> Result<Option<PathBuf>> {
-    let mut entries = fs::read_dir(output_dir).await?;
-    let mut best_path: Option<PathBuf> = None;
-    let mut best_priority: u8 = u8::MAX;
-    let mut best_fragment = true;
-    let mut best_size: u64 = 0;
-    let prefix = format!("{}__", job_id);
-
-    while let Some(entry) = entries.next_entry().await? {
-        let file_name_os = entry.file_name();
-        let file_name = file_name_os.to_string_lossy();
-        if !file_name.starts_with(&prefix) || file_name.ends_with(".part") {
-            continue;
-        }
-
-        if file_name.ends_with(".info.json")
-            || file_name.ends_with(".description")
-            || file_name.ends_with(".annotations.xml")
-        {
-            continue;
-        }
-
-        let extension = entry
-            .path()
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_ascii_lowercase());
-
-        let extension = match extension {
-            Some(ext) => ext,
-            None => continue,
-        };
-
-        if matches!(
-            extension.as_str(),
-            "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp"
-        ) {
-            continue;
-        }
-
-        let priority = match extension.as_str() {
-            "mp4" | "mkv" | "webm" | "mov" | "m4v" | "avi" | "wmv" | "flv" => 0,
-            "mp3" | "m4a" | "aac" | "flac" | "wav" | "ogg" | "opus" | "mka" => 1,
-            "json" | "ytdl" => 4,
-            _ => 3,
-        };
-
-        let is_fragment = file_name.contains(".f") || file_name.contains(".fragment");
-        let size = entry.metadata().await.map(|meta| meta.len()).unwrap_or(0);
-
-        let should_update = best_path.is_none()
-            || priority < best_priority
-            || (priority == best_priority && !is_fragment && best_fragment)
-            || (priority == best_priority && is_fragment == best_fragment && size > best_size);
-
-        if should_update {
-            best_priority = priority;
-            best_fragment = is_fragment;
-            best_size = size;
-            best_path = Some(entry.path());
-        }
+    audio_format: Option<&str>,
+    json: &str,
+) -> Option<PathBuf> {
+    let raw: String = serde_json::from_str(json).ok()?;
+    let reported = PathBuf::from(crate::path_utils::normalize_path_str(&raw).as_ref());
+    if reported.parent()? != Path::new(&crate::path_utils::normalize_path(output_dir)) {
+        return None;
     }
-
-    Ok(best_path)
+    let name = reported.file_name()?.to_str()?;
+    if !name.starts_with(&format!("{job_id}__")) || name.contains(':') {
+        return None;
+    }
+    let path = output_dir.join(name);
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ext = ext.as_str();
+    let supported = match audio_format {
+        Some("aac" | "m4a") => matches!(ext, "aac" | "m4a"),
+        Some("ogg" | "vorbis") => matches!(ext, "ogg" | "oga"),
+        Some(required) => required == ext && AUDIO_EXTENSIONS.contains(&ext),
+        None => VIDEO_EXTENSIONS.contains(&ext) || AUDIO_EXTENSIONS.contains(&ext),
+    };
+    if !supported {
+        return None;
+    }
+    let meta = fs::symlink_metadata(&path).await.ok()?;
+    (meta.file_type().is_file() && meta.len() > 0).then_some(path)
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    #[tokio::test]
+    async fn mp3_must_be_a_nonempty_final_file_reported_for_this_job() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        for name in [
+            "id__test.json",
+            "id__test.webm",
+            "id__test.mp3.part",
+            "id__test.jpg",
+            "id2__test.mp3",
+            "id__test.ytdl",
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, b"not the output").await?;
+            assert!(completed_output(
+                dir.path(),
+                "id",
+                Some("mp3"),
+                &serde_json::to_string(&path)?
+            )
+            .await
+            .is_none());
+        }
+        let valid = dir.path().join("id__été.f251.MP3");
+        let reported = serde_json::to_string(&valid)?;
+        fs::write(&valid, b"").await?;
+        assert!(completed_output(dir.path(), "id", Some("mp3"), &reported)
+            .await
+            .is_none());
+        fs::write(&valid, b"abc").await?;
+        assert!(completed_output(other.path(), "id", Some("mp3"), &reported)
+            .await
+            .is_none());
+        assert_eq!(
+            completed_output(dir.path(), "id", Some("mp3"), &reported).await,
+            Some(valid)
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct DownloadRequest {
     pub url: String,
-    pub target: String,
     pub audio_format: Option<String>,
     pub video_format: Option<String>,
     pub format_selector: Option<String>,
@@ -536,7 +630,6 @@ pub struct DownloadRequest {
     pub playlist_items: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize)]
 pub struct DownloadOutcome {
     pub output_path: Option<String>,
@@ -544,7 +637,7 @@ pub struct DownloadOutcome {
     pub size_bytes: Option<u64>,
     pub inferred_title: Option<String>,
     pub inferred_artist: Option<String>,
-    pub artwork_data_url: Option<String>,
+    pub artwork_path: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -553,7 +646,7 @@ pub struct MediaTagSummary {
     pub artist: Option<String>,
     pub duration_sec: Option<u64>,
     pub container: Option<String>,
-    pub cover_data_url: Option<String>,
+    pub cover_path: Option<String>,
     pub source_url: Option<String>,
 }
 
@@ -576,14 +669,6 @@ pub struct PlaylistDetails {
     pub thumb_url: Option<String>,
     pub entries: Vec<PlaylistEntry>,
     pub source: String,
-}
-
-#[allow(dead_code)]
-pub async fn download_media(
-    _app: &AppHandle,
-    _request: DownloadRequest,
-) -> Result<DownloadOutcome> {
-    Err(anyhow!("download pipeline not implemented"))
 }
 
 fn normalize_tag_value(value: &str) -> Option<String> {
@@ -611,6 +696,7 @@ fn extract_source_url_from_tags(tags: &Map<String, Value>) -> Option<String> {
         "url",
         "website",
         "comment",
+        "description",
     ] {
         let value = tags
             .get(key)
@@ -634,63 +720,216 @@ fn extract_source_url_from_tags(tags: &Map<String, Value>) -> Option<String> {
     })
 }
 
-fn picture_to_data_url(picture: &id3::frame::Picture) -> Option<String> {
-    if picture.data.is_empty() {
+// Read metadata in-process whenever the container exposes a usable time base.
+// Unsupported or malformed containers still go through the bounded fallback.
+fn read_local_summary(path: &Path) -> Option<MediaTagSummary> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(
+        ext.as_str(),
+        "mp3"
+            | "flac"
+            | "wav"
+            | "m4a"
+            | "ogg"
+            | "opus"
+            | "aiff"
+            | "aac"
+            | "mp4"
+            | "m4v"
+            | "3gp"
+            | "m4b"
+            | "mov"
+            | "aif"
+            | "oga"
+            | "mka"
+            | "mkv"
+            | "webm"
+    ) {
         return None;
     }
-    let mime = if picture.mime_type.trim().is_empty() {
-        "image/jpeg"
-    } else {
-        picture.mime_type.trim()
+    use symphonia::core::{
+        common::Limit,
+        formats::{probe::Hint, TrackType},
+        io::MediaSourceStream,
+        meta::{MetadataOptions, RawValue, StandardTag},
     };
-    let encoded = BASE64_STANDARD.encode(&picture.data);
-    Some(format!("data:{};base64,{}", mime, encoded))
+    let file = std::fs::File::open(path).ok()?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let options = MetadataOptions::default()
+        .limit_tag_bytes(Limit::Maximum(1024 * 1024))
+        .limit_visual_bytes(Limit::Maximum(4 * 1024 * 1024));
+    let mut reader = symphonia::default::get_probe()
+        .probe(
+            Hint::new().with_extension(&ext),
+            stream,
+            Default::default(),
+            options,
+        )
+        .ok()?;
+    let duration = |kind| {
+        let track = reader.default_track(kind)?;
+        Some(
+            track
+                .time_base?
+                .calc_duration(track.duration?)?
+                .as_secs_f64(),
+        )
+    };
+    let container = reader.media_info();
+    let whole = container
+        .time_base
+        .zip(container.duration)
+        .and_then(|(base, n)| base.calc_duration(n))
+        .map(|d| d.as_secs_f64());
+    let seconds = whole
+        .into_iter()
+        .chain(duration(TrackType::Video))
+        .chain(duration(TrackType::Audio))
+        .filter(|n| *n > 0.0 && n.is_finite())
+        .reduce(f64::max)?
+        .round() as i64;
+    if seconds <= 0 {
+        return None;
+    }
+    let mut result = MediaTagSummary {
+        title: None,
+        artist: None,
+        duration_sec: Some(seconds as u64),
+        container: Some(ext),
+        source_url: None,
+        cover_path: None,
+    };
+    let mut metadata = reader.metadata();
+    while let Some(revision) = metadata.current() {
+        for container in
+            std::iter::once(&revision.media).chain(revision.per_track.iter().map(|t| &t.metadata))
+        {
+            for tag in &container.tags {
+                match &tag.std {
+                    Some(StandardTag::TrackTitle(value)) => {
+                        result.title = normalize_tag_value(value)
+                    }
+                    Some(StandardTag::Artist(value)) => result.artist = normalize_tag_value(value),
+                    Some(StandardTag::AlbumArtist(value)) if result.artist.is_none() => {
+                        result.artist = normalize_tag_value(value)
+                    }
+                    Some(
+                        StandardTag::UrlSource(value)
+                        | StandardTag::Url(value)
+                        | StandardTag::Comment(value)
+                        | StandardTag::Description(value),
+                    ) if result.source_url.is_none() => {
+                        result.source_url = normalize_source_url_tag(value)
+                    }
+                    _ if result.source_url.is_none() => {
+                        // yt-dlp and FFmpeg also write PURL or COMMENT into ID3 TXXX.
+                        let key = tag
+                            .raw
+                            .sub_fields
+                            .as_deref()
+                            .unwrap_or_default()
+                            .iter()
+                            .find_map(|f| match &f.value {
+                                RawValue::String(v)
+                                    if f.field.eq_ignore_ascii_case("description") =>
+                                {
+                                    Some(v.as_str())
+                                }
+                                _ => None,
+                            })
+                            .unwrap_or(&tag.raw.key);
+                        if matches!(
+                            key.to_ascii_lowercase().as_str(),
+                            "purl" | "url" | "webpage_url" | "comment" | "website" | "description"
+                        ) {
+                            if let RawValue::String(value) = &tag.raw.value {
+                                result.source_url = normalize_source_url_tag(value);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if result.cover_path.is_none() {
+                result.cover_path = container.visuals.iter().find_map(|visual| {
+                    let mime = visual.media_type.as_deref()?;
+                    if !matches!(
+                        mime,
+                        "image/jpeg" | "image/png" | "image/webp" | "image/gif"
+                    ) || visual.data.is_empty()
+                        || visual.data.len() > 4 * 1024 * 1024
+                    {
+                        return None;
+                    }
+                    crate::artwork::store(&visual.data)
+                });
+            }
+        }
+        if metadata.pop().is_none() {
+            break;
+        }
+    }
+    Some(result)
 }
 
 pub async fn extract_media_tag_summary(app: &AppHandle, path: &Path) -> Result<MediaTagSummary> {
-    let conversion = prepare_conversion(app, path).await?;
-    let meta = conversion.meta;
+    let ffprobe = resolve_binary(app, BinaryKind::Ffprobe);
+    summarize_file(path, ffprobe.as_deref()).await
+}
 
-    let mut title = meta.title.and_then(|value| normalize_tag_value(&value));
-    let mut artist = meta.artist.and_then(|value| normalize_tag_value(&value));
-
-    let mut cover_data_url = None;
-
-    if let Some(extension) = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| value.to_ascii_lowercase())
-    {
-        if extension == "mp3" {
-            if let Ok(tag) = Tag::read_from_path(path) {
-                if title.is_none() {
-                    title = tag.title().and_then(normalize_tag_value);
-                }
-                if artist.is_none() {
-                    artist = tag
-                        .artist()
-                        .and_then(normalize_tag_value)
-                        .or_else(|| tag.album_artist().and_then(normalize_tag_value));
-                }
-                if let Some(picture) = tag.pictures().next() {
-                    cover_data_url = picture_to_data_url(picture);
-                }
+pub(crate) async fn summarize_file(path: &Path, ffprobe: Option<&Path>) -> Result<MediaTagSummary> {
+    let local = path.to_path_buf();
+    let fast = tauri::async_runtime::spawn_blocking(move || {
+        let summary = read_local_summary(&local)?;
+        // The container reader can skip QuickTime atoms, Matroska segment
+        // titles and RIFF INFO. Keep the fast duration if the probe fails.
+        let probe_tags = match summary.container.as_deref() {
+            Some("mov" | "mkv" | "webm" | "mka") => summary.title.is_none(),
+            Some("wav") if summary.title.is_none() => {
+                use std::io::Read;
+                let mut header = [0u8; 4096];
+                std::fs::File::open(&local)
+                    .and_then(|mut f| f.read(&mut header))
+                    .is_ok_and(|n| {
+                        header[..n]
+                            .windows(4)
+                            .take_while(|field| *field != b"data")
+                            .any(|field| {
+                                matches!(field, b"INAM" | b"IART" | b"ICMT" | b"id3 " | b"ID3 ")
+                            })
+                    })
             }
-        }
-    }
-
+            _ => false,
+        };
+        Some((summary, probe_tags))
+    })
+    .await
+    .ok()
+    .flatten();
+    let fast = match fast {
+        Some((summary, false)) => return Ok(summary),
+        other => other.map(|(summary, _)| summary),
+    };
+    let Some(ffprobe) = ffprobe else {
+        return fast.context("ffprobe introuvable");
+    };
+    let meta = match probe_file(ffprobe, path).await {
+        Ok(info) => info.meta,
+        Err(error) => return fast.ok_or(error),
+    };
     Ok(MediaTagSummary {
-        title,
-        artist,
-        duration_sec: meta.duration_sec,
+        title: meta.title.or_else(|| fast.as_ref()?.title.clone()),
+        artist: meta.artist.or_else(|| fast.as_ref()?.artist.clone()),
+        duration_sec: meta.duration_sec.or_else(|| fast.as_ref()?.duration_sec),
         container: meta.container,
-        cover_data_url,
-        source_url: meta.source_url,
+        cover_path: fast.as_ref().and_then(|entry| entry.cover_path.clone()),
+        source_url: meta.source_url.or_else(|| fast?.source_url),
     })
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbeStream {
+    pub label: Option<String>,
     pub index: u32,
     pub kind: String,
     pub codec: Option<String>,
@@ -701,6 +940,7 @@ pub struct ProbeStream {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<f32>,
+    pub is_default: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -715,6 +955,8 @@ pub struct ProbeMeta {
     pub album: Option<String>,
     pub source_url: Option<String>,
     pub streams: Vec<ProbeStream>,
+    pub chapter_count: usize,
+    pub cover_stream: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -726,6 +968,8 @@ pub struct ConversionSuggestion {
     pub video_codec: Option<String>,
     pub audio_codec: Option<String>,
     pub mode: String,
+    pub supports_subtitles: bool,
+    pub supports_chapters: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -741,24 +985,28 @@ pub async fn prepare_conversion(app: &AppHandle, path: &Path) -> Result<Conversi
         return Err(anyhow!("ffprobe introuvable"));
     }
 
-    let path_buf = path.to_path_buf();
-    let binary_path = ffprobe_path.clone();
+    probe_file(&ffprobe_path, path).await
+}
 
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        let mut command = Command::new(binary_path);
-        configure_background_command(&mut command);
-        command
-            .arg("-v")
-            .arg("error")
-            .arg("-show_streams")
-            .arg("-show_format")
-            .arg("-print_format")
-            .arg("json")
-            .arg(path_buf)
-            .output()
-    })
-    .await
-    .map_err(|err| anyhow!("exécution ffprobe bloquée: {}", err))??;
+pub(crate) async fn probe_file(ffprobe_path: &Path, path: &Path) -> Result<ConversionPreparation> {
+    let mut command = Command::new(ffprobe_path);
+    command
+        .args([
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-show_streams",
+            "-show_format",
+            "-show_entries",
+            "chapter=id",
+            "-print_format",
+            "json",
+        ])
+        .arg(path);
+    let output = bounded_output(command, 20, 8 * 1024 * 1024)
+        .await
+        .context("ffprobe")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -777,7 +1025,18 @@ pub async fn prepare_conversion(app: &AppHandle, path: &Path) -> Result<Conversi
 
     let value: Value =
         serde_json::from_str(stdout_trimmed).context("ffprobe a retourné un JSON invalide")?;
-    let meta = parse_probe_meta(&value)?;
+    let mut meta = parse_probe_meta(&value)?;
+    // FFprobe reports families such as mov,mp4,m4a,3gp,3g2,mj2.
+    // The original, supported extension is what a remux can use.
+    if let Some(ext) = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        if VIDEO_EXTENSIONS.contains(&ext.as_str()) || AUDIO_EXTENSIONS.contains(&ext.as_str()) {
+            meta.container = Some(ext);
+        }
+    }
     let suggestions = build_conversion_suggestions(&meta);
 
     Ok(ConversionPreparation { meta, suggestions })
@@ -797,7 +1056,8 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
         .get("duration")
         .and_then(Value::as_str)
         .and_then(|s| s.parse::<f64>().ok())
-        .map(|d| d.max(0.0) as u64);
+        .filter(|d| d.is_finite() && *d > 0.0)
+        .map(|d| d.round().max(1.0) as u64);
     let bitrate = format
         .get("bit_rate")
         .and_then(Value::as_str)
@@ -807,28 +1067,67 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
         .and_then(Value::as_str)
         .and_then(|s| s.parse::<u64>().ok());
 
-    let tags = format.get("tags").and_then(Value::as_object);
-    let title = tags
-        .and_then(|tags| tags.get("title"))
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let artist = tags
-        .and_then(|tags| tags.get("artist"))
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let album = tags
-        .and_then(|tags| tags.get("album"))
-        .and_then(Value::as_str)
-        .map(|s| s.to_string());
-    let source_url = tags.and_then(extract_source_url_from_tags);
-
     let streams_value = value
         .get("streams")
         .and_then(Value::as_array)
         .ok_or_else(|| anyhow!("ffprobe: streams manquants"))?;
 
+    // Matroska often stores ARTIST in capitals, Ogg/Opus store the tags
+    // on a stream. Prefer container metadata over an individual track.
+    let mut tags = Map::new();
+    for fields in std::iter::once(format.get("tags"))
+        .chain(
+            streams_value
+                .iter()
+                .filter(|stream| {
+                    matches!(
+                        stream.get("codec_type").and_then(Value::as_str),
+                        Some("audio" | "video")
+                    ) && stream
+                        .pointer("/disposition/attached_pic")
+                        .and_then(Value::as_i64)
+                        != Some(1)
+                })
+                .map(|stream| stream.get("tags")),
+        )
+        .flatten()
+        .filter_map(Value::as_object)
+    {
+        for (key, value) in fields {
+            if value.as_str().is_some_and(|v| !v.trim().is_empty()) {
+                tags.entry(key.to_ascii_lowercase())
+                    .or_insert_with(|| value.clone());
+            }
+        }
+    }
+    let field = |key: &str| {
+        tags.get(key)
+            .and_then(Value::as_str)
+            .and_then(normalize_tag_value)
+    };
+    let title = field("title");
+    let artist = field("artist")
+        .or_else(|| field("album_artist"))
+        .or_else(|| field("uploader"));
+    let album = field("album");
+    let source_url = extract_source_url_from_tags(&tags);
+
+    let chapter_count = value["chapters"].as_array().map_or(0, Vec::len);
+    let mut cover_stream = None;
     let mut streams = Vec::new();
     for stream in streams_value {
+        if stream
+            .pointer("/disposition/attached_pic")
+            .and_then(Value::as_i64)
+            == Some(1)
+        {
+            if cover_stream.is_none()
+                && matches!(stream["codec_name"].as_str(), Some("mjpeg" | "png"))
+            {
+                cover_stream = stream["index"].as_u64().and_then(|i| u32::try_from(i).ok());
+            }
+            continue; // Embedded album art is not a video track.
+        }
         let codec_type = stream
             .get("codec_type")
             .and_then(Value::as_str)
@@ -858,20 +1157,49 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
             .get("sample_rate")
             .and_then(Value::as_str)
             .and_then(|s| s.parse::<u32>().ok());
-        let width = stream
+        let mut width = stream
             .get("width")
             .and_then(Value::as_i64)
             .map(|w| w.max(0) as u32);
-        let height = stream
+        let mut height = stream
             .get("height")
             .and_then(Value::as_i64)
             .map(|h| h.max(0) as u32);
-        let fps = stream
-            .get("r_frame_rate")
-            .and_then(Value::as_str)
-            .and_then(parse_fps);
+        // The decoder applies the display matrix, so the orientation shown
+        // beside the player must describe the displayed, not encoded, frame.
+        if codec_type == "video" {
+            let rotation = stream["side_data_list"]
+                .as_array()
+                .and_then(|entries| entries.iter().find_map(|side| side["rotation"].as_i64()))
+                .or_else(|| {
+                    stream
+                        .pointer("/tags/rotate")?
+                        .as_str()?
+                        .parse::<i64>()
+                        .ok()
+                })
+                .unwrap_or_default();
+            if rotation.rem_euclid(180) == 90 {
+                std::mem::swap(&mut width, &mut height);
+            }
+        }
+        let frame_rate = |key: &str| {
+            stream
+                .get(key)
+                .and_then(Value::as_str)
+                .and_then(parse_fps)
+                .filter(|fps| fps.is_finite() && *fps > 0.0)
+        };
+        let fps = frame_rate("avg_frame_rate").or_else(|| frame_rate("r_frame_rate"));
 
+        let label = stream
+            .pointer("/tags/title")
+            .or_else(|| stream.pointer("/tags/language"))
+            .and_then(Value::as_str)
+            .filter(|label| *label != "und")
+            .map(|label| label.chars().take(80).collect());
         streams.push(ProbeStream {
+            label,
             index: index.max(0) as u32,
             kind: codec_type,
             codec,
@@ -882,6 +1210,10 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
             width,
             height,
             fps,
+            is_default: stream
+                .pointer("/disposition/default")
+                .and_then(Value::as_u64)
+                == Some(1),
         });
     }
 
@@ -915,6 +1247,8 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
         album,
         source_url,
         streams,
+        chapter_count,
+        cover_stream,
     })
 }
 
@@ -925,6 +1259,133 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn social_posts_keep_complete_formats_and_suitable_artwork() -> anyhow::Result<()> {
+        let post = json!({"id":"a","title":"Reel","width":1080,"height":1920,
+        "formats":[{"format_id":"mp4"}],
+        "thumbnail":"https://example.org/small.jpg",
+        "thumbnails":[
+            {"url":"https://example.org/small.jpg","width":90,"height":160},
+            {"url":"https://example.org/wide.jpg","width":1920,"height":1080},
+            {"url":"https://example.org/portrait.jpg","width":540,"height":960},
+            {"url":"https://example.org/sheet.jpg","id":"storyboard","width":900,"height":1600},
+            {"url":"file:///other.png","width":1080,"height":1920}
+        ]});
+        assert!(super::reusable_single(&post));
+        assert_eq!(
+            super::preferred_thumbnail(&post).as_deref(),
+            Some("https://example.org/portrait.jpg")
+        );
+        assert!(super::preferred_thumbnail(
+            &json!({"thumbnail":"https://user:pw@example.org/image"})
+        )
+        .is_none());
+        let carousel = json!({"_type":"multi_video","extractor":"Instagram","entries":[
+            {"id":"a","title":"A","url":"https://example.org/a","playlist_index":1},
+            {"id":"b","title":"B","url":"https://example.org/b","playlist_index":3}
+        ]});
+        assert!(!super::reusable_single(&carousel));
+        let (playlist, _) = super::parse_playlist_value(&carousel)?.unwrap();
+        assert_eq!(playlist.entries.len(), 2);
+        assert_eq!(playlist.entries[1].index, Some(3));
+        assert_eq!(playlist.source, "instagram");
+        Ok(())
+    }
+
+    #[test]
+    fn indexes_wav_without_a_subprocess() {
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../public/sample-tone.wav");
+        let summary = super::read_local_summary(&path).expect("valid packaged WAV");
+        assert_eq!(summary.duration_sec, Some(1));
+        assert_eq!(summary.container.as_deref(), Some("wav"));
+    }
+
+    #[test]
+    #[ignore = "optional media fixture supplied via KAVA_TEST_AUDIO"]
+    fn inspect_local_audio_fixture() {
+        let Some(path) = std::env::var_os("KAVA_TEST_AUDIO") else {
+            return;
+        };
+        let summary =
+            super::read_local_summary(std::path::Path::new(&path)).expect("read audio tags");
+        assert!(summary.duration_sec.is_some());
+        println!(
+            "duration={:?} title={} artist={} cover={}",
+            summary.duration_sec,
+            summary.title.is_some(),
+            summary.artist.is_some(),
+            summary.cover_path.is_some()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "local FFmpeg and FFprobe"]
+    async fn local_containers_keep_titles_durations_and_sources() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut samples = Vec::new();
+        for ext in [
+            "mp4", "mkv", "webm", "mov", "mp3", "m4a", "flac", "ogg", "opus", "wav",
+        ] {
+            let file = dir.path().join(format!("sample.{ext}"));
+            let video = super::VIDEO_EXTENSIONS.contains(&ext);
+            let mut cmd = std::process::Command::new("ffmpeg");
+            cmd.args([
+                "-v",
+                "error",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=duration=3",
+            ]);
+            if video {
+                cmd.args([
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=180x320:duration=3:rate=12",
+                    "-threads",
+                    "1",
+                ]);
+            }
+            let result = cmd
+                .args([
+                    "-metadata",
+                    "title=Été sur la côte",
+                    "-metadata",
+                    "artist=Kava",
+                    "-metadata",
+                    "comment=https://x.com/test/status/1",
+                ])
+                .arg(&file)
+                .status()?;
+            assert!(result.success(), "{ext}");
+            let fast = super::read_local_summary(&file);
+            let tags = super::summarize_file(&file, Some(std::path::Path::new("ffprobe"))).await?;
+            println!(
+                "metadata {ext} native={} title={:?} artist={:?} source={:?} duration={:?}",
+                fast.is_some(),
+                tags.title,
+                tags.artist,
+                tags.source_url,
+                tags.duration_sec
+            );
+            samples.push((ext, tags));
+        }
+        for (ext, tags) in samples {
+            assert_eq!(tags.duration_sec, Some(3), "{ext}");
+            assert_eq!(tags.title.as_deref(), Some("Été sur la côte"), "{ext}");
+            assert_eq!(tags.artist.as_deref(), Some("Kava"), "{ext}");
+            assert_eq!(
+                tags.source_url.as_deref(),
+                Some("https://x.com/test/status/1"),
+                "{ext}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn extract_source_url_prefers_explicit_url_tags() {
@@ -953,6 +1414,44 @@ mod tests {
             extract_source_url_from_tags(&tags),
             Some("https://www.youtube.com/watch?v=abc123".into())
         );
+    }
+
+    #[test]
+    fn packaged_mpv_takes_priority_over_legacy_unmanaged_player() -> anyhow::Result<()> {
+        use super::{select_tool, BinaryKind::Mpv, BinarySource};
+        let legacy = tempfile::tempdir()?;
+        let package = tempfile::tempdir()?;
+        let roots = [package.path().to_path_buf()];
+        let resolve = || select_tool(Mpv, legacy.path(), &roots).unwrap();
+        std::fs::write(legacy.path().join(Mpv.filename()), b"old")?;
+        assert_eq!(resolve().source, BinarySource::Runtime);
+        let expected = package.path().join(Mpv.filename());
+        std::fs::write(&expected, b"bundled")?;
+        let chosen = resolve();
+        assert_eq!(chosen.source, BinarySource::Bundled);
+        assert_eq!(chosen.path, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn old_partial_runtime_does_not_break_a_bundled_pair() -> anyhow::Result<()> {
+        use super::{select_tool, BinaryKind::*, BinarySource};
+        let runtime = tempfile::tempdir()?;
+        let bundled = tempfile::tempdir()?;
+        let roots = [bundled.path().to_path_buf()];
+        let resolve = |kind| select_tool(kind, runtime.path(), &roots).unwrap();
+        std::fs::write(runtime.path().join(Ffmpeg.filename()), b"old")?;
+        std::fs::write(runtime.path().join(YtDlp.filename()), b"current")?;
+        for tool in [Ffmpeg, Ffprobe, YtDlp] {
+            std::fs::write(roots[0].join(tool.filename()), b"bundled")?;
+        }
+        assert_eq!(resolve(Ffmpeg).source, BinarySource::Bundled);
+        assert_eq!(resolve(Ffprobe).source, BinarySource::Bundled);
+        assert_eq!(resolve(YtDlp).source, BinarySource::Runtime);
+        std::fs::write(runtime.path().join(Ffprobe.filename()), b"paired")?;
+        assert_eq!(resolve(Ffmpeg).source, BinarySource::Runtime);
+        assert_eq!(resolve(Ffprobe).source, BinarySource::Runtime);
+        Ok(())
     }
 
     #[test]
@@ -991,95 +1490,217 @@ mod tests {
     }
 }
 
+// Only offer containers that can carry the actual video and every audio
+// track without an encoder. Always keep the original supported container.
+fn can_stream_copy(meta: &ProbeMeta, target: &str) -> bool {
+    if meta.container.as_deref() == Some(target) {
+        return VIDEO_EXTENSIONS.contains(&target);
+    }
+    let video = meta
+        .streams
+        .iter()
+        .find(|s| s.kind == "video")
+        .and_then(|s| s.codec.as_deref());
+    let audio_allowed = |allowed: &[&str]| {
+        meta.streams
+            .iter()
+            .filter(|s| s.kind == "audio")
+            .all(|s| s.codec.as_deref().is_some_and(|c| allowed.contains(&c)))
+    };
+    match target {
+        "mp4" => {
+            matches!(video, Some("h264" | "hevc" | "av1" | "mpeg4"))
+                && audio_allowed(&["aac", "mp3", "ac3", "eac3", "alac"])
+        }
+        "webm" => {
+            matches!(video, Some("vp8" | "vp9" | "av1")) && audio_allowed(&["opus", "vorbis"])
+        }
+        "mkv" => {
+            matches!(
+                video,
+                Some(
+                    "h264"
+                        | "hevc"
+                        | "av1"
+                        | "vp8"
+                        | "vp9"
+                        | "mpeg1video"
+                        | "mpeg2video"
+                        | "mpeg4"
+                        | "theora"
+                        | "mjpeg"
+                        | "ffv1"
+                        | "prores"
+                )
+            ) && audio_allowed(&[
+                "aac",
+                "ac3",
+                "eac3",
+                "dts",
+                "mp2",
+                "mp3",
+                "opus",
+                "vorbis",
+                "flac",
+                "alac",
+                "truehd",
+                "pcm_s16le",
+                "pcm_s24le",
+                "pcm_s32le",
+                "pcm_f32le",
+            ])
+        }
+        _ => false,
+    }
+}
+
+// This is also used by the worker for each explicitly mapped subtitle.
+// Do not offer to keep a bitmap subtitle in a text-only container.
+pub(crate) fn subtitle_codec(
+    target: &str,
+    source: Option<&str>,
+    same_container: bool,
+) -> Option<&'static str> {
+    let text = matches!(
+        source,
+        Some(
+            "subrip"
+                | "srt"
+                | "text"
+                | "mov_text"
+                | "ass"
+                | "ssa"
+                | "webvtt"
+                | "microdvd"
+                | "sami"
+                | "ttml"
+        )
+    );
+    match target {
+        "mkv"
+            if matches!(
+                source,
+                Some("mov_text" | "text" | "sami" | "microdvd" | "ttml")
+            ) =>
+        {
+            Some("srt")
+        }
+        "mkv"
+            if text
+                || matches!(
+                    source,
+                    Some("dvd_subtitle" | "hdmv_pgs_subtitle" | "dvb_subtitle")
+                ) =>
+        {
+            Some("copy")
+        }
+        "webm" if source == Some("webvtt") => Some("copy"),
+        "webm" if text => Some("webvtt"),
+        "mp4" | "mov" | "m4v" if source == Some("mov_text") => Some("copy"),
+        "mp4" | "mov" | "m4v" if text => Some("mov_text"),
+        _ if same_container && source.is_some() => Some("copy"),
+        _ => None,
+    }
+}
+
 fn build_conversion_suggestions(meta: &ProbeMeta) -> Vec<ConversionSuggestion> {
     let mut suggestions = Vec::new();
+    let has_audio = meta.streams.iter().any(|s| s.kind == "audio");
+    let has_subs = meta.streams.iter().any(|s| s.kind == "subtitle");
+    let mut add = |id: &str,
+                   kind: &str,
+                   ext: &str,
+                   label: &str,
+                   video: Option<&str>,
+                   audio: Option<&str>,
+                   mode: &str| {
+        let same = meta.container.as_deref() == Some(ext);
+        let supports_subtitles = kind == "video"
+            && has_subs
+            && meta
+                .streams
+                .iter()
+                .filter(|s| s.kind == "subtitle")
+                .all(|s| subtitle_codec(ext, s.codec.as_deref(), same).is_some());
+        suggestions.push(ConversionSuggestion {
+            id: id.into(),
+            kind: kind.into(),
+            container: ext.into(),
+            label: label.into(),
+            mode: mode.into(),
+            video_codec: video.map(str::to_string),
+            audio_codec: audio.filter(|_| has_audio).map(str::to_string),
+            supports_subtitles,
+            supports_chapters: meta.chapter_count > 0
+                && matches!(ext, "mkv" | "mp4" | "webm" | "m4a" | "mov" | "m4v" | "mp3"),
+        });
+    };
     if meta.kind == "video" {
-        suggestions.push(ConversionSuggestion {
-            id: "video_mp4_h264".into(),
-            label: "MP4 (H.264 + AAC)".into(),
-            kind: "video".into(),
-            container: "mp4".into(),
-            video_codec: Some("libx264".into()),
-            audio_codec: Some("aac".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "video_mkv_h265".into(),
-            label: "MKV (H.265 + AAC)".into(),
-            kind: "video".into(),
-            container: "mkv".into(),
-            video_codec: Some("libx265".into()),
-            audio_codec: Some("aac".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "video_webm_vp9".into(),
-            label: "WebM (VP9 + Opus)".into(),
-            kind: "video".into(),
-            container: "webm".into(),
-            video_codec: Some("libvpx-vp9".into()),
-            audio_codec: Some("libopus".into()),
-            mode: "encode".into(),
-        });
-        if let Some(container) = meta.container.as_deref() {
-            suggestions.push(ConversionSuggestion {
-                id: "video_remux".into(),
-                label: format!("Remux ({})", container.to_uppercase()),
-                kind: "video".into(),
-                container: container.to_string(),
-                video_codec: None,
-                audio_codec: None,
-                mode: "remux".into(),
-            });
+        for (id, ext, video, audio, label, silent) in [
+            (
+                "video_mp4_h264",
+                "mp4",
+                "libx264",
+                "aac",
+                "MP4 (H.264 + AAC)",
+                "MP4 (H.264)",
+            ),
+            (
+                "video_mkv_h265",
+                "mkv",
+                "libx265",
+                "aac",
+                "MKV (H.265 + AAC)",
+                "MKV (H.265)",
+            ),
+            (
+                "video_webm_vp9",
+                "webm",
+                "libvpx-vp9",
+                "libopus",
+                "WebM (VP9 + Opus)",
+                "WebM (VP9)",
+            ),
+        ] {
+            add(
+                id,
+                "video",
+                ext,
+                if has_audio { label } else { silent },
+                Some(video),
+                Some(audio),
+                "encode",
+            );
         }
-    } else {
-        suggestions.push(ConversionSuggestion {
-            id: "audio_mp3".into(),
-            label: "MP3 (320 kb/s)".into(),
-            kind: "audio".into(),
-            container: "mp3".into(),
-            video_codec: None,
-            audio_codec: Some("libmp3lame".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "audio_aac".into(),
-            label: "AAC (M4A)".into(),
-            kind: "audio".into(),
-            container: "m4a".into(),
-            video_codec: None,
-            audio_codec: Some("aac".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "audio_opus".into(),
-            label: "Opus (VBR)".into(),
-            kind: "audio".into(),
-            container: "opus".into(),
-            video_codec: None,
-            audio_codec: Some("libopus".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "audio_flac".into(),
-            label: "FLAC (sans perte)".into(),
-            kind: "audio".into(),
-            container: "flac".into(),
-            video_codec: None,
-            audio_codec: Some("flac".into()),
-            mode: "encode".into(),
-        });
-        suggestions.push(ConversionSuggestion {
-            id: "audio_wav".into(),
-            label: "WAV (PCM)".into(),
-            kind: "audio".into(),
-            container: "wav".into(),
-            video_codec: None,
-            audio_codec: Some("pcm_s16le".into()),
-            mode: "encode".into(),
-        });
+        for ext in ["mp4", "mkv", "webm"].into_iter().chain(
+            meta.container
+                .as_deref()
+                .filter(|ext| !matches!(*ext, "mp4" | "mkv" | "webm")),
+        ) {
+            if can_stream_copy(meta, ext) {
+                add(
+                    &format!("copy_{ext}"),
+                    "video",
+                    ext,
+                    &ext.to_ascii_uppercase(),
+                    None,
+                    None,
+                    "remux",
+                );
+            }
+        }
     }
-
+    if has_audio {
+        for (id, ext, codec, label) in [
+            ("audio_mp3", "mp3", "libmp3lame", "MP3"),
+            ("audio_aac", "m4a", "aac", "AAC (M4A)"),
+            ("audio_opus", "opus", "libopus", "Opus"),
+            ("audio_flac", "flac", "flac", "FLAC"),
+            ("audio_wav", "wav", "pcm_s16le", "WAV (PCM)"),
+        ] {
+            add(id, "audio", ext, label, None, Some(codec), "encode");
+        }
+    }
     suggestions
 }
 
@@ -1099,36 +1720,45 @@ fn parse_fps(value: &str) -> Option<f32> {
     }
 }
 
-pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Option<PlaylistDetails>> {
+/// Flat playlist inspection often already returns the complete single item
+/// for social posts. Do not run the same extractor a second time in that case.
+pub enum Inspection {
+    Single(Value),
+    Playlist(PlaylistDetails),
+    Incomplete,
+}
+
+fn reusable_single(value: &Value) -> bool {
+    matches!(
+        value.get("_type").and_then(Value::as_str),
+        None | Some("video")
+    ) && value["id"].is_string()
+        && value["title"].is_string()
+        && value["formats"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty())
+}
+
+pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Inspection> {
     let path =
         resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
-    if !path.exists() {
-        return Err(anyhow!("yt-dlp introuvable"));
+    let Some(flat) = dump_playlist_json(path.clone(), url, true).await? else {
+        return Ok(Inspection::Incomplete);
+    };
+    if reusable_single(&flat) {
+        return Ok(Inspection::Single(flat));
     }
-
-    let flat_value = dump_playlist_json(path.clone(), url, true).await?;
-    let Some(flat_value) = flat_value else {
-        return Ok(None);
+    let Some((details, needs_full)) = parse_playlist_value(&flat)? else {
+        return Ok(Inspection::Incomplete);
     };
-    let parsed = parse_playlist_value(&flat_value)?;
-    let Some((details, needs_full)) = parsed else {
-        return Ok(None);
-    };
-
-    if !needs_full {
-        return Ok(Some(details));
+    if needs_full {
+        if let Ok(Some(full)) = dump_playlist_json(path, url, false).await {
+            if let Some((complete, _)) = parse_playlist_value(&full)? {
+                return Ok(Inspection::Playlist(complete));
+            }
+        }
     }
-
-    let full_value = dump_playlist_json(path, url, false).await?;
-    let Some(full_value) = full_value else {
-        return Ok(Some(details));
-    };
-    let full_parsed = parse_playlist_value(&full_value)?;
-    let Some((full_details, _)) = full_parsed else {
-        return Ok(Some(details));
-    };
-
-    Ok(Some(full_details))
+    Ok(Inspection::Playlist(details))
 }
 
 async fn dump_playlist_json(
@@ -1136,25 +1766,20 @@ async fn dump_playlist_json(
     url: &str,
     use_flat: bool,
 ) -> Result<Option<Value>> {
-    let url_owned = url.to_string();
-
-    let output = tauri::async_runtime::spawn_blocking(move || {
-        let mut command = Command::new(binary_path);
-        configure_background_command(&mut command);
-        command
-            .arg("--dump-single-json")
-            .arg("--no-warnings")
-            .arg("--ignore-config");
-        if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
-            command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
-        }
-        if use_flat {
-            command.arg("--flat-playlist");
-        }
-        command.arg(&url_owned).output()
-    })
-    .await
-    .map_err(|err| anyhow!("execution yt-dlp bloquee: {}", err))??;
+    let mut command = Command::new(binary_path);
+    command.args(["--dump-single-json", "--no-warnings", "--ignore-config"]);
+    if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
+        command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
+    }
+    if use_flat {
+        command.arg("--flat-playlist");
+    }
+    command
+        .args(["--no-plugin-dirs", "--socket-timeout", "15", "--"])
+        .arg(url);
+    let output = bounded_output(command, 120, 32 * 1024 * 1024)
+        .await
+        .context("yt-dlp")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -1174,13 +1799,73 @@ async fn dump_playlist_json(
     Ok(Some(value))
 }
 
+// Prefer a sharp image matching the original video orientation. Avoid the
+// tiny first entry, storyboard sheets and URLs with embedded credentials.
+pub fn preferred_thumbnail(value: &Value) -> Option<String> {
+    fn safe(raw: &str) -> bool {
+        raw.len() <= 8192
+            && !raw.chars().any(char::is_control)
+            && url::Url::parse(raw).is_ok_and(|u| {
+                u.scheme() == "https"
+                    && u.host().is_some()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+            })
+    }
+    let main = value["thumbnail"].as_str().filter(|raw| safe(raw));
+    let ratio = |v: &Value| {
+        let (w, h) = (v["width"].as_f64()?, v["height"].as_f64()?);
+        (w > 0.0 && h > 0.0).then_some(w / h)
+    };
+    let target = ratio(value).or_else(|| value["aspect_ratio"].as_f64().filter(|r| *r > 0.0));
+    let candidate = value["thumbnails"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|thumb| {
+            let raw = thumb["url"].as_str()?;
+            if !safe(raw)
+                || thumb["id"]
+                    .as_str()
+                    .is_some_and(|id| id.to_ascii_lowercase().contains("storyboard"))
+            {
+                return None;
+            }
+            let edge = thumb["width"]
+                .as_u64()
+                .unwrap_or(0)
+                .max(thumb["height"].as_u64().unwrap_or(0));
+            if edge > 0 && edge < 32 {
+                return None;
+            }
+            let matches_shape = target
+                .zip(ratio(thumb))
+                .is_none_or(|(want, have)| (want / have - 1.0).abs() < 0.18);
+            let score = (
+                edge >= 320,
+                matches_shape,
+                edge.min(1280),
+                main == Some(raw),
+                std::cmp::Reverse(edge),
+            );
+            Some((score, raw))
+        })
+        .max_by_key(|entry| entry.0);
+    match candidate {
+        Some(((true, ..), raw)) => Some(raw.to_owned()),
+        other => main
+            .or_else(|| other.map(|(_, url)| url))
+            .map(str::to_owned),
+    }
+}
+
 fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>> {
     let kind = value
         .get("_type")
         .and_then(Value::as_str)
         .unwrap_or("video")
         .to_ascii_lowercase();
-    if kind != "playlist" {
+    if !matches!(kind.as_str(), "playlist" | "multi_video") {
         return Ok(None);
     }
 
@@ -1196,14 +1881,7 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
         None => return Ok(None),
     };
 
-    let playlist_thumb = value
-        .get("thumbnails")
-        .and_then(Value::as_array)
-        .and_then(|list| {
-            list.iter()
-                .find_map(|thumb| thumb.get("url").and_then(Value::as_str))
-        })
-        .map(|value| value.to_string());
+    let playlist_thumb = preferred_thumbnail(value);
     let playlist_uploader = value
         .get("uploader")
         .or_else(|| value.get("channel"))
@@ -1227,8 +1905,8 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
             .unwrap_or_else(|| format!("Piste {}", position + 1));
 
         let url_value = entry
-            .get("url")
-            .or_else(|| entry.get("webpage_url"))
+            .get("webpage_url")
+            .or_else(|| entry.get("url"))
             .and_then(Value::as_str);
         let url = match url_value {
             Some(url) if !url.is_empty() => url.to_string(),
@@ -1244,20 +1922,14 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
             .or_else(|| entry.get("channel"))
             .and_then(Value::as_str)
             .map(|value| value.to_string());
-        let thumb_url = entry
-            .get("thumbnails")
-            .and_then(Value::as_array)
-            .and_then(|list| {
-                list.iter()
-                    .find_map(|thumb| thumb.get("url").and_then(Value::as_str))
-            })
-            .map(|value| value.to_string());
+        let thumb_url = preferred_thumbnail(entry);
         let index = entry
             .get("playlist_index")
             .or_else(|| entry.get("playlistIndex"))
             .or_else(|| entry.get("index"))
             .and_then(Value::as_u64)
-            .map(|value| value as u32)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|&n| n > 0)
             .or_else(|| Some(position as u32 + 1));
 
         entries.push(PlaylistEntry {
@@ -1300,4 +1972,94 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
     let needs_full = missing_titles * 2 >= entries_len;
 
     Ok(Some((details, needs_full)))
+}
+
+#[cfg(test)]
+mod conversion_tests {
+    use super::*;
+
+    #[test]
+    fn phone_display_matrix_takes_priority_over_legacy_rotation_tag() -> Result<()> {
+        let mut payload = serde_json::json!({
+            "format":{"format_name":"mp4","duration":"12"},
+            "streams":[{"codec_type":"video","width":1920,"height":1080,
+              "tags":{"rotate":"180"},"side_data_list":[{},{"rotation":-90}]}]
+        });
+        let shape = |value: &Value| -> Result<_> {
+            let meta = parse_probe_meta(value)?;
+            Ok((meta.streams[0].width, meta.streams[0].height))
+        };
+        assert_eq!(shape(&payload)?, (Some(1080), Some(1920)));
+        payload["streams"][0]["side_data_list"] = Value::Null;
+        assert_eq!(shape(&payload)?, (Some(1920), Some(1080)));
+        payload["streams"][0]["tags"]["rotate"] = "270".into();
+        assert_eq!(shape(&payload)?, (Some(1080), Some(1920)));
+        Ok(())
+    }
+
+    #[test]
+    fn remux_and_subtitle_options_match_the_actual_streams() -> Result<()> {
+        let mut source = serde_json::json!({
+            "format":{"format_name":"mkv","duration":"3"},
+            "streams":[
+                {"index":0,"codec_type":"video","codec_name":"h264"},
+                {"index":1,"codec_type":"audio","codec_name":"aac"},
+                {"index":2,"codec_type":"subtitle","codec_name":"subrip"}
+            ],
+            "chapters":[{"id":1}]
+        });
+        let meta = parse_probe_meta(&source)?;
+        let choices = build_conversion_suggestions(&meta);
+        let copies = choices
+            .iter()
+            .filter(|s| s.mode == "remux")
+            .map(|s| s.container.as_str())
+            .collect::<Vec<_>>();
+        assert!(copies.contains(&"mp4") && copies.contains(&"mkv"));
+        assert!(!copies.contains(&"webm"));
+        source["streams"] =
+            serde_json::json!([{"index":1,"codec_type":"video","codec_name":"vp9"}]);
+        let silent = build_conversion_suggestions(&parse_probe_meta(&source)?);
+        assert!(silent
+            .iter()
+            .all(|s| s.kind == "video" && s.audio_codec.is_none()));
+        assert!(silent
+            .iter()
+            .any(|s| s.mode == "remux" && s.container == "webm"));
+        assert!(!silent
+            .iter()
+            .any(|s| s.mode == "remux" && s.container == "mp4"));
+        Ok(())
+    }
+
+    #[test]
+    fn cover_image_is_audio_and_a_movie_can_be_extracted_to_mp3() -> Result<()> {
+        let mut payload = serde_json::json!({
+            "format":{"format_name":"mp3","duration":"5613"},
+            "streams":[{"codec_type":"audio"},{"codec_type":"video","disposition":{"attached_pic":1}}]
+        });
+        let meta = parse_probe_meta(&payload)?;
+        assert_eq!(meta.kind, "audio");
+        assert!(build_conversion_suggestions(&meta)
+            .iter()
+            .all(|s| s.kind == "audio"));
+        payload["streams"][1]["disposition"]["attached_pic"] = 0.into();
+        let meta = parse_probe_meta(&payload)?;
+        assert_eq!(meta.kind, "video");
+        let choices = build_conversion_suggestions(&meta);
+        assert!(choices.iter().any(|s| s.container == "mp3"));
+        assert!(choices.iter().any(|s| s.container == "mp4"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "needs ffprobe and KAVA_TEST_AUDIO"]
+    async fn inspect_audio_with_cover_using_ffprobe() -> Result<()> {
+        let path = PathBuf::from(std::env::var("KAVA_TEST_AUDIO")?);
+        let result = probe_file(Path::new("ffprobe"), &path).await?;
+        assert_eq!(result.meta.kind, "audio");
+        assert_eq!(result.meta.duration_sec, Some(5613));
+        assert!(result.suggestions.iter().any(|s| s.container == "mp3"));
+        Ok(())
+    }
 }

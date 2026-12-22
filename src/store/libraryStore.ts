@@ -1,34 +1,22 @@
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { startTransition } from "react";
-import { create } from "zustand";
-import {
-  getDefaultDownloadPaths,
-  type DefaultDownloadPaths
-} from "@/lib/ipc";
-import { LIBRARY_RESCAN_EVENT } from "@/lib/events";
-import { isTauriApp } from "@/lib/tauri";
-import {
-  fetchLibraryItems,
-  requestLibraryRescan,
-  rescanLibraryItems,
-  type LibraryRescanEventPayload,
-  type LibraryItemDTO
-} from "@/pages/Library/ipc";
+import { librarySource } from '@/lib/sourceLabels';
+import { startTransition } from 'react';
+import { create } from 'zustand';
+import { syncLibrary, type LibraryItemDTO } from '@/pages/Library/ipc';
 
 export type LibraryEntry = {
   id: string;
   videoId: string;
   source:
-    | "youtube"
-    | "soundcloud"
-    | "tiktok"
-    | "twitch"
-    | "instagram"
-    | "twitter"
-    | "rss"
-    | "unknown";
+    | 'youtube'
+    | 'soundcloud'
+    | 'tiktok'
+    | 'twitch'
+    | 'instagram'
+    | 'twitter'
+    | 'rss'
+    | 'unknown';
   sourceLabel: string;
-  kind: "audio" | "video";
+  kind: 'audio' | 'video';
   title: string;
   uploader: string;
   licenseLabel?: string;
@@ -43,52 +31,31 @@ export type LibraryEntry = {
   folderId?: string;
   folderName?: string;
   folderPath?: string;
-  folderKind?: "audio" | "video" | "mixed";
+  folderKind?: 'audio' | 'video' | 'mixed';
 };
-
-const SUPPORTED_SOURCES = new Set<LibraryEntry["source"]>([
-  "youtube",
-  "soundcloud",
-  "tiktok",
-  "twitch",
-  "instagram",
-  "twitter",
-  "rss",
-  "unknown"
-]);
 
 const RESCAN_THROTTLE_MS = 5 * 60_000;
-
-const normalizeSource = (value?: string | null): LibraryEntry["source"] => {
-  if (!value) {
-    return "unknown";
-  }
-  const normalized = value.toLowerCase().trim();
-  if (SUPPORTED_SOURCES.has(normalized as LibraryEntry["source"])) {
-    return normalized as LibraryEntry["source"];
-  }
-  return "unknown";
-};
 
 const toMessage = (input: unknown) => {
   if (input instanceof Error) {
     return input.message;
   }
-  if (typeof input === "string") {
+  if (typeof input === 'string') {
     return input;
   }
   try {
     return JSON.stringify(input);
   } catch {
-    return "Unexpected error";
+    return 'Unexpected error';
   }
 };
 
-export const mapLibraryItemDtoToEntry = (item: LibraryItemDTO): LibraryEntry => ({
+export const mapLibraryItemDtoToEntry = (
+  item: LibraryItemDTO
+): LibraryEntry => ({
   id: item.id,
   videoId: item.videoId ?? item.id,
-  source: normalizeSource(item.source),
-  sourceLabel: item.sourceLabel ?? "Unknown",
+  ...librarySource(item.source, item.webpageUrl, item.sourceLabel),
   kind: item.kind,
   title: item.title,
   uploader: item.uploader,
@@ -107,11 +74,11 @@ export const mapLibraryItemDtoToEntry = (item: LibraryItemDTO): LibraryEntry => 
   folderKind: item.folderKind ?? undefined
 });
 
-const toEntries = (items: LibraryItemDTO[]) => items.map(mapLibraryItemDtoToEntry);
+const toEntries = (items: LibraryItemDTO[]) =>
+  items.map(mapLibraryItemDtoToEntry);
 
 type ApplySnapshotOptions = {
   backgroundRefreshing?: boolean;
-  defaultPaths?: DefaultDownloadPaths | null;
   error?: string;
   hydrated?: boolean;
   loading?: boolean;
@@ -121,7 +88,6 @@ type ApplySnapshotOptions = {
 
 type LibraryStore = {
   items: LibraryEntry[];
-  defaultPaths: DefaultDownloadPaths | null;
   hydrated: boolean;
   loading: boolean;
   backgroundRefreshing: boolean;
@@ -129,7 +95,10 @@ type LibraryStore = {
   error?: string;
   lastRescannedAt: number | null;
   setItems: (entries: LibraryEntry[]) => void;
-  applySnapshot: (entries: LibraryEntry[], options?: ApplySnapshotOptions) => void;
+  applySnapshot: (
+    entries: LibraryEntry[],
+    options?: ApplySnapshotOptions
+  ) => void;
   hydrate: () => Promise<void>;
   refreshSnapshot: () => Promise<void>;
   rescanInBackground: (options?: { force?: boolean }) => Promise<void>;
@@ -143,9 +112,29 @@ type LibraryStore = {
 let hydratePromise: Promise<void> | null = null;
 let snapshotPromise: Promise<void> | null = null;
 let rescanPromise: Promise<void> | null = null;
-let resolveRescanPromise: (() => void) | null = null;
-let rejectRescanPromise: ((error: Error) => void) | null = null;
-let libraryRescanListener: Promise<UnlistenFn> | null = null;
+let rescanRequested = false;
+// Revisions follow immutable arrays. An optimistic edit creates a new array
+// and automatically invalidates its revision without another store update.
+const revisions = new WeakMap<LibraryEntry[], string>();
+const applySync = (
+  get: () => LibraryStore,
+  initial: LibraryEntry[],
+  response: Awaited<ReturnType<typeof syncLibrary>>,
+  options: ApplySnapshotOptions
+) => {
+  if (get().hydrated && get().items !== initial) {
+    // A mutation finished during the request. Never resurrect removed items.
+    get().applySnapshot(get().items, { ...options, needsRescan: true });
+    return;
+  }
+  if (!response.items && !revisions.has(initial))
+    throw new Error('Missing initial library snapshot');
+  get().applySnapshot(
+    response.items ? toEntries(response.items) : initial,
+    options
+  );
+  revisions.set(get().items, response.revision);
+};
 
 const areEntriesEqual = (left: LibraryEntry, right: LibraryEntry) =>
   left.id === right.id &&
@@ -173,11 +162,17 @@ const reconcileEntries = (
   previousEntries: LibraryEntry[],
   nextEntries: LibraryEntry[]
 ) => {
-  if (previousEntries.length === 0 || nextEntries.length === 0) {
+  if (
+    previousEntries === nextEntries ||
+    previousEntries.length === 0 ||
+    nextEntries.length === 0
+  ) {
     return nextEntries;
   }
 
-  const previousById = new Map(previousEntries.map((entry) => [entry.id, entry]));
+  const previousById = new Map(
+    previousEntries.map((entry) => [entry.id, entry])
+  );
   let changed = previousEntries.length !== nextEntries.length;
 
   const reconciled = nextEntries.map((entry, index) => {
@@ -204,63 +199,7 @@ const reconcileEntries = (
 };
 
 export const useLibraryStore = create<LibraryStore>((set, get) => ({
-  ...(isTauriApp() && !libraryRescanListener
-    ? (() => {
-        libraryRescanListener = listen<LibraryRescanEventPayload>(
-          LIBRARY_RESCAN_EVENT,
-          (event) => {
-            const payload = event.payload;
-
-            if (payload.status === "started") {
-              set((state) => ({
-                ...state,
-                backgroundRefreshing: true,
-                error: undefined
-              }));
-              return;
-            }
-
-            if (payload.status === "completed") {
-              const nextItems = toEntries(payload.items ?? []);
-              get().applySnapshot(nextItems, {
-                backgroundRefreshing: false,
-                loading: false,
-                hydrated: true,
-                error: undefined,
-                lastRescannedAt: Date.now(),
-                needsRescan: false
-              });
-              resolveRescanPromise?.();
-              resolveRescanPromise = null;
-              rejectRescanPromise = null;
-              rescanPromise = null;
-              return;
-            }
-
-            const message = toMessage(payload.error ?? "Unexpected error");
-            set((state) => ({
-              ...state,
-              backgroundRefreshing: false,
-              error: message,
-              hydrated: state.hydrated
-            }));
-            rejectRescanPromise?.(new Error(message));
-            resolveRescanPromise = null;
-            rejectRescanPromise = null;
-            rescanPromise = null;
-          }
-        );
-
-        libraryRescanListener.catch((error) => {
-          console.error("Unable to attach library rescan listener", error);
-          libraryRescanListener = null;
-        });
-
-        return {};
-      })()
-    : {}),
   items: [],
-  defaultPaths: null,
   hydrated: false,
   loading: false,
   backgroundRefreshing: false,
@@ -281,10 +220,6 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     startTransition(() => {
       set((state) => ({
         items: reconcileEntries(state.items, entries),
-        defaultPaths:
-          options?.defaultPaths === undefined
-            ? state.defaultPaths
-            : options.defaultPaths,
         backgroundRefreshing:
           options?.backgroundRefreshing ?? state.backgroundRefreshing,
         needsRescan:
@@ -311,13 +246,9 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
 
     set((current) => ({ ...current, loading: true, error: undefined }));
 
-    hydratePromise = Promise.all([
-      fetchLibraryItems(),
-      getDefaultDownloadPaths().catch(() => null)
-    ])
-      .then(([items, defaultPaths]) => {
-        get().applySnapshot(toEntries(items), {
-          defaultPaths,
+    hydratePromise = syncLibrary(false)
+      .then((response) => {
+        applySync(get, state.items, response, {
           loading: false,
           hydrated: true,
           error: undefined,
@@ -345,16 +276,12 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
     if (!state.hydrated) {
       return state.hydrate();
     }
-    if (rescanPromise) {
-      return rescanPromise;
-    }
-    if (snapshotPromise) {
-      return snapshotPromise;
-    }
-
-    snapshotPromise = fetchLibraryItems()
-      .then((items) => {
-        get().applySnapshot(toEntries(items), {
+    if (rescanPromise) await rescanPromise;
+    if (snapshotPromise) return snapshotPromise;
+    const initial = get().items;
+    snapshotPromise = syncLibrary(false, revisions.get(initial))
+      .then((response) => {
+        applySync(get, initial, response, {
           backgroundRefreshing: false,
           loading: false,
           hydrated: true,
@@ -380,6 +307,9 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
   },
   rescanInBackground: async (options) => {
     if (rescanPromise) {
+      // A folder mutation during enumeration needs a new pass. All callers
+      // share one promise and rapid requests only queue a single follow-up.
+      if (options?.force) rescanRequested = true;
       return rescanPromise;
     }
 
@@ -402,54 +332,37 @@ export const useLibraryStore = create<LibraryStore>((set, get) => ({
       error: current.hydrated ? current.error : undefined
     }));
 
-    if (!isTauriApp()) {
-      rescanPromise = rescanLibraryItems()
-        .then((items) => {
-          get().applySnapshot(toEntries(items), {
-            backgroundRefreshing: false,
-            loading: false,
-            hydrated: true,
-            error: undefined,
-            lastRescannedAt: Date.now(),
-            needsRescan: false
-          });
-        })
-        .catch((error) => {
-          const message = toMessage(error);
-          set((current) => ({
-            ...current,
-            backgroundRefreshing: false,
-            error: message,
-            hydrated: current.hydrated
-          }));
-          throw error instanceof Error ? error : new Error(message);
-        })
-        .finally(() => {
-          rescanPromise = null;
+    rescanPromise = (async () => {
+      // Await initial hydration so a late snapshot cannot replace a newer scan.
+      if (hydratePromise) await hydratePromise;
+      if (snapshotPromise) await snapshotPromise;
+      do {
+        rescanRequested = false;
+        const initial = get().items;
+        set({ needsRescan: false });
+        const response = await syncLibrary(true, revisions.get(initial));
+        applySync(get, initial, response, {
+          backgroundRefreshing: rescanRequested,
+          loading: false,
+          hydrated: true,
+          error: undefined,
+          lastRescannedAt: Date.now(),
+          needsRescan: get().needsRescan
         });
-
-      return rescanPromise;
-    }
-
-    rescanPromise = new Promise<void>((resolve, reject) => {
-      resolveRescanPromise = resolve;
-      rejectRescanPromise = reject;
-    });
-
-    requestLibraryRescan().catch((error) => {
-      const message = toMessage(error);
-      set((current) => ({
-        ...current,
-        backgroundRefreshing: false,
-        error: message,
-        hydrated: current.hydrated
-      }));
-      rejectRescanPromise?.(error instanceof Error ? error : new Error(message));
-      resolveRescanPromise = null;
-      rejectRescanPromise = null;
-      rescanPromise = null;
-    });
-
+      } while (rescanRequested);
+    })()
+      .catch((error) => {
+        set({ backgroundRefreshing: false, error: toMessage(error) });
+      })
+      .finally(() => {
+        rescanPromise = null;
+        // A forced request can also arrive between settling the last await
+        // and this cleanup (including an unsuccessful scan).
+        if (rescanRequested) {
+          rescanRequested = false;
+          return get().rescanInBackground({ force: true });
+        }
+      });
     return rescanPromise;
   },
   markRescanNeeded: () =>

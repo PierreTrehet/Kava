@@ -2,91 +2,113 @@ import {
   analyzeUrl as invokeAnalyzeUrl,
   enqueueDownload as invokeEnqueueDownload,
   type EnqueueDownloadPayload
-} from "@/lib/ipc";
-import type { AnalyzeMeta, LicenseLabel } from "./types";
-import { i18n } from "@/lib/i18n";
+} from '@/lib/ipc';
+import type { AnalyzeMeta, LicenseLabel } from './types';
+import { i18n } from '@/lib/i18n';
+import { serviceIssue } from '@/lib/platformHealth';
+import { recordServiceUse } from '@/lib/platformChecks';
 
 const LICENSE_MAP: Record<string, LicenseLabel> = {
-  "creative commons": "Creative Commons",
-  "cc": "Creative Commons",
-  "standard": "Standard",
-  "": "Unknown"
+  'creative commons': 'Creative Commons',
+  cc: 'Creative Commons',
+  standard: 'Standard',
+  '': 'Unknown'
 };
 
 const normalizeLicense = (label?: string | null): LicenseLabel => {
   if (!label) {
-    return "Unknown";
+    return 'Unknown';
   }
   const key = label.trim().toLowerCase();
-  return LICENSE_MAP[key] ?? "Standard";
+  return LICENSE_MAP[key] ?? 'Standard';
 };
 
 const formatAnalyzeErrorMessage = (reason?: string) => {
-  const translate = (key: string, variables?: Record<string, unknown>) => i18n.t(key, variables);
+  const translate = (key: string, variables?: Record<string, unknown>) =>
+    i18n.t(key, variables ?? {});
   if (!reason) {
-    return translate("downloads.analysis.errors.default");
+    return translate('downloads.analysis.errors.default');
   }
   const lower = reason.toLowerCase();
-  if (lower.includes("not a valid url") || lower.includes("invalid url")) {
-    return translate("downloads.analysis.errors.invalidUrl");
+  if (lower.includes('not a valid url') || lower.includes('invalid url')) {
+    return translate('downloads.analysis.errors.invalidUrl');
   }
-  const withoutPrefix = reason.replace(/^ytdlp_error:\s*/i, "").trim();
+  const withoutPrefix = reason.replace(/^ytdlp_error:\s*/i, '').trim();
   if (withoutPrefix.length === 0) {
-    return translate("downloads.analysis.errors.ytdlpGeneric");
+    return translate('downloads.analysis.errors.ytdlpGeneric');
   }
-  const errorCodePrefix = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)\s*(?:un )?(?:code d'?erreur|error code)\s*:\s*/i;
-  const generalIntro = /^yt-?dlp (?:a retourné|a retourne|returned|has returned)/i;
-  const cleaned = withoutPrefix.replace(errorCodePrefix, "").trim();
-  const normalized = (cleaned.length > 0 ? cleaned : withoutPrefix).toLowerCase();
+  const errorCodePrefix =
+    /^yt-?dlp (?:a retourné|a retourne|returned|has returned)\s*(?:un )?(?:code d'?erreur|error code)\s*:\s*/i;
+  const generalIntro =
+    /^yt-?dlp (?:a retourné|a retourne|returned|has returned)/i;
+  const cleaned = withoutPrefix.replace(errorCodePrefix, '').trim();
+  const normalized = (
+    cleaned.length > 0 ? cleaned : withoutPrefix
+  ).toLowerCase();
+  if (
+    normalized.includes('drm protected') ||
+    normalized.includes('drm-protected')
+  )
+    return translate('directory.protected');
 
   if (
-    normalized.includes("http error") ||
-    normalized.includes("internal server error") ||
-    normalized.includes("unable to download json metadata") ||
-    normalized.includes("unable to download webpage") ||
-    normalized.includes("unable to extract") ||
-    normalized.includes("extractor error") ||
-    normalized.includes("temporarily unavailable")
+    normalized.includes('private') ||
+    normalized.includes('members only') ||
+    normalized.includes('sign in') ||
+    normalized.includes('login required') ||
+    normalized.includes('account required') ||
+    normalized.includes('premium')
   ) {
-    return translate("downloads.analysis.errors.temporarilyUnavailable");
+    return translate('downloads.analysis.errors.privateContent');
   }
   if (
-    normalized.includes("private") ||
-    normalized.includes("members only") ||
-    normalized.includes("sign in") ||
-    normalized.includes("login required") ||
-    normalized.includes("account required") ||
-    normalized.includes("premium")
+    normalized.includes('unsupported url') ||
+    normalized.includes('unsupported') ||
+    normalized.includes('no suitable extractor')
   ) {
-    return translate("downloads.analysis.errors.privateContent");
+    return translate('downloads.analysis.errors.unsupported');
   }
   if (
-    normalized.includes("unsupported url") ||
-    normalized.includes("unsupported") ||
-    normalized.includes("no suitable extractor")
+    /geo(?:graphical|[ -]?restricted|[ -]?blocked)/.test(normalized) ||
+    normalized.includes('country') ||
+    normalized.includes('region') ||
+    normalized.includes('not available in your country')
   ) {
-    return translate("downloads.analysis.errors.unsupported");
+    return translate('downloads.analysis.errors.geoRestricted');
   }
   if (
-    normalized.includes("geo") ||
-    normalized.includes("country") ||
-    normalized.includes("region") ||
-    normalized.includes("not available in your country")
+    normalized.includes('http error') ||
+    normalized.includes('internal server error') ||
+    normalized.includes('unable to download json metadata') ||
+    normalized.includes('unable to download webpage') ||
+    normalized.includes('unable to extract') ||
+    normalized.includes('extractor error') ||
+    normalized.includes('temporarily unavailable')
   ) {
-    return translate("downloads.analysis.errors.geoRestricted");
+    return translate('downloads.analysis.errors.temporarilyUnavailable');
   }
   if (cleaned !== withoutPrefix || generalIntro.test(withoutPrefix)) {
-    return translate("downloads.analysis.errors.ytdlpGeneric");
+    return translate('downloads.analysis.errors.ytdlpGeneric');
   }
-  return translate("downloads.analysis.errors.default");
+  return translate('downloads.analysis.errors.default');
 };
 
 export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
   const response = await invokeAnalyzeUrl({ url });
   if (!response.ok || !response.meta) {
+    if (serviceIssue(response.reason)) recordServiceUse(url, 'failure');
     throw new Error(formatAnalyzeErrorMessage(response.reason));
   }
   const meta = response.meta;
+  if (
+    meta.formats?.some(
+      (f) =>
+        !f.isDrm &&
+        (f.kind === 'progressive' || f.kind === 'video' || f.kind === 'audio')
+    ) ||
+    response.playlist?.entries.length
+  )
+    recordServiceUse(url, 'analysis');
   const playlist = response.playlist;
   const normalizedPlaylist =
     playlist && playlist.entries.length > 0
@@ -105,13 +127,13 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
             duration: entry.durationSec ?? 0,
             thumbUrl: entry.thumbUrl ?? undefined,
             index: entry.index ?? undefined,
-            license: "Unknown" as LicenseLabel
+            license: 'Unknown' as LicenseLabel
           }))
         }
       : undefined;
 
   return {
-    kind: normalizedPlaylist ? "playlist" : "single",
+    kind: normalizedPlaylist ? 'playlist' : 'single',
     videoId: meta.id,
     source: meta.source,
     url: meta.webpageUrl ?? url,
@@ -128,11 +150,11 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
 export async function enqueueWithFormat(options: {
   url: string;
   formatSelector: string;
-  target: "audio" | "video";
+  target: 'audio' | 'video';
   audioFmt?: string;
   videoFmt?: string;
   meta?: AnalyzeMeta;
-  source?: AnalyzeMeta["source"];
+  source?: AnalyzeMeta['source'];
 }) {
   const payload: EnqueueDownloadPayload = {
     url: options.url,
@@ -141,16 +163,16 @@ export async function enqueueWithFormat(options: {
   };
 
   if (options.audioFmt) {
-    payload.audioFmt = options.audioFmt as EnqueueDownloadPayload["audioFmt"];
+    payload.audioFmt = options.audioFmt as EnqueueDownloadPayload['audioFmt'];
   }
   if (options.videoFmt) {
-    payload.videoFmt = options.videoFmt as EnqueueDownloadPayload["videoFmt"];
+    payload.videoFmt = options.videoFmt as EnqueueDownloadPayload['videoFmt'];
   }
 
   const meta = options.meta;
   const inferredSource = options.source ?? meta?.source;
   if (inferredSource) {
-    payload.source = inferredSource as EnqueueDownloadPayload["source"];
+    payload.source = inferredSource as EnqueueDownloadPayload['source'];
   }
 
   if (meta) {
@@ -162,7 +184,11 @@ export async function enqueueWithFormat(options: {
       licenseLabel: meta.license,
       thumbUrl: meta.thumbUrl
     };
-    if (meta.kind === "playlist" && meta.playlist && meta.playlist.entries.length > 0) {
+    if (
+      meta.kind === 'playlist' &&
+      meta.playlist &&
+      meta.playlist.entries.length > 0
+    ) {
       payload.playlist = {
         id: meta.playlist.id,
         title: meta.playlist.title,

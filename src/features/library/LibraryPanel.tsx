@@ -1,5 +1,4 @@
 import { useMemo, useState } from "react";
-import { ColumnDef, useReactTable, flexRender, getCoreRowModel, getSortedRowModel } from "@tanstack/react-table";
 
 export type LibraryItem = {
   id: string;
@@ -23,44 +22,14 @@ const DEFAULT_ITEMS: LibraryItem[] = [
 
 export function LibraryPanel() {
   const [items] = useState(DEFAULT_ITEMS);
-  const [sorting, setSorting] = useState([{ id: "createdAt", desc: true }]);
-
-  const columns = useMemo<ColumnDef<LibraryItem, unknown>[]>(
-    () => [
-      {
-        accessorKey: "title",
-        header: "Titre"
-      },
-      {
-        accessorKey: "source",
-        header: "Source"
-      },
-      {
-        accessorKey: "kind",
-        header: "Type",
-        cell: (info) => (info.getValue() === "audio" ? "Audio" : "Video")
-      },
-      {
-        accessorKey: "license",
-        header: "Licence"
-      },
-      {
-        accessorKey: "createdAt",
-        header: "Ajoute le",
-        cell: (info) => new Date(String(info.getValue())).toLocaleString()
-      }
-    ],
-    []
-  );
-
-  const table = useReactTable({
-    data: items,
-    columns,
-    state: { sorting },
-    onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel()
-  });
+  const [sorting, setSorting] = useState<{ key: keyof LibraryItem; desc: boolean }>({ key: "createdAt", desc: true });
+  const columns = [
+    ["title", "Titre"], ["source", "Source"], ["kind", "Type"],
+    ["license", "Licence"], ["createdAt", "Ajoute le"]
+  ] as const;
+  const sorted = useMemo(() => [...items].sort((a, b) =>
+    a[sorting.key].localeCompare(b[sorting.key]) * (sorting.desc ? -1 : 1)
+  ), [items, sorting]);
 
   return (
     <section className="flex flex-1 flex-col rounded-xl border border-white/5 bg-white/5 p-4 shadow-sm">
@@ -80,28 +49,23 @@ export function LibraryPanel() {
         <div className="h-full overflow-auto rounded-lg border border-white/10">
           <table className="min-w-full divide-y divide-white/10 text-sm text-white/70">
             <thead className="bg-black/30 text-xs uppercase text-white/50">
-              {table.getHeaderGroups().map((headerGroup) => (
-                <tr key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => (
-                    <th
-                      key={header.id}
-                      className="px-3 py-2 text-left font-medium"
-                      onClick={header.column.getToggleSortingHandler()}
-                    >
-                      <span className="cursor-pointer select-none">
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                      </span>
-                    </th>
-                  ))}
-                </tr>
-              ))}
+              <tr>
+                {columns.map(([key, label]) => (
+                  <th key={key} className="px-3 py-2 text-left font-medium">
+                    <button type="button" onClick={() => setSorting({ key, desc: key === sorting.key && !sorting.desc })}>
+                      {label}
+                    </button>
+                  </th>
+                ))}
+              </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {table.getRowModel().rows.map((row) => (
-                <tr key={row.id} className="hover:bg-white/5">
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-3 py-2">
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+              {sorted.map((item) => (
+                <tr key={item.id} className="hover:bg-white/5">
+                  {columns.map(([key]) => (
+                    <td key={key} className="px-3 py-2">
+                      {key === "createdAt" ? new Date(item[key]).toLocaleString() :
+                        key === "kind" ? (item.kind === "audio" ? "Audio" : "Video") : item[key]}
                     </td>
                   ))}
                 </tr>

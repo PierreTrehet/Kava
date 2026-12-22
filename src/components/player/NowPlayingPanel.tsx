@@ -1,198 +1,448 @@
-import { useMemo } from "react";
-import { PauseCircle, PlayCircle } from "lucide-react";
-import { useTranslation } from "react-i18next";
-import { cn } from "@/lib/cn";
-import { useArtworkSource } from "@/lib/mediaAssets";
-import { deriveMediaLabels } from "@/pages/Library/mediaDisplay";
-import { usePlayerStore } from "@/store/playerStore";
-import type { LibraryEntry } from "@/store/libraryStore";
+import { PanelContent } from '@/components/dialogs/PanelContent';
+import { useMemo, useRef, type MouseEvent } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  AudioLines,
+  ArrowDown,
+  Clock3,
+  ArrowLeft,
+  ArrowUp,
+  Ellipsis,
+  GripVertical,
+  Heart,
+  ListMusic,
+  Pause,
+  PictureInPicture2,
+  Play,
+  X
+} from 'lucide-react';
+import { Virtuoso } from 'react-virtuoso';
+import { SourceLabel } from '@/components/icons/SourceLabel';
+import { UNKNOWN_SOURCE_LABEL } from '@/lib/sourceLabels';
+import { useTranslation } from 'react-i18next';
+import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import { useLibraryNavigation } from '@/store/libraryNavigation';
+import { usePlayerStore } from '@/store/playerStore';
+import { usePlaybackPositions } from '@/store/playbackPositions';
+import { useFavoriteStore } from '@/store/favoriteStore';
+import { formatBytes, formatDuration, formatTime } from '@/lib/mediaFormat';
+import { pauseAudio, startAudio } from '@/lib/audioPlayback';
+import { MediaArtwork } from '@/components/media/MediaArtwork';
+import { deriveMediaLabels } from '@/pages/Library/mediaDisplay';
 
-type NowPlayingPanelProps = {
+function usePlayQueue() {
+  const items = useLibraryStore((s) => s.items);
+  const currentId = usePlayerStore((s) => s.currentId);
+  const queue = usePlayerStore((s) => s.queue);
+  const byId = useMemo(() => new Map(items.map((e) => [e.id, e])), [items]);
+  const current = currentId ? byId.get(currentId) : undefined;
+  const upcoming = useMemo(() => {
+    const result: LibraryEntry[] = [];
+    const start = currentId ? queue.indexOf(currentId) + 1 : 0;
+    for (let i = start; i < queue.length; i++) {
+      const item = byId.get(queue[i]);
+      if (item && item.kind === 'audio' && item.id !== currentId)
+        result.push(item);
+    }
+    return result;
+  }, [byId, currentId, queue]);
+  return { current, upcoming, queue };
+}
+
+function Cover({ entry }: { entry: LibraryEntry }) {
+  return (
+    <MediaArtwork
+      source={entry.artworkPath}
+      mediaPath={entry.path}
+      revision={entry.sizeBytes}
+      title={entry.title}
+      kind={entry.kind}
+    />
+  );
+}
+function Track({ entry, action }: { entry: LibraryEntry; action: () => void }) {
+  const { title, subtitle } = deriveMediaLabels(entry);
+  return (
+    <button
+      type="button"
+      className="k-queue-track"
+      onClick={action}
+      title={title}
+    >
+      <span className="k-queue-cover">
+        <Cover entry={entry} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <strong className="block truncate">{title}</strong>
+        <small className="block truncate k-muted">{subtitle}</small>
+      </span>
+    </button>
+  );
+}
+
+// Only the small progress display subscribes to the playback clock.
+function PlayingTime({ fallback }: { fallback?: number }) {
+  const elapsed = usePlayerStore((s) => Math.floor(s.progressSec));
+  const duration = usePlayerStore((s) => s.durationSec) || fallback;
+  if (!duration || duration <= 0) return null;
+  return (
+    <div dir="ltr" className="queue-time">
+      <span>{formatTime(elapsed)}</span>
+      <progress
+        max={duration}
+        value={Math.min(elapsed, duration)}
+        aria-hidden="true"
+      />
+      <span>{formatTime(duration)}</span>
+    </div>
+  );
+}
+
+function QueueSummary({ items }: { items: LibraryEntry[] }) {
+  const { t } = useTranslation();
+  const total = useMemo(
+    () =>
+      items.every((item) => item.durationSec && item.durationSec > 0)
+        ? items.reduce((sum, item) => sum + (item.durationSec ?? 0), 0)
+        : 0,
+    [items]
+  );
+  return (
+    <h3 className="k-minor k-wrap queue-summary">
+      {t('manager.upNext')}
+      <small className="k-queue-count">{items.length}</small>
+      {total > 0 && (
+        <small className="queue-duration" dir="ltr">
+          <Clock3 aria-hidden />
+          {formatTime(total)}
+        </small>
+      )}
+    </h3>
+  );
+}
+
+function Upcoming({
+  items,
+  manage = false
+}: {
   items: LibraryEntry[];
-  selectedId?: string | null;
-  onRequestPlay: (entry: LibraryEntry) => void | Promise<void>;
-  onPause?: () => void | Promise<void>;
-};
+  manage?: boolean;
+}) {
+  const { t } = useTranslation();
+  const shift = usePlayerStore((s) => s.shiftUpcoming);
+  const remove = usePlayerStore((s) => s.removeUpcoming);
+  const move = usePlayerStore((s) => s.moveUpcoming);
+  const dragged = useRef<string | null>(null);
+  if (!items.length)
+    return (
+      <div className="k-empty">
+        <ListMusic />
+        <strong>{t('manager.emptyNext')}</strong>
+        <p className="k-text max-w-64">{t('panels.queueHelp')}</p>
+      </div>
+    );
+  return (
+    <Virtuoso
+      data={items}
+      className="min-h-32 flex-1"
+      computeItemKey={(_, item) => item.id}
+      increaseViewportBy={160}
+      itemContent={(index, entry) => (
+        <div
+          className="k-queue-item"
+          onDragOver={(e) => {
+            if (!manage || !dragged.current || dragged.current === entry.id)
+              return;
+            e.preventDefault();
+            e.currentTarget.dataset.over = 'true';
+          }}
+          onDragLeave={(e) => {
+            delete e.currentTarget.dataset.over;
+          }}
+          onDrop={(e) => {
+            delete e.currentTarget.dataset.over;
+            if (!manage || !dragged.current) return;
+            e.preventDefault();
+            move(dragged.current, entry.id);
+            dragged.current = null;
+          }}
+        >
+          {!manage && (
+            <small className="queue-index">
+              {String(index + 1).padStart(2, '0')}
+            </small>
+          )}
+          {manage && (
+            <span
+              draggable
+              className="k-grip"
+              aria-hidden="true"
+              onDragStart={(e) => {
+                dragged.current = entry.id;
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', entry.title);
+              }}
+              onDragEnd={() => {
+                dragged.current = null;
+              }}
+            >
+              <GripVertical size={19} />
+            </span>
+          )}
+          <Track
+            entry={entry}
+            action={() =>
+              void startAudio(entry, usePlayerStore.getState().queue)
+            }
+          />
+          {manage ? (
+            <>
+              <small className="queue-item-duration" dir="ltr">
+                {formatDuration(entry.durationSec)}
+              </small>
+              <div className="queue-arrows">
+                <button
+                  className="k-icon"
+                  disabled={index === 0}
+                  aria-label={t('manager.moveUp')}
+                  title={t('manager.moveUp')}
+                  onClick={() => shift(entry.id, -1)}
+                >
+                  <ArrowUp />
+                </button>
+                <button
+                  className="k-icon"
+                  disabled={index === items.length - 1}
+                  aria-label={t('manager.moveDown')}
+                  title={t('manager.moveDown')}
+                  onClick={() => shift(entry.id, 1)}
+                >
+                  <ArrowDown />
+                </button>
+              </div>
+              <button
+                className="k-icon queue-remove"
+                aria-label={t('manager.removeUpcoming')}
+                title={t('manager.removeUpcoming')}
+                onClick={() => remove(entry.id)}
+              >
+                <X />
+              </button>
+            </>
+          ) : (
+            <small dir="ltr">{formatDuration(entry.durationSec)}</small>
+          )}
+        </div>
+      )}
+    />
+  );
+}
 
-const formatDuration = (seconds?: number) => {
-  if (!seconds || Number.isNaN(seconds)) {
-    return "--";
-  }
-  const wholeSeconds = Math.max(0, Math.floor(seconds));
-  const minutes = Math.floor(wholeSeconds / 60);
-  const remaining = wholeSeconds % 60;
-  return `${minutes}:${remaining.toString().padStart(2, "0")}`;
+export function QueueDrawer({
+  onClose,
+  onListen
+}: {
+  onClose: () => void;
+  onListen: () => void;
+}) {
+  const { t } = useTranslation();
+  const { current, upcoming } = usePlayQueue();
+  const status = usePlayerStore((s) => s.status);
+  const playing = status === 'playing';
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className="k-shade subtle" />
+        <PanelContent
+          className="k-panel drawer k-queue"
+          aria-describedby={undefined}
+        >
+          <header className="k-separator">
+            <Dialog.Title className="k-subtitle">
+              <ListMusic aria-hidden />
+              {t('manager.playQueue')}
+            </Dialog.Title>
+            <Dialog.Close
+              className="k-icon"
+              aria-label={t('manager.hidePanel')}
+            >
+              <X />
+            </Dialog.Close>
+          </header>
+          {current && (
+            <section className="queue-feature">
+              <h3>
+                <AudioLines aria-hidden />
+                {t('workspace.listening')}
+              </h3>
+              <div className="k-queue-current">
+                <Track entry={current} action={onListen} />
+                <button
+                  className="k-icon"
+                  aria-label={t(
+                    playing ? 'library.actions.pause' : 'library.actions.play'
+                  )}
+                  disabled={status === 'loading'}
+                  onClick={() => {
+                    if (playing) void pauseAudio();
+                    else
+                      void startAudio(current, usePlayerStore.getState().queue);
+                  }}
+                >
+                  {playing ? (
+                    <Pause fill="currentColor" />
+                  ) : (
+                    <Play fill="currentColor" />
+                  )}
+                </button>
+              </div>
+              <PlayingTime key={current.id} fallback={current.durationSec} />
+            </section>
+          )}
+          <QueueSummary items={upcoming} />
+          <Upcoming items={upcoming} manage />
+        </PanelContent>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+type ListeningProps = {
+  preview?: LibraryEntry;
+  onRequestPlay: (entry: LibraryEntry, resume?: boolean) => void;
+  onOpenQueue: () => void;
+  onMiniPlayer: () => void;
+  onMore: (entry: LibraryEntry, event: MouseEvent<HTMLElement>) => void;
 };
 
 export function NowPlayingPanel({
-  items,
-  selectedId = null,
+  preview,
   onRequestPlay,
-  onPause
-}: NowPlayingPanelProps) {
-  const { t } = useTranslation();
-  const { currentId, queue, status } = usePlayerStore((state) => ({
-    currentId: state.currentId,
-    queue: state.queue,
-    status: state.status
-  }));
-
-  const currentEntry = useMemo(
-    () => items.find((item) => item.id === currentId) ?? null,
-    [currentId, items]
+  onOpenQueue,
+  onMiniPlayer,
+  onMore
+}: ListeningProps) {
+  const { t, i18n } = useTranslation();
+  const { current, upcoming } = usePlayQueue();
+  const entry = current ?? upcoming[0] ?? preview;
+  const playing = usePlayerStore((s) => s.status === 'playing');
+  const go = useLibraryNavigation((s) => s.go);
+  const favorite = useFavoriteStore((s) => entry && s.ids.has(entry.id));
+  const toggle = useFavoriteStore((s) => s.toggle);
+  const bookmark = usePlaybackPositions((s) =>
+    !current ? s.records.find((pos) => pos.id === entry?.id) : null
   );
-  const selectedEntry = useMemo(
-    () => items.find((item) => item.id === selectedId) ?? null,
-    [items, selectedId]
-  );
-
-  const displayEntry = currentEntry ?? selectedEntry;
-  const upcomingEntries = useMemo(
-    () =>
-      queue
-        .filter((id) => id !== currentId)
-        .map((id) => items.find((item) => item.id === id))
-        .filter((entry): entry is LibraryEntry => Boolean(entry)),
-    [currentId, items, queue]
-  );
-
-  const artwork = useArtworkSource(displayEntry?.artworkPath);
-  const { title, subtitle } = displayEntry
-    ? deriveMediaLabels(displayEntry)
-    : {
-        title: t("library.player.meta.noSelectionTitle"),
-        subtitle: t("library.player.meta.noSelectionSubtitle")
-      };
-  const isCurrentEntry = displayEntry?.id === currentEntry?.id;
-  const isPlaying = isCurrentEntry && status === "playing";
-  const kindLabel = displayEntry?.kind
-    ? t(
-        displayEntry.kind === "audio"
-          ? "common.labels.audio"
-          : "common.labels.video"
-      )
-    : null;
-
+  const details = entry
+    ? [
+        entry.path.split('.').pop()?.toUpperCase(),
+        formatDuration(entry.durationSec),
+        entry.sizeBytes && formatBytes(entry.sizeBytes, i18n.language)
+      ]
+        .filter(Boolean)
+        .join('  ·  ')
+    : '';
+  const pause = Boolean(current && playing);
+  const action = () => {
+    if (!entry) return;
+    if (pause) void pauseAudio();
+    else if (current || upcoming.length)
+      void startAudio(
+        entry,
+        usePlayerStore.getState().queue,
+        bookmark?.position
+      );
+    else onRequestPlay(entry, Boolean(bookmark));
+  };
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-hidden">
-      <div className="overflow-hidden rounded-[26px] border border-emerald/10 bg-[linear-gradient(180deg,rgba(232,243,236,0.95),rgba(255,255,255,0.82))] p-3 shadow-card">
-        <div className="aspect-square overflow-hidden rounded-[24px] bg-mint/50">
-          {artwork ? (
-            <img
-              src={artwork}
-              alt={title}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center text-5xl font-bold text-emerald/50">
-              {title.slice(0, 1).toUpperCase() || "♪"}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="truncate text-lg font-semibold text-ink">{title}</p>
-              <p className="truncate text-sm text-ink/60">{subtitle}</p>
-            </div>
-            {displayEntry ? (
-              <button
-                type="button"
-                onClick={() => {
-                  if (isPlaying) {
-                    void onPause?.();
-                    return;
-                  }
-                  void onRequestPlay(displayEntry);
-                }}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-emerald/15 bg-white/80 text-emerald transition hover:border-emerald/30 hover:bg-white"
-                aria-label={
-                  isPlaying
-                    ? t("library.actions.pause")
-                    : t("library.actions.play")
-                }
+    <div className="k-page listening-page">
+      <header className="k-line k-separator">
+        <h1 className="k-heading">{t('workspace.listening')}</h1>
+        <button className="k-button" onClick={() => go({ type: 'back' })}>
+          <ArrowLeft />
+          {t('workspace.back')}
+        </button>
+      </header>
+      <div className="k-listening k-scroll">
+        {entry ? (
+          <section className="k-listening-meta">
+            <button
+              className="k-listening-cover"
+              onClick={action}
+              aria-label={t(
+                pause ? 'library.actions.pause' : 'library.actions.play'
+              )}
+            >
+              <Cover entry={entry} />
+              <span>{pause ? <Pause /> : <Play />}</span>
+            </button>
+            <div className="k-line">
+              <h2
+                className="k-subtitle line-clamp-2 wrap-anywhere"
+                title={entry.title}
               >
-                {isPlaying ? (
-                  <PauseCircle className="h-6 w-6" strokeWidth={2.1} />
-                ) : (
-                  <PlayCircle className="h-6 w-6" strokeWidth={2.1} />
+                {entry.title}
+              </h2>
+              <button
+                className="k-icon"
+                onClick={() => void toggle(entry.id, !favorite)}
+                aria-pressed={favorite}
+                aria-label={t(
+                  favorite ? 'manager.unfavorite' : 'manager.favorite'
                 )}
+              >
+                <Heart fill={favorite ? 'currentColor' : 'none'} />
               </button>
-            ) : null}
-          </div>
-
-          <div className="flex flex-wrap gap-2 text-xs">
-            {displayEntry?.sourceLabel ? (
-              <span className="rounded-full border border-emerald/15 bg-white/75 px-3 py-1 font-semibold uppercase tracking-wide text-emerald/80">
-                {displayEntry.sourceLabel}
-              </span>
-            ) : null}
-            {displayEntry?.kind ? (
-              <span className="rounded-full border border-emerald/10 bg-emerald/10 px-3 py-1 font-semibold uppercase tracking-wide text-ink/60">
-                {kindLabel}
-              </span>
-            ) : null}
-            {displayEntry?.durationSec ? (
-              <span className="rounded-full border border-emerald/10 bg-emerald/10 px-3 py-1 font-semibold uppercase tracking-wide text-ink/60">
-                {formatDuration(displayEntry.durationSec)}
-              </span>
-            ) : null}
-          </div>
-        </div>
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col rounded-[26px] border border-emerald/10 bg-white/72 p-4 shadow-card">
-        <div className="flex items-center justify-between gap-3">
-          <h4 className="text-lg font-semibold text-ink">
-            {t("library.panel.upNextTitle")}
-          </h4>
-          <span className="rounded-full border border-emerald/10 bg-mint/50 px-3 py-1 text-xs font-semibold text-emerald/80">
-            {upcomingEntries.length}
-          </span>
-        </div>
-
-        {upcomingEntries.length === 0 ? (
-          <div className="mt-4 rounded-[22px] border border-dashed border-emerald/18 bg-mint/20 px-4 py-6 text-sm text-ink/60">
-            {t("library.panel.upNextEmpty")}
-          </div>
-        ) : (
-          <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-            <div className="space-y-2">
-            {upcomingEntries.map((entry, index) => {
-              const labels = deriveMediaLabels(entry);
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => {
-                    void onRequestPlay(entry);
-                  }}
-                  className={cn(
-                    "flex w-full items-center gap-3 rounded-[20px] border px-3 py-3 text-left transition",
-                    "border-emerald/10 bg-white/75 hover:border-emerald/20 hover:bg-mint/20"
-                  )}
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald/10 text-xs font-bold text-emerald">
-                    {index + 1}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold text-ink">
-                      {labels.title}
-                    </span>
-                    <span className="block truncate text-xs text-ink/55">
-                      {labels.subtitle}
-                    </span>
-                  </span>
-                  <span className="text-xs font-medium text-emerald/70">
-                    {formatDuration(entry.durationSec)}
-                  </span>
-                </button>
-              );
-            })}
             </div>
+            <p className="k-minor k-muted truncate" title={entry.uploader}>
+              {entry.uploader}
+            </p>
+            <div className="k-wrap k-muted k-text">
+              {entry.sourceLabel !== UNKNOWN_SOURCE_LABEL && (
+                <SourceLabel source={entry.sourceLabel} />
+              )}
+              <span dir="ltr">{details}</span>
+            </div>
+            <div className="k-wrap">
+              {bookmark && (
+                <button className="k-button soft" onClick={action}>
+                  <Play />
+                  {t('manager.resume')} · {formatDuration(bookmark.position)}
+                </button>
+              )}
+              <button className="k-button primary" onClick={onMiniPlayer}>
+                <PictureInPicture2 />
+                {t('workspace.mini')}
+              </button>
+              <button
+                className="k-button"
+                onClick={(event) => onMore(entry, event)}
+              >
+                <Ellipsis />
+                {t('manager.more')}
+              </button>
+            </div>
+          </section>
+        ) : (
+          <div className="k-empty">
+            <ListMusic />
+            {t('library.player.meta.noSelectionSubtitle')}
           </div>
         )}
+        <section className="k-listening-queue">
+          <header className="k-line">
+            <QueueSummary items={upcoming} />
+            <button className="k-button soft" onClick={onOpenQueue}>
+              <ListMusic />
+              {t('manager.playQueue')}
+            </button>
+          </header>
+          <Upcoming items={upcoming} />
+        </section>
       </div>
     </div>
   );

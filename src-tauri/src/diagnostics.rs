@@ -11,17 +11,25 @@ pub struct DiagnosticsSnapshot {
     pub arch: String,
     pub yt_dlp: BinaryStatus,
     pub ffmpeg: BinaryStatus,
+    pub ffprobe: BinaryStatus,
     pub mpv: BinaryStatus,
 }
 
-pub fn collect(app: &AppHandle) -> DiagnosticsSnapshot {
+pub async fn collect(app: &AppHandle) -> DiagnosticsSnapshot {
+    let (yt_dlp, ffmpeg, ffprobe, mpv) = tokio::join!(
+        probe_binary(app, BinaryKind::YtDlp),
+        probe_binary(app, BinaryKind::Ffmpeg),
+        probe_binary(app, BinaryKind::Ffprobe),
+        probe_binary(app, BinaryKind::Mpv),
+    );
     DiagnosticsSnapshot {
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         tauri_version: tauri::VERSION.to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
-        yt_dlp: probe_binary(app, BinaryKind::YtDlp),
-        ffmpeg: probe_binary(app, BinaryKind::Ffmpeg),
-        mpv: probe_binary(app, BinaryKind::Mpv),
+        yt_dlp,
+        ffmpeg,
+        ffprobe,
+        mpv,
     }
 }

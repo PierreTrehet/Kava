@@ -1,76 +1,111 @@
-import { useEffect, useMemo, useState } from "react";
-import * as Dialog from "@radix-ui/react-dialog";
-import { FolderPlus, HardDrive, Locate, Search, X } from "lucide-react";
-import { open as openDialog } from "@tauri-apps/api/dialog";
-import type { DefaultDownloadPaths, LibraryFolder } from "@/lib/ipc";
-import { composeFolderPath, sanitizeFolderName } from "@/utils/folderPath";
-import { useTranslation } from "react-i18next";
+import { PanelContent } from '@/components/dialogs/PanelContent';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  HardDrive,
+  Plus,
+  Search,
+  X
+} from 'lucide-react';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import type { DefaultDownloadPaths, LibraryFolder } from '@/lib/ipc';
+import { isTauriApp } from '@/lib/tauri';
+import { SelectionFiles, type FileSummary } from './SelectionFiles';
+import { searchText } from '@/lib/mediaFormat';
+import {
+  composeFolderPath,
+  isFolderNameValid,
+  isAbsoluteFolderPath
+} from '@/utils/folderPath';
+import { useTranslation } from 'react-i18next';
 
 type FolderAssociationDialogProps = {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   folders: LibraryFolder[];
-  currentFolderId?: string | null;
+  currentFolderId: string | null | undefined;
   itemTitle?: string;
-  itemKind: "audio" | "video" | "mixed";
+  itemKind: 'audio' | 'video' | 'mixed';
   itemCount?: number;
+  files: FileSummary[];
   defaultPaths?: DefaultDownloadPaths | null;
-  onConfirm: (folderId: string | null) => Promise<void>;
-  onCreate: (payload: { name: string; kind: "audio" | "video" | "mixed"; path: string }) => Promise<LibraryFolder>;
+  onConfirm: (
+    folderId: string | null,
+    reportProgress: (count: number) => void
+  ) => Promise<void>;
+  onCreate: (payload: {
+    name: string;
+    kind: 'audio' | 'video' | 'mixed';
+    path: string;
+  }) => Promise<LibraryFolder>;
 };
 
 export function FolderAssociationDialog({
   open,
   onOpenChange,
   folders,
-  currentFolderId = null,
+  currentFolderId,
   itemTitle,
   itemKind,
   itemCount,
+  files,
   defaultPaths,
   onConfirm,
   onCreate
 }: FolderAssociationDialogProps) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<"select" | "create">("select");
-  const [search, setSearch] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(currentFolderId);
+  const [mode, setMode] = useState<'select' | 'create' | 'review'>('select');
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null | undefined>(
+    currentFolderId
+  );
   const [busy, setBusy] = useState(false);
+  const [processed, setProcessed] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [createName, setCreateName] = useState("");
-  const [createBasePath, setCreateBasePath] = useState("");
+  const [createName, setCreateName] = useState('');
+  const [createBasePath, setCreateBasePath] = useState('');
 
+  // A native update can change the selection while confirmation is in flight.
+  // Finishing a create request must not reset the newly selected destination.
+  const isPending = useEffectEvent(() => busy);
   useEffect(() => {
-    if (!open) {
+    if (!open || isPending()) {
       return;
     }
-    setMode("select");
+    setMode('select');
+    setProcessed(null);
     setBusy(false);
     setError(null);
-    setSearch("");
-    setSelectedId(currentFolderId ?? null);
+    setSearch('');
+    setSelectedId(currentFolderId);
     const fallback =
-      itemKind === "audio"
+      itemKind === 'audio'
         ? defaultPaths?.audio
-        : itemKind === "video"
+        : itemKind === 'video'
           ? defaultPaths?.video
-          : defaultPaths?.audio ?? defaultPaths?.video;
-    setCreateBasePath(fallback ?? "");
-    setCreateName("");
+          : (defaultPaths?.audio ?? defaultPaths?.video);
+    setCreateBasePath(fallback ?? '');
+    setCreateName('');
   }, [open, currentFolderId, itemKind, defaultPaths]);
 
   const compatibility = useMemo(() => {
-    if (itemKind === "audio") {
-      return new Set<LibraryFolder["kind"]>(["audio", "mixed"]);
+    if (itemKind === 'audio') {
+      return new Set<LibraryFolder['kind']>(['audio', 'mixed']);
     }
-    if (itemKind === "video") {
-      return new Set<LibraryFolder["kind"]>(["video", "mixed"]);
+    if (itemKind === 'video') {
+      return new Set<LibraryFolder['kind']>(['video', 'mixed']);
     }
-    return new Set<LibraryFolder["kind"]>(["audio", "video", "mixed"]);
+    return new Set<LibraryFolder['kind']>(['mixed']);
   }, [itemKind]);
 
   const filteredFolders = useMemo(() => {
-    const term = search.trim().toLowerCase();
+    const term = searchText(search);
     return folders.filter((folder) => {
       if (!compatibility.has(folder.kind)) {
         return false;
@@ -78,22 +113,32 @@ export function FolderAssociationDialog({
       if (!term) {
         return true;
       }
-      const haystack = `${folder.name} ${folder.path}`.toLowerCase();
+      const haystack = searchText(folder.name + ' ' + folder.path);
       return haystack.includes(term);
     });
   }, [compatibility, folders, search]);
 
   const handleConfirm = async () => {
-    if (busy) {
+    if (
+      busy ||
+      selectedId === undefined ||
+      mode !== 'review' ||
+      (selectedId &&
+        !folders.some((f) => f.id === selectedId && compatibility.has(f.kind)))
+    ) {
       return;
     }
     setBusy(true);
+    setProcessed(0);
     setError(null);
     try {
-      await onConfirm(selectedId ?? null);
+      await onConfirm(selectedId, setProcessed);
       onOpenChange(false);
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.generic");
+      const message =
+        err instanceof Error
+          ? err.message
+          : t('library.folderAssociation.errors.generic');
       setError(message);
     } finally {
       setBusy(false);
@@ -109,30 +154,43 @@ export function FolderAssociationDialog({
     if (busy) {
       return;
     }
-    const sanitizedName = sanitizeFolderName(createName);
-    if (!sanitizedName) {
-      setError(t("library.folderAssociation.errors.nameRequired"));
+    const sanitizedName = createName.trim();
+    if (!isFolderNameValid(sanitizedName)) {
+      setError(t('workspace.invalidName'));
       return;
     }
     const basePath = createBasePath.trim();
-    if (!basePath) {
-      setError(t("library.folderAssociation.errors.pathRequired"));
+    if (!isAbsoluteFolderPath(basePath)) {
+      setError(
+        t(
+          basePath
+            ? 'panels.invalidPath'
+            : 'library.folderAssociation.errors.pathRequired'
+        )
+      );
       return;
     }
     setBusy(true);
     setError(null);
     try {
-      const { finalPath, sanitizedName: finalName } = composeFolderPath(basePath, sanitizedName);
-      const record = await onCreate({ name: finalName, kind: "mixed", path: finalPath });
+      const { finalPath, sanitizedName: finalName } = composeFolderPath(
+        basePath,
+        sanitizedName
+      );
+      const record = await onCreate({
+        name: finalName,
+        kind: 'mixed',
+        path: finalPath
+      });
       setSelectedId(record.id);
-      setMode("select");
-      setCreateName("");
-      setSearch("");
-      if (!folders.some((folder) => folder.id === record.id)) {
-        // Ensure compatibility for a future re-render.
-      }
+      setMode('select');
+      setCreateName('');
+      setSearch('');
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.createFailed");
+      const message =
+        err instanceof Error
+          ? err.message
+          : t('library.folderAssociation.errors.createFailed');
       setError(message);
     } finally {
       setBusy(false);
@@ -141,18 +199,25 @@ export function FolderAssociationDialog({
 
   const dialogDescription = useMemo(() => {
     if (itemCount && itemCount > 1) {
-      return t("library.folderAssociation.descriptionWithItems", {
+      return t('library.folderAssociation.descriptionWithItems', {
         count: itemCount
       });
     }
     if (itemTitle) {
-      return t("library.folderAssociation.descriptionWithItem", { title: itemTitle });
+      return t('library.folderAssociation.descriptionWithItem', {
+        title: itemTitle
+      });
     }
-    return t("library.folderAssociation.description");
+    return t('library.folderAssociation.description');
   }, [itemCount, itemTitle, t]);
 
   const handleBrowse = async () => {
     try {
+      if (!isTauriApp()) {
+        setError(t('workspace.nativeBrowse'));
+        document.getElementById('associate-base')?.focus();
+        return;
+      }
       const selected = await openDialog({
         directory: true,
         multiple: false
@@ -160,187 +225,319 @@ export function FolderAssociationDialog({
       if (!selected) {
         return;
       }
-      if (typeof selected === "string") {
+      if (typeof selected === 'string') {
         setCreateBasePath(selected);
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t("library.folderAssociation.errors.browseFailed");
+      const message =
+        err instanceof Error
+          ? err.message
+          : t('library.folderAssociation.errors.browseFailed');
       setError(message);
     }
   };
 
-  const hasChanges = (selectedId ?? null) !== (currentFolderId ?? null);
+  const hasChanges = selectedId !== undefined && selectedId !== currentFolderId;
+  const destinations = selectedId
+    ? [folders.find((folder) => folder.id === selectedId)?.path]
+    : itemKind === 'mixed'
+      ? [defaultPaths?.audio, defaultPaths?.video]
+      : [defaultPaths?.[itemKind]];
 
+  const review = mode === 'review';
+  const create = mode === 'create';
+  const pending = busy && review;
+  const paths = Array.from(new Set(destinations.filter(Boolean)));
+  const valid = hasChanges && !!paths.length && destinations.every(Boolean);
+  const back = () => {
+    setMode('select');
+    setError(null);
+    setProcessed(null);
+  };
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(value) => {
+        if (!busy) onOpenChange(value);
+      }}
+    >
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/25 backdrop-blur-sm" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-full max-w-2xl -translate-x-1/2 -translate-y-1/2 rounded-[32px] bg-white p-6 shadow-2xl focus:outline-none">
-          <header className="flex items-start justify-between gap-4">
-            <div>
-              <Dialog.Title className="text-2xl font-semibold text-ink">{t("library.folderAssociation.title")}</Dialog.Title>
-              <Dialog.Description className="text-sm text-ink/60">
-                {dialogDescription}
+        <Dialog.Overlay className="k-shade" />
+        <PanelContent
+          className={
+            'k-panel modal associate-modal' + (review ? ' review-modal' : '')
+          }
+          aria-busy={busy}
+        >
+          <header>
+            <div className="min-w-0">
+              <Dialog.Title className="k-subtitle k-wrap">
+                <FolderPlus />
+                {pending
+                  ? t('organize.moving')
+                  : review
+                    ? t('organize.confirm', { count: files.length })
+                    : t(
+                        create
+                          ? 'library.folderManager.createSection.title'
+                          : 'library.folderAssociation.title'
+                      )}
+              </Dialog.Title>
+              <Dialog.Description className="mt-2 k-muted wrap-anywhere">
+                {review ? t('manager.moveFilesInfo') : dialogDescription}
               </Dialog.Description>
             </div>
             <Dialog.Close
-              className="rounded-full bg-mint/30 p-2 text-emerald transition hover:bg-mint/50"
-              aria-label={t("common.actions.close")}
+              className="k-icon"
+              aria-label={t('common.actions.close')}
+              disabled={busy}
             >
-              <X className="h-4 w-4" strokeWidth={2.5} />
+              <X />
             </Dialog.Close>
           </header>
-
-          <div className="mt-5 space-y-4">
-            {mode === "select" ? (
-              <>
-                <div className="flex items-center gap-3 rounded-2xl border border-emerald/20 bg-white px-3 py-2">
-                  <Search className="h-4 w-4 text-emerald/60" />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder={t("library.folderAssociation.searchPlaceholder")}
-                    className="h-9 flex-1 border-none bg-transparent text-sm text-ink outline-none"
-                  />
-                </div>
-                <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(null)}
-                    className={`flex w-full items-center justify-between rounded-2xl border px-4 py-2 text-left text-sm transition ${
-                      selectedId === null
-                        ? "border-emerald/60 bg-emerald/10 text-emerald"
-                        : "border-emerald/10 bg-white text-ink hover:border-emerald/30 hover:bg-mint/20"
-                    }`}
-                  >
-                    <span>{t("library.folderAssociation.defaultOption")}</span>
-                    {selectedId === null ? <HardDrive className="h-4 w-4" strokeWidth={2.2} /> : null}
-                  </button>
-                  {filteredFolders.length === 0 ? (
-                    <p className="rounded-2xl border border-dashed border-emerald/25 bg-mint/20 px-4 py-6 text-center text-sm text-emerald/70">
-                      {t("library.folderAssociation.emptyMessage")}
+          {review ? (
+            <>
+              {!pending && <SelectionFiles items={files} />}
+              <div className="k-info">
+                <FolderOpen />
+                <div className="min-w-0">
+                  <strong>{t('workspace.destination')}</strong>
+                  {paths.map((path) => (
+                    <p className="wrap-anywhere" dir="ltr" key={path}>
+                      {path}
                     </p>
-                  ) : (
-                    filteredFolders.map((folder) => {
-                      const isSelected = folder.id === selectedId;
-                      return (
-                        <button
-                          key={folder.id}
-                          type="button"
-                          onClick={() => setSelectedId(folder.id)}
-                          className={`flex w-full items-start justify-between rounded-2xl border px-4 py-3 text-left transition ${
-                            isSelected
-                              ? "border-emerald/60 bg-emerald/10 text-emerald"
-                              : "border-emerald/10 bg-white text-ink hover:border-emerald/30 hover:bg-mint/20"
-                          }`}
-                        >
-                          <div className="flex flex-col gap-1">
-                            <span className="text-sm font-semibold">{folder.name}</span>
-                            <span className="text-xs text-emerald/60">{folder.path}</span>
-                            <span className="text-[11px] uppercase tracking-wide text-emerald/50">
-                              {t(`library.folderAssociation.kind.${folder.kind}`)}
-                            </span>
-                          </div>
-                          {isSelected ? <Locate className="h-4 w-4" strokeWidth={2.2} /> : null}
-                        </button>
-                      );
-                    })
-                  )}
+                  ))}
+                </div>
+              </div>
+              {processed !== null && (
+                <div role="status">
+                  <progress
+                    value={processed}
+                    max={files.length}
+                    className="w-full h-2 accent-emerald"
+                  />
+                  <div className="k-line">
+                    <span>
+                      {t('manager.filesMoved', {
+                        done: processed,
+                        total: files.length
+                      })}
+                    </span>
+                    {pending && (
+                      <span className="truncate">
+                        {files[processed]?.title}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : create ? (
+            <form
+              id="create-folder"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleCreate();
+              }}
+            >
+              <label>
+                {t('library.folderAssociation.create.nameLabel')}
+                <span className="k-field">
+                  <FolderPlus />
+                  <input
+                    disabled={busy}
+                    value={createName}
+                    onChange={(e) => setCreateName(e.target.value)}
+                    placeholder={t(
+                      'library.folderAssociation.create.namePlaceholder'
+                    )}
+                    required
+                    autoFocus
+                  />
+                </span>
+              </label>
+              <label htmlFor="associate-base">
+                {t('library.folderAssociation.create.baseLabel')}
+              </label>
+              <div className="k-line">
+                <div className="k-field flex-1">
+                  <Folder />
+                  <input
+                    id="associate-base"
+                    disabled={busy}
+                    value={createBasePath}
+                    dir="ltr"
+                    onChange={(e) => setCreateBasePath(e.target.value)}
+                    required
+                  />
                 </div>
                 <button
                   type="button"
+                  className="k-button"
+                  disabled={busy}
+                  onClick={handleBrowse}
+                >
+                  <FolderOpen />
+                  {t('settings.downloads.browse')}
+                </button>
+              </div>
+              {createBasePath && !isAbsoluteFolderPath(createBasePath) ? (
+                <p role="alert" className="pref-warning">
+                  {t('panels.invalidPath')}
+                </p>
+              ) : (
+                createBasePath &&
+                createName.trim() &&
+                (!isFolderNameValid(createName) ? (
+                  <p role="alert" className="pref-warning">
+                    {t('workspace.invalidName')}
+                  </p>
+                ) : (
+                  <p className="k-info wrap-anywhere">
+                    {t('library.folderAssociation.create.preview', {
+                      path: previewPath
+                    })}
+                  </p>
+                ))
+              )}
+            </form>
+          ) : (
+            <>
+              <div className="k-search">
+                <Search />
+                <input
+                  type="search"
+                  aria-label={t('workspace.findFolder')}
+                  placeholder={t('workspace.findFolder')}
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button
+                    className="k-icon"
+                    onClick={() => setSearch('')}
+                    aria-label={t('workspace.clearSearch')}
+                  >
+                    <X />
+                  </button>
+                )}
+              </div>
+              <div className="associate-options">
+                {filteredFolders.map((folder) => (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    aria-pressed={selectedId === folder.id}
+                    onClick={() => setSelectedId(folder.id)}
+                  >
+                    <Folder />
+                    <span>
+                      <strong>{folder.name}</strong>
+                      <small dir="ltr">{folder.path}</small>
+                    </span>
+                    {selectedId === folder.id ? <Check /> : <ChevronRight />}
+                  </button>
+                ))}
+                {!filteredFolders.length && (
+                  <p role="status" className="k-muted k-text">
+                    {t(
+                      search
+                        ? 'manager.noResult'
+                        : 'library.folderAssociation.emptyMessage'
+                    )}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  aria-label={t('library.folderAssociation.defaultOption')}
+                  aria-pressed={selectedId === null}
+                  onClick={() => setSelectedId(null)}
+                >
+                  <HardDrive />
+                  <span>
+                    <strong>
+                      {t('library.folderAssociation.defaultOption')}
+                    </strong>
+                    <small>{t('preferences.paths')}</small>
+                  </span>
+                  {selectedId === null ? <Check /> : <ChevronRight />}
+                </button>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  className="k-button quiet"
                   onClick={() => {
-                    setMode("create");
+                    setMode('create');
                     setError(null);
                   }}
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-emerald/40 bg-mint/20 px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/30"
                 >
-                  <FolderPlus className="h-4 w-4" strokeWidth={2.4} />
-                  {t("library.folderAssociation.createButton")}
+                  <Plus />
+                  {t('library.folderAssociation.createButton')}
                 </button>
-              </>
-            ) : (
-              <div className="space-y-4 rounded-2xl border border-emerald/20 bg-mint/20 px-4 py-4">
-                <label className="flex flex-col gap-1 text-sm text-ink">
-                  {t("library.folderAssociation.create.nameLabel")}
-                  <input
-                    value={createName}
-                    onChange={(event) => setCreateName(event.target.value)}
-                    placeholder={t("library.folderAssociation.create.namePlaceholder")}
-                    className="rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm text-ink">
-                  {t("library.folderAssociation.create.baseLabel")}
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={createBasePath}
-                      onChange={(event) => setCreateBasePath(event.target.value)}
-                      placeholder={
-                        itemKind === "audio"
-                          ? t("library.folderAssociation.create.basePlaceholderAudio")
-                          : t("library.folderAssociation.create.basePlaceholderVideo")
-                      }
-                      className="flex-1 rounded-xl border border-emerald/30 bg-white px-3 py-2 text-sm text-ink outline-none transition focus:border-emerald/50 focus:ring-2 focus:ring-emerald/20"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleBrowse}
-                      className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
-                    >
-                      {t("library.folderAssociation.create.browse")}
-                    </button>
-                  </div>
-                </label>
-                <p className="rounded-xl border border-dashed border-emerald/20 bg-white/80 px-3 py-2 text-xs text-emerald/70">
-                  {t("library.folderAssociation.create.preview", { path: previewPath })}
-                </p>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("select");
-                      setError(null);
-                      setCreateName("");
-                    }}
-                    className="rounded-full border border-emerald/40 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/60 hover:bg-mint/20"
-                  >
-                    {t("library.folderAssociation.create.back")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleCreate}
-                    className="inline-flex items-center justify-center rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
-                    disabled={busy}
-                  >
-                    {t("library.folderAssociation.create.action")}
-                  </button>
-                </div>
               </div>
+              <p className="k-muted k-text">{t('organize.review')}</p>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="pref-warning wrap-anywhere">
+              {error}
+            </p>
+          )}
+          <footer>
+            {(create || review) && (
+              <button
+                type="button"
+                className="k-button quiet me-auto"
+                disabled={busy}
+                onClick={back}
+              >
+                {t('library.folderAssociation.create.back')}
+              </button>
             )}
-
-            {error ? <p className="text-sm text-coral">{error}</p> : null}
-          </div>
-
-          <footer className="mt-6 flex items-center justify-end gap-3">
-            <button
-              type="button"
-              onClick={() => onOpenChange(false)}
-              className="rounded-full border border-emerald/30 px-4 py-2 text-sm font-semibold text-emerald transition hover:border-emerald/50 hover:bg-mint/20"
-              disabled={busy}
-            >
-              {t("common.actions.cancel")}
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirm}
-              className="rounded-full bg-emerald px-5 py-2 text-sm font-semibold text-white transition hover:bg-emerald/90 disabled:opacity-60"
-              disabled={busy || !hasChanges}
-            >
-              {t("common.actions.confirm")}
-            </button>
+            <Dialog.Close className="k-button" disabled={busy}>
+              {t('common.actions.cancel')}
+            </Dialog.Close>
+            {create ? (
+              <button
+                className="k-button primary"
+                form="create-folder"
+                type="submit"
+                disabled={
+                  busy ||
+                  !isFolderNameValid(createName) ||
+                  !isAbsoluteFolderPath(createBasePath)
+                }
+              >
+                <Plus />
+                {t('library.folderAssociation.create.action')}
+              </button>
+            ) : review ? (
+              <button
+                type="button"
+                className="k-button primary"
+                disabled={busy || !valid}
+                onClick={handleConfirm}
+              >
+                <FolderOpen />
+                {t('manager.moveFile')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="k-button primary"
+                disabled={!valid}
+                onClick={() => {
+                  setMode('review');
+                  setError(null);
+                }}
+              >
+                <ArrowRight />
+                {t('organize.continue')}
+              </button>
+            )}
           </footer>
-        </Dialog.Content>
+        </PanelContent>
       </Dialog.Portal>
     </Dialog.Root>
   );

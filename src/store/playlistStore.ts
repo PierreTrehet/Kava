@@ -1,116 +1,88 @@
-import { create } from "zustand";
+import { create } from 'zustand';
+import { editLibraryPlaylist, fetchLibraryPlaylists, type LibraryPlaylistDTO } from '@/pages/Library/ipc';
+import { setDownloadPlaylist } from '@/lib/ipc';
+import { applyPlaylistChange, type PlaylistEdit, type PlaylistReceipt } from '@/lib/playlistChanges';
+import { isTauriApp } from '@/lib/tauri';
+import { useQueueStore } from './queueStore';
+import { useLibraryStore } from './libraryStore';
 
-export type Playlist = {
-  id: string;
-  name: string;
-  itemIds: string[];
-  createdAt: string;
-  updatedAt: string;
-};
+export type Playlist = LibraryPlaylistDTO;
 
 type PlaylistStore = {
   playlists: Playlist[];
-  setAll: (entries: Playlist[]) => void;
-  create: (name: string) => string;
-  rename: (id: string, name: string) => void;
-  remove: (id: string) => void;
-  addItem: (id: string, itemId: string) => void;
-  removeItem: (id: string, itemId: string) => void;
-  removeItems: (itemIds: string[]) => void;
+  hydrate: () => Promise<void>;
+  edit: (edit: PlaylistEdit) => Promise<PlaylistReceipt>;
+  assign: (ids: string[], id: string | null) => Promise<string | null>;
+  removeItems: (ids: string[]) => void;
 };
 
-const nowIso = () => new Date().toISOString();
+// The downloads and library screens share the same ordered writes. A failed
+// request rejects its caller without breaking the next operation.
+let tail: Promise<void> = Promise.resolve();
+function serialize<T>(operation: () => Promise<T>) {
+  const pending = tail.then(operation);
+  tail = pending.then(
+    () => undefined,
+    () => undefined
+  );
+  return pending;
+}
 
-const generateId = () => {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  return `pl-${Math.random().toString(36).slice(2, 10)}`;
-};
+export const usePlaylistStore = create<PlaylistStore>((set, get) => {
+  let load: Promise<void> | undefined;
+  const hydrate = () => {
+    load ??= fetchLibraryPlaylists()
+      .then((playlists) => set({ playlists }))
+      .catch((err) => {
+        load = undefined;
+        throw err;
+      });
+    return load;
+  };
 
-export const usePlaylistStore = create<PlaylistStore>((set) => ({
-  playlists: [],
-  setAll: (entries) =>
-    set(() => ({
-      playlists: entries
-    })),
-  create: (name) => {
-    const id = generateId();
-    const timestamp = nowIso();
-    set((state) => ({
-      playlists: [
-        ...state.playlists,
-        {
-          id,
-          name: name.trim() || "Nouvelle playlist",
-          itemIds: [],
-          createdAt: timestamp,
-          updatedAt: timestamp
-        }
-      ]
-    }));
-    return id;
-  },
-  rename: (id, name) =>
-    set((state) => ({
-      playlists: state.playlists.map((playlist) =>
-        playlist.id === id
-          ? {
-              ...playlist,
-              name: name.trim() || playlist.name,
-              updatedAt: nowIso()
-            }
-          : playlist
-      )
-    })),
-  remove: (id) =>
-    set((state) => ({
-      playlists: state.playlists.filter((playlist) => playlist.id !== id)
-    })),
-  addItem: (id, itemId) =>
-    set((state) => ({
-      playlists: state.playlists.map((playlist) =>
-        playlist.id === id
-          ? playlist.itemIds.includes(itemId)
-            ? playlist
-            : {
-                ...playlist,
-                itemIds: [...playlist.itemIds, itemId],
-                updatedAt: nowIso()
-              }
-          : playlist
-      )
-    })),
-  removeItem: (id, itemId) =>
-    set((state) => ({
-      playlists: state.playlists.map((playlist) =>
-        playlist.id === id
-          ? {
-              ...playlist,
-              itemIds: playlist.itemIds.filter((value) => value !== itemId),
-              updatedAt: nowIso()
-            }
-          : playlist
-      )
-    })),
-  removeItems: (itemIds) =>
-    set((state) => {
-      if (itemIds.length === 0) {
-        return state;
-      }
-      const blacklist = new Set(itemIds);
-      return {
-        playlists: state.playlists.map((playlist) => {
-          const filtered = playlist.itemIds.filter((value) => !blacklist.has(value));
-          if (filtered.length === playlist.itemIds.length) {
-            return playlist;
-          }
-          return {
-            ...playlist,
-            itemIds: filtered,
-            updatedAt: nowIso()
-          };
+  const apply = (change: Parameters<typeof applyPlaylistChange>[2]) => {
+    const library = useLibraryStore.getState();
+    const update = applyPlaylistChange(get().playlists, library.items, change);
+    if (update.items !== library.items) library.setItems(update.items);
+    set({ playlists: update.playlists });
+    // The desktop backend emits a single batch. Browser fixtures have no events.
+    if (!isTauriApp()) void useQueueStore.getState().refresh();
+  };
+
+  return {
+    playlists: [],
+    hydrate,
+    edit: (edit) =>
+      serialize(async () => {
+        await hydrate();
+        const receipt = await editLibraryPlaylist(edit);
+        if (edit.action === 'create') apply({ ...receipt, action: 'create', ids: edit.ids });
+        else apply({ ...receipt, action: edit.action });
+        return receipt;
+      }),
+    assign: (ids, id) =>
+      serialize(async () => {
+        await hydrate();
+        const response = await setDownloadPlaylist({ ids, playlistId: id });
+        apply({
+          action: 'assign',
+          ids,
+          id: response.playlistId ?? null,
+          updatedAt: new Date().toISOString()
+        });
+        return response.playlistName ?? null;
+      }),
+    removeItems: (ids) => {
+      if (!ids.length) return;
+      const removed = new Set(ids);
+      set({
+        playlists: get().playlists.map((list) => {
+          const itemIds = list.itemIds.filter((id) => !removed.has(id));
+          return list.itemIds.length === itemIds.length
+            ? list
+            : { ...list, itemIds, updatedAt: new Date().toISOString() };
         })
-      };
-    })
-}));
+      });
+    }
+  };
+});

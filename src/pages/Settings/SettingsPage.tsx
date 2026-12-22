@@ -1,33 +1,68 @@
+import { PanelContent } from '@/components/dialogs/PanelContent';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  ArrowUpRight,
+  ChevronRight,
+  CircleCheck,
+  Download,
+  FileText,
+  Folder,
+  FolderCog,
+  FolderOpen,
+  FolderPlus,
+  LoaderCircle,
+  Music2,
+  RefreshCw,
+  ShieldCheck,
+  Stethoscope,
+  Video,
+  X
+} from 'lucide-react';
+import { Options, Switch } from './PreferenceControls';
+import UpdateDialog, { type UpdateView } from './UpdateDialog';
+import './settings.css';
+import MaintenanceStatus from './MaintenanceStatus';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { open as openDialog } from '@tauri-apps/api/dialog';
-import { exists, createDir } from '@tauri-apps/api/fs';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
+import { invoke } from '@tauri-apps/api/core';
 import { homeDir, join } from '@tauri-apps/api/path';
 import {
-  getDiagnostics,
+  getSystemInfo,
+  cancelUpdate,
+  type UpdateProgress,
+  downloadAppUpdate,
+  showReleases,
   getPreferences,
   openPath,
   openLogsFolder,
   updatePreferences,
-  type DiagnosticsInfo,
+  type SystemInfo,
   type PreferencesSnapshot,
   type PreferencesUpdatePayload,
   type RuntimeBinaryHealth,
   type RuntimeYtDlpHealth
 } from '@/lib/ipc';
 import { isTauriApp } from '@/lib/tauri';
-import { LANGUAGE_DEFINITIONS, type SupportedLanguage } from '@/data/languages';
+import {
+  LANGUAGE_DEFINITIONS,
+  normalizeLanguage,
+  type SupportedLanguage
+} from '@/data/languages';
 import {
   usePreferencesStore,
   type DownloadQuality
 } from '@/store/preferencesStore';
+import { useLibraryStore } from '@/store/libraryStore';
 import { useRuntimeHealthStore } from '@/store/runtimeHealthStore';
 
 type SettingsDraft = {
   audioDir: string;
   videoDir: string;
   downloadQuality: DownloadQuality;
+  audioDefault: string;
+  parallelDownloads: number;
   language: SupportedLanguage;
   languageAuto: boolean;
   updatesAuto: boolean;
@@ -40,7 +75,7 @@ type PathStatus = {
 };
 
 type RuntimeDependencyDescriptor = {
-  key: 'ytDlp' | 'ffmpeg' | 'mpv';
+  key: 'ytDlp' | 'ffmpeg' | 'ffprobe' | 'mpv';
   label: string;
   value: RuntimeBinaryHealth | RuntimeYtDlpHealth;
 };
@@ -59,8 +94,8 @@ const compactBinaryVersion = (
     return match?.[1] ?? value;
   }
 
-  if (key === 'ffmpeg') {
-    const match = value.match(/ffmpeg version\s+([^\s]+)/i);
+  if (key === 'ffmpeg' || key === 'ffprobe') {
+    const match = value.match(/ff(?:mpeg|probe) (?:version\s+)?([^\s]+)/i);
     return match?.[1] ?? value.split(/\s+/)[0] ?? value;
   }
 
@@ -83,54 +118,6 @@ const normalizeQuality = (
   return 'high';
 };
 
-const normalizeLanguage = (
-  value: string | null | undefined
-): SupportedLanguage => {
-  if (!value) {
-    return 'fr';
-  }
-  if (value === 'pt-BR') {
-    return 'pt-BR';
-  }
-  if (value === 'zh-Hans') {
-    return 'zh-Hans';
-  }
-  if (value.includes('-')) {
-    const lowered = value.toLowerCase();
-    if (lowered.startsWith('pt')) {
-      return 'pt-BR';
-    }
-    if (lowered.startsWith('zh')) {
-      return 'zh-Hans';
-    }
-  }
-  const lowered = value.toLowerCase();
-  switch (lowered) {
-    case 'fr':
-      return 'fr';
-    case 'en':
-      return 'en';
-    case 'es':
-      return 'es';
-    case 'pt':
-      return 'pt-BR';
-    case 'de':
-      return 'de';
-    case 'it':
-      return 'it';
-    case 'id':
-      return 'id';
-    case 'zh':
-      return 'zh-Hans';
-    case 'ar':
-      return 'ar';
-    case 'tr':
-      return 'tr';
-    default:
-      return 'fr';
-  }
-};
-
 const areDraftsEqual = (
   a: SettingsDraft | null,
   b: SettingsDraft | null
@@ -139,9 +126,11 @@ const areDraftsEqual = (
     return false;
   }
   return (
-    a.audioDir === b.audioDir &&
-    a.videoDir === b.videoDir &&
+    a.audioDir.trim() === b.audioDir.trim() &&
+    a.videoDir.trim() === b.videoDir.trim() &&
     a.downloadQuality === b.downloadQuality &&
+    a.audioDefault === b.audioDefault &&
+    a.parallelDownloads === b.parallelDownloads &&
     a.language === b.language &&
     a.languageAuto === b.languageAuto &&
     a.updatesAuto === b.updatesAuto
@@ -153,6 +142,12 @@ const buildPreferencesDiff = (
   baseline: SettingsDraft | null
 ): PreferencesUpdatePayload => {
   const payload: PreferencesUpdatePayload = {};
+  if (!baseline || current.parallelDownloads !== baseline.parallelDownloads) {
+    payload.parallelDownloads = current.parallelDownloads;
+  }
+  if (!baseline || current.audioDefault !== baseline.audioDefault) {
+    payload.audioDefault = current.audioDefault;
+  }
   if (!baseline || current.downloadQuality !== baseline.downloadQuality) {
     payload.downloadQuality = current.downloadQuality;
   }
@@ -192,15 +187,6 @@ const formatSavedTime = (iso: string | null, locale: string): string | null => {
   }
 };
 
-const resolveSystemLanguage = (): SupportedLanguage => {
-  if (typeof window === 'undefined') {
-    return 'fr';
-  }
-  return normalizeLanguage(
-    window.navigator.language || window.navigator.language
-  );
-};
-
 const resolveLanguageLabel = (
   language: SupportedLanguage,
   translate: (key: string) => string
@@ -211,10 +197,17 @@ const resolveLanguageLabel = (
   return definition ? translate(definition.labelKey) : language;
 };
 
-const anchorClass =
-  'text-sm font-semibold text-emerald transition hover:text-emerald/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald/40';
-
-export function SettingsPage() {
+export function SettingsPage({
+  active,
+  systemRequest = 0,
+  downloadsRequest = 0,
+  onManageFolders
+}: {
+  active: boolean;
+  systemRequest?: number;
+  downloadsRequest?: number;
+  onManageFolders: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [draft, setDraft] = useState<SettingsDraft | null>(null);
@@ -224,6 +217,7 @@ export function SettingsPage() {
   const [preferencesMeta, setPreferencesMeta] =
     useState<PreferencesSnapshot | null>(null);
   const [saving, setSaving] = useState(false);
+  const [failedDraft, setFailedDraft] = useState<SettingsDraft | null>(null);
   const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [audioPath, setAudioPath] = useState<PathStatus>({
     resolved: '',
@@ -235,11 +229,29 @@ export function SettingsPage() {
     exists: true,
     loading: false
   });
-  const [diagnostics, setDiagnostics] = useState<DiagnosticsInfo | null>(null);
+  const [diagnostics, setDiagnostics] = useState<SystemInfo | null>(null);
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const systemLanguage = useMemo(() => resolveSystemLanguage(), []);
+  const localCheckStarted = useRef(false);
+  const systemLanguage = normalizeLanguage(
+    preferencesMeta?.systemLanguage || window.navigator.language
+  );
+  const maintain = useRuntimeHealthStore((s) => s.maintain);
+  const maintenance = useRuntimeHealthStore((s) => s.maintenance);
+  const running = useRuntimeHealthStore((s) => s.running);
+  const appUpdate = maintenance?.appUpdate;
+  const appUpdateError = !!maintenance?.packages.kava?.error;
+  const [downloadingApp, setDownloadingApp] = useState(false);
+  const [installer, setInstaller] = useState<{
+    version: string;
+    path: string;
+  } | null>(null);
+  const installerPath =
+    installer?.version === appUpdate?.availableVersion
+      ? installer?.path
+      : undefined;
+  const [transfer, setTransfer] = useState<UpdateProgress | null>(null);
   const runtimeSnapshot = useRuntimeHealthStore((state) => state.snapshot);
   const runtimeChecking = useRuntimeHealthStore((state) => state.checking);
   const runtimeUpdating = useRuntimeHealthStore((state) => state.updating);
@@ -251,9 +263,13 @@ export function SettingsPage() {
     const normalizedLanguage = normalizeLanguage(snapshot.language);
     usePreferencesStore.setState((state) => ({
       ...state,
+      audioDir: snapshot.audioDir,
+      videoDir: snapshot.videoDir,
       downloadQuality: normalizedQuality,
       language: normalizedLanguage,
       languageAuto: Boolean(snapshot.languageAuto),
+      audioDefault: snapshot.audioDefault || 'mp3',
+      parallelDownloads: snapshot.parallelDownloads ?? 2,
       updatesAuto: snapshot.updatesAuto ?? true
     }));
   }, []);
@@ -267,6 +283,8 @@ export function SettingsPage() {
         downloadQuality: normalizeQuality(prefSnapshot.downloadQuality),
         language: normalizeLanguage(prefSnapshot.language),
         languageAuto: Boolean(prefSnapshot.languageAuto),
+        audioDefault: prefSnapshot.audioDefault || 'mp3',
+        parallelDownloads: prefSnapshot.parallelDownloads ?? 2,
         updatesAuto: prefSnapshot.updatesAuto ?? true
       };
       setPreferencesMeta(prefSnapshot);
@@ -283,15 +301,16 @@ export function SettingsPage() {
     setLoading(true);
     hydratePreferences().catch((error) => {
       console.error('settings: failed to load preferences', error);
-      toast.error(t('settings.feedback.loadFailed'));
+      toast.error(i18n.t('settings.feedback.loadFailed'));
       setLoading(false);
     });
-  }, [hydratePreferences, t]);
+  }, [hydratePreferences, i18n]);
 
   useEffect(() => {
-    if (runtimeSnapshot || runtimeChecking) {
+    if (runtimeSnapshot || runtimeChecking || localCheckStarted.current) {
       return;
     }
+    localCheckStarted.current = true;
     checkRuntime(false).catch((error) => {
       console.error('settings: failed to collect runtime health', error);
     });
@@ -301,7 +320,7 @@ export function SettingsPage() {
     let cancelled = false;
     setDiagnosticsLoading(true);
     setDiagnosticsError(null);
-    getDiagnostics()
+    getSystemInfo()
       .then((snapshot) => {
         if (!cancelled) {
           setDiagnostics(snapshot);
@@ -345,7 +364,9 @@ export function SettingsPage() {
       }
       let existsFlag = false;
       try {
-        existsFlag = await exists(resolved);
+        existsFlag = await invoke<boolean>('directory_exists', {
+          path: resolved
+        });
       } catch (error) {
         console.warn('settings: unable to verify path existence', error);
       }
@@ -356,32 +377,42 @@ export function SettingsPage() {
 
   useEffect(() => {
     let cancelled = false;
-    if (!draft) {
+    if (draft?.audioDir === undefined) {
       return;
     }
     setAudioPath((prev) => ({ ...prev, loading: true }));
-    resolvePath(draft.audioDir).then((status) => {
-      if (!cancelled) {
-        setAudioPath(status);
-      }
-    });
+    const timer = window.setTimeout(
+      () =>
+        void resolvePath(draft.audioDir).then((status) => {
+          if (!cancelled) {
+            setAudioPath(status);
+          }
+        }),
+      200
+    );
     return () => {
+      window.clearTimeout(timer);
       cancelled = true;
     };
   }, [draft?.audioDir, resolvePath]);
 
   useEffect(() => {
     let cancelled = false;
-    if (!draft) {
+    if (draft?.videoDir === undefined) {
       return;
     }
     setVideoPath((prev) => ({ ...prev, loading: true }));
-    resolvePath(draft.videoDir).then((status) => {
-      if (!cancelled) {
-        setVideoPath(status);
-      }
-    });
+    const timer = window.setTimeout(
+      () =>
+        void resolvePath(draft.videoDir).then((status) => {
+          if (!cancelled) {
+            setVideoPath(status);
+          }
+        }),
+      200
+    );
     return () => {
+      window.clearTimeout(timer);
       cancelled = true;
     };
   }, [draft?.videoDir, resolvePath]);
@@ -403,15 +434,22 @@ export function SettingsPage() {
         downloadQuality: normalizeQuality(snapshot.downloadQuality),
         language: normalizeLanguage(snapshot.language),
         languageAuto: Boolean(snapshot.languageAuto),
+        audioDefault: snapshot.audioDefault || 'mp3',
+        parallelDownloads: snapshot.parallelDownloads ?? 2,
         updatesAuto: snapshot.updatesAuto ?? true
       };
       setSavedSnapshot(updatedDraft);
-      setDraft(updatedDraft);
+      // A slower disk must not erase edits typed during this write.
+      setDraft((current) => (current === draft ? updatedDraft : current));
+      setFailedDraft(null);
+      if (diff.audioDir !== undefined || diff.videoDir !== undefined) {
+        useLibraryStore.getState().markRescanNeeded();
+      }
       setLastSavedAt(snapshot.savedAt ?? new Date().toISOString());
       setPreferencesMeta(snapshot);
       syncStoreFromSnapshot(snapshot);
-      toast.success(t('settings.feedback.saved'), { id: 'settings-saved' });
     } catch (error) {
+      setFailedDraft(draft);
       console.error('settings: unable to persist preferences', error);
       toast.error(t('settings.feedback.saveFailed'));
     } finally {
@@ -423,33 +461,50 @@ export function SettingsPage() {
     if (!draft) {
       return undefined;
     }
-    if (areDraftsEqual(draft, savedSnapshot)) {
+    if (
+      saving ||
+      failedDraft === draft ||
+      areDraftsEqual(draft, savedSnapshot)
+    ) {
       return undefined;
     }
     if (debounceRef.current) {
       clearTimeout(debounceRef.current);
     }
-    debounceRef.current = setTimeout(() => {
-      void persistDraft();
-    }, 400);
+    debounceRef.current = setTimeout(
+      () => {
+        void persistDraft();
+      },
+      draft.audioDir !== savedSnapshot?.audioDir ||
+        draft.videoDir !== savedSnapshot?.videoDir
+        ? 450
+        : 0
+    );
     return () => {
       if (debounceRef.current) {
         clearTimeout(debounceRef.current);
       }
     };
-  }, [draft, savedSnapshot, persistDraft]);
+  }, [draft, savedSnapshot, persistDraft, saving, failedDraft]);
 
-  const handleBrowse = useCallback(async (field: 'audioDir' | 'videoDir') => {
-    if (!isTauriApp()) {
-      return;
-    }
-    const result = await openDialog({ directory: true });
-    if (!result) {
-      return;
-    }
-    const path = Array.isArray(result) ? result[0] : result;
-    setDraft((prev) => (prev ? { ...prev, [field]: path } : prev));
-  }, []);
+  const handleBrowse = useCallback(
+    async (field: 'audioDir' | 'videoDir') => {
+      if (!isTauriApp()) {
+        toast.info(t('workspace.nativeBrowse'));
+        document
+          .getElementById(field === 'audioDir' ? 'audio-dir' : 'video-dir')
+          ?.focus();
+        return;
+      }
+      const result = await openDialog({ directory: true });
+      if (!result) {
+        return;
+      }
+      const path = Array.isArray(result) ? result[0] : result;
+      setDraft((prev) => (prev ? { ...prev, [field]: path } : prev));
+    },
+    [t]
+  );
 
   const handleOpenFolder = useCallback(
     async (path: string) => {
@@ -486,7 +541,13 @@ export function SettingsPage() {
         return;
       }
       try {
-        await createDir(meta.resolved, { recursive: true });
+        await invoke('directory_create', { path: meta.resolved });
+        const refresh = field === 'audioDir' ? setAudioPath : setVideoPath;
+        refresh((previous) =>
+          previous.resolved === meta.resolved
+            ? { ...previous, exists: true }
+            : previous
+        );
         toast.success(t('settings.downloads.createSuccess'));
         setDraft((prev) => (prev ? { ...prev, [field]: meta.resolved } : prev));
       } catch (error) {
@@ -523,8 +584,13 @@ export function SettingsPage() {
               value: runtimeSnapshot.ffmpeg
             },
             {
+              key: 'ffprobe',
+              label: 'FFprobe',
+              value: runtimeSnapshot.ffprobe
+            },
+            {
               key: 'mpv',
-              label: 'MPV',
+              label: 'mpv',
               value: runtimeSnapshot.mpv
             }
           ]
@@ -537,10 +603,14 @@ export function SettingsPage() {
       switch ((code ?? '').trim().toUpperCase()) {
         case 'QUEUE_BUSY':
           return t('settings.system.errors.queueBusy');
+        case 'SIGNATURE_FAILED':
+          return t('maintenance.signature');
         case 'CHECKSUM_FAILED':
           return t('settings.system.errors.checksumFailed');
         case 'NETWORK_FAILED':
           return t('settings.system.errors.networkFailed');
+        case 'INSTALLER_EXISTS':
+          return t('manager.exists');
         case 'UPDATE_FAILED':
           return t('settings.system.errors.updateFailed');
         default:
@@ -556,53 +626,156 @@ export function SettingsPage() {
     [t]
   );
 
-  const handleCheckRuntimeNow = useCallback(async () => {
-    try {
-      const snapshot = await checkRuntime(true);
-      if (snapshot.remoteError) {
-        toast.error(resolveRuntimeMessage(snapshot.remoteError));
-        return;
-      }
-      if (snapshot.ytDlp.updateAvailable) {
-        toast.warning(
-          t('settings.system.updateAvailable', {
-            version:
-              snapshot.ytDlp.latestVersion ??
-              t('settings.system.latestFallback')
-          })
-        );
-        return;
-      }
-      toast.success(t('settings.system.upToDate'));
-    } catch (error) {
-      console.error('settings: failed to refresh runtime health', error);
-      toast.error(
-        resolveRuntimeMessage(
-          error instanceof Error ? error.message : String(error)
+  const handleCheckRuntimeNow = useCallback(
+    async (mode: 'check' | 'install' = 'check') => {
+      try {
+        if (!isTauriApp()) {
+          const snapshot = await checkRuntime(true);
+          toast.info(
+            snapshot.ytDlp.updateAvailable
+              ? t('settings.system.updateAvailable', {
+                  version: snapshot.ytDlp.latestVersion
+                })
+              : t('preferences.preview')
+          );
+          return;
+        }
+        const results = await maintain(mode);
+        if (
+          Object.values(results.packages).some((v) => v?.error) ||
+          results.pendingVersion ||
+          results.updated.length
         )
-      );
-    }
-  }, [checkRuntime, resolveRuntimeMessage, t]);
+          return;
+        if (results.appUpdate?.status === 'update_available') {
+          toast.info(
+            t('settings.system.kava.available', {
+              version: results.appUpdate.availableVersion
+            })
+          );
+        } else if (!Object.values(results.packages).some((v) => v?.available)) {
+          toast.success(t('settings.system.upToDate'));
+        }
+      } catch (error) {
+        const code = error instanceof Error ? error.message : String(error);
+        if (code === 'UPDATE_CANCELLED')
+          toast.info(t('manager.updateCancelled'));
+        else toast.error(resolveRuntimeMessage(code));
+      }
+    },
+    [checkRuntime, maintain, resolveRuntimeMessage, t]
+  );
 
-  const handleUpdateYtDlp = useCallback(async () => {
+  const [tab, setTab] = useState<'downloads' | 'language' | 'system'>(
+    systemRequest ? 'system' : 'downloads'
+  );
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [view, setView] = useState<UpdateView | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+  const previousRequests = useRef({ system: 0, downloads: 0 });
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (loading) return;
+    const previous = previousRequests.current;
+    if (
+      previous.system === systemRequest &&
+      previous.downloads === downloadsRequest
+    )
+      return;
+    const target = previous.system !== systemRequest ? 'system' : 'downloads';
+    previousRequests.current = {
+      system: systemRequest,
+      downloads: downloadsRequest
+    };
+    setTab(target);
+    const frame = requestAnimationFrame(() =>
+      section.current?.focus({ preventScroll: true })
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [systemRequest, downloadsRequest, loading]);
+
+  const updateBusy =
+    downloadingApp ||
+    runtimeUpdating ||
+    running === 'automatic' ||
+    running === 'install';
+  const checkingApp = running === 'check';
+  const hasToolUpdates =
+    !!maintenance &&
+    Object.entries(maintenance.packages).some(
+      ([key, v]) => key !== 'kava' && (v?.available || v?.error)
+    );
+  const packageFor = (key: RuntimeDependencyDescriptor['key']) =>
+    maintenance?.packages[key === 'ffprobe' ? 'ffmpeg' : key];
+  const checking = runtimeChecking || checkingApp;
+  const allowYtUpdate =
+    !!runtimeSnapshot &&
+    (!runtimeSnapshot.ytDlp.present ||
+      runtimeSnapshot.ytDlp.updateAvailable ||
+      !!maintenance?.packages.ytDlp?.available ||
+      runtimeSnapshot.ytDlp.status === 'error');
+  const installerFolder = installerPath?.slice(
+    0,
+    Math.max(installerPath.lastIndexOf('/'), installerPath.lastIndexOf('\\'))
+  );
+
+  async function startUpdate(target: UpdateView['target']) {
+    if (
+      updateBusy ||
+      checking ||
+      (target === 'Kava' && !appUpdate?.canDownload)
+    )
+      return;
+    setView({ target, state: 'running' });
+    setExpanded(true);
+    setTransfer(null);
+    setCanceling(false);
     try {
-      const snapshot = await updateYtDlp();
-      toast.success(
-        t('settings.system.updateInstalled', {
+      let message: string;
+      if (target === 'Kava' && appUpdate) {
+        setDownloadingApp(true);
+        const path = await downloadAppUpdate(
+          appUpdate.availableVersion,
+          setTransfer
+        );
+        setInstaller({ version: appUpdate.availableVersion, path });
+        message = t('settings.system.kava.saved') + '  ·  ' + path;
+      } else {
+        const snapshot = await updateYtDlp(setTransfer);
+        message = t('settings.system.updateInstalled', {
           version:
             snapshot.ytDlp.localVersion ?? snapshot.ytDlp.latestVersion ?? ''
-        })
-      );
+        });
+      }
+      setView({ target, state: 'done', message });
+      toast.success(message);
     } catch (error) {
-      console.error('settings: failed to update yt-dlp', error);
-      toast.error(
-        resolveRuntimeMessage(
-          error instanceof Error ? error.message : String(error)
-        )
-      );
+      const code = error instanceof Error ? error.message : String(error);
+      if (code === 'UPDATE_CANCELLED') {
+        setView(null);
+        toast.info(t('manager.updateCancelled'));
+      } else {
+        const message = resolveRuntimeMessage(code);
+        setView({ target, state: 'error', message });
+        toast.error(message);
+      }
+    } finally {
+      setTransfer(null);
+      setDownloadingApp(false);
+      setCanceling(false);
     }
-  }, [resolveRuntimeMessage, t, updateYtDlp]);
-
+  }
+  async function stopUpdate() {
+    if (!updateBusy || canceling || transfer?.verifying) return;
+    setCanceling(true);
+    try {
+      if (!(await cancelUpdate())) setCanceling(false);
+    } catch {
+      setCanceling(false);
+      toast.error(t('settings.system.errors.updateFailed'));
+    }
+  }
   const handleOpenLogs = useCallback(async () => {
     try {
       const result = await openLogsFolder();
@@ -615,468 +788,594 @@ export function SettingsPage() {
     }
   }, [t]);
 
-  if (loading || !draft || !preferencesMeta) {
+  if (!draft || !preferencesMeta || loading)
     return (
-      <div className="flex h-full min-h-0 flex-col">
-        <div className="flex flex-1 items-center justify-center text-sm text-ink/60">
-          {t('settings.loading')}
-        </div>
+      <div className="k-empty" role="status">
+        {loading ? (
+          t('settings.loading')
+        ) : (
+          <button
+            className="k-button"
+            onClick={() => {
+              setLoading(true);
+              void hydratePreferences().catch(() =>
+                toast.error(t('settings.feedback.loadFailed'))
+              );
+            }}
+          >
+            <RefreshCw />
+            {t('common.actions.retry')}
+          </button>
+        )}
       </div>
     );
-  }
-
+  const change = (values: Partial<SettingsDraft>) =>
+    setDraft((previous) => previous && { ...previous, ...values });
+  const currentVersion = appUpdate?.currentVersion ?? diagnostics?.app_version;
+  const pending = maintenance?.pendingVersion;
+  const appMessage = maintenance?.installFailed
+    ? t('maintenance.installFailed')
+    : pending
+      ? t(draft.updatesAuto ? 'maintenance.ready' : 'maintenance.paused', {
+          version: pending
+        })
+      : checkingApp
+        ? t('settings.system.checkingNow')
+        : appUpdateError
+          ? t('settings.system.updateFailed')
+          : appUpdate?.status === 'update_available'
+            ? t('settings.system.kava.available', {
+                version: appUpdate.availableVersion
+              })
+            : appUpdate
+              ? t('settings.system.upToDate')
+              : null;
+  const toolsTime = runtimeSnapshot?.checkedAt
+    ? new Date(runtimeSnapshot.checkedAt).toLocaleString(i18n.language)
+    : t('settings.system.neverChecked');
+  const diagnose = () => {
+    setShowDiagnostics(true);
+    if (!runtimeSnapshot && !runtimeChecking)
+      void checkRuntime(false).catch(() =>
+        toast.error(t('settings.system.diagnosticsFailed'))
+      );
+  };
+  const latest = (dependency: RuntimeDependencyDescriptor) =>
+    packageFor(dependency.key)?.latest ??
+    (dependency.key === 'ytDlp' ? runtimeSnapshot?.ytDlp.latestVersion : null);
+  const dependencyStatus = (dependency: RuntimeDependencyDescriptor) =>
+    packageFor(dependency.key)?.available
+      ? 'update_available'
+      : dependency.value.status;
+  const version = (dependency: RuntimeDependencyDescriptor) =>
+    compactBinaryVersion(dependency.key, dependency.value.localVersion) ||
+    t('settings.system.unknownVersion');
+  const logButton = (
+    <button className="k-button" onClick={handleOpenLogs}>
+      <FileText />
+      {t('settings.system.openLogs')}
+    </button>
+  );
+  const paths = [
+    { field: 'audioDir', kind: 'audio', path: audioPath, Icon: Music2 },
+    { field: 'videoDir', kind: 'video', path: videoPath, Icon: Video }
+  ] as const;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
-        <div className="mx-auto w-full max-w-5xl space-y-6 pb-28">
-          <header className="sticky top-0 z-10 rounded-[28px] border border-white/45 bg-[linear-gradient(180deg,rgba(255,255,255,0.92),rgba(248,243,231,0.8))] p-5 shadow-card backdrop-blur-xl">
-            <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
-              <h1 className="text-3xl font-semibold tracking-tight text-ink">
-                {t('settings.title')}
-              </h1>
-              <nav
-                className="flex flex-wrap items-center gap-3"
-                aria-label={t('settings.sections.navigation')}
-              >
-                <a className={anchorClass} href="#downloads">
-                  {t('settings.sections.downloads')}
-                </a>
-                <a className={anchorClass} href="#language">
-                  {t('settings.sections.language')}
-                </a>
-                <a className={anchorClass} href="#system">
-                  {t('settings.sections.system')}
-                </a>
-              </nav>
-            </div>
-          </header>
-
-          <section id="downloads" className="space-y-5">
-            <header className="space-y-1">
-              <h2 className="text-2xl font-semibold text-ink">
-                {t('settings.downloads.title')}
-              </h2>
-              <p className="text-sm text-ink/60">
-                {t('settings.downloads.description')}
-              </p>
-            </header>
-
-            <div className="grid gap-4 xl:grid-cols-3">
-              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor="download-quality"
-                >
-                  {t('settings.downloads.defaultQualityLabel')}
+    <div className="k-page preferences-page">
+      <header className="k-line">
+        <h1 className="k-heading">{t('settings.title')}</h1>
+        <div
+          className="prefs-save"
+          role="status"
+          title={savedLabel || undefined}
+        >
+          {failedDraft === draft ? (
+            <button
+              type="button"
+              className="k-button danger"
+              onClick={() => setFailedDraft(null)}
+            >
+              <RefreshCw />
+              {t('settings.feedback.saveFailed')} · {t('common.actions.retry')}
+            </button>
+          ) : saving || !areDraftsEqual(draft, savedSnapshot) ? (
+            <>
+              <LoaderCircle className="animate-spin" />
+              {t('settings.feedback.saving')}
+            </>
+          ) : (
+            <>
+              <CircleCheck />
+              {t('settings.feedback.saved')}
+            </>
+          )}
+        </div>
+      </header>
+      <nav className="k-tabs" aria-label={t('settings.sections.navigation')}>
+        {(['downloads', 'language', 'system'] as const).map((key) => (
+          <button
+            type="button"
+            key={key}
+            aria-pressed={tab === key}
+            onClick={() => setTab(key)}
+          >
+            {t('settings.sections.' + key)}
+          </button>
+        ))}
+      </nav>
+      <section
+        key={tab}
+        ref={section}
+        id={tab}
+        className="k-scroll pref-section"
+        tabIndex={-1}
+        aria-label={t('settings.sections.' + tab)}
+      >
+        {tab === 'downloads' && (
+          <>
+            <h2 className="k-subtitle">{t('preferences.downloads')}</h2>
+            <Options
+              id="preferred-format"
+              label={t('manager.preferred')}
+              description={t('preferences.formatHint')}
+              current={draft.audioDefault}
+              onSelect={(audioDefault) => change({ audioDefault })}
+              values={[
+                { value: 'original', label: t('manager.original') },
+                { value: 'mp3', label: 'MP3' },
+                { value: 'video', label: t('common.labels.video') }
+              ]}
+            />
+            <Options
+              id="download-quality"
+              label={t('settings.downloads.defaultQualityLabel')}
+              description={t(
+                'settings.downloads.quality.' + draft.downloadQuality
+              )}
+              current={draft.downloadQuality}
+              values={QUALITY_OPTIONS.map((value) => ({
+                value,
+                label: t('common.quality.' + value),
+                title: t('settings.downloads.quality.' + value)
+              }))}
+              onSelect={(downloadQuality) => change({ downloadQuality })}
+            />
+            <Options
+              id="parallel-downloads"
+              label={t('manager.parallel')}
+              description={t('preferences.parallelHint')}
+              current={draft.parallelDownloads}
+              values={[1, 2, 3, 4].map((value) => ({
+                value,
+                label: String(value)
+              }))}
+              onSelect={(parallelDownloads) => change({ parallelDownloads })}
+            />
+            <div className="pref-divider" />
+            <h2 className="k-subtitle">{t('preferences.paths')}</h2>
+            {paths.map(({ field, kind, path, Icon }) => (
+              <div key={field} className="pref-path">
+                <label htmlFor={kind + '-dir'}>
+                  <Icon />
+                  {t('common.labels.' + kind)}
                 </label>
-                <select
-                  id="download-quality"
-                  value={draft.downloadQuality}
-                  onChange={(event) =>
-                    setDraft((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            downloadQuality: event.target.value as DownloadQuality
-                          }
-                        : prev
-                    )
-                  }
-                  className="mt-3 w-full rounded-[20px] border border-emerald/18 bg-white px-4 py-3 pr-10 text-[13px] text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
-                >
-                  {QUALITY_OPTIONS.map((option) => (
-                    <option key={option} value={option} className="bg-white text-ink">
-                      {t(`settings.downloads.quality.${option}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor="audio-dir"
-                >
-                  {t('settings.downloads.audioDirLabel')}
-                </label>
-                <div className="mt-3 flex flex-col gap-3">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      id="audio-dir"
-                      value={draft.audioDir}
-                      onChange={(event) =>
-                        setDraft((prev) =>
-                          prev
-                            ? { ...prev, audioDir: event.target.value }
-                            : prev
-                        )
-                      }
-                      className="min-w-0 flex-1 rounded-[18px] border border-emerald/18 bg-white px-3 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleBrowse('audioDir')}
-                      className="shrink-0 rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                    >
-                      {t('settings.downloads.browse')}
-                    </button>
-                  </div>
-                  {audioPath.resolved ? (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink/60">
-                      <span>
-                        {t('settings.downloads.resolvedPath', {
-                          path: audioPath.resolved
-                        })}
-                      </span>
-                      {audioPath.loading ? (
-                        <span>{t('settings.downloads.checking')}</span>
-                      ) : audioPath.exists ? (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFolder(audioPath.resolved)}
-                          className="rounded-full border border-emerald/30 px-3 py-1 font-semibold text-emerald transition hover:border-emerald/45 hover:bg-mint/25"
-                        >
-                          {t('settings.downloads.open')}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleCreateFolder(audioPath, 'audioDir')}
-                          className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
-                        >
-                          {t('settings.downloads.create')}
-                        </button>
-                      )}
-                    </div>
-                  ) : null}
-                  {!audioPath.loading && !audioPath.exists && audioPath.resolved ? (
-                    <p className="text-xs text-coral">
-                      {t('settings.downloads.missing')}
-                    </p>
-                  ) : null}
+                <div className="k-field">
+                  <Folder />
+                  <input
+                    id={kind + '-dir'}
+                    aria-label={t('settings.downloads.' + field + 'Label')}
+                    type="text"
+                    value={draft[field]}
+                    spellCheck={false}
+                    dir="ltr"
+                    title={path.resolved}
+                    onChange={(e) => change({ [field]: e.currentTarget.value })}
+                  />
                 </div>
-              </div>
-
-              <div className="min-w-0 rounded-[28px] border border-emerald/12 bg-white/82 p-5 shadow-card">
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor="video-dir"
-                >
-                  {t('settings.downloads.videoDirLabel')}
-                </label>
-                <div className="mt-3 flex flex-col gap-3">
-                  <div className="flex flex-col gap-2 sm:flex-row">
-                    <input
-                      id="video-dir"
-                      value={draft.videoDir}
-                      onChange={(event) =>
-                        setDraft((prev) =>
-                          prev
-                            ? { ...prev, videoDir: event.target.value }
-                            : prev
-                        )
-                      }
-                      className="min-w-0 flex-1 rounded-[18px] border border-emerald/18 bg-white px-3 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleBrowse('videoDir')}
-                      className="shrink-0 rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                    >
-                      {t('settings.downloads.browse')}
-                    </button>
-                  </div>
-                  {videoPath.resolved ? (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink/60">
-                      <span>
-                        {t('settings.downloads.resolvedPath', {
-                          path: videoPath.resolved
-                        })}
-                      </span>
-                      {videoPath.loading ? (
-                        <span>{t('settings.downloads.checking')}</span>
-                      ) : videoPath.exists ? (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenFolder(videoPath.resolved)}
-                          className="rounded-full border border-emerald/30 px-3 py-1 font-semibold text-emerald transition hover:border-emerald/45 hover:bg-mint/25"
-                        >
-                          {t('settings.downloads.open')}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => handleCreateFolder(videoPath, 'videoDir')}
-                          className="rounded-full border border-coral/50 px-3 py-1 font-semibold text-coral transition hover:border-coral/70 hover:bg-coral/10"
-                        >
-                          {t('settings.downloads.create')}
-                        </button>
-                      )}
-                    </div>
-                  ) : null}
-                  {!videoPath.loading && !videoPath.exists && videoPath.resolved ? (
-                    <p className="text-xs text-coral">
-                      {t('settings.downloads.missing')}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section id="language" className="space-y-5">
-            <header className="space-y-1">
-              <h2 className="text-2xl font-semibold text-ink">
-                {t('settings.language.title')}
-              </h2>
-              <p className="text-sm text-ink/60">
-                {t('settings.language.description')}
-              </p>
-            </header>
-
-            <div className="rounded-[28px] border border-emerald/12 bg-white/82 p-6 shadow-card">
-              <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_280px]">
-                <div className="flex flex-col gap-2">
-                  <label
-                    className="text-sm font-semibold text-ink"
-                    htmlFor="language-select"
-                  >
-                    {t('settings.language.selectLabel')}
-                  </label>
-                  <select
-                    id="language-select"
-                    value={draft.language}
-                    disabled={draft.languageAuto}
-                    onChange={(event) =>
-                      setDraft((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              language: event.target.value as SupportedLanguage
-                            }
-                          : prev
+                <div className="k-wrap">
+                  <button
+                    className="k-button"
+                    onClick={() =>
+                      void handleBrowse(field).catch(() =>
+                        toast.error(t('settings.downloads.errors.openFolder'))
                       )
                     }
-                    className="w-full rounded-[20px] border border-emerald/18 bg-white px-4 py-3 text-sm text-ink transition focus:border-emerald/40 focus:outline-none focus:ring-2 focus:ring-emerald/15 disabled:cursor-not-allowed disabled:bg-emerald/5 disabled:text-ink/40"
                   >
-                    {LANGUAGE_DEFINITIONS.map((definition) => (
-                      <option key={definition.code} value={definition.code}>
-                        {t(definition.labelKey)}
-                      </option>
-                    ))}
-                  </select>
+                    <FolderOpen />
+                    {t('settings.downloads.browse')}
+                  </button>
+                  <button
+                    className="k-button"
+                    aria-label={t('settings.downloads.create')}
+                    disabled={path.loading || !path.resolved || path.exists}
+                    onClick={() => void handleCreateFolder(path, field)}
+                  >
+                    <FolderPlus />
+                    {t('preferences.create')}
+                  </button>
+                  <button
+                    className="k-button"
+                    aria-label={t('settings.downloads.open')}
+                    disabled={path.loading || !path.resolved || !path.exists}
+                    onClick={() => void handleOpenFolder(path.resolved)}
+                  >
+                    <ArrowUpRight />
+                    {t('common.actions.open')}
+                  </button>
                 </div>
-
-                <div className="rounded-[22px] border border-emerald/10 bg-mint/15 p-4">
-                  <label className="flex items-center gap-3 text-sm font-semibold text-ink">
-                    <input
-                      type="checkbox"
-                      checked={draft.languageAuto}
-                      onChange={(event) =>
-                        setDraft((prev) =>
-                          prev
-                            ? {
-                                ...prev,
-                                languageAuto: event.target.checked,
-                                language: event.target.checked
-                                  ? systemLanguage
-                                  : prev.language
-                              }
-                            : prev
-                        )
-                      }
-                      className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
-                    />
-                    {t('settings.language.autoLabel')}
-                  </label>
-                  <p className="mt-2 text-xs text-ink/60">
-                    {t('settings.language.systemLabel', {
-                      language: systemLanguageLabel
-                    })}
-                  </p>
-                </div>
+                {path.loading ? (
+                  <small className="k-muted">
+                    {t('settings.downloads.checking')}
+                  </small>
+                ) : path.resolved &&
+                  (!path.exists || path.resolved !== draft[field]) ? (
+                  <small className={!path.exists ? 'pref-warning' : 'k-muted'}>
+                    {!path.exists && t('settings.downloads.missing') + ' · '}
+                    {path.resolved}
+                  </small>
+                ) : null}
               </div>
+            ))}
+            <div>
+              <button
+                type="button"
+                className="k-button quiet"
+                onClick={onManageFolders}
+              >
+                <FolderCog />
+                {t('library.page.actions.manageFolders')}
+              </button>
             </div>
-          </section>
-
-          <section id="system" className="space-y-5">
-            <header className="space-y-1">
-              <h2 className="text-2xl font-semibold text-ink">
-                {t('settings.system.title')}
-              </h2>
-              <p className="text-sm text-ink/60">
-                {t('settings.system.description')}
-              </p>
-            </header>
-
-            <div className="space-y-4 rounded-[28px] border border-emerald/12 bg-white/82 p-6 shadow-card">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex flex-col gap-1">
-                  <label className="flex items-center gap-3 text-sm font-semibold text-ink">
-                    <input
-                      type="checkbox"
-                      checked={draft.updatesAuto}
-                      onChange={(event) =>
-                        setDraft((prev) =>
-                          prev
-                            ? { ...prev, updatesAuto: event.target.checked }
-                            : prev
-                        )
-                      }
-                      className="h-4 w-4 rounded border border-emerald/40 text-emerald focus:ring-emerald/40"
-                    />
-                    {t('settings.system.autoUpdateLabel')}
-                  </label>
-                  <p className="text-xs text-ink/60">
-                    {t('settings.system.checkedAt', {
-                      value: runtimeSnapshot
-                        ? new Date(runtimeSnapshot.checkedAt).toLocaleString(
-                            i18n.language
-                          )
-                        : t('settings.system.neverChecked')
-                    })}
+          </>
+        )}
+        {tab === 'language' && (
+          <>
+            <h2 className="k-subtitle">{t('settings.language.selectLabel')}</h2>
+            <Switch
+              label={t('settings.language.autoLabel')}
+              checked={draft.languageAuto}
+              onChange={(languageAuto) =>
+                change({
+                  languageAuto,
+                  language: languageAuto ? systemLanguage : draft.language
+                })
+              }
+            >
+              <span className="k-muted k-text block mt-2">
+                {t('settings.language.systemLabel', {
+                  language: systemLanguageLabel
+                })}
+              </span>
+            </Switch>
+            <div className="pref-divider" />
+            <h3 className="k-minor">{t('preferences.language')}</h3>
+            <div
+              id="language-select"
+              className="language-choices"
+              role="radiogroup"
+              aria-label={t('settings.language.selectLabel')}
+            >
+              {LANGUAGE_DEFINITIONS.map(({ code, labelKey }) => (
+                <label key={code} className="k-field">
+                  <input
+                    name="language"
+                    value={code}
+                    type="radio"
+                    checked={draft.language === code}
+                    onChange={() =>
+                      change({ language: code, languageAuto: false })
+                    }
+                  />
+                  {t(labelKey)}
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        {tab === 'system' && (
+          <>
+            <div className="k-line flex-wrap">
+              <h2 className="k-subtitle">{t('preferences.updates')}</h2>
+              <button
+                type="button"
+                className="k-button"
+                onClick={() => void handleCheckRuntimeNow()}
+                disabled={checking || updateBusy}
+              >
+                <RefreshCw className={checking ? 'animate-spin' : ''} />
+                {t(
+                  checking
+                    ? 'settings.system.checkingNow'
+                    : 'settings.system.checkNow'
+                )}
+              </button>
+            </div>
+            <Switch
+              label={t('settings.system.autoUpdateLabel')}
+              checked={draft.updatesAuto}
+              onChange={(updatesAuto) => change({ updatesAuto })}
+            />
+            <MaintenanceStatus
+              enabled={draft.updatesAuto}
+              resolveError={resolveRuntimeMessage}
+            />
+            <div
+              className={
+                'k-info kava-update' +
+                (appUpdateError || maintenance?.installFailed ? ' failed' : '')
+              }
+            >
+              <ShieldCheck aria-hidden />
+              <div className="min-w-0 flex-1" aria-live="polite">
+                <strong dir="ltr">
+                  Kava{currentVersion ? '  ·  ' + currentVersion : ''}
+                </strong>
+                {appMessage && <p>{appMessage}</p>}
+                {!isTauriApp() && !appUpdate && (
+                  <p>{t('preferences.preview')}</p>
+                )}
+                {installerPath && !pending && (
+                  <p className="break-words">
+                    {t('settings.system.kava.saved')} · {installerPath}
                   </p>
-                </div>
-
-                <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => void handleCheckRuntimeNow()}
-                    disabled={runtimeChecking || runtimeUpdating}
-                    className="rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25 disabled:cursor-not-allowed disabled:border-emerald/10 disabled:text-ink/35"
-                  >
-                    {runtimeChecking
-                      ? t('settings.system.checkingNow')
-                      : t('settings.system.checkNow')}
-                  </button>
-                  {runtimeSnapshot &&
-                  (!runtimeSnapshot.ytDlp.present ||
-                    runtimeSnapshot.ytDlp.updateAvailable) ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleUpdateYtDlp()}
-                      disabled={runtimeUpdating || runtimeChecking}
-                      className="rounded-[18px] border border-coral/30 bg-white px-4 py-3 text-sm font-semibold text-coral transition hover:border-coral/50 hover:bg-coral/10 disabled:cursor-not-allowed disabled:border-coral/10 disabled:text-ink/35"
-                    >
-                      {runtimeUpdating
-                        ? t('settings.system.updatingYtdlp')
-                        : t('settings.system.updateYtdlp')}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => void handleOpenLogs()}
-                    className="rounded-[18px] border border-emerald/20 bg-white px-4 py-3 text-sm font-semibold text-emerald transition hover:border-emerald/35 hover:bg-mint/25"
-                  >
-                    {t('settings.system.openLogs')}
-                  </button>
-                </div>
-              </div>
-
-              {runtimeSnapshot?.remoteError ? (
-                <p className="text-sm text-coral">
-                  {resolveRuntimeMessage(runtimeSnapshot.remoteError)}
-                </p>
-              ) : null}
-
-              <div className="grid gap-3 md:grid-cols-3">
-                {dependencyRows.length > 0 ? (
-                  dependencyRows.map((dependency) => (
-                    <div
-                      key={dependency.key}
-                      className="rounded-[24px] border border-emerald/12 bg-white p-4"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-ink">
-                          {dependency.label}
-                        </span>
-                        <span className="rounded-full bg-mint/30 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-emerald">
-                          {describeDependencyStatus(dependency.value.status)}
-                        </span>
-                      </div>
-                      <div className="mt-3 flex flex-col gap-1 text-xs text-ink/65">
-                        <span>
-                          {t('settings.system.localVersion', {
-                            value:
-                              compactBinaryVersion(
-                                dependency.key,
-                                dependency.value.localVersion
-                              ) ?? t('settings.system.unknownVersion')
-                          })}
-                        </span>
-                        {dependency.key === 'ytDlp' ? (
-                          <span>
-                            {t('settings.system.latestVersion', {
-                              value:
-                                (dependency.value as RuntimeYtDlpHealth)
-                                  .latestVersion ??
-                                t('settings.system.latestFallback')
-                            })}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="rounded-[24px] border border-emerald/12 bg-white p-4 text-sm text-ink/60 md:col-span-3">
-                    {t('settings.system.runtimeLoading')}
-                  </div>
                 )}
               </div>
-
-              <div className="rounded-[24px] border border-emerald/12 bg-white p-5">
-                <div className="flex flex-col gap-1">
-                  <h3 className="text-sm font-semibold text-ink">
+              {isTauriApp() && (
+                <button
+                  className="k-button"
+                  onClick={() =>
+                    void showReleases().catch(() =>
+                      toast.error(t('settings.system.errors.networkFailed'))
+                    )
+                  }
+                >
+                  <ArrowUpRight />
+                  GitHub Releases
+                </button>
+              )}
+              {appUpdate?.canDownload &&
+                !installerPath &&
+                (!pending || !draft.updatesAuto) && (
+                  <button
+                    className="k-button primary"
+                    onClick={() => void startUpdate('Kava')}
+                    disabled={updateBusy || checking}
+                  >
+                    <Download />
+                    {t('settings.system.kava.download')}
+                  </button>
+                )}
+              {installerFolder && !pending && (
+                <button
+                  className="k-button"
+                  onClick={() => void handleOpenFolder(installerFolder)}
+                >
+                  <FolderOpen />
+                  {t('manager.openFolder')}
+                </button>
+              )}
+            </div>
+            {view && !expanded && (
+              <button
+                type="button"
+                className={
+                  'k-info kava-update' +
+                  (view.state === 'error' ? ' failed' : '')
+                }
+                onClick={() => setExpanded(true)}
+              >
+                <strong>{view.target}</strong>
+                <span className="min-w-0 break-words">
+                  {view.message ||
+                    (transfer?.verifying
+                      ? t('manager.verifying')
+                      : transfer?.total
+                        ? Math.round((transfer.bytes / transfer.total) * 100) +
+                          ' %'
+                        : t('common.states.processing'))}
+                </span>
+                <ChevronRight className="ms-auto" />
+              </button>
+            )}
+            <div className="k-line flex-wrap">
+              <h3 className="k-minor">{t('preferences.tools')}</h3>
+              {isTauriApp() &&
+                (hasToolUpdates ||
+                  maintenance?.installFailed ||
+                  (!pending &&
+                    maintenance?.canStageApp &&
+                    draft.updatesAuto)) && (
+                  <button
+                    className="k-button primary"
+                    disabled={updateBusy || checking}
+                    onClick={() => void handleCheckRuntimeNow('install')}
+                  >
+                    <Download />
+                    {t('maintenance.install')}
+                  </button>
+                )}
+              {allowYtUpdate && (
+                <button
+                  type="button"
+                  className="k-button soft"
+                  disabled={updateBusy || checking}
+                  onClick={() => void startUpdate('yt-dlp')}
+                >
+                  <RefreshCw />
+                  {t(
+                    runtimeUpdating
+                      ? 'settings.system.updatingYtdlp'
+                      : 'settings.system.updateYtdlp'
+                  )}
+                </button>
+              )}
+            </div>
+            {runtimeSnapshot?.remoteError && (
+              <p className="pref-warning" role="alert">
+                {resolveRuntimeMessage(runtimeSnapshot.remoteError)}
+              </p>
+            )}
+            <div className="pref-tools">
+              {dependencyRows.length ? (
+                dependencyRows.map((dependency) => (
+                  <details key={dependency.key}>
+                    <summary>
+                      <strong dir="ltr">{dependency.label}</strong>
+                      <span className="k-muted">
+                        {t('preferences.' + dependency.key)}
+                      </span>
+                      <span dir="auto">{version(dependency)}</span>
+                      <span
+                        className="pref-status"
+                        data-state={dependencyStatus(dependency)}
+                      >
+                        {describeDependencyStatus(dependencyStatus(dependency))}
+                      </span>
+                      <ChevronRight />
+                    </summary>
+                    <div className="k-text">
+                      <p>
+                        {t(
+                          'settings.system.sources.' + dependency.value.source
+                        )}
+                      </p>
+                      <p>
+                        {t('settings.system.localVersion', {
+                          value:
+                            dependency.value.localVersion ||
+                            t('settings.system.unknownVersion')
+                        })}
+                      </p>
+                      {latest(dependency) && (
+                        <p>
+                          {t('settings.system.latestVersion', {
+                            value: latest(dependency)
+                          })}
+                        </p>
+                      )}
+                      {!!packageFor(dependency.key)?.checkedAt && (
+                        <p>
+                          {t('settings.system.checkedAt', {
+                            value: new Date(
+                              (packageFor(dependency.key)?.checkedAt ?? 0) *
+                                1000
+                            ).toLocaleString(i18n.language)
+                          })}
+                        </p>
+                      )}
+                      <p>
+                        {t('settings.system.binaryPath', {
+                          value:
+                            dependency.value.path ||
+                            t('settings.system.unknownPath')
+                        })}
+                      </p>
+                    </div>
+                  </details>
+                ))
+              ) : (
+                <p role="status" className="k-muted">
+                  {t(
+                    runtimeChecking
+                      ? 'settings.system.runtimeLoading'
+                      : 'settings.system.diagnosticsFailed'
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="k-wrap pref-diagnostics">
+              <button className="k-button" onClick={diagnose}>
+                <Stethoscope />
+                {t('settings.system.viewDiagnostics')}
+              </button>
+              {logButton}
+              <span className="k-muted k-text ms-auto">
+                {t('settings.system.checkedAt', { value: toolsTime })}
+              </span>
+            </div>
+          </>
+        )}
+      </section>
+      {active && showDiagnostics && (
+        <Dialog.Root open onOpenChange={setShowDiagnostics}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="k-shade" />
+            <PanelContent className="k-panel modal prefs-diagnostics">
+              <header>
+                <div>
+                  <Dialog.Title className="k-subtitle k-wrap">
+                    <Stethoscope />
                     {t('settings.system.diagnosticsTitle')}
-                  </h3>
-                  <p className="text-xs text-ink/60">
+                  </Dialog.Title>
+                  <Dialog.Description className="k-text k-muted mt-2">
                     {t('settings.system.diagnosticsSubtitle')}
+                  </Dialog.Description>
+                </div>
+                <Dialog.Close
+                  className="k-icon"
+                  aria-label={t('common.actions.close')}
+                >
+                  <X />
+                </Dialog.Close>
+              </header>
+              {diagnosticsLoading && (
+                <p role="status">{t('settings.system.diagnosticsLoading')}</p>
+              )}
+              {diagnosticsError && (
+                <p role="alert">{t('settings.system.diagnosticsFailed')}</p>
+              )}
+              <dl className="k-row-list">
+                {diagnostics &&
+                  [
+                    ['Kava', diagnostics.app_version],
+                    ['Tauri', diagnostics.tauri_version],
+                    [t('preferences.os'), diagnostics.os]
+                  ].map(([name, value]) => (
+                    <div className="k-line" key={name}>
+                      <dt>{name}</dt>
+                      <dd dir="auto">{value}</dd>
+                    </div>
+                  ))}
+                {dependencyRows.map((dependency) => (
+                  <div key={dependency.key} className="k-line">
+                    <dt>{dependency.label}</dt>
+                    <dd dir="auto">{version(dependency)}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="k-text">
+                <h4 className="font-bold mb-2">{t('preferences.toolPaths')}</h4>
+                {dependencyRows.map(({ key, label, value }) => (
+                  <p key={key} className="k-muted break-words" dir="auto">
+                    {label} · {value.path || t('settings.system.unknownPath')}
                   </p>
-                </div>
-                <div className="mt-4 grid gap-2 text-xs text-ink/65 md:grid-cols-3">
-                  {diagnosticsLoading ? (
-                    <span>{t('settings.system.diagnosticsLoading')}</span>
-                  ) : null}
-                  {!diagnosticsLoading && diagnosticsError ? (
-                    <span className="text-coral">
-                      {t('settings.system.diagnosticsFailed')}
-                    </span>
-                  ) : null}
-                  {!diagnosticsLoading && diagnostics ? (
-                    <>
-                      <span>
-                        {t('settings.system.diagnostics.appVersion', {
-                          value: diagnostics.app_version
-                        })}
-                      </span>
-                      <span>
-                        {t('settings.system.diagnostics.tauriVersion', {
-                          value: diagnostics.tauri_version
-                        })}
-                      </span>
-                      <span>
-                        {t('settings.system.diagnostics.os', {
-                          value: diagnostics.os
-                        })}
-                      </span>
-                    </>
-                  ) : null}
-                </div>
+                ))}
               </div>
-            </div>
-          </section>
-
-          <footer className="flex items-center justify-between gap-3 border-t border-emerald/10 pt-4 text-xs text-ink/60">
-            <div className="flex items-center gap-2">
-              {saving ? (
-                <span>{t('settings.feedback.saving')}</span>
-              ) : savedLabel ? (
-                <span>{savedLabel}</span>
-              ) : null}
-            </div>
-          </footer>
-        </div>
-      </div>
+              <footer>
+                <Dialog.Close className="k-button">
+                  {t('common.actions.close')}
+                </Dialog.Close>
+                {logButton}
+              </footer>
+            </PanelContent>
+          </Dialog.Portal>
+        </Dialog.Root>
+      )}
+      {active && view && expanded && (
+        <UpdateDialog
+          view={view}
+          canceling={canceling}
+          transfer={transfer}
+          onCancel={() => void stopUpdate()}
+          onHide={() => {
+            setExpanded(false);
+            if (!updateBusy) setView(null);
+          }}
+          onOpenFolder={() => {
+            if (installerFolder) void handleOpenFolder(installerFolder);
+          }}
+        />
+      )}
     </div>
   );
 }
