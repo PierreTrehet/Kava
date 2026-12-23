@@ -35,7 +35,7 @@ Kava permet de télécharger, classer et lire des fichiers audio et vidéo sur *
 | Windows | [Version 0.2.0](https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0) inchangée. Les évolutions locales du lecteur, de la file mixte, des index et des playlists Windows ne font pas partie de cette livraison Android. |
 | Android | `0.4.5`, `versionCode 8`, Room 4. Lecture progressive, bibliothèque, playlists, épingles et sauvegardes. Même certificat que les APK 0.4.4. |
 | Vérification | Compilation depuis une copie isolée, 43 tests unitaires, lint, instrumentation sur Android 10 et contrôle des signatures et de l’alignement. Mise à niveau 0.4.4 → 0.4.5 vérifiée auparavant sur les émulateurs Android 10 et 16 avec 38 fichiers intacts. Aucun essai sur téléphone physique pour cette livraison. |
-| Livraison | Android uniquement, tag [`android-v0.4.5`](https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5). Deux APK signés et `SHA256SUMS.txt` destinés à GitHub Releases. |
+| Livraison | Android `0.4.5` publié sur [GitHub Releases](https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5), tag `android-v0.4.5`, commit `a4aa4f5` sur `main`. Les deux APK et `SHA256SUMS.txt` ont été retéléchargés et comparés aux originaux. Signatures et empreintes conformes. `releases/latest` reste sur Windows `v0.2.0`. |
 
 ## Ce que les deux applications permettent
 
