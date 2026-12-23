@@ -1,0 +1,5 @@
+# Preserve packaged text resources and the Unix wrapper across Windows checkouts.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
+*.ttf binary

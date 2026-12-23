@@ -1,6 +1,6 @@
 <h1 align="center"><img src="src/assets/KavaLeafIcon.svg" width="36" alt=""> Kava</h1>
 
-<p align="center">Téléchargez, organisez et lisez vos médias sur Windows.</p>
+<p align="center">Téléchargez, organisez et lisez vos médias sur Windows et Android.</p>
 
 <p align="center">
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi">Télécharger Kava 0.2.0 pour Windows x64</a></strong>
@@ -9,9 +9,22 @@
   · <a href="README.md">English README</a>
 </p>
 
+<p align="center">
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-arm64-v8a.apk">Télécharger Kava 0.4.5 pour Android (ARM64)</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-universal.apk">APK universel</a>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5">Notes de version Android</a>
+  · <a href="docs/android.md">Guide Android</a>
+</p>
+
 ![La bibliothèque de Kava avec les vidéos à reprendre, les ajouts récents, les playlists et le lecteur audio](docs/images/kava-0.2-library.png)
 
 ## Installation
+
+### Android 10 ou plus récent
+
+Choisissez l’**APK ARM64** pour la plupart des téléphones récents ou l’**APK universel** en cas de doute. Ouvrez le fichier sur votre téléphone. Si Kava est déjà installé, choisissez **Mettre à jour** pour conserver votre bibliothèque et vos playlists. L’application Android est en français et conserve ses données sur l’appareil. [Empreintes SHA-256 Android](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/SHA256SUMS.txt)
+
+### Windows
 
 Choisissez un seul installateur. Si vous mettez Kava à jour, terminez les transferts, fermez l’application et conservez le même format d’installation.
 
@@ -23,7 +36,7 @@ Choisissez un seul installateur. Si vous mettez Kava à jour, terminez les trans
 
 Les deux installateurs incluent **yt-dlp, FFmpeg, FFprobe et mpv**. Kava utilise WebView2. Cette version est distribuée sans signature de code. Windows peut afficher un avertissement ou bloquer l’installation. Conservez les protections de votre poste activées.
 
-## Nouveautés de la version 0.2.0
+## Nouveautés de Kava 0.2.0 pour Windows
 
 ### De la bibliothèque au lecteur
 

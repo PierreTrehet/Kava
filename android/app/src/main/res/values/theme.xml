@@ -1,0 +1,11 @@
+<resources>
+    <color name="forest">#0D341A</color>
+    <style name="KavaTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/forest</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#125B32</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

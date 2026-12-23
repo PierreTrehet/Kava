@@ -1,840 +1,197 @@
-# AGENTS.md - Kava (mirror of the current repository state)
+# Kava — Instructions du projet
 
-This document describes the real state of the project as it exists today in the repository. It replaces an older vision / roadmap-oriented version and should be read as a snapshot of the code that is actually present, not as a list of future goals.
+Kava permet de télécharger, classer et lire des fichiers audio et vidéo sur **PC Windows x64** et **mobile Android uniquement**. Le dépôt contient deux applications distinctes. Chaque appareil conserve ses propres médias, playlists, favoris, réglages et positions de lecture. Il n’existe ni compte Kava ni synchronisation entre appareils.
 
-Reference date: 2026-04-09
-Analyzed root: `<repo-root>`
+## Règles pour chaque intervention
 
-## 0) Document goal
+1. **Traiter Windows et Android par défaut.** Pour toute modification, correction, amélioration ou mise à jour, examiner les deux parcours, même si le problème a été signalé sur un seul appareil. Une consigne explicite de l’utilisateur limitant la portée à une plateforme prévaut. iOS est hors périmètre.
+2. **Implémenter sur les deux plateformes dans la même intervention** dès que le changement est pertinent et compatible avec les usages existants. Préserver tout comportement hors de la demande. Adapter les commandes à la souris, au clavier ou au tactile. Vérifier les deux versions avant de clore la demande.
+3. **Justifier chaque exception.** Si l’autre application satisfait déjà le besoin, le vérifier. Si la fonction lui est étrangère, expliquer pourquoi. Si le portage imposerait de modifier un comportement existant sans accord, conserver ce comportement, réaliser les parties compatibles et soumettre uniquement l’arbitrage nécessaire. Une impossibilité de tester reste une limite de validation.
+4. **Mettre à jour ce fichier à chaque changement**, y compris pour une seule plateforme. La mise à jour fait partie du travail demandé. Voir la [procédure de suivi](#suivi-du-document).
+5. **Publier dès l’approbation explicite de l’utilisateur** les installateurs Windows et les APK Android de la livraison sur [GitHub Releases de Kava](https://github.com/PierreTrehet/Kava/releases). Préparer et tester localement avant l’accord. Une fois l’accord obtenu pour ces changements, effectuer la publication et la vérifier sans demander une seconde confirmation.
 
-Goals:
+| Exemple de demande | Décision attendue |
+| --- | --- |
+| Un lien YouTube individuel est interprété comme une radio | Vérifier la normalisation sur les deux systèmes et corriger chaque parcours affecté. Tester aussi une vraie playlist. |
+| Améliorer la recherche par artiste | Appliquer la même logique aux deux bibliothèques en conservant les interactions propres à chaque écran. |
+| Corriger le redimensionnement de la fenêtre compacte Windows | Intervenir sur Windows. Conserver le mini-lecteur tactile Android. |
+| Corriger les commandes quand le téléphone est verrouillé | Intervenir sur le service Android. Vérifier si le défaut concerne aussi la logique de lecture commune avant de conclure. |
 
-- give agents and developers a faithful view of what is really implemented;
-- clearly distinguish active code from prototype code, legacy code, and undeveloped intentions;
-- avoid assuming that subsystems exist when they are not yet wired into the application.
+## Suivi du document
 
-Reading rules:
+**Ce fichier décrit l’état actuel de Kava et les règles à appliquer.** L’historique des changements reste dans Git et les notes de version. Le code effectivement appelé par chaque application fait foi.
 
-- the source of truth is the code;
-- if this document diverges from the code, the code wins;
-- several repository docs (`README.md`, `docs/architecture.md`, `docs/windows-packaging.md`, and the older version of this file) still partially reflect roadmap thinking and do not always match the app that is actually wired up.
+- **Au début**, relire ce fichier et inspecter les changements locaux avec `git status`, y compris les fichiers non suivis. Préserver le travail de l’utilisateur et intégrer les évolutions vérifiables sur Windows et Android.
+- **Réécrire sur place.** Remplacer toute description dépassée. Décrire une fonction commune une seule fois et réserver les sections Windows et Android aux particularités de chaque système. Pour un correctif qui rétablit le comportement déjà décrit, actualiser uniquement le relevé.
+- **Garder le document concis.** Conserver les règles durables, les comportements à préserver et les limites encore pertinentes. Renvoyer aux guides de `docs/` pour les procédures détaillées. Écarter les récits de dépannage, les idées non réalisées et les listes successives de nouveautés. Ne jamais inclure de données personnelles ou de secrets.
+- **Avant de terminer**, relire le document entier avec le diff du code. Fusionner les doublons, corriger les contradictions, retirer les consignes obsolètes et vérifier les références modifiées. Inclure `AGENTS.md` dans le même commit que les changements lorsqu’un commit est effectué.
+- **Conserver un seul relevé**, même pour un changement interne. Remplacer les valeurs du tableau ci-dessous à chaque intervention, sans ajouter de ligne ni de section datée. Distinguer les sources locales, les tests réellement exécutés et la livraison. Après publication, indiquer dans la ligne Livraison le tag, les versions livrées et le lien vérifié.
 
-## 1) Quick snapshot
+### Dernier relevé
 
-The project is a Windows desktop app based on Tauri + React/Vite/TypeScript with a local Rust backend.
+| Champ | État au 23 décembre 2026 |
+| --- | --- |
+| Intervention | Première publication GitHub de l’édition Android uniquement. Sources, wrapper Gradle, tests, scripts et guides d’installation. |
+| Windows | [Version 0.2.0](https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0) inchangée. Les évolutions locales du lecteur, de la file mixte, des index et des playlists Windows ne font pas partie de cette livraison Android. |
+| Android | `0.4.5`, `versionCode 8`, Room 4. Lecture progressive, bibliothèque, playlists, épingles et sauvegardes. Même certificat que les APK 0.4.4. |
+| Vérification | Compilation depuis une copie isolée, 43 tests unitaires, lint, instrumentation sur Android 10 et contrôle des signatures et de l’alignement. Mise à niveau 0.4.4 → 0.4.5 vérifiée auparavant sur les émulateurs Android 10 et 16 avec 38 fichiers intacts. Aucun essai sur téléphone physique pour cette livraison. |
+| Livraison | Android uniquement, tag [`android-v0.4.5`](https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5). Deux APK signés et `SHA256SUMS.txt` destinés à GitHub Releases. |
 
-What really works today:
-
-- URL analysis through `yt-dlp`;
-- audio and video downloads with a real backend queue;
-- playlist support with partial selection;
-- local library with search, filters, playlists, and custom folders;
-- Library loading with "snapshot first, rescan later" using a persistent SQLite cache;
-- virtualized Library list with `react-virtuoso`;
-- media conversion through `ffmpeg`;
-- integrated audio playback, with a backend player built on `mpv`;
-- compact mini-player with window dragging and horizontal resizing;
-- local SQLite persistence;
-- basic settings;
-- main Windows window opening maximized by default;
-- Windows release build without a visible console for the user;
-- diagnostics, mocked local licensing, and a stubbed backend update check.
-
-What is not really implemented yet or not wired end-to-end:
-
-- a real payment backend;
-- JWT / ED25519 license verification;
-- a real auto-update flow;
-- free-tier quota enforcement at download time;
-- cookie import actually wired into `yt-dlp`;
-- `libVLC` actually used by the player;
-- a full UI surface for diagnostics / license / update;
-- a versioned automated test suite in the repository.
-
-## 2) Naming and current inconsistencies
-
-The repository still mixes several names:
-
-- displayed product name: `Kava` in `src-tauri/tauri.conf.json`;
-- npm package name: `ultimate-downloader` in `package.json`;
-- Rust crate name: `ultimate-downloader` in `src-tauri/Cargo.toml`;
-- some data / log paths still use `UltimateDownloader`;
-- the SQLite database is named `ultimate_downloader.db`.
-
-Consequence:
-
-- any app description must account for this incomplete rename;
-- if an agent touches packaging, local storage, or product identity, every layer must be checked separately.
-
-## 3) Actually active tree
-
-Main active entry points:
-
-- frontend:
-  - `src/main.tsx`
-  - `src/App.tsx`
-- mounted pages:
-  - `src/pages/Downloads/DownloadsPage.tsx`
-  - `src/pages/Library/LibraryPage.tsx`
-  - `src/pages/Settings/SettingsPage.tsx`
-- Tauri backend:
-  - `src-tauri/src/main.rs`
-  - `src-tauri/src/commands/mod.rs`
-  - `src-tauri/src/worker.rs`
-  - `src-tauri/src/conversion.rs`
-  - `src-tauri/src/player.rs`
-  - `src-tauri/src/db.rs`
-  - `src-tauri/src/state.rs`
-
-Code that exists but is not central / partly legacy:
-
-- `src/features/*`: contains older UI building blocks and stores; most of it is not mounted by `src/App.tsx`;
-- `src/features/analysis/format-utils.tsx`: still imported by the current Downloads page;
-- `recovered_local_work/`: recovered work archive, not wired into the active application;
-- several UI components exist but are not used in the currently mounted flow.
-
-Implication for agents:
-
-- do not assume a `features` directory reflects the app that is actually shown;
-- always start from the mounted pages and the registered Tauri commands.
-
-## 4) Real stack and packages
-
-### Frontend
-
-Technologies actually used:
-
-- React 18
-- TypeScript
-- Vite
-- Tailwind CSS
-- Radix UI
-- Zustand
-- Framer Motion
-- i18next / react-i18next
-- react-hook-form
-- react-hotkeys-hook
-- TanStack Table
-- react-virtuoso
-- sonner
-
-Packages visible in `package.json`:
-
-- `@radix-ui/react-dialog`
-- `@radix-ui/react-scroll-area`
-- `@radix-ui/react-tabs`
-- `@tanstack/react-table`
-- `@tauri-apps/api`
-- `class-variance-authority`
-- `date-fns`
-- `framer-motion`
-- `i18next`
-- `lucide-react`
-- `react`
-- `react-dom`
-- `react-hook-form`
-- `react-hotkeys-hook`
-- `react-i18next`
-- `react-virtuoso`
-- `sonner`
-- `tailwind-merge`
-- `zustand`
-
-Frontend dev tooling:
-
-- `vite`
-- `typescript`
-- `eslint`
-- `tailwindcss`
-- `postcss`
-- `autoprefixer`
-- `@tauri-apps/cli`
-
-### Rust backend / Tauri
-
-Technologies and crates that materially matter:
-
-- `tauri`
-- `tokio`
-- `serde`
-- `serde_json`
-- `anyhow`
-- `thiserror`
-- `tracing`
-- `tracing-subscriber`
-- `uuid`
-- `chrono`
-- `parking_lot`
-- `once_cell`
-- `rusqlite` with bundled SQLite
-- `walkdir`
-- `dirs`
-- `directories`
-- `sanitize-filename`
-- `id3`
-- `base64`
-- `unicode-normalization`
-- `url`
-- `libloading`
-- `windows-sys`
-
-### Packaged binary tools
-
-Present in the repository / resources:
-
-- `yt-dlp.exe`
-- `ffmpeg.exe`
-- `ffprobe.exe`
-- `ffplay.exe`
-- `mpv.exe`
-- `mpv.com`
-- Windows update scripts (`updater.bat`, `installer/updater.ps1`)
-- `libVLC` resources packaged on the build side
-
-Important:
-
-- the repository mainly versions Windows `win-x64` binaries;
-- there is no fully committed ARM64 bundle in the current repository state.
-
-## 5) Product actually delivered today
-
-The current app is centered around three tabs / pages:
-
-- `Downloads`
-- `Library`
-- `Settings`
-
-### Downloads
-
-The current download page allows users to:
-
-- paste a URL and trigger automatic analysis;
-- detect a single media item or a playlist;
-- choose audio or video download mode;
-- choose a simple quality (`low`, `medium`, `high`) in standard mode;
-- open an expert mode with detailed format selection;
-- select playlist items finely;
-- follow job progress through the backend queue;
-- associate a completed download with a playlist or a custom folder.
-
-Important note:
-
-- analysis is automatically triggered from URL entry in the active UI; the current product is not structured around a mandatory "Analyze" button.
-
-### Library
-
-The current Library really handles:
-
-- fast loading from persisted state;
-- aggregation between `downloads` and SQLite `library_cache`;
-- background rescan separated from initial load;
-- scanning of custom folders;
-- text search;
-- filters by source, format, playlist, and folder;
-- multi-selection (`Ctrl/Cmd`, `Shift`);
-- context menus;
-- entry deletion;
-- association / dissociation with playlists;
-- association / dissociation with folders;
-- physical file moves into a custom folder depending on the chosen flow;
-- opening the integrated audio player;
-- external opening for videos.
-
-Important implementation details:
-
-- `library_get_items` should no longer be understood as a full disk rescan; it reads the persisted snapshot;
-- the heavy rescan goes through the dedicated `library_rescan_items` command;
-- the frontend hydrates the Library as soon as the app starts, then launches a background rescan;
-- after the first visit, `LibraryPage` stays mounted even when the user navigates back to `Downloads`, in order to preserve scroll position, selection, and UI state;
-- the visible list is virtualized with `react-virtuoso`;
-- list rows use static artwork images or a text fallback, not embedded `<video>` previews inside the scrolling list;
-- Library deletion is now optimistic in the UI, with immediate local cleanup followed by an async rescan;
-- if the Library looks empty after a virtualized list change, first check the effective height of the Virtuoso container / viewport before assuming a backend issue;
-- the `Sync` spinner can appear during background rescan; it should not be interpreted as a need to reload the whole page.
-
-### Settings
-
-The mounted settings page currently exposes mainly:
-
-- default download quality;
-- audio folder;
-- video folder;
-- language;
-- "use system language" option.
-
-It still does not expose the full preferences surface stored on the backend side.
-
-## 6) URL analysis and downloading
-
-### Actual commands
-
-The main Tauri commands exposed around downloading are:
-
-- `analyze_url`
-- `enqueue_download`
-- `pause_download`
-- `resume_download`
-- `cancel_download`
-- `remove_job`
-- `get_queue_state`
-- `get_queue_history`
-
-### Analysis
-
-Actual implementation:
-
-- `analyze_url` first tries playlist inspection;
-- otherwise it runs a standard `yt-dlp` analysis.
-
-`yt-dlp` calls actually used:
-
-- playlist: `--dump-single-json` with flat mode depending on context;
-- single media: `--dump-json --no-playlist --skip-download --no-warnings --ignore-config`.
-
-Normalized sources actually recognized by the backend:
-
-- `youtube`
-- `soundcloud`
-- `tiktok`
-- `twitch`
-- `instagram`
-- `twitter`
-- `rss`
-- `unknown`
-
-Important:
-
-- the payload does include `cookiesProfile`, but that field is not wired all the way to the `yt-dlp` commands;
-- the payload also includes `outTemplate`, but that parameter is not actually used by the current Rust handler.
-
-### Actual downloading
-
-The download worker is real and active in `src-tauri/src/worker.rs`.
-
-It is not just a simulation:
-
-- it drives `yt-dlp` as a child process;
-- it parses progress;
-- it handles pause, resume, and cancellation through state changes plus process kill / restart;
-- a simulation mode exists only as a fallback through `UD_DOWNLOAD_SIMULATION=1`.
-
-`yt-dlp` arguments visible in the real flow:
-
-- `--newline`
-- `--ignore-config`
-- `--no-warnings`
-- `--no-simulate`
-- `--progress-template`
-- `--output`
-- `--continue`
-- `--force-overwrites`
-
-In audio mode:
-
-- `-x`
-- `--audio-format`
-- `--audio-quality 0`
-- metadata injection
-- thumbnail embedding when the format supports it
-
-In video mode:
-
-- explicit format selection or fallback `bv*+ba/b`
-- `--merge-output-format`
-- metadata injection
-- thumbnail writing / embedding depending on the flow
-
-Features actually present in the worker:
-
-- playlist sub-selection through `--playlist-items`;
-- state normalization and event emission;
-- final metadata extraction;
-- final file renaming;
-- residual sidecar cleanup;
-- video thumbnail capture through `ffmpeg` when needed.
-
-Queue state values actually manipulated:
+## Ce que les deux applications permettent
 
-- `queued`
-- `probing`
-- `downloading`
-- `postproc`
-- `done`
-- `error`
-- `paused`
-
-Actual event channel:
-
-- `queue://job`
-
-Important limitation:
-
-- `remove_job` accepts `deleteFile`, but physical file deletion is not fully implemented in that exact flow yet; the code still contains a `TODO`.
-
-## 7) Platforms actually covered
-
-The analysis / download backend mainly relies on what `yt-dlp` actually exposes today in the wired code.
-
-Platforms explicitly normalized by the backend:
-
-- YouTube
-- SoundCloud
-- TikTok
-- Twitch
-- Instagram
-- Twitter/X
-- Podcast RSS feeds
+Les repères ci-dessous couvrent aussi les évolutions Windows du poste de développement. Pour le contenu effectivement publié sur PC, se reporter au tag `v0.2.0`. Les améliorations de recherche et de lecture des playlists décrites ici sont incluses dans `android-v0.4.5`.
 
-The frontend also contains a broader catalog in `src/data/platforms.ts` for the platform exploration modal, for example:
+- **Analyser un lien.** Coller une URL HTTP ou HTTPS déclenche l’analyse. Kava identifie le média ou la collection et propose les formats fournis par yt-dlp. L’utilisateur choisit avant de lancer le transfert. Pour une vidéo YouTube individuelle, les paramètres de radio automatique ne doivent pas transformer le choix en playlist.
+- **Choisir quoi enregistrer.** Sélectionner audio ou vidéo, une qualité simple ou les pistes proposées en mode expert. Sélectionner certains titres d’une playlist ou saisir jusqu’à 50 liens indépendants. Préserver la détection des doublons et les choix de destination.
+- **Télécharger une playlist.** Un lien de collection crée par défaut une playlist pour les titres sélectionnés. Reconnaître la source même après renommage et laisser intacte une liste personnelle homonyme. Ne pas regrouper automatiquement des liens indépendants.
+- **Gérer les transferts.** Suivre la progression, mettre en pause, reprendre, annuler ou relancer après erreur. La poursuite au même octet dépend de la source. Distinguer téléchargement, assemblage, enregistrement final et disponibilité en bibliothèque. Un fichier temporaire ou une progression à 100 % ne suffit pas à établir la réussite.
+- **Organiser la bibliothèque.** Parcourir les médias en liste ou en mosaïque, rechercher plusieurs mots, trier et filtrer par type, favori, source, format, dossier ou playlist. Distinguer le classement dans une playlist, le déplacement physique, le retrait de l’index et la suppression du fichier.
+- **Retrouver une playlist.** Les filtres Audio, Vidéos et Mixtes sont exclusifs. Toutes inclut les listes vides. Chercher par nom, titre, artiste ou fichier sans tenir compte des accents. Ouvrir le morceau trouvé sans démarrer la lecture. Conserver le tri, les filtres et la position au retour. Les épingles précèdent les tris par modification, nom, nombre de titres et durée. L’index A–Z vise les initiales non épinglées à partir de dix résultats en tri par nom.
+- **Lire une playlist.** Lancer les médias disponibles dans l’ordre des résultats visibles. Un filtre audio ou vidéo limite la nouvelle file. Indiquer la position dans le lecteur et permettre le retour au titre en cours ou en pause.
+- **Lire les médias.** Passer de l’audio à la vidéo, modifier la file de lecture, utiliser la répétition ou le mode aléatoire et reprendre une vidéo ou un enregistrement audio long. Une file de lecture et une file de transferts ont des commandes et des états indépendants.
 
-- YouTube
-- Twitch
-- TikTok
-- Instagram
-- Twitter/X
-- Facebook
-- LinkedIn
-- Vimeo
-- Podcast RSS feeds
+Une URL reconnue peut rester inaccessible selon le contenu, ses droits, la région, le réseau ou les exigences de connexion. Ne pas promettre une prise en charge à partir du seul catalogue. Utiliser des médias autorisés pour les tests. Aucun parcours commun d’import de cookies ou de connexion aux plateformes n’est proposé.
 
-Important:
+## PC Windows
 
-- the platform modal in the UI does not mean every listed source has a specifically developed end-to-end flow;
-- the source of truth for real support remains the combination of `yt-dlp` plus backend normalization.
+### Parcours et comportements à préserver
 
-## 8) Library, playlists, and folders
+**Navigation.** La fenêtre principale s’ouvre maximisée. Le panneau latéral est réductible et redimensionnable. Les vues principales sont Téléchargements, Bibliothèque et Réglages. Après sa première visite, la bibliothèque reste montée pendant la navigation afin de conserver filtres, sélection et défilement.
 
-The current Library goes beyond a simple downloads listing.
+**Téléchargements.** Le mode expert permet de choisir une vidéo directe, des pistes séparées ou une vidéo muette quand la source le permet. La file persistante présente l’historique, les détails, les erreurs et les actions individuelles ou groupées. Le moteur Rust pilote yt-dlp et FFmpeg. Il contrôle les sorties et évite d’écraser les fichiers existants. Pour une playlist, classer les fichiers définitifs après vérification de toute la sélection. Le transfert parent ne représente pas un titre. La vue des plateformes distingue reconnaissance du lien, incidents signalés et essais réels sur des exemples publics.
 
-Capabilities actually implemented:
+**Bibliothèque.** L’affichage initial lit l’index SQLite et les téléchargements enregistrés. Le parcours des dossiers se fait ensuite en arrière-plan. Les listes virtualisées utilisent des vignettes statiques. Conserver la sélection multiple, les menus contextuels et l’index A–Z sur le bord droit en tri par artiste, en liste comme en mosaïque. Ctrl+F cible la recherche de la vue affichée. Les épingles sont propres au profil Windows et l’affectation des médias à une playlist reste exclusive. Le retrait d’un dossier conserve ses fichiers. La suppression physique des médias demande confirmation et passe par la Corbeille Windows.
 
-- merge between persisted data and filesystem scan;
-- recovery of download metadata from SQLite;
-- local playlist management;
-- custom folder management;
-- associating an item with a playlist;
-- associating an item with a folder and moving the file;
-- dissociation with possible move back to the default folder;
-- deleting Library items and cleaning playlist references.
+**Lecture.** L’audio utilise mpv avec repli sur le lecteur HTML. La vidéo s’ouvre dans Kava via WebView2. FFmpeg peut adapter un fichier incompatible pendant la lecture sans modifier l’original. Selon les pistes et le système, le lecteur propose sélection audio, sous-titres, vitesse, plein écran et image dans l’image.
 
-Relevant backend tables:
+- En changeant de page, la vidéo continue dans le **lecteur réduit de la barre inférieure**. Garder le média réel, sa position, son état de pause et la même file audio/vidéo. Rouvrir la vidéo sans la redémarrer. Tester Suivant et Précédent dans les deux sens entre audio et vidéo.
+- Le **mini-lecteur compact Windows** transforme la fenêtre Tauri existante pour l’audio. Conserver le fond vert sans coins blancs, le déplacement par le centre non interactif, le redimensionnement horizontal par les bords et le retour à une fenêtre standard avec commandes Windows actives. L’image dans l’image vidéo est un mode distinct.
 
-- `downloads`
-- `download_meta`
-- `library_playlists`
-- `library_folders`
-- `thumbnails`
+**Conversion locale.** Choisir un fichier, inspecter ses pistes avec FFprobe, extraire l’audio, réencoder en MP4, MKV ou WebM ou changer de conteneur sans réencodage si les pistes le permettent. La file FFmpeg conserve l’historique et protège le fichier source. L’annulation est disponible. La pause et la reprise des conversions ne sont pas prises en charge.
 
-Important:
+**Réglages et maintenance.** Les préférences couvrent notamment les dossiers, la qualité, la langue et les mises à jour. Les diagnostics indiquent l’état des outils. Kava vérifie séparément yt-dlp, FFmpeg avec FFprobe, mpv et l’application. L’installation automatique de Kava dépend d’une installation NSIS compatible et d’une signature Tauri valide. Préserver le parcours manuel. Les commandes historiques de licence ne constituent pas un service commercial opérationnel.
 
-- the older project description did not reflect this "library organization" area at all, even though it is now much more developed than the historical spec suggested.
+### Repères techniques Windows
 
-## 9) FFmpeg conversion
+Commencer par `src/App.tsx` et les commandes enregistrées dans `src-tauri/src/main.rs`. Le client React, TypeScript, Vite et Zustand communique avec Rust via Tauri 2. Vérifier les imports avant de modifier `src/features/` ou l’ancien `LibraryPlayerPane.tsx`.
 
-The project contains a real conversion subsystem independent from downloading.
+| Zone | Fichiers à examiner |
+| --- | --- |
+| Téléchargements | `src/pages/Downloads/`, `src/store/queueStore.ts`, `src/lib/ipc.ts`, `src-tauri/src/commands/mod.rs`, `src-tauri/src/media/`, `src-tauri/src/worker.rs` |
+| Bibliothèque et données | `src/pages/Library/`, `src/store/libraryNavigation.ts`, `src/store/libraryStore.ts`, `src-tauri/src/db.rs`, `src-tauri/src/state.rs`. Le travail local sur les playlists utilise aussi `src/lib/playlistIndex.ts`. Base SQLite `kava.db`, index `library_cache`. Préserver les sauvegardes et migrations. |
+| Lecture et fenêtre | `src/components/player/`, `src/store/playerStore.ts`, `src/store/videoStore.ts`, `src/lib/audioPlayback.ts`, `src/hooks/useMiniPlayer.ts`, `src/lib/tauri.ts`, `src-tauri/src/player.rs`, `src-tauri/src/video.rs` |
+| Conversion et maintenance | `src/components/conversion/`, `src-tauri/src/conversion.rs`, `src-tauri/src/conversion_plan.rs`, `src/pages/Settings/`, `src-tauri/src/runtime.rs`, `src-tauri/src/runtime/` |
 
-Actual Tauri commands:
+## Mobile Android
 
-- `convert_prepare`
-- `convert_enqueue`
-- `convert_control`
-- `convert_remove`
-- `convert_list`
+### Parcours et comportements à préserver
 
-Event channel:
+**Navigation et partage.** L’application Android 10 ou ultérieur présente quatre rubriques en français, Transferts, Bibliothèque, Playlists et Réglages. Elle accepte le collage et **Partager → Kava** depuis une autre application. Le bouton Retour réduit le lecteur ouvert ou remonte dans la navigation. Respecter les zones système, le clavier et l’orientation.
 
-- `conversion://job`
+**Transferts.** Pour un titre individuel, choisir la vidéo ou l’audio MP3/M4A, la qualité et, selon le média, les pistes disponibles. Les playlists et podcasts se chargent par pages de 100 éléments. Un sous-dossier et une playlist peuvent être choisis avant le lancement. Le service de transfert continue en arrière-plan et peut afficher une notification. Après un arrêt forcé, l’utilisateur peut relancer les tâches interrompues. L’option « Réseaux non facturés uniquement » limite les transferts et les mises à jour du moteur, tout en laissant l’analyse possible.
 
-Implementation:
+**Lecture avant la fin du transfert.** Pour un lien individuel offrant un flux HTTPS direct compatible avec les requêtes par plages d’octets, distinguer trois actions.
 
-- initial inspection with `ffprobe`;
-- conversion suggestions generated in Rust;
-- execution of conversion jobs;
-- dedicated UI with preparation and progress dialogs.
+| Action | Comportement attendu |
+| --- | --- |
+| Regarder ou écouter | Démarrer après mise en mémoire tampon. Le cache est temporaire. « Conserver hors connexion » permet de sauvegarder ensuite le titre. |
+| Regarder ou écouter et télécharger | Lire et enregistrer en parallèle en réutilisant les données du cache. Mettre la lecture en pause ou fermer le lecteur laisse le transfert avancer. |
+| Télécharger | Enregistrer sans lancer la lecture. Ce parcours reste disponible pour les lots, playlists et formats incompatibles avec la lecture progressive. |
 
-Suggestions currently hard-coded:
+La position de lecture, les données en mémoire tampon et l’avancement du transfert sont trois indicateurs distincts. Le cache temporaire de lecture seule est limité à environ 96 Mio par piste. Des pistes audio et vidéo séparées peuvent être lues ensemble puis assemblées par FFmpeg. Le format audio choisi s’applique au fichier final. Pour arrêter toute consommation par le média, fermer le lecteur et suspendre le transfert associé.
 
-- video:
-  - MP4 H264/AAC
-  - MKV H265/AAC
-  - WebM VP9/Opus
-  - remux to source container
-- audio:
-  - MP3
-  - AAC/M4A
-  - Opus
-  - FLAC
-  - WAV
+**Navigation alphabétique.** Dans le code local, les tris Titre et Artiste regroupent les résultats filtrés par initiale en liste et en mosaïque. Quand plusieurs sections existent, un sélecteur et un index tactile à droite permettent de sauter à une lettre. La section `#` regroupe les autres initiales. Vérifier les gestes et l’arrivée sur le bon groupe sur Android.
 
-Current backend limitation:
+**Bibliothèque et fichiers.** MediaStore publie les fichiers terminés dans `Music/Kava/` et `Movies/Kava/`. « Retrouver mes médias » dans Bibliothèque et Réglages permet d’autoriser chaque dossier du stockage interne. Au démarrage, actualiser les deux arborescences autorisées sans dupliquer les téléchargements déjà enregistrés ni remplacer les favoris et les positions de lecture. Les autres dossiers liés s’actualisent à la demande. Dissocier un dossier conserve les fichiers. « Supprimer le fichier » efface aussi l’original d’un import après confirmation. Si la suppression échoue, garder le titre.
 
-- only `cancel` is actually supported by `convert_control`;
-- `pause` and `resume` currently return an unsupported command response.
+**Sélection et playlists.** L’ajout masque et dénombre les titres déjà présents. Maintenir la sélection pendant les recherches et valider en bas, hors des barres système et du clavier. L’appui long permet la sélection multiple en liste, en mosaïque et dans une playlist. « Dossier » déplace les fichiers dans un vrai sous-dossier de chaque racine, selon leur type et les droits accordés. « Playlist » laisse les fichiers en place. Dans une playlist, classer les pistes numérotées par métadonnées puis par préfixe du titre ou du fichier. Le déplacement par glisser ou par flèches exige la liste complète et donne priorité à l’ordre manuel. Le menu permet de rétablir le tri numérique. Pour les collections téléchargées, conserver les positions de la source et le choix explicite de destination.
 
-## 10) Actual player
+**Sauvegarde et réinstallation.** Conserver les données Room pendant une mise à jour. Par défaut, enregistrer dans `Download/Kava/` les playlists, leur ordre, leurs épingles, leurs dates de modification connues, les dossiers liés et le sous-dossier de destination. Les anciennes listes sans date restent classées par nom après les modifications datées. Préserver les copies manuelles et celles des anciennes installations. Après désinstallation, choisir une sauvegarde dans Playlists puis relier les dossiers. Garder les références non résolues en attente. Le fichier JSON ne contient ni les médias, ni les favoris, ni les positions de lecture. Voir [le guide Android](docs/android.md).
 
-Critical point: the player that is actually wired is not `libVLC`.
+**Vignettes.** Privilégier les images locales et les aperçus vidéo. Pour un ancien MP3 importé sans pochette, une URL YouTube individuelle reconnue dans les métadonnées peut fournir la vignette publique, conservée en cache. Pour un nouveau MP3 ou M4A YouTube, tenter l’intégration de la pochette dans le fichier de travail avant sa publication. Respecter la préférence réseau et préserver les fichiers déjà présents sur le téléphone.
 
-Current backend:
+**Lecture locale et arrière-plan.** Media3 et ExoPlayer partagent la session entre le lecteur complet, le mini-lecteur et les commandes système. Préserver la file modifiable, la vitesse, le plein écran vidéo et la rotation. Le son doit continuer écran verrouillé, y compris celui d’une vidéo. Au retour, l’image rejoint la position atteinte. Fermer explicitement le lecteur arrête la lecture. La reprise concerne les vidéos et les pistes audio d’au moins dix minutes.
 
-- implemented in `src-tauri/src/player.rs`;
-- based on `mpv`;
-- exposes a `mediaElement` / HTML fallback.
+**Réglages et maintenance.** L’utilisateur choisit ses préférences de transfert et peut vérifier le moteur. L’utilisateur peut vérifier yt-dlp à la demande. Le contrôle automatique se fait à l’ouverture si nécessaire et par une tâche quotidienne qu’Android peut différer. Vérifier la signature de la liste des empreintes, l’archive et la version avant activation. Préserver le retour au moteur intégré. Les mises à jour de Kava, Python, FFmpeg, FFprobe et QuickJS passent par un nouvel APK signé. Android ne propose pas l’outil Windows de conversion de fichiers locaux.
 
-Actual Tauri commands:
+### Repères techniques Android
 
-- `player_load`
-- `player_play`
-- `player_pause`
-- `player_stop`
-- `player_seek`
-- `player_set_volume`
-- `player_state`
+Le module `android/` utilise Kotlin, Jetpack Compose, Room et Media3. Il se construit indépendamment de Tauri. Les chemins courts ci-dessous sont relatifs à `android/app/src/main/java/com/kava/mobile/`.
 
-Active UI:
+| Zone | Fichiers à examiner |
+| --- | --- |
+| Démarrage et navigation | `MainActivity.kt`, `Kava.kt`, `MobileApp.kt`, `KavaModel.kt`, `android/app/src/main/AndroidManifest.xml` |
+| Liens et transferts | `Links.kt`, `Downloads.kt`, `DownloadSheet.kt`, `MediaPlan.kt`, `PlaylistDownload.kt`, `Engine.kt`, `Transfers.kt`, `TransferService.kt` |
+| Lecture progressive et locale | `StreamPlan.kt`, `StreamSources.kt`, `StreamCache.kt`, `Streams.kt`, `Player.kt`, `PlaybackService.kt` |
+| Bibliothèque et stockage | `Library.kt`, `LibraryIndex.kt`, `AlphabetNavigation.kt`, `MediaMenu.kt`, `RestoreFolders.kt`, `KavaFolders.kt`, `FolderMoves.kt`, `MediaFiles.kt`, `AudioArtwork.kt`, `Catalog.kt` et schémas Room sous `android/app/schemas/` |
+| Playlists et sauvegardes | `Playlists.kt`, `PlaylistBrowser.kt`, `PlaylistIndex.kt`, `PlaylistTools.kt`, `PlaylistAdd.kt`, `TrackSelection.kt`, `PlaylistOrder.kt`, `PlaylistDrag.kt`, `LibraryArchive.kt`, `LibraryBackups.kt`, `ArchiveCatalog.kt`, `BackupSheet.kt` |
+| Réglages et moteur | `Settings.kt`, `EngineUpdates.kt`, `EngineRelease.kt`, `android/app/build.gradle`, `android/app/resources.gradle` |
 
-- `src/pages/Library/LibraryPlayerPane.tsx`
+## Vérifications avant livraison
 
-Actual behavior:
+Travailler depuis la racine du dépôt. Préserver les modifications préexistantes. Utiliser un profil et des médias de test pour les suppressions, les migrations et les mises à niveau. Garder les fichiers intermédiaires dans un répertoire ignoré vérifié ou dans le dossier temporaire du système.
 
-- integrated audio playback inside the application;
-- periodic polling of player state from the frontend;
-- frontend `<audio>` fallback when the backend in use is `mediaElement`;
-- for videos in the active Library UI, the app opens the file externally through `openPath(...)` instead of playing it inside a complete embedded video player.
+### Windows
 
-Presence of `libVLC` in the repository:
+Sous Windows x64, utiliser Node.js compatible avec `package.json`, npm, Rust stable, les outils C++ de Visual Studio et WebView2. Installer les dépendances avec `npm.cmd ci` si nécessaire. Préparer les outils avec `npm.cmd run runtime:windows`.
 
-- `libVLC` DLLs / plugins are still packaged;
-- `build.rs` still checks and prepares that part;
-- but the player code wired today does not use `libVLC` as its primary engine.
-
-Consequence:
-
-- any agent-facing documentation must describe an `mpv` player with residual `libVLC` traces, not a truly operational `libVLC` player.
-
-### Compact mini-player and window behavior
-
-The compact mini-player is a sensitive area distinct from the standard bottom playback bar.
-
-Actual behavior expected today:
-
-- the compact mini-player is a mutation of the existing Tauri window, not a second window or separate player;
-- its outer background must be fully green, with no visible white corners;
-- the window must be draggable from the non-interactive center area;
-- the window must be horizontally resizable from its edges;
-- the code intentionally avoids starting a drag if the pointer starts near an edge, so resize is not broken;
-- when switching back from mini-player to the standard window, native Windows controls must be restored correctly: minimize, maximize / restore, thick frame;
-- if a user reports "white player borders", first check whether they mean the compact mini-player and not the normal bottom playback bar.
-
-## 11) Settings, license, quota, diagnostics, update
-
-### Preferences
-
-The backend persists more fields than the currently mounted Settings page exposes.
-
-Preferences actually stored:
-
-- `audioDefault`
-- `videoDefault`
-- `theme`
-- `updatesAuto`
-- `filenameTemplate`
-- `normLoudness`
-- `telemetry`
-- audio / video directories
-- language / system language
-
-But the mounted Settings page currently exposes only the basic subset.
-
-### License
-
-A licensing subsystem exists, but it is a mocked local implementation, not a complete server-backed architecture.
-
-Actual commands:
-
-- `license_status`
-- `license_activate`
-- `license_verify`
-- `license_remove`
-
-Actual behavior:
-
-- activation is based on key prefixes;
-- `LIFE-*` => lifetime plan;
-- `MONTH-*` => monthly plan;
-- `FREE-*` => free plan.
-
-It is not:
-
-- a signed JWT verification flow;
-- a complete network activation flow;
-- a robust device binding implementation.
-
-### Free quota
-
-The free quota exists as an informative backend calculation:
-
-- current quota: 10 downloads;
-- computed from the number of completed downloads.
-
-Important limitation:
-
-- the quota is not actually blocking in the `enqueue_download` flow;
-- there is therefore no fully enforced paywall in the active code today.
-
-### Diagnostics
-
-A diagnostics endpoint exists on the backend and returns, among other things:
-
-- app version;
-- Tauri version;
-- OS / architecture;
-- `yt-dlp` status / version;
-- `ffmpeg` status / version;
-- `mpv` status / version.
-
-Actual command:
-
-- `diagnostics_get`
-
-Related function:
-
-- `system_open_logs` opens the local logs folder.
-
-### Update
-
-The backend exposes an update check, but it is stubbed.
-
-Actual command:
-
-- `system_check_update`
-
-Current state:
-
-- it essentially returns "up_to_date";
-- there is no real end-to-end auto-update flow wired into the current product.
-
-## 12) Actual SQLite database
-
-The real local database managed by `src-tauri/src/db.rs` contains at least:
-
-- `downloads`
-- `thumbnails`
-- `download_meta`
-- `prefs`
-- `license`
-- `feeds`
-- `library_playlists`
-- `library_folders`
-- `conversions`
-
-### `downloads` table
-
-The `downloads` table is richer than in the older spec. It notably includes:
-
-- job and video identifiers;
-- `source`, `kind`, `status`;
-- `url`;
-- audio / video format;
-- progress, speed, ETA;
-- title, uploader, license, thumbnail, webpage URL;
-- playlist and folder information;
-- path, duration, size, error;
-- timestamps.
-
-### Additional important tables
-
-Tables absent from the older documentation but actually present:
-
-- `download_meta`
-- `library_playlists`
-- `library_folders`
-- `conversions`
-
-Implication:
-
-- any serious project description must now include library organization and conversion, not only downloads.
-
-## 13) Actual Windows resources and packaging
-
-The project is clearly focused on Windows desktop delivery through Tauri.
-
-Items visible in configuration:
-
-- `productName`: `Kava`
-- `version`: `0.1.0`
-- `identifier`: `com.example.ultimatedownloader`
-- configured bundles: `nsis`, `msi`
-- packaged resources:
-  - `resources/bin/**/*`
-  - `resources/lib/**/*`
-
-Tauri shell allowlist:
-
-- limited to the `yt-dlp` and `ffmpeg` binaries.
-
-Concrete native resources present:
-
-- `yt-dlp`
-- `ffmpeg`
-- `ffprobe`
-- `ffplay`
-- `mpv`
-- residual `libVLC`
-
-Actual packaging state:
-
-- the repository contains useful Windows scripts and artifacts;
-- but current documentation must not describe a fully finalized / signed release pipeline as if it were already production-locked end to end.
-
-Windows fixes actually wired in the current code:
-
-- the Windows Tauri release binary uses `windows_subsystem = "windows"` to prevent a visible console from opening at launch;
-- in Windows release builds, `tracing` is redirected to a local log file instead of stdout / stderr;
-- non-interactive child process launches go through a shared helper that applies `CREATE_NO_WINDOW` on Windows;
-- the main window is configured to open maximized;
-- mini-player frame / chrome issues should no longer be treated as CSS-only bugs: part of the logic is native in `window_set_mini_player_chrome`.
-
-## 14) Major gaps between the old spec and the current code
-
-The biggest gaps are:
-
-- the real player is `mpv`, not `libVLC`;
-- the local library and conversion systems are far more advanced than what the older spec described;
-- the license / payment system is currently a local mock, not a full JWT-backed backend;
-- the free quota is computed but not really enforced;
-- update is stubbed, not a production-ready auto-update flow;
-- the current Settings page exposes only part of the available preferences;
-- cookies are planned in payloads but not actually wired into `yt-dlp`;
-- some docs describe Windows x64 + ARM64, but only the `win-x64` ecosystem is really visible in repository resources;
-- there is no versioned automated test suite in the current repository state;
-- large parts of `src/features` and `recovered_local_work` do not represent the current mounted flow.
-
-## 15) Tools and modules an agent must know
-
-Runtime tools that are structurally important:
-
-- `yt-dlp` for analysis and downloading;
-- `ffmpeg` / `ffprobe` for post-processing, thumbnails, and conversion;
-- `mpv` for playback;
-- SQLite through `rusqlite`;
-- Tauri IPC for the frontend / backend bridge.
-
-Structurally important backend modules:
-
-- `src-tauri/src/commands/mod.rs`
-- `src-tauri/src/worker.rs`
-- `src-tauri/src/conversion.rs`
-- `src-tauri/src/player.rs`
-- `src-tauri/src/db.rs`
-- `src-tauri/src/state.rs`
-- `src-tauri/src/diagnostics.rs`
-
-Structurally important frontend modules:
-
-- `src/App.tsx`
-- `src/pages/Downloads/*`
-- `src/pages/Library/*`
-- `src/pages/Settings/*`
-- `src/lib/ipc.ts`
-- `src/data/platforms.ts`
-- `src/data/languages.ts`
-
-## 16) Guidance for future agents
-
-When working on this repository:
-
-- always start from `src/App.tsx` to identify the actually mounted flow;
-- check whether a component or store is really used before inferring a product feature from it;
-- treat `mpv` as the real playback engine today;
-- treat license / update / payment as partial or mocked areas unless the code proves otherwise;
-- do not describe ARM64, `libVLC`, a blocking paywall, a payment backend, or a complete auto-update flow as existing features without explicit verification in the code;
-- after a change, prefer real live validation through native Tauri on Windows rather than purely theoretical validation;
-- use Playwright to replay affected flows, check regressions, and visually confirm the UI behavior;
-- when a change touches the interface, the expected validation includes visual state, key interactions, and the absence of obvious malfunction in the running app;
-- if you document product capabilities, always distinguish between "present in code", "present but not wired", and "only planned in docs".
-
-### Recent fixes to know before starting another investigation
-
-The recent change series mainly affected:
-
-- `src-tauri/src/main.rs` and `src-tauri/src/process.rs`: removal of the visible Windows console in release and alignment of child processes to run windowless;
-- `src-tauri/src/db.rs`, `src-tauri/src/state.rs`, `src-tauri/src/commands/mod.rs`: snapshot / rescan split for the Library, addition of `library_cache`, new `library_rescan_items`, immediate cache cleanup on delete;
-- `src/store/libraryStore.ts`, `src/App.tsx`, `src/pages/Library/LibraryPage.tsx`, `src/pages/Library/LibraryList.tsx`: startup hydration, background rescan, Library page kept mounted, list virtualization, optimistic deletion;
-- `src/lib/tauri.ts`, `src-tauri/src/commands/mod.rs`, `src/components/player/PlaybackBar.tsx`, `src/components/layout/WindowChrome.tsx`, `src-tauri/tauri.conf.json`: maximized opening, proper mini-player restoration, horizontal resize, drag, white-corner removal, and restoration of native Windows buttons.
-
-These areas should not be re-investigated as if nothing had been done. Before proposing a new hypothesis, read those files first.
-
-### Expected targeted validation checklist
-
-When a change touches Windows windowing, the mini-player, or Library performance, the minimum expected validation is:
-
-- launch native Tauri on Windows and verify that the main window opens maximized;
-- verify the first standard-window -> fullscreen / maximized transition immediately after opening, because that has historically been sensitive;
-- verify the compact mini-player: no white corners, draggable center, resizable edges, proper return to the standard window;
-- verify that after returning from the mini-player, Windows minimize / maximize buttons are not grayed out;
-- verify cold Library load: existing items should appear quickly from the snapshot, then optionally resynchronize in the background;
-- verify `Downloads -> Library -> Downloads -> Library` navigation without destructive remount or empty-page glitches;
-- verify fast scrolling in the Library, keeping in mind that artworks are images rather than live video previews now;
-- verify affected web flows with Playwright, but do not treat Playwright as a substitute for native Tauri validation on chrome / windowing bugs.
-
-### Watch points for future turns
-
-- if the user talks about a freeze during resize / maximize, check whether it only concerns the very first maximize after startup or is reproducible every time;
-- if the user says "the player", immediately disambiguate between the normal bottom playback bar and the compact mini-player;
-- if the Library appears empty while data still exists on disk, first check the virtualized list viewport, then the `library_get_items` snapshot, then the heavy rescan;
-- if deleting an item freezes the app again, inspect rescans or synchronous mutations still triggered after delete before focusing on file deletion itself.
-
-### Practical procedure to launch Tauri Windows from WSL
-
-When an agent needs to launch the Windows application from WSL, prefer a generic and portable procedure:
-
-- work against a Windows checkout of the repository in parallel with the WSL checkout;
-- verify that Node dependencies are installed on the Windows side, because a `node_modules` installed only on Linux does not contain the native Windows binaries required by Tauri and Rollup;
-- launch Tauri from the Windows checkout with `npx tauri dev` or `npm run tauri -- dev`;
-- reference command:
-
-```bash
-cmd.exe /C "cd /d <windows-repo-root> && npx tauri dev"
+```powershell
+npm.cmd run lint
+npm.cmd test
+npm.cmd run build
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm.cmd run test:browser
+npm.cmd run tauri -- dev
 ```
 
-- this command should start Vite on `http://localhost:1420`, then compile Rust and open the native `Kava` window;
-- if the agent only wants to verify that the app launched, inspect `Get-Process ultimate-downloader,Kava` and `Get-Process msedgewebview2` on Windows afterwards.
+- Cibler aussi les scripts npm `test:library`, `test:audio`, `test:video`, `test:download`, `test:languages` ou `test:platforms:offline` selon la modification. Rejouer le parcours avec Playwright, contrôler visuellement les états et les interactions, puis valider le comportement natif sous Tauri. Un pont simulé ne valide ni mpv ni le cadre Windows.
+- Pour la fenêtre, le mini-lecteur ou les performances de la bibliothèque, vérifier l’ouverture maximisée, la première restauration puis maximisation, le plein écran et le retour du mode compact. Tester déplacement, bords, coins, boutons natifs, chargement à froid, défilement rapide et deux allers-retours Téléchargements ↔ Bibliothèque.
+- Si la liste apparaît vide, contrôler la hauteur de la zone Virtuoso, puis l’index enregistré et la réanalyse des dossiers. Si une suppression bloque, rechercher une lecture disque synchrone ou une réanalyse inutile. En cas d’échec de lancement, vérifier le port `1420` et les dépendances Windows avant de relancer.
 
-Useful fallback if the Windows shell started from WSL does not resolve `npm` or `tauri` correctly:
+### Android
 
-- first check whether an old Vite process is already listening on `1420`, otherwise `beforeDevCommand` will fail with `Port 1420 is already in use`;
-- to identify the offending process:
+Utiliser PowerShell 7, JDK 17, SDK Android 36 et Build Tools 35.0.0. Les deux dernières commandes nécessitent un environnement Android de test. Pour le script Node, configurer `ANDROID_HOME` et `ANDROID_SERIAL`, installer l’APK sur un émulateur dédié et suivre le [guide Android](docs/android.md).
 
-```bash
-powershell.exe -NoProfile -Command "Get-NetTCPConnection -LocalPort 1420 -State Listen | Select-Object OwningProcess"
+```powershell
+.\android\gradlew.bat -p android :app:testDebugUnitTest :app:lintDebug
+.\android\gradlew.bat -p android :app:connectedDebugAndroidTest
+node scripts/android-smoke.mjs
 ```
 
-- to kill it if needed:
+- Tester selon le périmètre le partage, la sélection, la perte de réseau, la reprise, la finalisation MediaStore, les droits d’accès et l’import. Pour la lecture, vérifier aussi la réduction, la rotation, le verrouillage, les commandes système et la conservation hors connexion.
+- Vérifier les migrations sur une installation existante sans effacer ses données. Distinguer les tests unitaires, l’émulateur et le téléphone physique. Ne jamais présenter un essai sur émulateur comme un essai sur téléphone.
 
-```bash
-cmd.exe /C "taskkill /PID <PID> /F"
-```
+### Bilan à remettre à l’utilisateur
 
-- if `npx` or `npm` is not recognized, first verify that Node.js is installed and available in the Windows `PATH`;
-- if the `tauri` wrapper is not recognized, call the packaged JS CLI directly from the Windows checkout:
+Indiquer pour **chaque plateforme** les changements réalisés ou la raison de l’absence de modification, les tests réussis, les échecs et les contrôles non exécutés. Confirmer l’actualisation de ce document. Distinguer sources locales, compilation, installation de test, commit, envoi Git et publication GitHub. Signaler précisément tout blocage.
 
-```bash
-cmd.exe /C "cd /d <windows-repo-root> && node node_modules\\@tauri-apps\\cli\\tauri.js dev"
-```
+## Publication GitHub après approbation
 
-Known pitfalls:
+**Destination unique** — [PierreTrehet/Kava · Releases](https://github.com/PierreTrehet/Kava/releases). Joindre les binaires à une version GitHub. Ne pas les ajouter à l’historique Git. La publication des installateurs et des APK est une étape distincte du commit, de l’envoi de la branche et de la copie locale de `Kava.exe`.
 
-- `Could not determine Node.js install directory`: verify that `node`, `npm`, and `npx` are reachable on the Windows side;
-- `'npm' is not recognized` in `beforeDevCommand`: the Windows shell does not have the correct `PATH`;
-- `'tauri' is not recognized` via `npm run tauri -- dev`: prefer `npx tauri dev` or the direct JS CLI invocation;
-- `'node' is not recognized` via `node_modules\.bin\tauri.cmd`: fix the Windows `PATH` before retrying;
-- `Port 1420 is already in use`: an old Windows Vite process is still running; kill the listening PID before relaunching;
-- `Cannot find module '@tauri-apps/cli-win32-x64-msvc'`: run `npm install` again on the Windows checkout of the repository;
-- `Missing libVLC runtime` warning: at this stage it is a packaging warning consistent with the repository state, not proof that the `libVLC` player is actually wired.
+### 1. Préparer les deux éditions localement
 
-## 17) Executable summary
+- Vérifier le dépôt distant, les tags, les versions déjà diffusées et les changements à livrer. Préparer une version commune `vX.Y.Z` pour une livraison conjointe. Aligner les versions Windows dans `package.json`, `src-tauri/Cargo.toml` et `src-tauri/tauri.conf.json` ainsi que les fichiers de verrouillage. Sur Android, régler `versionName` et augmenter `versionCode` par rapport aux APK déjà distribués, y compris en privé. Conserver les identifiants `com.kava.desktop` et `com.kava.mobile`.
+- Contrôler que les sources, nouveaux fichiers, schémas, tests et scripts nécessaires font partie de la révision à livrer. Exclure les travaux sans rapport, les données personnelles et les secrets. Ne pas publier d’anciens paquets présents dans un dossier de sortie.
+- Construire les installateurs avec `npm.cmd run build:windows-installer` ou `npm.cmd run build:windows-signed` pour exiger la signature de mise à jour Tauri. Vérifier les résultats sous `src-tauri/target/release/bundle/` ou le répertoire Cargo configuré. Une signature de mise à jour Tauri est distincte d’Authenticode. Décrire les signatures réellement disponibles.
+- Construire les APK avec `pwsh -File .\scripts\build-android.ps1`. Vérifier au préalable la présence de la clé de diffusion existante hors dépôt. Le script peut créer une clé sur un poste neuf. Ne jamais remplacer la clé d’une application déjà distribuée. Comparer le certificat des deux APK à celui de la version antérieure et tester la mise à niveau. Ne jamais envoyer le keystore, les mots de passe, les clés privées ou les fichiers DPAPI.
 
-Short description faithful to the project today:
+### 2. Vérifier le contenu et obtenir l’accord
 
-Kava is a Windows desktop application built with Tauri + React that can analyze media URLs through `yt-dlp`, download audio / video, manage a real queue, organize a local library with playlists and custom folders, convert files through `ffmpeg`, and play audio through an `mpv` backend player. The Library now loads from a persisted snapshot first and resynchronizes in the background, the main Windows window opens maximized, and the compact mini-player remains a sensitive area involving both frontend code and native Tauri code. The backend persists state in SQLite and also exposes mocked local licensing, diagnostics, and a stubbed update path. The repository still contains traces of the older `ultimate-downloader` name, legacy UI, and `libVLC` resources, but those elements must not be confused with the features that are actually wired in the active application.
+| Fichiers de la livraison habituelle | Contrôle |
+| --- | --- |
+| `Kava_X.Y.Z_x64-setup.exe` et `Kava_X.Y.Z_x64_fr-FR.msi` | Installer et démarrer Kava sur Windows x64. Contrôler la version et les outils embarqués. |
+| `Kava_X.Y.Z_x64-setup.exe.sig` | Joindre à la même version si l’installateur est signé pour la mise à jour Tauri. Vérifier le nom et la version couverts. |
+| `Kava-X.Y.Z-arm64-v8a.apk` et `Kava-X.Y.Z-universal.apk` | Prendre les APK de diffusion signés dans `output/android/`. Le premier cible ARM64. Le second couvre aussi ARM 32 bits et x86-64. |
+| `SHA256SUMS.txt` | Calculer un manifeste commun de tous les fichiers distribués, Windows et Android, sans inclure le manifeste lui-même. Le fichier généré par le script Android ne couvre que les APK. |
+
+Présenter les changements, les résultats et les éventuelles limites avant publication. L’accord doit porter sur la livraison concernée. L’implémentation, la réussite des tests ou le silence de l’utilisateur ne valent pas approbation. Si l’accord est déjà donné pour cette livraison, poursuivre directement. Si un paquet attendu manque, signaler le blocage et éviter une publication partielle non approuvée.
+
+### 3. Publier et vérifier sans délai après l’accord
+
+1. Rattacher le tag à la révision approuvée. Créer la version sur GitHub avec des notes distinctes Windows et Android, les instructions de mise à niveau, les limites et les liens utiles. Joindre les fichiers contrôlés, vérifier leur présence puis rendre la version disponible. Préserver les versions antérieures.
+2. **Protéger la mise à jour Windows.** `src-tauri/src/runtime.rs` consulte `releases/latest` et attend le nom exact de l’EXE correspondant au tag ainsi qu’une empreinte SHA-256 fournie par GitHub. Si une livraison est expressément limitée à Android, ne pas la désigner comme dernière version stable Windows. Vérifier que `releases/latest` continue de pointer vers une version Windows utilisable.
+3. Ouvrir la page publiée, vérifier le tag, la révision, la disponibilité et les noms des pièces jointes. Comparer leurs empreintes distantes aux valeurs locales, en retéléchargeant les fichiers si nécessaire. Vérifier les liens de téléchargement dans les README et les guides concernés.
+4. Actualiser le dernier relevé de ce fichier et transmettre à l’utilisateur le lien de la version et les liens directs des installateurs et APK. En cas d’échec, préciser ce qui est en ligne et ce qui reste à publier. Ne déclarer la livraison terminée qu’après vérification.
+
+Pour les procédures détaillées, consulter les guides [Windows](docs/windows-packaging.md), [Android](docs/android.md), [architecture PC](docs/architecture.md) et [plateformes](docs/plateformes.md).

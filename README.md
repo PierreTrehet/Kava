@@ -1,6 +1,6 @@
 <h1 align="center"><img src="src/assets/KavaLeafIcon.svg" width="36" alt=""> Kava</h1>
 
-<p align="center">Download, organize, and play your media on Windows.</p>
+<p align="center">Download, organize, and play your media on Windows and Android.</p>
 
 <p align="center">
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe">Download Kava 0.2.0 for Windows x64</a></strong>
@@ -9,9 +9,22 @@
   · <a href="README.fr.md">French README</a>
 </p>
 
+<p align="center">
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-arm64-v8a.apk">Download Kava 0.4.5 for Android (ARM64)</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-universal.apk">Universal APK</a>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5">Android release notes</a>
+  · <a href="docs/android.md">Android guide (French)</a>
+</p>
+
 ![Kava Library showing videos to resume, recently added media, playlists, folders, and the audio player](docs/images/en/library.png)
 
 ## Installation
+
+### Android 10 or later
+
+Choose the **ARM64 APK** for most recent phones, or the **universal APK** if you're unsure. Open the file on your phone. If Kava is already installed, choose **Update** to keep your library and playlists. The Android app is in French and stores its data on the device. [Android checksums](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/SHA256SUMS.txt)
+
+### Windows
 
 Choose one installer. If you're upgrading, let active transfers finish, close Kava, and use the same installer format as before.
 
@@ -23,7 +36,7 @@ Choose one installer. If you're upgrading, let active transfers finish, close Ka
 
 Both installers include **yt-dlp, FFmpeg, FFprobe, and mpv**. Kava also requires the Microsoft Edge WebView2 Runtime. This release is unsigned. Windows may display a warning or block installation. Keep your device’s security protections enabled.
 
-## What's new in 0.2.0
+## What's new in Kava 0.2.0 for Windows
 
 ### Your library and players
 

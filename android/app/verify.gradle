@@ -1,0 +1,59 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+
+// Android's APK analyzer cannot see ELF files stored inside the two runtime
+// archives. Check the LOAD segments there too. No NDK or Unix host required.
+def verifyElf = { String path, InputStream stream ->
+    def header = ByteBuffer.wrap(stream.readNBytes(8192)).order(ByteOrder.LITTLE_ENDIAN)
+    if (header.limit() < 4 || header.getInt(0) != 0x464c457f) return false // symlinks, data
+    if (header.get(4) != 2 || header.get(5) != 1) throw new GradleException("Unexpected ELF class: $path")
+    def machine = header.getShort(18)
+    if (machine != (path.contains('/arm64-v8a/') ? 183 : 62)) throw new GradleException("Wrong architecture: $path")
+    def offset = header.getLong(32) as int
+    def stride = header.getShort(54)
+    def count = header.getShort(56)
+    for (int i = 0; i < count; i++, offset += stride) {
+        if (header.getInt(offset) != 1) continue
+        if (header.getLong(offset + 48) < 16384 ||
+            (header.getLong(offset + 8) - header.getLong(offset + 16)) % 16384 != 0) {
+            throw new GradleException("Not aligned for 16 KiB pages: $path")
+        }
+    }
+    return true
+}
+
+def targets = android.defaultConfig.ndk.abiFilters.toList()
+tasks.register('verifyReleaseApk') {
+    dependsOn 'assembleRelease'
+    doLast {
+        def binary = layout.buildDirectory.file('outputs/apk/release/app-release-unsigned.apk').get().asFile
+        new ZipFile(binary).withCloseable { apk ->
+            if (!apk.getEntry('assets/yt-dlp')) throw new GradleException('Missing yt-dlp')
+            targets.each { abi ->
+                def root = "lib/$abi/"
+                ['python', 'python.zip', 'ffmpeg', 'ffmpeg.zip', 'ffprobe', 'qjs'].each { component ->
+                    if (!apk.getEntry(root + "lib${component}.so")) throw new GradleException("Missing $abi/$component")
+                }
+                if (abi == 'armeabi-v7a') return
+                def checked = 0
+                apk.entries().each { entry ->
+                    if (!entry.name.startsWith(root)) return
+                    apk.getInputStream(entry).withCloseable { stream ->
+                        if (entry.name.endsWith('.zip.so')) {
+                            new ZipInputStream(stream).withCloseable { nested ->
+                                def file
+                                while ((file = nested.nextEntry) != null) {
+                                    if (file.name.contains('.so') && verifyElf(entry.name + '/' + file.name, nested)) checked++
+                                }
+                            }
+                        } else if (verifyElf(entry.name, stream)) checked++
+                    }
+                }
+                if (checked < 80) throw new GradleException("Incomplete native libraries for $abi")
+                logger.lifecycle("$abi: $checked ELF files ready for 16 KiB pages")
+            }
+        }
+    }
+}

@@ -1,0 +1,178 @@
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+import org.apache.commons.compress.archivers.ar.ArArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
+import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
+import org.apache.commons.compress.archivers.zip.ZipFile as UnixZip
+import org.tukaani.xz.XZInputStream
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies {
+        classpath 'org.apache.commons:commons-compress:1.28.0'
+        classpath 'org.tukaani:xz:1.10'
+    }
+}
+
+// Only package the Android executables and their runtimes. The wrapper's old
+// yt-dlp, shell-based cancellation and unrelated Java dependencies stay out.
+def expected = [
+    library: '579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef',
+    ffmpeg: '0a87ffa6cf912b0fe76c1a99b9107f543ee2f247935fae2c71f0822eb7bc5f49',
+    ytdlp: '64dc23fcd1838b1c085d20b4e60c63add7d8847f93348f58f28dc91ddf9a07cf',
+    aarch64: '8ba7fcfadd1a9957a7632c6407d6ef3e41d34dbd96a41769b245592ed4559045',
+    x86_64: '3274f3b6b3b765ed5cfb3d33cf309a2222de7766ad53f0eaefcbe89563f2f7a3'
+]
+def verify = { File binary, String hash ->
+    def sha = MessageDigest.getInstance('SHA-256')
+    binary.eachByte(65536) { buffer, size -> sha.update(buffer, 0, size) }
+    if (sha.digest().encodeHex().toString() != hash) {
+        throw new GradleException("Wrong SHA-256 for $binary")
+    }
+}
+def fetch = { String name, String url, String digest ->
+    def local = new File(gradle.gradleUserHomeDir, "caches/kava/$name")
+    if (!local.exists()) {
+        if (gradle.startParameter.offline) throw new GradleException("Missing cached file: $name")
+        local.parentFile.mkdirs()
+        def partial = File.createTempFile(name, '.tmp', local.parentFile)
+        try {
+            def connection = new URL(url).openConnection()
+            connection.connectTimeout = 20000
+            connection.readTimeout = 60000
+            connection.inputStream.withCloseable { input -> partial.withOutputStream { it << input } }
+            verify(partial, digest)
+            if (!partial.renameTo(local) && !local.exists()) throw new GradleException("Could not cache $name")
+        } finally { partial.delete() }
+    }
+    verify(local, digest)
+    return local
+}
+
+// FFmpeg 0.18.1 includes five 4 KiB-aligned WebP libraries in a nested ZIP.
+// Replace just those files with 16 KiB builds of the same ABI. Preserve the
+// other entries verbatim, including the Unix symlinks for SONAME resolution.
+def alignWebp = { String arch, File archive, File output ->
+    def name = "libwebp_1.6.0.0.0.1+really1.6.0_${arch}.deb"
+    def deb = fetch(name, "https://packages.termux.dev/apt/termux-main/pool/main/libw/libwebp/$name", expected[arch])
+    def replacements = [:]
+    new ArArchiveInputStream(deb.newInputStream()).withCloseable { ar ->
+        def member
+        while ((member = ar.nextEntry) != null) {
+            if (member.name != 'data.tar.xz') continue
+            new TarArchiveInputStream(new XZInputStream(ar)).withCloseable { tar ->
+                def item
+                while ((item = tar.nextEntry) != null) {
+                    def file = item.name.tokenize('/').last()
+                    if (item.isFile() && (file ==~ /lib(webp(decoder|demux|mux)?|sharpyuv)\.so/)) {
+                        replacements['usr/lib/' + file] = tar.readAllBytes()
+                    }
+                }
+            }
+            break
+        }
+    }
+    if (replacements.size() != 5) throw new GradleException("Unexpected WebP libraries in $name: ${replacements.keySet()}")
+    UnixZip.builder().setFile(archive).get().withCloseable { original ->
+        new ZipArchiveOutputStream(output).withCloseable { patched ->
+            original.copyRawEntries(patched, { e -> !replacements.containsKey(e.name) })
+            replacements.each { path, data ->
+                def entry = new ZipArchiveEntry(path)
+                entry.time = 0L
+                entry.unixMode = 0100644
+                patched.putArchiveEntry(entry)
+                patched.write(data)
+                patched.closeArchiveEntry()
+            }
+        }
+    }
+}
+
+def bundledTools = tasks.register('bundleKavaTools') {
+    def libDir = layout.buildDirectory.dir('generated/kava/lib')
+    inputs.files configurations.nativeTools
+    inputs.property 'hashes', expected
+    outputs.dir libDir
+    doLast {
+        configurations.nativeTools.files.each { aar ->
+            verify(aar, expected[aar.name.split('-')[0]])
+            new ZipFile(aar).withCloseable { archive ->
+                archive.entries().each { entry ->
+                    if (entry.name ==~ /jni\/[a-z0-9_-]+\/lib(python|ffmpeg|ffprobe|qjs)(\.zip)?\.so/) {
+                        def out = new File(libDir.get().asFile, entry.name.substring(4))
+                        out.parentFile.mkdirs()
+                        def cpu = ['arm64-v8a':'aarch64', 'x86_64':'x86_64'][out.parentFile.name]
+                        def patch = cpu && out.name == 'libffmpeg.zip.so'
+                        def raw = patch ? new File(temporaryDir, cpu + '.zip') : out
+                        archive.getInputStream(entry).withCloseable { input -> raw.withOutputStream { it << input } }
+                        if (patch) alignWebp(cpu, raw, out)
+                    }
+                }
+            }
+        }
+    }
+}
+
+def bundledEngine = tasks.register('bundleKavaEngine') {
+    def engine = layout.buildDirectory.file('generated/kava/assets/yt-dlp')
+    inputs.property 'version', ytDlpRelease
+    inputs.property 'sha256', expected.ytdlp
+    outputs.file engine
+    doLast {
+        def dest = engine.get().asFile
+        dest.parentFile.mkdirs()
+        def local = fetch("yt-dlp-${ytDlpRelease}",
+            "https://github.com/yt-dlp/yt-dlp/releases/download/${ytDlpRelease}/yt-dlp", expected.ytdlp)
+        dest.bytes = local.bytes
+    }
+}
+
+// Reuse the original SVG geometry, including the same light lettering as
+// the Windows sidebar. Keep a separate adaptive foreground for the launcher.
+def brandResources = tasks.register('generateKavaBrand') {
+    def assets = rootProject.file('../src/assets')
+    def dest = layout.buildDirectory.dir('generated/kava/res')
+    inputs.files new File(assets, 'Kava logo.svg'), new File(assets, 'KavaLeafIcon.svg'), new File(assets, 'hibiscus.webp')
+    outputs.dir dest
+    doLast {
+        def drawable = new File(dest.get().asFile, 'drawable-nodpi')
+        drawable.mkdirs()
+        new File(drawable, 'hibiscus.webp').bytes = new File(assets, 'hibiscus.webp').bytes
+        def logo = new XmlSlurper(false, false).parse(new File(assets, 'Kava logo.svg'))
+        def leaf = new XmlSlurper(false, false).parse(new File(assets, 'KavaLeafIcon.svg'))
+        def vector = { name, w, h, vw, vh, paths ->
+            new File(drawable, name + '.xml').text = """
+                <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                    xmlns:aapt="http://schemas.android.com/aapt"
+                    android:width="${w}dp" android:height="${h}dp"
+                    android:viewportWidth="$vw" android:viewportHeight="$vh">$paths</vector>
+            """.trim()
+        }
+        def mark = logo.'**'.findAll { it.name() == 'path' }.collect { p ->
+            def style = p.@class.text()
+            def color = [st2:'#fffaf0', st3:'#a7f167', st5:'#7fda5c'][style]
+            def start = '<path android:pathData="' + p.@d.text() + '"'
+            if (color) return start + ' android:fillColor="' + color + '"/>'
+            if (style == 'st4') return start + ' android:strokeWidth="0.99" android:strokeColor="#49a140"/>'
+            def g = logo.defs.linearGradient[style == 'st1' ? 0 : 1]
+            return start + """>
+                <aapt:attr name="android:fillColor">
+                    <gradient android:startX="${g.@x1}" android:startY="${g.@y1}"
+                        android:endX="${g.@x2}" android:endY="${g.@y2}"
+                        android:startColor="${g.stop[0].@'stop-color'}" android:endColor="${g.stop[1].@'stop-color'}"/>
+                </aapt:attr></path>"""
+        }.join('')
+        vector('kava_wordmark', 123, 45, 909.42, 332.54, mark)
+        def icon = leaf.path.collect { p ->
+            '<path android:pathData="' + p.@d.text() + '" ' +
+                (p.@fill.text() ? 'android:fillColor="' + p.@fill.text() + '"/>' :
+                  'android:strokeWidth="0.75" android:strokeColor="#49a140"/>')
+        }.join('')
+        vector('kava_leaf', 36, 41, 180, 206, icon)
+        vector('launcher_leaf', 108, 108, 360, 360,
+            '<group android:translateX="94" android:translateY="77">' + icon + '</group>')
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn bundledTools, bundledEngine, brandResources }

@@ -18,6 +18,7 @@ yarn.lock
 # Local development artifacts
 /.playwright-cli/
 /output/playwright/
+/output/android/
 /recovered_local_work/
 /npm.cmd
 /tauri*.log
