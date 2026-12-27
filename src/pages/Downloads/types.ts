@@ -4,6 +4,7 @@ export type LicenseLabel = 'Creative Commons' | 'Standard' | 'Unknown';
 
 export interface PlaylistEntrySummary {
   videoId: string;
+  audioIssue?: 'music' | 'missing';
   url: string;
   title: string;
   uploader?: string;

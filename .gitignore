@@ -16,6 +16,7 @@ yarn.lock
 !/src-tauri/bin/.gitkeep
 
 # Local development artifacts
+/.codex-attachments/
 /.playwright-cli/
 /output/playwright/
 /output/android/

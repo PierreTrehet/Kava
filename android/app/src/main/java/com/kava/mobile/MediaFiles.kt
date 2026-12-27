@@ -71,9 +71,28 @@ class MediaFiles(private val app: Kava) {
      * Copy into an invisible row. Store its URI before the copy so interrupted publications can be
      * reconciled without creating duplicates on restart.
      */
-    suspend fun publish(media: Media, file: File, info: Candidate) =
+    suspend fun publish(media: Media, source: File, info: Candidate) =
         withContext(Dispatchers.IO) {
             val kind = media.kind
+            val story = Links.instagramStory(media.url) || Links.instagramCollection(media.url)
+            val file =
+                if (story && kind == Kind.VIDEO && !source.extension.equals("mp4", ignoreCase = true)) {
+                    val folder = directory(media.id)
+                    check(source.parentFile == folder)
+                    File(folder, "story.mp4").also { app.engine.remuxStory(source, it) }
+                } else source
+            if (story) {
+                try {
+                    app.engine.verifyStorySound(file, kind == Kind.VIDEO)
+                } catch (error: KavaError) {
+                    // A retry must not reuse this failed output via --no-overwrites.
+                    if (error.message == STORY_NO_SOUND && source.parentFile == directory(media.id)) {
+                        source.delete()
+                        if (file != source) file.delete()
+                    }
+                    throw error
+                }
+            }
             val ext = file.extension.lowercase()
             val title = info.title.ifEmpty { media.title }
             val name = "${safeName(title).ifBlank { "Kava" }}.$ext"

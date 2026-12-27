@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Akun terhubung",
+    "login": "Masuk ke Instagram",
+    "again": "Coba lagi dengan sesi Instagram saya",
+    "silent": "Cerita dikecualikan karena audio tidak tersedia · {{count}}",
+    "missingAudio": "Audio tidak tersedia",
+    "music": "Musik ditambahkan di Instagram",
+    "musicNotice": "Cerita ini berisi musik yang ditambahkan di Instagram. Kava tidak dapat menyimpan audio tersebut bersama video.",
+    "withSound": "Video dengan suara",
+    "noSound": "Tidak ada trek audio yang dapat digunakan. Kava tidak menyimpan cerita tanpa suara.",
+    "logout": "Putuskan Instagram",
+    "wait": "Sedang masuk…",
+    "hint": "Sesi lokal untuk cerita video, reel, dan postingan Instagram.",
+    "error": "Sesi Instagram tidak dapat dibuka. Coba lagi.",
+    "unavailable": "Video Instagram tidak tersedia. Periksa koneksi dan akses akun. Cerita mungkin sudah kedaluwarsa atau hanya berisi foto.",
+    "all": "Semua cerita video yang tersedia",
+    "single": "Kembali ke cerita yang dibagikan"
+  },
+  "framing": {
+    "fill": "Penuhi layar",
+    "fit": "Tampilkan seluruh video"
+  },
+  "playlistBrowser": {
+    "search": "Playlist, judul, atau artis…",
+    "all": "Semua",
+    "mixed": "Campuran",
+    "recent": "Terakhir diubah",
+    "name": "Nama A–Z",
+    "size": "Jumlah trek",
+    "duration": "Durasi",
+    "pin": "Sematkan",
+    "unpin": "Lepas sematan",
+    "current": "Kembali ke trek saat ini",
+    "empty": "Kosong",
+    "paused": "Dijeda"
+  },
   "manager": {
     "parallel": "Unduhan bersamaan",
     "preferred": "Format pilihan",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "Sumber menolak aliran (403). Coba lagi nanti atau perbarui yt-dlp.",
       "FORMAT_UNAVAILABLE": "Format tidak tersedia. Analisis ulang tautan.",
+      "AUDIO_UNAVAILABLE": "Audio tidak tersedia.",
       "FFMPEG_BLOCKED": "FFmpeg gagal dimulai. Periksa FFmpeg dan FFprobe di Pengaturan.",
       "FFPROBE_MISSING": "FFprobe tidak ada atau diblokir. Pasang bersama FFmpeg.",
       "PLAYLIST_INCOMPLETE": "Daftar putar belum lengkap. Coba lagi untuk mengunduh item yang belum ada.",

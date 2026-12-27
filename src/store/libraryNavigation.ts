@@ -2,7 +2,8 @@ import { create } from 'zustand';
 
 type Section = 'media' | 'playlists' | 'folders' | 'conversions' | 'listening';
 export type Destination =
-  | { type: 'playlist' | 'folder'; id: string }
+  | { type: 'playlist'; id: string; reveal?: string }
+  | { type: 'folder'; id: string }
   | { type: Section | 'favorites' | 'newPlaylist' | 'newFolder' | 'back' };
 
 type Scope = {
@@ -14,6 +15,8 @@ type Navigation = Scope & {
   section: Section;
   creator: 'playlist' | 'folder' | null;
   revision: number;
+  reveal?: { id: string };
+  revealTrack: (id?: string) => void;
   go: (target: Destination) => void;
   filter: (scope: Partial<Scope>) => void;
   closeCreator: () => void;
@@ -32,7 +35,8 @@ export const useLibraryNavigation = create<Navigation>((set) => ({
   section: 'media',
   creator: null,
   revision: 0,
-  filter: (scope) => set(scope),
+  revealTrack: (id) => set({ reveal: id ? { id } : undefined }),
+  filter: (scope) => set({ ...scope, reveal: undefined }),
   closeCreator: () => set({ creator: null }),
   go: (target) =>
     set((state) => {
@@ -58,11 +62,16 @@ export const useLibraryNavigation = create<Navigation>((set) => ({
             state.onlyFavorites === scope.onlyFavorites &&
             state.activeFolderId === scope.activeFolderId &&
             state.activePlaylistId === scope.activePlaylistId;
+          const reveal =
+            target.type === 'playlist' && target.reveal
+              ? { id: target.reveal }
+              : undefined;
           return {
             ...scope,
+            reveal,
             section: 'media',
             creator: null,
-            revision: state.revision + Number(!same)
+            revision: state.revision + Number(!same || !!reveal)
           };
         }
       }

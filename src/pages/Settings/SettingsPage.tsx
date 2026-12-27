@@ -1,3 +1,4 @@
+import { InstagramAccount } from '@/components/InstagramAccount';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -951,6 +952,9 @@ export function SettingsPage({
               }))}
               onSelect={(parallelDownloads) => change({ parallelDownloads })}
             />
+            <div className="pref-divider" />
+            <h2 className="k-subtitle">{t('instagram.accounts')}</h2>
+            <InstagramAccount />
             <div className="pref-divider" />
             <h2 className="k-subtitle">{t('preferences.paths')}</h2>
             {paths.map(({ field, kind, path, Icon }) => (

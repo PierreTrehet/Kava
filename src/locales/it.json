@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Account collegati",
+    "login": "Accedi a Instagram",
+    "again": "Riprova con la mia sessione Instagram",
+    "silent": "Storie escluse perché l’audio non è disponibile · {{count}}",
+    "missingAudio": "Audio non disponibile",
+    "music": "Musica aggiunta su Instagram",
+    "musicNotice": "Questa storia contiene musica aggiunta su Instagram. Kava non può salvare questa traccia insieme al video.",
+    "withSound": "Video con audio",
+    "noSound": "Nessuna traccia audio utilizzabile. Kava non salva storie senza audio.",
+    "logout": "Disconnetti Instagram",
+    "wait": "Accesso in corso…",
+    "hint": "Sessione locale per storie video, reel e post di Instagram.",
+    "error": "Impossibile aprire la sessione Instagram. Riprova.",
+    "unavailable": "Video Instagram non disponibile. Verifica la connessione e i permessi dell’account. La storia potrebbe essere scaduta o contenere solo una foto.",
+    "all": "Tutte le storie video disponibili",
+    "single": "Torna alla storia condivisa"
+  },
+  "framing": {
+    "fill": "Riempi schermo",
+    "fit": "Mostra tutto il video"
+  },
+  "playlistBrowser": {
+    "search": "Playlist, titolo o artista…",
+    "all": "Tutte",
+    "mixed": "Miste",
+    "recent": "Modificate di recente",
+    "name": "Nome A–Z",
+    "size": "Numero di brani",
+    "duration": "Durata",
+    "pin": "Fissa",
+    "unpin": "Sblocca dall’alto",
+    "current": "Torna al brano corrente",
+    "empty": "Vuota",
+    "paused": "In pausa"
+  },
   "manager": {
     "parallel": "Download simultanei",
     "preferred": "Formato preferito",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "La sorgente ha rifiutato il flusso (403). Riprova più tardi o aggiorna yt-dlp.",
       "FORMAT_UNAVAILABLE": "Formato non disponibile. Analizza di nuovo il link.",
+      "AUDIO_UNAVAILABLE": "Audio non disponibile.",
       "FFMPEG_BLOCKED": "Avvio di FFmpeg non riuscito. Verifica FFmpeg e FFprobe nelle impostazioni.",
       "FFPROBE_MISSING": "FFprobe assente o bloccato. Installalo accanto a FFmpeg.",
       "PLAYLIST_INCOMPLETE": "La playlist è incompleta. Riprova a scaricare gli elementi mancanti.",

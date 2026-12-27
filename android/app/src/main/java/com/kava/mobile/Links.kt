@@ -13,6 +13,73 @@ object Links {
     private val pattern = Regex("""(?i)https?://[^\s<>"«»]+""")
     internal val videoId = Regex("[A-Za-z0-9_-]{11}")
 
+    // A single shared story must never expand into the author's entire story tray.
+    private val storyPath = Regex("/stories/([A-Za-z0-9_.]+)/[0-9]+/?")
+    private val postPath = Regex("/(?:p|reel|tv)/[A-Za-z0-9_-]+/?")
+
+    internal fun instagramOrigin(url: URI) =
+        url.scheme.equals("https", true) &&
+            url.host?.lowercase() in setOf("www.instagram.com", "instagram.com") &&
+            url.rawUserInfo == null && url.port in setOf(-1, 443)
+
+    private fun story(url: URI): Boolean {
+        if (!instagramOrigin(url)) return false
+        val user = storyPath.matchEntire(url.rawPath)?.groupValues?.get(1) ?: return false
+        return user !in setOf("highlights", ".", "..")
+    }
+
+    fun instagramStory(link: String) = runCatching { story(URI(link)) }.getOrDefault(false)
+
+    fun storyCollection(link: String): String? {
+        if (!instagramStory(link)) return null
+        return "https://www.instagram.com/stories/${URI(link).rawPath.split('/')[2]}/"
+    }
+
+    private val collectionPath = Regex("/stories/([A-Za-z0-9_.]+)/?")
+    private val highlightPath = Regex("/stories/highlights/[0-9]+/?")
+    private val storyCode = Regex("[A-Za-z0-9_-]{1,11}")
+
+    fun instagramHighlight(link: String) = runCatching {
+        val url = URI(link)
+        instagramOrigin(url) && highlightPath.matches(url.rawPath)
+    }.getOrDefault(false)
+
+    // A highlight has only one public URL. Keep the selected ID in a local fragment so it
+    // survives a restart. normalize() strips the fragment before any network request.
+    internal fun highlightItem(link: String): String? {
+        val code = link.substringAfter("#kava-story=", "")
+        return code.takeIf { storyCode.matches(it) && instagramHighlight(link) }
+    }
+
+    fun instagramCollection(link: String) = runCatching {
+        val url = URI(link)
+        val user = collectionPath.matchEntire(url.rawPath)?.groupValues?.get(1)
+        instagramOrigin(url) && (highlightPath.matches(url.rawPath) ||
+            user != null && user !in setOf("highlights", ".", ".."))
+    }.getOrDefault(false)
+
+    // yt-dlp exposes the base-64 shortcode, not the stable numeric story URL.
+    // Never use a position for an expiring collection: the next item can take its place.
+    internal fun storyLink(collection: String, code: String): String? {
+        if (!instagramCollection(collection) || !storyCode.matches(code)) return null
+        val base = normalize(collection) ?: return null
+        if (instagramHighlight(base)) return "${base}#kava-story=$code"
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        var id = 0L
+        for (c in code) {
+            val digit = alphabet.indexOf(c)
+            if (digit < 0 || id > (Long.MAX_VALUE - digit) / 64L) return null
+            id = id * 64 + digit
+        }
+        return if (id > 0) "$base$id/" else null
+    }
+
+    fun instagramMedia(link: String) =
+        runCatching {
+            val url = URI(link)
+            story(url) || instagramCollection(link) || (instagramOrigin(url) && postPath.matches(url.rawPath))
+        }.getOrDefault(false)
+
     /** Only an individual YouTube video can be replayed or opened in the official player. */
     fun youTubeId(input: String): String? {
         val uri = URI(normalize(input) ?: return null)
@@ -64,6 +131,7 @@ object Links {
                 url.port == 0
         )
             return null
+        if (story(url) || instagramCollection(text)) return "https://www.instagram.com${url.rawPath.trimEnd('/')}/"
         val parts = url.rawQuery.orEmpty().split('&')
         val single =
             (host == "youtu.be" && url.path.length > 1) ||
@@ -85,6 +153,7 @@ object Links {
     }
 
     fun key(text: String): String {
+        if (highlightItem(text) != null) return text
         val url = runCatching { URI(text) }.getOrNull() ?: return text
         val host = url.host?.lowercase() ?: return text
         if (host.isYouTube()) {

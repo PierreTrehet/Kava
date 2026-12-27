@@ -27,6 +27,7 @@ import {
   probeOnStartup
 } from '@/lib/platformChecks';
 import { useQueueStore } from '@/store/queueStore';
+import { usePlaylistStore } from '@/store/playlistStore';
 import { useRuntimeHealthStore } from '@/store/runtimeHealthStore';
 import { i18n, setAppLanguage } from '@/lib/i18n';
 import { librarySource } from '@/lib/sourceLabels';
@@ -104,14 +105,34 @@ function App() {
   const [activeView, setActiveView] = useState<AppView>(() =>
     isTauriApp() ? 'downloads' : resolveBrowserView(window.location.hash)
   );
+  const navigate = useCallback((view: AppView) => {
+    const video = useVideoStore.getState();
+    if (video.current && video.mode === 'viewer') video.setMode('bar');
+    setActiveView(view);
+  }, []);
+  const videoOpen = useVideoStore((state) => Boolean(state.current));
+  const videoForeground = useVideoStore(
+    (state) => Boolean(state.current) && state.mode === 'viewer'
+  );
   const [queueOpen, setQueueOpen] = useState(false);
   const showQueue = useCallback(() => setQueueOpen(true), []);
+  useEffect(() => {
+    if (videoForeground) setQueueOpen(false);
+  }, [videoForeground]);
   const showCurrent = useCallback(() => {
+    const video = useVideoStore.getState();
+    if (video.current) {
+      if (document.pictureInPictureElement)
+        void document.exitPictureInPicture().catch(() => undefined);
+      video.setMode('viewer');
+      setQueueOpen(false);
+      return;
+    }
     useLibraryNavigation.getState().go({ type: 'listening' });
-    setActiveView('library');
+    navigate('library');
     setQueueOpen(false);
-  }, []);
-  const goToDownloads = useCallback(() => setActiveView('downloads'), []);
+  }, [navigate]);
+  const goToDownloads = useCallback(() => navigate('downloads'), [navigate]);
   useEffect(() => {
     void useFavoriteStore
       .getState()
@@ -126,31 +147,18 @@ function App() {
   const [systemRequest, setSystemRequest] = useState(0);
   const [downloadsRequest, setDownloadsRequest] = useState(0);
   const openDownloadSettings = useCallback(() => {
-    setActiveView('settings');
+    navigate('settings');
     setDownloadsRequest((value) => value + 1);
-  }, []);
+  }, [navigate]);
   const openTools = useCallback(() => {
-    setActiveView('settings');
+    navigate('settings');
     setSystemRequest((value) => value + 1);
-  }, []);
+  }, [navigate]);
   const completedDownloadIdsRef = useRef<Set<string> | null>(null);
   const completedConversionIdsRef = useRef<Set<string> | null>(null);
 
-  const videoOpen = useVideoStore((state) => Boolean(state.current));
-  const videoForeground = useVideoStore(
-    (state) => Boolean(state.current) && !state.floating
-  );
-  const navigate = useCallback((view: AppView) => {
-    const video = useVideoStore.getState();
-    if (video.current && !video.floating) video.close();
-    setActiveView(view);
-  }, []);
   const currentPlaybackId = usePlayerStore((state) => state.currentId);
-  const mini = useMiniPlayer(
-    Boolean(currentPlaybackId),
-    videoOpen,
-    videoForeground
-  );
+  const mini = useMiniPlayer(Boolean(currentPlaybackId), videoOpen);
   const hydrateLibrary = useLibraryStore((state) => state.hydrate);
   const libraryReady = useLibraryStore((state) => state.hydrated);
   const needsRescan = useLibraryStore((state) => state.needsRescan);
@@ -216,18 +224,13 @@ function App() {
               active={activeView === 'settings'}
               onManageFolders={() => {
                 useLibraryNavigation.getState().go({ type: 'folders' });
-                setActiveView('library');
+                navigate('library');
               }}
               systemRequest={systemRequest}
               downloadsRequest={downloadsRequest}
             />
           </Suspense>
         </div>
-      )}
-      {videoOpen && (
-        <Suspense fallback={fallback}>
-          <VideoPlayer />
-        </Suspense>
       )}
     </div>
   );
@@ -260,14 +263,14 @@ function App() {
     }
 
     const handleHashChange = () => {
-      setActiveView(resolveBrowserView(window.location.hash));
+      navigate(resolveBrowserView(window.location.hash));
     };
 
     window.addEventListener('hashchange', handleHashChange);
     return () => {
       window.removeEventListener('hashchange', handleHashChange);
     };
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     if (isTauriApp()) {
@@ -325,6 +328,11 @@ function App() {
     );
     completedDownloadIdsRef.current = completedIds;
     if (newCompletedJobs.length > 0) {
+      if (newCompletedJobs.some((job) => job.playlist_total)) {
+        void usePlaylistStore.getState().refresh().catch((error) => {
+          console.error('app: failed to refresh downloaded playlists', error);
+        });
+      }
       for (const job of newCompletedJobs) {
         const entry = createLibraryEntryFromDownloadJob(job);
         // A single completed download already carries every display field.
@@ -407,6 +415,13 @@ function App() {
         activeView={activeView}
         onNavigate={navigate}
         videoForeground={videoForeground}
+        video={
+          videoOpen && (
+            <Suspense fallback={fallback}>
+              <VideoPlayer />
+            </Suspense>
+          )
+        }
         mini={mini.useNativeFrame}
         content={content}
         footerPlayer={

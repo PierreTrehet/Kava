@@ -83,6 +83,15 @@ pub(crate) fn download_url(raw: &str, single: bool) -> Result<String, String> {
     {
         return Err("Invalid URL".into());
     }
+    if matches!(
+        crate::instagram::media(url.as_str()),
+        Some(crate::instagram::Media::Story | crate::instagram::Media::Collection)
+    ) {
+        url.set_query(None);
+        url.set_fragment(None);
+        let _ = url.set_host(Some("www.instagram.com"));
+        url.set_path(&format!("{}/", url.path().trim_end_matches('/')));
+    }
     let host = url.host_str().unwrap_or_default();
     if single
         && (host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be")
@@ -377,6 +386,10 @@ pub struct PlaylistInfo {
 #[derive(Debug, Serialize)]
 pub struct PlaylistEntryInfo {
     pub id: String,
+    #[serde(skip)]
+    pub formats: Vec<MediaFormat>,
+    #[serde(rename = "audioIssue", skip_serializing_if = "Option::is_none")]
+    pub audio_issue: Option<&'static str>,
     pub title: String,
     pub url: String,
     #[serde(rename = "durationSec")]
@@ -408,7 +421,8 @@ pub async fn analyze_url(app: AppHandle, mut payload: AnalyzeUrlPayload) -> Anal
             && (url.path() == "/watch" || url.path().starts_with("/shorts/") || host == "youtu.be")
             && !url.query_pairs().any(|(k, _)| k == "list")
     });
-    let inspection = if single_video {
+    let instagram = crate::instagram::media(&payload.url);
+    let inspection = if single_video || instagram == Some(crate::instagram::Media::Story) {
         Ok(media::Inspection::Incomplete)
     } else {
         media::inspect_playlist(&app, &payload.url).await
@@ -424,10 +438,57 @@ pub async fn analyze_url(app: AppHandle, mut payload: AnalyzeUrlPayload) -> Anal
             };
         }
         Ok(media::Inspection::Single(value)) => Ok(value),
+        Err(error) if instagram == Some(crate::instagram::Media::Collection) => Err(error),
+        _ if instagram == Some(crate::instagram::Media::Collection) => {
+            // A successful extraction can yield no videos (a photo-only highlight).
+            return AnalyzeUrlResponse {
+                ok: false,
+                meta: None,
+                playlist: None,
+                reason: Some("INSTAGRAM_EMPTY".into()),
+            };
+        }
         _ => media::analyze_with_ytdlp(&app, &payload.url).await,
     };
     match analysis {
         Ok(value) => match map_meta(&payload.url, &value) {
+            Some(meta)
+                if instagram == Some(crate::instagram::Media::Story)
+                    && meta
+                        .formats
+                        .iter()
+                        .any(|f| matches!(f.kind, MediaFormatKind::Video))
+                    && !meta.formats.iter().any(|f| {
+                        matches!(
+                            f.kind,
+                            MediaFormatKind::Audio | MediaFormatKind::Progressive
+                        )
+                    }) =>
+            {
+                AnalyzeUrlResponse {
+                    ok: false,
+                    meta: None,
+                    playlist: None,
+                    reason: Some("AUDIO_UNAVAILABLE".into()),
+                }
+            }
+            Some(meta)
+                if instagram == Some(crate::instagram::Media::Story)
+                    && (value.get("entries").is_some()
+                        || !meta.formats.iter().any(|f| {
+                            matches!(
+                                f.kind,
+                                MediaFormatKind::Progressive | MediaFormatKind::Video
+                            )
+                        })) =>
+            {
+                AnalyzeUrlResponse {
+                    ok: false,
+                    meta: None,
+                    playlist: None,
+                    reason: Some("INSTAGRAM_UNAVAILABLE".into()),
+                }
+            }
             Some(meta) => AnalyzeUrlResponse {
                 ok: true,
                 meta: Some(meta),
@@ -448,7 +509,21 @@ pub async fn analyze_url(app: AppHandle, mut payload: AnalyzeUrlPayload) -> Anal
                 ok: false,
                 meta: None,
                 playlist: None,
-                reason: Some(format!("YTDLP_ERROR: {}", error)),
+                reason: Some(
+                    if instagram.is_some()
+                        && error.to_string().contains("KAVA_AUDIO_UNAVAILABLE_MUSIC")
+                    {
+                        "INSTAGRAM_MUSIC".into()
+                    } else if instagram.is_some()
+                        && error.to_string().contains("KAVA_AUDIO_UNAVAILABLE")
+                    {
+                        "AUDIO_UNAVAILABLE".into()
+                    } else if instagram.is_some() {
+                        "INSTAGRAM_UNAVAILABLE".into()
+                    } else {
+                        format!("YTDLP_ERROR: {}", error)
+                    },
+                ),
             }
         }
     }
@@ -495,6 +570,8 @@ pub struct EnqueueDownloadPlaylist {
 
 #[derive(Debug, Deserialize)]
 pub struct EnqueueDownloadPlaylistEntry {
+    #[serde(rename = "videoId")]
+    pub video_id: Option<String>,
     pub uploader: Option<String>,
     #[serde(rename = "durationSec")]
     pub duration_sec: Option<u64>,
@@ -545,6 +622,35 @@ pub async fn enqueue_download(
     state: State<'_, AppState>,
     payload: EnqueueDownloadPayload,
 ) -> Result<EnqueueDownloadResponse, String> {
+    enqueue_part(app, state, payload, None).await
+}
+
+// A story can move while the viewer is open. Only the ID from an analysed
+// Chrome ticket can select one story without creating a desktop playlist.
+pub(crate) fn post_selection(
+    instagram: Option<crate::instagram::Media>,
+    part: Option<u32>,
+    video_id: Option<&str>,
+) -> Result<Option<String>, String> {
+    use crate::instagram::Media;
+    match (instagram, part) {
+        (_, Some(0)) | (Some(Media::Story), Some(_)) | (Some(Media::Collection), None) => {
+            Err("Invalid story scope".into())
+        }
+        (Some(Media::Collection), Some(_)) => {
+            crate::instagram::selection(std::iter::once(video_id)).map(Some)
+        }
+        _ => Ok(part.map(|index| index.to_string())),
+    }
+}
+
+// A single track from a multi-video post remains an independent library item.
+pub(crate) async fn enqueue_part(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    payload: EnqueueDownloadPayload,
+    part: Option<u32>,
+) -> Result<EnqueueDownloadResponse, String> {
     let EnqueueDownloadPayload {
         url,
         source: payload_source,
@@ -573,10 +679,23 @@ pub async fn enqueue_download(
         .map(|list| list.entries.len())
         .unwrap_or(0);
 
-    let playlist_items_arg = playlist
-        .as_ref()
-        .map(|list| playlist_selection(list.entries.iter().map(|entry| entry.index)))
-        .transpose()?;
+    let instagram = crate::instagram::media(&url);
+    let playlist_items_arg = match (instagram, &playlist) {
+        (_, None) => post_selection(
+            instagram,
+            part,
+            meta.as_ref().and_then(|m| m.video_id.as_deref()),
+        )?,
+        (Some(crate::instagram::Media::Story), Some(_)) => return Err("Invalid story scope".into()),
+        (Some(crate::instagram::Media::Collection), Some(list)) => {
+            Some(crate::instagram::selection(
+                list.entries.iter().map(|entry| entry.video_id.as_deref()),
+            )?)
+        }
+        (_, Some(list)) => Some(playlist_selection(
+            list.entries.iter().map(|entry| entry.index),
+        )?),
+    };
 
     tracing::info!(
         target = "kava",
@@ -595,9 +714,18 @@ pub async fn enqueue_download(
     let id = Uuid::new_v4().to_string();
     let mut job = DownloadJob::new(id.clone(), url.clone(), source, target.clone());
     job.audio_fmt = audio_fmt.clone();
-    job.video_fmt = video_fmt.clone();
+    job.video_fmt = if matches!(target, TargetKind::Video)
+        && matches!(
+            instagram,
+            Some(crate::instagram::Media::Story | crate::instagram::Media::Collection)
+        ) {
+        Some(VideoFormat::Mp4)
+    } else {
+        video_fmt
+    };
     job.webpage_url = Some(url.clone());
     job.fmt = format_id.clone();
+    job.playlist_items = playlist_items_arg;
 
     if let Some(ref meta) = meta {
         job.video_id = meta.video_id.clone();
@@ -642,11 +770,8 @@ pub async fn enqueue_download(
                 .or_else(|| playlist.uploader.clone())
                 .or_else(|| meta.as_ref().and_then(|m| m.uploader.clone()));
         }
-        if job.title.is_none() {
-            job.title = playlist.title.clone();
-        }
-        if let Some(ref items) = playlist_items_arg {
-            job.playlist_items = Some(items.clone());
+        if let Some(title) = playlist.title.as_deref().filter(|t| !t.trim().is_empty()) {
+            job.title = Some(title.to_owned());
         }
     }
 
@@ -1385,6 +1510,136 @@ fn discover_files(
     results
 }
 
+fn cached_files_by_path(state: &AppState) -> anyhow::Result<HashMap<String, LibraryCacheRecord>> {
+    Ok(state
+        .cached_library_items()?
+        .into_iter()
+        .map(|record| {
+            (
+                normalize_path_str(&record.path).to_ascii_lowercase(),
+                record,
+            )
+        })
+        .collect())
+}
+
+fn downloaded_playlist_id(raw: &str) -> anyhow::Result<String> {
+    let mut url = url::Url::parse(raw)?;
+    url.set_fragment(None);
+    let mut key = url.to_string();
+    if infer_source_from_url(raw) == Some("youtube") {
+        if let Some((_, list)) = url
+            .query_pairs()
+            .find(|(k, v)| k == "list" && !v.is_empty())
+        {
+            key = format!("youtube:{list}");
+        }
+    }
+    Ok(Uuid::new_v5(
+        &Uuid::NAMESPACE_URL,
+        format!("kava:playlist:{key}").as_bytes(),
+    )
+    .to_string())
+}
+
+// One transfer produces many files. Assign exactly those final paths the same
+// IDs as the disk scanner, without walking any destination directory here.
+fn index_downloaded_playlist(
+    state: &AppState,
+    job: &DownloadJob,
+    files: &[PathBuf],
+) -> anyhow::Result<Vec<DownloadJob>> {
+    let total = job.playlist_total.unwrap_or(0) as usize;
+    if total == 0 {
+        return Ok(Vec::new());
+    }
+    anyhow::ensure!(files.len() == total, "Incomplete playlist");
+    let id = downloaded_playlist_id(&job.url)?;
+    let mut targets = Vec::with_capacity(total);
+    for file in files {
+        anyhow::ensure!(file.symlink_metadata()?.is_file(), "Invalid playlist file");
+        targets.push((file.canonicalize()?, job.target.as_str()));
+    }
+    let cached = cached_files_by_path(state)?;
+    let scanned = discover_files(
+        &mut HashSet::new(),
+        &HashSet::new(),
+        &targets,
+        &[],
+        &HashMap::new(),
+        &cached,
+    );
+    anyhow::ensure!(scanned.len() == total, "Incomplete playlist index");
+    let mut lists = state.playlists()?;
+    // Respect existing manual assignments and keep repeated completion events idempotent.
+    let assigned: HashSet<_> = lists.iter().flat_map(|list| &list.item_ids).collect();
+    let now = utc_now_string();
+    let mut rows = Vec::new();
+    let mut ids = Vec::new();
+    for scan in scanned {
+        if assigned.contains(&scan.item.id) {
+            continue;
+        }
+        if !cached.contains_key(&scan.item.path.to_ascii_lowercase()) {
+            let mut row = library_item_to_cache_record(&scan.item, now.clone());
+            // Let the normal background rescan enrich tags and artwork once.
+            row.size_bytes = None;
+            rows.push(row);
+        }
+        ids.push(scan.item.id);
+    }
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(list) = lists.iter_mut().find(|list| list.id == id) {
+        list.item_ids.extend(ids);
+        list.updated_at = now;
+    } else {
+        let title = job
+            .title
+            .as_deref()
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let base = if title.is_empty() { "Playlist" } else { &title };
+        let mut name = base.to_owned();
+        let mut number = 2;
+        while lists
+            .iter()
+            .any(|list| list.name.eq_ignore_ascii_case(&name))
+        {
+            name = format!("{base} ({number})");
+            number += 1;
+        }
+        lists.push(crate::db::PlaylistRecord {
+            id,
+            name,
+            item_ids: ids,
+            created_at: now.clone(),
+            updated_at: now,
+        });
+    }
+    state.sync_library_cache(&rows, &[])?;
+    state.save_playlists(&lists)
+}
+
+pub(crate) async fn save_downloaded_playlist(
+    app: &AppHandle,
+    state: &AppState,
+    job: &DownloadJob,
+    files: Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    let _guard = LIBRARY_WRITE.lock().await;
+    let state = state.clone();
+    let job = job.clone();
+    let changes =
+        tokio::task::spawn_blocking(move || index_downloaded_playlist(&state, &job, &files))
+            .await??;
+    emit_job_batch(app, changes, false);
+    Ok(())
+}
+
 async fn enrich_files(results: &mut [ScannedLibraryItem], ffprobe: Option<&Path>) {
     // Each probe can involve its own FFprobe process. Keep concurrency
     // bounded, and skip all process and task creation on a warm scan.
@@ -1635,17 +1890,7 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
 
     // Conversions are written to hidden staging files. The requested output may
     // already be a different, finished track and must stay visible until commit.
-    let cached_by_token = state
-        .cached_library_items()
-        .map_err(|err| err.to_string())?
-        .into_iter()
-        .map(|record| {
-            (
-                normalize_path_str(&record.path).to_ascii_lowercase(),
-                record,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let cached_by_token = cached_files_by_path(&state).map_err(|err| err.to_string())?;
 
     let records = state.library_items().map_err(|err| err.to_string())?;
 
@@ -2467,6 +2712,81 @@ mod tests {
         assert!(cover(&mut covers, "C.opus").unwrap().ends_with("Cover.jpg"));
         assert!(cover(&mut covers, "été.mp3").unwrap().ends_with("ÉTÉ.png"));
         assert!(cover(&mut covers, "C.mp4").is_none());
+    }
+
+    #[test]
+    fn downloaded_playlist_keeps_selection_identity_and_renames() -> anyhow::Result<()> {
+        use super::{AppState, DownloadJob, PlaylistEdit, Source, TargetKind};
+        let state = AppState::from_database(crate::db::Database::memory()?);
+        let root = tempfile::tempdir()?;
+        let files = [root.path().join("Z.mp3"), root.path().join("A (2).mp3")];
+        for file in &files {
+            std::fs::write(file, b"media")?;
+        }
+        std::fs::write(root.path().join("unrelated.mp3"), b"other")?;
+        let mut job = DownloadJob::new(
+            "group".into(),
+            "https://www.youtube.com/playlist?list=PL123&si=first".into(),
+            Source::Youtube,
+            TargetKind::Audio,
+        );
+        job.title = Some("Concert".into());
+        super::index_downloaded_playlist(&state, &job, &files)?;
+        assert!(state.playlists()?.is_empty(), "independent links");
+        job.playlist_total = Some(2);
+        assert!(super::index_downloaded_playlist(&state, &job, &files[..1]).is_err());
+        assert!(state.playlists()?.is_empty(), "incomplete download");
+        state.edit_playlist(PlaylistEdit::Create {
+            name: "Concert".into(),
+            ids: vec![],
+        })?;
+        super::index_downloaded_playlist(&state, &job, &files)?;
+        let lists = state.playlists()?;
+        assert_eq!(lists.len(), 2);
+        assert!(lists
+            .iter()
+            .any(|p| p.name == "Concert" && p.item_ids.is_empty()));
+        let list = lists.iter().find(|p| p.name == "Concert (2)").unwrap();
+        let rows = state.cached_library_items()?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(list.item_ids.len(), 2);
+        for (file, id) in files.iter().zip(&list.item_ids) {
+            let row = rows.iter().find(|r| &r.id == id).unwrap();
+            assert_eq!(
+                std::path::Path::new(&row.path).file_name(),
+                file.file_name()
+            );
+            assert_eq!(row.playlist_id.as_ref(), Some(&list.id));
+        }
+        state.edit_playlist(PlaylistEdit::Rename {
+            id: list.id.clone(),
+            name: "Renamed".into(),
+        })?;
+        job.url = "https://music.youtube.com/playlist?si=second&list=PL123".into();
+        super::index_downloaded_playlist(&state, &job, &files)?;
+        let after = state.playlists()?;
+        assert_eq!(after.len(), 2);
+        let updated = after.iter().find(|p| p.name == "Renamed").unwrap();
+        assert_eq!(updated.item_ids, list.item_ids);
+        Ok(())
+    }
+
+    #[test]
+    fn playlist_container_cannot_claim_a_track_with_the_same_title() -> anyhow::Result<()> {
+        use super::{AppState, DownloadJob, JobState, Source, TargetKind};
+        let state = AppState::from_database(crate::db::Database::memory()?);
+        let mut job = DownloadJob::new(
+            "group".into(),
+            "https://example.org/playlist".into(),
+            Source::Unknown,
+            TargetKind::Video,
+        );
+        job.state = JobState::Done;
+        job.playlist_total = Some(1);
+        job.title = Some("Concert".into());
+        state.enqueue_job(job)?;
+        assert!(state.library_items()?.is_empty());
+        Ok(())
     }
 
     #[test]
@@ -4455,6 +4775,8 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
         .into_iter()
         .map(|entry| PlaylistEntryInfo {
             id: entry.id,
+            formats: entry.formats,
+            audio_issue: entry.audio_issue,
             title: entry.title,
             url: entry.url,
             duration_sec: entry.duration_sec,
@@ -4475,7 +4797,7 @@ fn map_playlist_details(details: PlaylistDetails) -> PlaylistInfo {
     }
 }
 
-fn parse_formats(value: &Value) -> Vec<MediaFormat> {
+pub(crate) fn parse_formats(value: &Value) -> Vec<MediaFormat> {
     let Some(items) = value.get("formats").and_then(Value::as_array) else {
         return Vec::new();
     };

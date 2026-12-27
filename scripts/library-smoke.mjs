@@ -403,9 +403,62 @@ try {
   const findList = page.getByRole('searchbox', {
     name: 'Rechercher une playlist'
   });
+  await page.keyboard.press('Control+f');
+  assert(await findList.evaluate((el) => el === document.activeElement));
   await findList.fill('ete');
   await first.waitFor();
-  assert.equal(await list('Tropical Escape').count(), 0);
+  // Every fixture title contains Été. Only the new playlist name includes crépuscule.
+  const tropics = list('Tropical Escape');
+  await tropics.getByText(/Été à Hawaï/).waitFor();
+  await findList.fill('ete crepuscule');
+  await tropics.waitFor({ state: 'detached' });
+  await first.waitFor();
+  await findList.fill('kava instagram 4997');
+  await tropics.getByText(/4997/).waitFor();
+  await tropics.locator('.collection-title').click();
+  await page
+    .locator('[data-media-id="test-4997"][data-highlighted="true"]')
+    .waitFor();
+  assert(await page.locator('audio').evaluate((el) => el.paused));
+  await page
+    .locator('.collection-header')
+    .getByRole('button', { name: 'Toutes les playlists' })
+    .click();
+  await tropics.waitFor();
+  assert.equal(await findList.inputValue(), 'kava instagram 4997');
+  await findList.fill('');
+  const tools = page.locator('.playlist-tools');
+  const filterLists = async (name) =>
+    tools.getByRole('button', { name, exact: true }).click();
+  await filterLists('Mixtes');
+  await first.waitFor({ state: 'detached' });
+  await tropics.waitFor();
+  await filterLists('Vidéos');
+  await first.waitFor();
+  await tropics.waitFor({ state: 'detached' });
+  await filterLists('Audio');
+  await page
+    .locator('.collections .k-empty')
+    .getByRole('button', { name: 'Réinitialiser' })
+    .click();
+  await tools.locator('select').selectOption('size');
+  await tropics.waitFor();
+  const topList = page.locator('.collection-row').first();
+  await page.waitForFunction(
+    () =>
+      document.querySelector('.collection-row')?.getAttribute('aria-label') ===
+      'Tropical Escape'
+  );
+  await first.getByRole('button', { name: 'Épingler', exact: true }).click();
+  await topList
+    .getByRole('button', { name: 'Désépingler', exact: true })
+    .waitFor();
+  assert.equal(await topList.getAttribute('aria-label'), 'Été au crépuscule');
+  await first.getByRole('button', { name: 'Désépingler', exact: true }).click();
+  await tools.locator('select').selectOption('recent');
+  console.log(
+    'OK playlist filters, reset, counts, pins and deep search without playback'
+  );
   await findList.fill('');
   await first.getByRole('button', { name: 'Renommer' }).click();
   const rename = modal.getByRole('textbox');
@@ -441,6 +494,124 @@ try {
   assert(!(await row('0001').textContent()).includes('Soirée'));
   console.log(
     'OK failed edit, retry, rename, filter by playlist, cancel, delete and 5000 files retained'
+  );
+  await page.evaluate(() => {
+    const store = window.libraryStore.getState();
+    store.setItems(
+      store.items.map((entry, i) => ({
+        ...entry,
+        uploader: 'ABCDÉFGHIJKLMNOPQRSTUVWXYZ1'[i % 27] + ' Artist ' + i
+      }))
+    );
+  });
+  for (const layout of ['Vue liste', 'Vue compacte', 'Vue mosaïque']) {
+    await click(layout);
+    await page.locator('.sort-button select').selectOption('artist');
+    const rail = page.locator('.artist-letters');
+    await rail.waitFor();
+    const letter = (value) => rail.locator('[data-letter="' + value + '"]');
+    await letter('E').click();
+    const visibleArtist = async (prefix) =>
+      page.waitForFunction(
+        (value) =>
+          [...document.querySelectorAll('[data-media-id] .media-by')].some(
+            (el) => {
+              const rect = el.getBoundingClientRect();
+              const viewport = el
+                .closest('[data-virtuoso-scroller]')
+                .getBoundingClientRect();
+              return (
+                el.innerText.trim().startsWith(value) &&
+                rect.top > viewport.top &&
+                rect.bottom < viewport.bottom
+              );
+            }
+          ),
+        prefix
+      );
+    await visibleArtist('É');
+    await letter('M').hover();
+    await page.mouse.down();
+    await letter('Z').hover();
+    await page.mouse.up();
+    await visibleArtist('Z');
+    assert.equal(await rail.getAttribute('aria-valuetext'), 'Z');
+    if (layout === 'Vue mosaïque')
+      await page.screenshot({ path: resolve(dir, 'library-index.png') });
+    await rail.press('End');
+    await visibleArtist('1');
+    await rail.press('Home');
+    await visibleArtist('A');
+    assert((await rows.count()) < 100);
+  }
+  console.log(
+    'OK A-Z rail, accented names, pointer drag and keyboard across 5000 items in all layouts'
+  );
+  // A sparse, filtered view must not have dead letters or break drag hit testing.
+  await click('Vue liste');
+  await page.evaluate(() => {
+    const store = window.libraryStore.getState();
+    store.setItems(
+      store.items.map((entry, i) => ({
+        ...entry,
+        uploader: ['Broods', 'Zoé', 'Broods', 'Inconnu', ''][i % 5]
+      }))
+    );
+  });
+  const index = page.locator('.artist-letters');
+  const letters = index.locator('[data-letter]');
+  const waitOpacity = (opacity) =>
+    page.waitForFunction(
+      (value) =>
+        getComputedStyle(document.querySelector('.artist-letters')).opacity ===
+        value,
+      opacity
+    );
+  await page.mouse.move(500, 180);
+  await waitOpacity('0');
+  assert.deepEqual(await letters.allTextContents(), ['B', 'Z']);
+  const beforeHover = await scroller.boundingBox();
+  const edge = await page.locator('.artist-index').boundingBox();
+  await page.mouse.move(edge.x + edge.width - 2, edge.y + 32);
+  await waitOpacity('1');
+  assert.deepEqual(await scroller.boundingBox(), beforeHover);
+  assert((await index.boundingBox()).height <= 80);
+  await letters.first().hover();
+  await page.mouse.down();
+  await letters.last().hover();
+  await page.mouse.up();
+  assert.equal(await index.getAttribute('aria-valuetext'), 'Z');
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-media-id] .media-by')].some(
+      (el) =>
+        el.textContent.trim() === 'Zoé' &&
+        el.getBoundingClientRect().top > 200 &&
+        el.getBoundingClientRect().bottom < innerHeight - 95
+    )
+  );
+  await page.screenshot({ path: resolve(dir, 'library-index-sparse.png') });
+  await page.mouse.wheel(0, -90);
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('.artist-letters')
+        .getAttribute('aria-valuetext') === 'B'
+  );
+  await page.mouse.move(500, 180);
+  await waitOpacity('0');
+  await page.getByRole('searchbox').fill('zoe');
+  await page.waitForFunction(
+    () => document.querySelector('.artist-letters')?.textContent === 'Z'
+  );
+  await page.getByRole('searchbox').fill('inconnu');
+  await index.waitFor({ state: 'detached' });
+  await page.getByRole('searchbox').fill('');
+  await index.waitFor();
+  assert.deepEqual(await letters.allTextContents(), ['B', 'Z']);
+  await page.locator('.sort-button select').selectOption('title');
+  await index.waitFor({ state: 'detached' });
+  console.log(
+    'OK sparse artist index, hover only, stable layout, drag, wheel, filters and absent metadata'
   );
   assert.deepEqual(errors, []);
   console.log(

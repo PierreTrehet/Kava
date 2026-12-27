@@ -44,6 +44,20 @@ test('manual inserts, moves and removals do not disappear on engine switch', () 
   assert.deepEqual(state().queue, ['a', 'b', 'e']);
 });
 
+test('drag order survives a decoder change and is cleared by a new playlist', () => {
+  const state = freshQueue(['a', 'b', 'c', 'd']);
+  state().moveUpcoming('d', 'b');
+  assert.equal(state().queueEdited, true);
+  assert.equal(state().next(true), 'd');
+  state().load('d', [...state().queue], 'video');
+  assert.equal(state().queueEdited, true);
+  assert.equal(state().next(), 'b');
+  assert.equal(state().previous(), 'd');
+  state().replaceQueue(['d', 'a']);
+  assert.equal(state().queueEdited, false);
+  assert.equal(state().next(), 'a');
+});
+
 test('repeat, explicit skip and end of list', () => {
   const state = freshQueue(['a', 'b']);
   state().cycleRepeat();

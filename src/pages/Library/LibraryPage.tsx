@@ -26,8 +26,10 @@ import {
 import {
   CollectionBrowser,
   CollectionHeader,
+  usePlaylistBrowse,
   type CollectionEditor
 } from './CollectionBrowser';
+import { playlistQueue } from '@/lib/playlistIndex';
 import { formatBytes, formatTotalDuration } from '@/lib/mediaFormat';
 import {
   LIBRARY_SORTS,
@@ -62,8 +64,8 @@ import {
   type LibraryFolder,
   type DownloadJob
 } from '@/lib/ipc';
-import { pauseAudio, startAudio, releaseAudio } from '@/lib/audioPlayback';
-import { useVideoStore } from '@/store/videoStore';
+import { releaseAudio } from '@/lib/audioPlayback';
+import { pauseMedia, startMedia, useVideoStore } from '@/store/videoStore';
 import { usePlaybackPositions } from '@/store/playbackPositions';
 import {
   FolderPlus,
@@ -218,6 +220,8 @@ export function LibraryPage({
     filter,
     go,
     closeCreator,
+    reveal,
+    revealTrack,
     revision
   } = useLibraryNavigation();
   const [editor, setEditor] = useState<CollectionEditor | null>(null);
@@ -273,10 +277,11 @@ export function LibraryPage({
 
   const currentId = usePlayerStore((s) => s.currentId);
   const status = usePlayerStore((s) => s.status);
-  const openVideo = useVideoStore((s) => s.open);
 
   const [search, setSearch] = useState('');
   const searchField = useRef<HTMLInputElement>(null);
+  const collectionSearch = useRef<HTMLInputElement>(null);
+  const playlistBrowser = usePlaylistBrowse();
   const favorites = useFavoriteStore((s) => s.ids);
   const toggleFavorite = useFavoriteStore((s) => s.toggle);
   const [confirmRemoval, setConfirmRemoval] = useState<LibraryEntry[]>([]);
@@ -332,18 +337,19 @@ export function LibraryPage({
   });
   useEffect(() => {
     const focusSearch = (event: KeyboardEvent) => {
+      const field = collectionSearch.current ?? searchField.current;
       if (
         event.defaultPrevented ||
         !(event.ctrlKey || event.metaKey) ||
         event.key.toLowerCase() !== 'f' ||
-        !searchField.current?.offsetParent ||
-        searchField.current.closest('[inert]') ||
+        !field?.offsetParent ||
+        field.closest('[inert]') ||
         document.querySelector('[role="dialog"]')
       )
         return;
       event.preventDefault();
-      searchField.current.focus();
-      searchField.current.select();
+      field.focus();
+      field.select();
     };
     window.addEventListener('keydown', focusSearch);
     return () => window.removeEventListener('keydown', focusSearch);
@@ -491,6 +497,16 @@ export function LibraryPage({
     [positions, sortedMap]
   );
   const visibleItems = onlyStarted ? started : sortedItems;
+  const playlistCounts = useMemo(() => {
+    if (!collectionPlaylist) return null;
+    const counts = { all: 0, audio: 0, video: 0 };
+    for (const item of items)
+      if (item.playlistId === collectionPlaylist.id) {
+        counts.all++;
+        counts[item.kind]++;
+      }
+    return counts;
+  }, [items, collectionPlaylist]);
   const language = i18n.language;
   const summary = useMemo(() => {
     let bytes = 0;
@@ -526,14 +542,6 @@ export function LibraryPage({
     !search &&
     !currentCollection &&
     !onlyFavorites;
-  const audioQueueIds = useMemo(
-    () =>
-      visibleItems
-        .filter((entry) => entry.kind === 'audio')
-        .map((entry) => entry.id),
-    [visibleItems]
-  );
-
   useEffect(() => {
     if (!contextMenu) {
       return;
@@ -656,6 +664,13 @@ export function LibraryPage({
     setChoosing(false);
   }, []);
 
+  const entriesById = useMemo(() => {
+    return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
+      acc[entry.id] = entry;
+      return acc;
+    }, {});
+  }, [items]);
+
   const handlePlay = useCallback(
     (entry: LibraryEntry, resume = false) => {
       if (!entry.path) {
@@ -666,29 +681,44 @@ export function LibraryPage({
       }
 
       markSelection(entry);
-      if (entry.kind === 'video') {
-        openVideo(entry, visibleItems);
-        return;
-      }
+      const player = usePlayerStore.getState();
+      const inPlaylist =
+        section === 'media' &&
+        collectionPlaylist &&
+        entry.playlistId === collectionPlaylist.id;
+      const queue = inPlaylist
+        ? playlistQueue(visibleItems)
+        : player.queue.includes(entry.id) &&
+            (!player.currentId ||
+              player.currentId === entry.id ||
+              player.queueEdited ||
+              player.queue.some((id) => entriesById[id]?.kind !== entry.kind))
+          ? player.queue
+          : visibleItems
+              .filter((item) => item.kind === entry.kind && item.path)
+              .map((item) => item.id);
+      if (inPlaylist && entry.id === player.currentId)
+        player.replaceQueue(queue);
       const offset =
         resume || onlyStarted
           ? usePlaybackPositions
               .getState()
               .records.find((r) => r.id === entry.id)?.position
           : undefined;
-      void startAudio(entry, audioQueueIds, offset);
+      void startMedia(entry, queue, offset);
     },
-    [audioQueueIds, markSelection, onlyStarted, openVideo, t, visibleItems]
+    [
+      collectionPlaylist,
+      entriesById,
+      markSelection,
+      onlyStarted,
+      section,
+      t,
+      visibleItems
+    ]
   );
 
-  const handlePause = pauseAudio;
-
-  const entriesById = useMemo(() => {
-    return items.reduce<Record<string, LibraryEntry>>((acc, entry) => {
-      acc[entry.id] = entry;
-      return acc;
-    }, {});
-  }, [items]);
+  const handlePause = pauseMedia;
 
   const playlistDialogEntries = useMemo(() => {
     if (!playlistDialogSelection) {
@@ -777,6 +807,8 @@ export function LibraryPage({
 
       const removing = new Set(ids);
       try {
+        const video = useVideoStore.getState();
+        if (video.current && removing.has(video.current.id)) video.close();
         await releaseAudio(removing);
         await removeLibraryItems(
           confirmed.map(({ id, path }) => ({ id, path })),
@@ -1112,7 +1144,9 @@ export function LibraryPage({
     }
   }, [visibleItems, selectedIds, primarySelectedId, section]);
   const enqueueSelection = (next: boolean) => {
-    const ids = selectedIds.filter((id) => entriesById[id]?.kind === 'audio');
+    const ids = selectedIds.filter(
+      (id) => entriesById[id]?.path && id !== currentId
+    );
     usePlayerStore.getState().enqueue(ids, next);
     setContextMenu(null);
     toast.success(t('manager.inQueue'));
@@ -1122,8 +1156,8 @@ export function LibraryPage({
       ? (() => {
           const single =
             selectedIds.length === 1 ? entriesById[selectedIds[0]] : null;
-          const audios = selectedIds.some(
-            (id) => entriesById[id]?.kind === 'audio'
+          const canEnqueue = selectedIds.some(
+            (id) => entriesById[id]?.path && id !== currentId
           );
           const estimatedWidth = 275;
           const estimatedHeight = 452;
@@ -1221,7 +1255,7 @@ export function LibraryPage({
                     </button>
                   </>
                 )}
-                {audios && (
+                {canEnqueue && (
                   <>
                     <button
                       role="menuitem"
@@ -1502,12 +1536,18 @@ export function LibraryPage({
             }}
           />
         ) : (
-          <ConversionsPage items={items} onConvert={startConversion} onPlay={handlePlay} />
+          <ConversionsPage
+            items={items}
+            onConvert={startConversion}
+            onPlay={handlePlay}
+          />
         ))}
       {(section === 'playlists' || section === 'folders') && (
         <CollectionBrowser
           key={section}
           type={section}
+          browse={playlistBrowser}
+          searchRef={collectionSearch}
           items={items}
           onEdit={setEditor}
           onDownloads={onDownloads}
@@ -1555,18 +1595,32 @@ export function LibraryPage({
             </label>
           </div>
           <div className="k-line library-controls">
-            <div className="k-tabs">
-              {(['all', 'audio', 'video'] as const).map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  aria-pressed={kindFilter === kind}
-                  onClick={() => setKindFilter(kind)}
-                >
-                  {t('library.filters.kind.' + kind)}
-                </button>
-              ))}
-            </div>
+            {!playlistCounts ||
+            (playlistCounts.audio > 0 && playlistCounts.video > 0) ||
+            kindFilter !== 'all' ? (
+              <div className="k-tabs">
+                {(['all', 'audio', 'video'] as const).map((kind) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={kindFilter === kind}
+                    onClick={() => setKindFilter(kind)}
+                  >
+                    {t('library.filters.kind.' + kind)}
+                    {playlistCounts && ' · ' + playlistCounts[kind]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="k-muted">
+                {t(
+                  playlistCounts.all
+                    ? 'library.filters.kind.' +
+                        (playlistCounts.audio ? 'audio' : 'video')
+                    : 'playlistBrowser.empty'
+                )}
+              </span>
+            )}
             <div className="library-tools">
               <button
                 type="button"
@@ -1629,7 +1683,18 @@ export function LibraryPage({
         {currentCollection && !selectionCount && (
           <CollectionHeader
             entry={currentCollection}
-            first={visibleItems[0]}
+            first={
+              collectionPlaylist
+                ? visibleItems.find((e) => e.path)
+                : visibleItems[0]
+            }
+            onCurrent={
+              collectionPlaylist &&
+              activeId &&
+              visibleItems.some((e) => e.id === activeId)
+                ? () => revealTrack(activeId)
+                : undefined
+            }
             summary={summary}
             count={visibleItems.length}
             onPlay={handlePlay}
@@ -1715,6 +1780,7 @@ export function LibraryPage({
             <LibraryList
               key={layout.mode}
               anchor={layout.anchor}
+              artistIndex={order === 'artist' && !onlyStarted}
               grid={isGrid}
               compact={layout.mode === 'compact'}
               positions={watched}
@@ -1725,6 +1791,15 @@ export function LibraryPage({
               primarySelectedId={primarySelectedId}
               isPlaying={isPlaying}
               activeId={activeId}
+              reveal={
+                section === 'media' &&
+                collectionPlaylist &&
+                deferredSearch === search
+                  ? reveal
+                  : undefined
+              }
+              onRevealed={revealTrack}
+              inPlaylist={!!collectionPlaylist}
               onItemClick={handleSelect}
               onItemContextMenu={handleContextMenu}
               onPlay={handlePlay}

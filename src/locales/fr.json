@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Comptes connectés",
+    "login": "Se connecter à Instagram",
+    "again": "Réessayer avec ma session Instagram",
+    "silent": "Stories exclues faute de piste audio disponible · {{count}}",
+    "missingAudio": "Piste audio indisponible",
+    "music": "Musique ajoutée sur Instagram",
+    "musicNotice": "Cette story contient une musique ajoutée sur Instagram. Kava ne peut pas enregistrer cette bande-son avec la vidéo.",
+    "withSound": "Vidéo avec son",
+    "noSound": "Aucune piste audio utilisable. Kava n’enregistre pas de story sans son.",
+    "logout": "Déconnecter Instagram",
+    "wait": "Connexion en cours…",
+    "hint": "Session locale pour les stories vidéo, reels et publications Instagram.",
+    "error": "Impossible d’ouvrir la session Instagram. Réessaie.",
+    "unavailable": "Vidéo Instagram inaccessible. Vérifie ta connexion et les droits du compte. Une story peut avoir expiré ou ne contenir qu’une photo.",
+    "all": "Toutes les stories vidéo disponibles",
+    "single": "Revenir à la story partagée"
+  },
+  "framing": {
+    "fill": "Remplir l’écran",
+    "fit": "Afficher toute la vidéo"
+  },
+  "playlistBrowser": {
+    "search": "Playlist, titre ou artiste…",
+    "all": "Toutes",
+    "mixed": "Mixtes",
+    "recent": "Modifiées récemment",
+    "name": "Nom de A à Z",
+    "size": "Nombre de titres",
+    "duration": "Durée",
+    "pin": "Épingler",
+    "unpin": "Désépingler",
+    "current": "Revenir au titre en cours",
+    "empty": "Vide",
+    "paused": "En pause"
+  },
   "manager": {
     "parallel": "Téléchargements simultanés",
     "preferred": "Format présélectionné",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "La source refuse ce flux (403). Réessaie plus tard ou vérifie les mises à jour de yt-dlp.",
       "FORMAT_UNAVAILABLE": "Ce format est indisponible. Analyse à nouveau le lien et choisis un autre format.",
+      "AUDIO_UNAVAILABLE": "Piste audio indisponible.",
       "FFMPEG_BLOCKED": "Impossible de démarrer FFmpeg. Vérifie FFmpeg et FFprobe dans les réglages.",
       "FFPROBE_MISSING": "FFprobe absent ou bloqué. Installe-le à côté de FFmpeg.",
       "PLAYLIST_INCOMPLETE": "La playlist est incomplète. Réessaie pour récupérer les éléments manquants.",

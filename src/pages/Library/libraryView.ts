@@ -10,7 +10,21 @@ export const LIBRARY_SORTS = [
 ] as const;
 export type LibrarySort = (typeof LIBRARY_SORTS)[number];
 
-type LibraryIndex = { title: string; text: string; time: number };
+const artistLetters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ#';
+
+function artistInitial(name: string) {
+  const first = searchText(name).toUpperCase()[0];
+  // The desktop scanner uses this placeholder when a file has no artist.
+  if (!first || name.trim() === 'Inconnu') return '';
+  return first >= 'A' && first <= 'Z' ? first : '#';
+}
+
+type LibraryIndex = {
+  initial: string;
+  title: string;
+  text: string;
+  time: number;
+};
 const index = new WeakMap<LibraryEntry, LibraryIndex>();
 
 function indexed(entry: LibraryEntry) {
@@ -18,6 +32,7 @@ function indexed(entry: LibraryEntry) {
   if (!cached) {
     const title = searchText(entry.title);
     cached = {
+      initial: artistInitial(entry.uploader),
       title,
       text: searchText(
         [
@@ -35,6 +50,16 @@ function indexed(entry: LibraryEntry) {
     index.set(entry, cached);
   }
   return cached;
+}
+
+// Index the actual sorted results, including any active search or filter.
+export function artistStarts(items: LibraryEntry[]) {
+  const starts = new Map<string, number>();
+  items.forEach((item, index) => {
+    const { initial } = indexed(item);
+    if (initial && !starts.has(initial)) starts.set(initial, index);
+  });
+  return starts;
 }
 
 // Same display title does not guarantee identical files. Only present candidates.
@@ -74,7 +99,7 @@ export function libraryResults(
   if (countOnly) return result;
   result.sort((a, b) => {
     const title = () => collator.compare(a.title, b.title);
-    if (similar) {
+    if (similar && sort !== 'artist') {
       const diff = title();
       if (diff) return diff;
     }
@@ -86,7 +111,12 @@ export function libraryResults(
       case 'title':
         return title() || collator.compare(a.uploader, b.uploader);
       case 'artist':
-        return collator.compare(a.uploader, b.uploader) || title();
+        return (
+          artistLetters.indexOf(indexed(a).initial || '#') -
+            artistLetters.indexOf(indexed(b).initial || '#') ||
+          collator.compare(a.uploader, b.uploader) ||
+          title()
+        );
       default:
         return indexed(b).time - indexed(a).time;
     }

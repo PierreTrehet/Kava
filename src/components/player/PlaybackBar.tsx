@@ -26,12 +26,13 @@ import {
   SkipBack,
   SkipForward,
   Volume2,
+  X,
   VolumeX
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
-import { pauseAudio, resumeAudio, startAudio } from '@/lib/audioPlayback';
+import { pauseAudio, resumeAudio } from '@/lib/audioPlayback';
 import { useMediaSession } from '@/hooks/useMediaSession';
-import { useVideoStore } from '@/store/videoStore';
+import { startMedia, useVideoStore } from '@/store/videoStore';
 import { MediaArtwork } from '@/components/media/MediaArtwork';
 import { isTauriApp } from '@/lib/tauri';
 import { MiniPlayerFrame } from './MiniPlayerFrame';
@@ -293,7 +294,8 @@ export function PlaybackBar({
   );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const videoActive = useVideoStore((s) => s.current !== null);
+  const video = useVideoStore((s) => s.current);
+  const docked = useVideoStore((s) => s.mode === 'bar');
   const seekTimeout = useRef(0);
   const seekVersion = useRef(0);
   const volumeTimeout = useRef(0);
@@ -311,7 +313,12 @@ export function PlaybackBar({
   useEffect(() => {
     let last = 0;
     const save = (state = usePlayerStore.getState()) => {
-      if (!state.currentId || state.status === 'loading') return;
+      if (
+        !state.currentId ||
+        state.engine === 'video' ||
+        state.status === 'loading'
+      )
+        return;
       audioCheckpoint(state.currentId, state.progressSec, state.durationSec);
     };
     const flush = () => save();
@@ -337,23 +344,12 @@ export function PlaybackBar({
     };
   }, []);
 
-  const audioItems = useMemo(
-    () => items.filter((item) => item.kind === 'audio' && Boolean(item.path)),
+  const itemsById = useMemo(
+    () =>
+      new Map(items.filter((item) => item.path).map((item) => [item.id, item])),
     [items]
   );
-
-  const audioItemsById = useMemo(() => {
-    const map = new Map<string, LibraryEntry>();
-    audioItems.forEach((entry) => {
-      map.set(entry.id, entry);
-    });
-    return map;
-  }, [audioItems]);
-
-  const currentEntry = useMemo(
-    () => (currentId ? (audioItemsById.get(currentId) ?? null) : null),
-    [audioItemsById, currentId]
-  );
+  const currentEntry = video ?? (currentId ? itemsById.get(currentId) : null);
   const preferredEntry = useMemo(
     () =>
       preferredEntryId
@@ -365,9 +361,9 @@ export function PlaybackBar({
   const queuedEntries = useMemo(
     () =>
       queue
-        .map((id) => audioItemsById.get(id))
+        .map((id) => itemsById.get(id))
         .filter((entry): entry is LibraryEntry => Boolean(entry)),
-    [audioItemsById, queue]
+    [itemsById, queue]
   );
 
   const previewEntry =
@@ -382,19 +378,14 @@ export function PlaybackBar({
         return;
       }
 
-      const queueIds = (desiredQueue ?? queue).filter((id) =>
-        audioItemsById.has(id)
-      );
-      const resolvedQueue =
-        queueIds.length > 0
-          ? queueIds.includes(entry.id)
-            ? queueIds
-            : [...queueIds, entry.id]
-          : audioItems.map((item) => item.id);
-
-      await startAudio(entry, resolvedQueue);
+      const ids = desiredQueue?.length
+        ? desiredQueue.filter((id) => itemsById.has(id))
+        : items
+            .filter((item) => item.kind === entry.kind && item.path)
+            .map((item) => item.id);
+      await startMedia(entry, ids, 0, true);
     },
-    [audioItems, audioItemsById, queue, t]
+    [items, itemsById, t]
   );
 
   useEffect(() => {
@@ -428,7 +419,7 @@ export function PlaybackBar({
         setProgress(0);
         return;
       }
-      const entry = audioItemsById.get(nextId);
+      const entry = itemsById.get(nextId);
       if (!entry) {
         setStatus('idle');
         return;
@@ -466,7 +457,7 @@ export function PlaybackBar({
       audio.removeEventListener('error', handleError);
     };
   }, [
-    audioItemsById,
+    itemsById,
     engine,
     next,
     pause,
@@ -590,7 +581,7 @@ export function PlaybackBar({
           toast.error(t('library.player.errors.playFailedTitle'));
         if (snapshot.state === 'ended') {
           const id = next();
-          const entry = id && audioItemsById.get(id);
+          const entry = id && itemsById.get(id);
           if (entry) void startPlayback(entry, queue);
           else {
             setStatus('idle');
@@ -619,7 +610,7 @@ export function PlaybackBar({
     status,
     next,
     queue,
-    audioItemsById,
+    itemsById,
     setStatus,
     setProgress,
     startPlayback,
@@ -631,19 +622,11 @@ export function PlaybackBar({
       return;
     }
 
-    if (!currentEntry) {
-      if (previewEntry.kind === 'video') {
-        if (!previewEntry.path) {
-          toast.error(t('library.page.toasts.fileMissing'), {
-            description: t('library.page.toasts.fileMissingDescription')
-          });
-          return;
-        }
-
-        useVideoStore.getState().open(previewEntry, items);
-        return;
-      }
-
+    if (video) {
+      useVideoStore.getState().controls?.toggle();
+      return;
+    }
+    if (!currentEntry || currentEntry.kind === 'video') {
       void startPlayback(previewEntry, queue);
       return;
     }
@@ -652,11 +635,15 @@ export function PlaybackBar({
     if (status === 'playing') void pauseAudio();
     else if (status === 'paused') void resumeAudio();
     else void startPlayback(currentEntry, queue);
-  }, [currentEntry, previewEntry, items, queue, startPlayback, status, t]);
+  }, [currentEntry, previewEntry, video, queue, startPlayback, status]);
 
   const handleSeek = useCallback(
     (value: number) => {
       if (!currentEntry) {
+        return;
+      }
+      if (engine === 'video') {
+        useVideoStore.getState().controls?.seek(value);
         return;
       }
       if (engine !== 'mediaElement') {
@@ -731,24 +718,24 @@ export function PlaybackBar({
     if (!previousId) {
       return;
     }
-    const entry = audioItemsById.get(previousId);
+    const entry = itemsById.get(previousId);
     if (!entry) {
       return;
     }
     void startPlayback(entry, queue);
-  }, [audioItemsById, previous, queue, startPlayback]);
+  }, [itemsById, previous, queue, startPlayback]);
 
   const handleNext = useCallback(() => {
     const nextId = next(true);
     if (!nextId) {
       return;
     }
-    const entry = audioItemsById.get(nextId);
+    const entry = itemsById.get(nextId);
     if (!entry) {
       return;
     }
     void startPlayback(entry, queue);
-  }, [audioItemsById, next, queue, startPlayback]);
+  }, [itemsById, next, queue, startPlayback]);
 
   const lastAudibleVolume = useRef(0.7);
   useEffect(() => {
@@ -779,7 +766,7 @@ export function PlaybackBar({
   const isActivelyPlaying = Boolean(currentEntry) && status === 'playing';
 
   useMediaSession({
-    entry: videoActive ? null : currentEntry,
+    entry: video ? null : currentEntry,
     playing: isActivelyPlaying,
     duration: effectiveDuration,
     position: effectiveProgress,
@@ -844,7 +831,11 @@ export function PlaybackBar({
         step={0.5}
         value={Math.min(effectiveProgress, effectiveDuration || 0)}
         onChange={(event) => handleSeek(Number(event.target.value))}
-        disabled={!currentEntry || effectiveDuration <= 0}
+        disabled={
+          !currentEntry ||
+          (engine === 'video' && !video) ||
+          effectiveDuration <= 0
+        }
         className="kava-range kava-range-seek h-2 w-full cursor-pointer appearance-none rounded-full"
       />
       <span dir="ltr">{formatTime(effectiveDuration)}</span>
@@ -919,17 +910,23 @@ export function PlaybackBar({
           {timeline}
         </MiniPlayerFrame>
       ) : (
-        <div className="k-player">
+        <div className={cn('k-player', docked && 'with-video')}>
           <div className="k-player-track">
             <button
               type="button"
               className="k-player-cover"
               onClick={onListen}
               disabled={!previewEntry}
-              aria-label={t('workspace.listening')}
-              title={t('workspace.listening')}
+              aria-label={
+                video
+                  ? t('workspace.video.return') + ' · ' + labels.title
+                  : t('workspace.listening')
+              }
+              title={t(
+                video ? 'workspace.video.return' : 'workspace.listening'
+              )}
             >
-              {artwork}
+              {docked ? <span className="video-slot" /> : artwork}
               <span className="min-w-0 text-start">
                 {isActivelyPlaying ? (
                   <MarqueeTitle
@@ -1005,7 +1002,23 @@ export function PlaybackBar({
               onChange={(event) => handleVolume(Number(event.target.value))}
               className="kava-range kava-range-volume"
             />
-            {onToggleMiniMode && (
+            {video && (
+              <ControlButton
+                label={t('workspace.video.return')}
+                onClick={onListen}
+              >
+                <Maximize2 />
+              </ControlButton>
+            )}
+            {video && (
+              <ControlButton
+                label={t('common.actions.close')}
+                onClick={useVideoStore.getState().close}
+              >
+                <X />
+              </ControlButton>
+            )}
+            {!video && onToggleMiniMode && (
               <ControlButton
                 label={t('playbackBar.miniPlayer')}
                 onClick={onToggleMiniMode}

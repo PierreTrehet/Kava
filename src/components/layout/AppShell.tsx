@@ -21,6 +21,7 @@ type AppShellProps = {
   onNavigate: (view: AppView) => void;
   content: ReactNode;
   footerPlayer: ReactNode;
+  video: ReactNode;
   videoForeground: boolean;
   mini: boolean;
 };
@@ -30,6 +31,7 @@ export function AppShell({
   onNavigate,
   content,
   footerPlayer,
+  video,
   videoForeground,
   mini
 }: AppShellProps) {
@@ -109,6 +111,7 @@ export function AppShell({
       <footer hidden={videoForeground} inert={videoForeground}>
         {footerPlayer}
       </footer>
+      {video}
     </div>
   );
 }

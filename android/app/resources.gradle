@@ -116,6 +116,10 @@ def bundledTools = tasks.register('bundleKavaTools') {
 
 def bundledEngine = tasks.register('bundleKavaEngine') {
     def engine = layout.buildDirectory.file('generated/kava/assets/yt-dlp')
+    def stories = rootProject.file('../shared/kava_stories.py')
+    def bundledStories = layout.buildDirectory.file('generated/kava/assets/kava_stories.py')
+    inputs.file stories
+    outputs.file bundledStories
     inputs.property 'version', ytDlpRelease
     inputs.property 'sha256', expected.ytdlp
     outputs.file engine
@@ -125,6 +129,7 @@ def bundledEngine = tasks.register('bundleKavaEngine') {
         def local = fetch("yt-dlp-${ytDlpRelease}",
             "https://github.com/yt-dlp/yt-dlp/releases/download/${ytDlpRelease}/yt-dlp", expected.ytdlp)
         dest.bytes = local.bytes
+        bundledStories.get().asFile.bytes = stories.bytes
     }
 }
 

@@ -70,6 +70,7 @@ export type PlaylistMeta = {
 
 export type PlaylistEntryMeta = {
   id: string;
+  audioIssue?: 'music' | 'missing';
   title: string;
   url: string;
   durationSec?: number;
@@ -152,6 +153,7 @@ export type JobError =
   | 'SOURCE_REFUSED'
   | 'SERVICE_UNAVAILABLE'
   | 'FORMAT_UNAVAILABLE'
+  | 'AUDIO_UNAVAILABLE'
   | 'PLAYLIST_INCOMPLETE'
   | 'POSTPROCESSING_FAILED'
   | 'NETWORK_ERROR'

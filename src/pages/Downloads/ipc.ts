@@ -29,6 +29,10 @@ const formatAnalyzeErrorMessage = (reason?: string) => {
   if (!reason) {
     return translate('downloads.analysis.errors.default');
   }
+  if (reason === 'AUDIO_UNAVAILABLE') return translate('instagram.noSound');
+  if (reason === 'INSTAGRAM_MUSIC') return translate('instagram.musicNotice');
+  if (reason === 'INSTAGRAM_UNAVAILABLE' || reason === 'INSTAGRAM_EMPTY')
+    return translate('instagram.unavailable');
   const lower = reason.toLowerCase();
   if (lower.includes('not a valid url') || lower.includes('invalid url')) {
     return translate('downloads.analysis.errors.invalidUrl');
@@ -121,6 +125,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
           thumbUrl: playlist.thumbUrl ?? undefined,
           entries: playlist.entries.map((entry) => ({
             videoId: entry.id,
+            audioIssue: entry.audioIssue,
             url: entry.url,
             title: entry.title,
             uploader: entry.uploader ?? undefined,

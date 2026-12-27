@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "已关联的账号",
+    "login": "登录 Instagram",
+    "again": "使用我的 Instagram 登录状态重试",
+    "silent": "已排除 {{count}} 条无可用音轨的快拍",
+    "missingAudio": "音轨不可用",
+    "music": "在 Instagram 上添加的音乐",
+    "musicNotice": "这条快拍包含在 Instagram 上添加的音乐。Kava 无法将这条音轨与视频一起保存。",
+    "withSound": "有声视频",
+    "noSound": "没有可用的音轨。Kava 不会保存无声快拍。",
+    "logout": "断开 Instagram 连接",
+    "wait": "正在登录…",
+    "hint": "使用本地会话访问 Instagram 视频快拍、Reels 和帖子。",
+    "error": "无法打开 Instagram 会话。请重试。",
+    "unavailable": "无法访问 Instagram 视频。请检查网络和账号权限。快拍可能已过期或只包含照片。",
+    "all": "所有可用的视频快拍",
+    "single": "返回分享的快拍"
+  },
+  "framing": {
+    "fill": "填满屏幕",
+    "fit": "显示完整视频"
+  },
+  "playlistBrowser": {
+    "search": "播放列表、标题或艺人…",
+    "all": "全部",
+    "mixed": "混合",
+    "recent": "最近修改",
+    "name": "名称 A–Z",
+    "size": "曲目数",
+    "duration": "时长",
+    "pin": "置顶",
+    "unpin": "取消置顶",
+    "current": "回到当前曲目",
+    "empty": "空列表",
+    "paused": "已暂停"
+  },
   "manager": {
     "parallel": "同时下载数量",
     "preferred": "首选格式",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "来源拒绝了此串流 (403)。请稍后重试或更新 yt-dlp。",
       "FORMAT_UNAVAILABLE": "此格式不可用，请重新分析链接。",
+      "AUDIO_UNAVAILABLE": "音轨不可用.",
       "FFMPEG_BLOCKED": "FFmpeg 无法启动。请在设置中检查 FFmpeg 和 FFprobe。",
       "FFPROBE_MISSING": "FFprobe 缺失或被阻止。请将它安装到 FFmpeg 所在的目录。",
       "PLAYLIST_INCOMPLETE": "播放列表不完整。请重试以下载缺失的项目。",

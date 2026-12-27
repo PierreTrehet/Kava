@@ -9,6 +9,9 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -33,17 +36,24 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -51,6 +61,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
@@ -171,11 +182,18 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
     val window = LocalWindowInfo.current.containerSize
     val landscape = window.width > window.height
     val compact = with(LocalDensity.current) { window.height.toDp() < 758.dp }
-    val full = fullscreen && video
+    // An explicit exit in landscape lasts until the next rotation. Automatic fullscreen
+    // follows the window back to portrait without changing the device orientation lock.
+    var exited by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(landscape, video) { if (!landscape || !video) exited = false }
+    var fill by rememberSaveable(item.id) { mutableStateOf(false) }
+    val full = video && (fullscreen || landscape && !exited)
     val view = LocalView.current
     val activity = context as? Activity
     val closeFull = {
         fullscreen = false
+        exited = landscape
+        fill = false
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
     BackHandler(full) { closeFull() }
@@ -202,8 +220,8 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
     LaunchedEffect(video, fullscreen) { if (!video && fullscreen) closeFull() }
     if (full) {
         var controlsVisible by remember { mutableStateOf(true) }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            VideoSurface(player, Modifier.fillMaxSize(), true) { controlsVisible = it }
+        Box(Modifier.fillMaxSize().background(Color.Black).videoPinch { fill = it }) {
+            VideoSurface(player, Modifier.fillMaxSize(), true, fill) { controlsVisible = it }
             if (controlsVisible)
                 Row(
                     Modifier.align(Alignment.TopStart)
@@ -215,12 +233,19 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                         closeFull()
                     }
                     ActionIcon(Icons.Outlined.ScreenRotation, "Pivoter", Cream) {
+                        fullscreen = true
                         activity?.requestedOrientation =
                             if (!landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
                     }
+                    ActionIcon(
+                        if (fill) Icons.Outlined.ZoomOut else Icons.Outlined.ZoomIn,
+                        if (fill) "Afficher toute la vidéo" else "Remplir l’écran",
+                        Cream,
+                    ) { fill = !fill }
                 }
         }
+        if (queue) QueueSheet(player, library, model, revision) { queue = false }
         return
     }
     PlayingBackground(compact) {
@@ -272,6 +297,12 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 Modifier.widthIn(max = 590.dp)
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
+                    .videoPinch { zoom ->
+                        if (zoom) {
+                            fullscreen = true
+                            fill = true
+                        }
+                    }
                     .clip(Round)
                     .background(Color.Black)
             ) {
@@ -474,7 +505,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 TextAction("Plein écran", Icons.Outlined.Fullscreen, Gold) { fullscreen = true }
             }
     }
-    if (queue) QueueSheet(player, library, model.app.streams, revision) { queue = false }
+    if (queue) QueueSheet(player, library, model, revision) { queue = false }
     if (speed)
         KavaSheet({ speed = false }) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -624,11 +655,35 @@ private fun PlayingBackground(compact: Boolean, content: @Composable ColumnScope
     }
 }
 
+// Watch before PlayerView handles taps. Leave single-finger seeking and controls alone.
+private fun Modifier.videoPinch(onZoom: (Boolean) -> Unit) = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var start = 0f
+        var zoomed = false
+        var multi = false
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } >= 2) {
+                multi = true
+                val radius = event.calculateCentroidSize()
+                if (start == 0f) start = radius
+                if (!zoomed && radius > 0f && kotlin.math.abs(radius - start) > viewConfiguration.touchSlop) {
+                    onZoom(radius > start)
+                    zoomed = true
+                }
+            }
+            if (multi) event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
 @Composable
 private fun VideoSurface(
     player: Player,
     modifier: Modifier,
     controls: Boolean,
+    fill: Boolean = false,
     onControls: (Boolean) -> Unit = {},
 ) {
     AndroidView(
@@ -650,7 +705,12 @@ private fun VideoSurface(
                 setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
             }
         },
-        update = { it.player = player },
+        update = {
+            it.resizeMode =
+                if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            it.player = player
+        },
         onRelease = { it.player = null },
         modifier = modifier,
     )
@@ -660,7 +720,7 @@ private fun VideoSurface(
 private fun QueueSheet(
     player: Player,
     library: List<Media>,
-    streams: Streams,
+    model: KavaModel,
     revision: Int,
     close: () -> Unit,
 ) {
@@ -671,47 +731,84 @@ private fun QueueSheet(
         }
     val current = player.currentMediaItemIndex
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (current - 1).coerceAtLeast(0))
+    val drag = remember(state) { PlaylistDrag(state) }
+    val gestures = Modifier.reorderGestures(drag, items) { from, to ->
+        model.moveInQueue(items, from, to)
+    }
+    val streams = model.app.streams
     KavaSheet(close) {
         SectionTitle("File de lecture · ${items.size}") { TextAction("Fermer", onClick = close) }
-        LazyColumn(state = state) {
-            itemsIndexed(items) { i, id ->
-                val item = byId[id] ?: streams.sessions[id]?.media ?: return@itemsIndexed
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clip(Round)
-                        .background(if (current == i) Soft else Sheet)
+        if (items.size > 1)
+            Text(
+                if (player.shuffleModeEnabled) "Déplacer un titre désactive la lecture aléatoire."
+                else "Maintiens un titre et fais-le glisser pour le déplacer.",
+                style = type(13),
+                color = Muted,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+        Box(Modifier.clipToBounds()) {
+            LazyColumn(state = state, modifier = if (items.size > 1) gestures else Modifier) {
+                itemsIndexed(items, key = { _, id -> id }) { i, id ->
+                    val item = byId[id] ?: streams.sessions[id]?.media ?: return@itemsIndexed
+                    val row = Modifier.reordering(drag, i)
                         .clickable {
                             if (player.currentMediaItemIndex != i) player.seekTo(i, item.position)
                             player.play()
                             close()
                         }
-                        .padding(start = 10.dp, top = 10.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        if (item.kind == Kind.VIDEO) Icons.Outlined.Movie
-                        else Icons.Outlined.MusicNote,
-                        item.kind.label,
-                        Modifier.size(18.dp),
-                        tint = Green,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    ItemText(item.title, item.creator.ifBlank { item.source }, Modifier.weight(1f))
-                    ActionIcon(Icons.Outlined.KeyboardArrowUp, "Monter", enabled = i > 0) {
-                        player.moveMediaItem(i, i - 1)
-                    }
-                    ActionIcon(
-                        Icons.Outlined.KeyboardArrowDown,
-                        "Descendre",
-                        enabled = i < items.lastIndex,
-                    ) {
-                        player.moveMediaItem(i, i + 1)
-                    }
-                    ActionIcon(Icons.Outlined.Close, "Retirer de la file") {
-                        player.removeMediaItem(i)
+                        .semantics {
+                            customActions = buildList {
+                                if (i > 0) add(CustomAccessibilityAction("Monter") {
+                                    model.moveInQueue(items, i, i - 1)
+                                    true
+                                })
+                                if (i < items.lastIndex) add(CustomAccessibilityAction("Descendre") {
+                                    model.moveInQueue(items, i, i + 1)
+                                    true
+                                })
+                            }
+                        }
+                    QueueRow(item, current == i, row) {
+                        model.removeFromQueue(items, i)
                     }
                 }
             }
+            if (drag.moving) {
+                val id = drag.held
+                val item = byId[id] ?: streams.sessions[id]?.media
+                if (item != null)
+                    Surface(
+                        Modifier.fillMaxWidth()
+                            .offset { IntOffset(0, drag.top.roundToInt()) }
+                            .clearAndSetSemantics {},
+                        color = Soft,
+                        shape = Round,
+                        shadowElevation = 8.dp,
+                    ) {
+                        QueueRow(item, true, Modifier)
+                    }
+            }
         }
+    }
+}
+
+@Composable
+private fun QueueRow(item: Media, active: Boolean, modifier: Modifier, onRemove: (() -> Unit)? = null) {
+    Row(
+        modifier.fillMaxWidth()
+            .clip(Round)
+            .background(if (active) Soft else Sheet)
+            .padding(start = 6.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.DragIndicator, null, Modifier.size(20.dp), tint = Green)
+        Spacer(Modifier.width(6.dp))
+        ItemText(
+            item.title,
+            item.creator.ifBlank { item.source },
+            Modifier.weight(1f).semantics { contentDescription = item.kind.label },
+        )
+        if (onRemove != null) ActionIcon(Icons.Outlined.Close, "Retirer de la file", onClick = onRemove)
+        else Spacer(Modifier.size(48.dp))
     }
 }

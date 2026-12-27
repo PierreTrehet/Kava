@@ -17,6 +17,7 @@ import DownloadDialog from './DownloadDialog';
 import { hasUnconfirmedAudio } from './videoPlan';
 
 type Props = {
+  scope?: React.ReactNode;
   meta: AnalyzeMeta;
   progressive: MediaFormat[];
   adaptive: MediaFormat[];
@@ -35,6 +36,7 @@ type Props = {
   onDownloadAll: () => void;
 };
 export default function ExpertDialog({
+  scope,
   meta,
   progressive,
   adaptive,
@@ -74,6 +76,7 @@ export default function ExpertDialog({
         formatDuration(meta.duration)
       ].join('  ·  ')}
     >
+      {scope}
       <PlatformSignal url={meta.url} brief />
       <div className="k-wrap">
         <strong>

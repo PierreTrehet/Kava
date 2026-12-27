@@ -9,11 +9,7 @@ import {
 
 const smallWindow = '(width < 640px), (height < 420px)';
 
-export function useMiniPlayer(
-  audioLoaded: boolean,
-  videoOpen: boolean,
-  videoForeground: boolean
-) {
+export function useMiniPlayer(audioLoaded: boolean, videoOpen: boolean) {
   const native = isTauriApp();
   const [small, setSmall] = useState(
     () => window.matchMedia(smallWindow).matches
@@ -42,8 +38,11 @@ export function useMiniPlayer(
     return () => query.removeEventListener('change', update);
   }, []);
 
-  const automatic = small && audioLoaded && !videoOpen && !dismissed;
-  const active = !videoForeground && (requested || automatic);
+  const automatic = small && audioLoaded && !dismissed;
+  useEffect(() => {
+    if (videoOpen) setRequested(false);
+  }, [videoOpen]);
+  const active = !videoOpen && (requested || automatic);
   const useNativeFrame = native && active;
 
   const toggle = useCallback(() => {

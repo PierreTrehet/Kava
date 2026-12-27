@@ -1,4 +1,4 @@
-# Kava 0.4.5 pour Android
+# Kava pour Android
 
 Kava fonctionne sur les téléphones équipés d’Android 10 ou d’une version plus récente. L’application est en français. La bibliothèque, les playlists, les favoris et les positions de lecture sont propres au téléphone. Il n’y a ni compte Kava ni synchronisation avec le PC.
 
@@ -57,6 +57,16 @@ Pour les nouveaux MP3 et M4A YouTube, Kava essaie d’intégrer la pochette avan
 - **Bibliothèque → +** permet de sélectionner des fichiers ou un dossier avec le sélecteur Android. Pour rechercher de nouveaux médias dans un dossier déjà lié, retourne dans **+** et utilise l’icône d’actualisation. Dissocier ce dossier retire ses titres de Kava tout en gardant les fichiers.
 - Recherche par mots, filtre par type, favori, source, format, playlist ou dossier et bascule entre liste et mosaïque. Dans **Playlists**, tu peux réordonner les titres.
 - Le lecteur propose la lecture en arrière-plan, un mini-lecteur dans Kava, la vitesse, la répétition, la lecture aléatoire et une file modifiable. La position est mémorisée pour les vidéos et les pistes audio d’au moins dix minutes. Le mode vidéo plein écran permet de pivoter et masque le décor.
+
+### Stories et lecture dans la version locale 0.4.10
+
+Les liens d’installation ci-dessus pointent encore vers la version publiée 0.4.5.
+
+- **Instagram**. Colle un lien de story ou choisis **Partager → Kava**. Garde **MP4 avec son** et touche **Télécharger en MP4**. Si tu choisis **Regarder et télécharger**, Kava enregistre le même format à partir des données du lecteur. Dans les deux cas, il vérifie le son avant de rendre la vidéo visible dans la galerie.
+- **Collections**. **Toutes les stories vidéo disponibles** affiche les vidéos en cours du même compte. Un lien vers des stories **À la une** ouvre directement cette collection. Décoche les vidéos à exclure puis touche **Télécharger**. Les stories signalées avec une musique ajoutée sur Instagram ou sans piste audio disponible restent désactivées. Voir [les limites et les tests](plateformes.md#stories-instagram-dans-la-version-locale-0410).
+- Si Instagram demande une connexion, choisis **Se connecter à Instagram** dans le message ou ouvre **Réglages → Comptes connectés → Instagram**. Termine la connexion sur la page Instagram. Si tu tournes le téléphone en paysage pendant la saisie, le clavier se replie. Touche de nouveau le champ pour continuer. Kava réessaie l’analyse du lien en attente. Tu peux retirer cette session sur le même appareil dans les réglages. Aucun cookie de ton navigateur n’est importé.
+- **File de lecture**. Maintiens un titre, fais-le glisser et relâche-le à sa nouvelle place. La liste défile près de ses bords. Le déplacement désactive la lecture aléatoire pour respecter l’ordre affiché. La croix retire le titre de la file. Avec TalkBack, les actions « Monter » et « Descendre » restent accessibles sur chaque titre selon sa position. L’ordre de la playlist d’origine reste intact.
+- **Vidéo**. Avec la rotation Android activée, tourne le téléphone à l’horizontale dans le lecteur ouvert. Le plein écran automatique se ferme au retour en portrait. Écarte deux doigts sur l’image pour remplir l’écran, quitte à rogner les bords. Rapproche-les pour revoir toute l’image.
 
 ## Parcourir la bibliothèque
 
@@ -137,7 +147,7 @@ Pour un ancien import en lecture seule, Kava peut te demander de sélectionner �
 
 L’outil de conversion de fichiers locaux est absent de l’édition Android. FFmpeg sert à assembler les pistes reçues et à enregistrer la piste audio au format choisi lors du téléchargement.
 
-Utilise des médias que tu es autorisé à télécharger. Il n’y a ni import de cookies ni connexion aux comptes des plateformes. Les directs en cours, les contenus protégés et certaines pages exigeant une connexion ou une vérification humaine peuvent être indisponibles. La reconnaissance d’un lien ne garantit pas que la plateforme livrera le fichier.
+Utilise des médias que tu es autorisé à télécharger. La connexion facultative à Instagram dans la version locale reste propre à cet appareil. Les directs en cours, les contenus protégés et certaines pages exigeant une connexion ou une vérification humaine peuvent être indisponibles. La reconnaissance d’un lien ne garantit pas que la plateforme livrera le fichier.
 
 ## Reconstruire sous Windows
 
@@ -200,5 +210,9 @@ Pour tester une mise à niveau, installe l’ancienne version sur un émulateur 
 Pour la récupération, place des MP3 et des MP4 de test à la racine et dans les sous-dossiers des deux répertoires. Lie les répertoires dans l’ancienne version, marque un favori et ajoute des fichiers hors de Kava. Mets à jour, contrôle les deux filtres, les images, le favori et le nombre de titres après deux démarrages. Sur cet émulateur dédié, désinstalle ensuite Kava, réinstalle la nouvelle version, autorise de nouveau les deux dossiers et compare les empreintes des fichiers avec celles du départ.
 
 Pour vérifier l’écoute écran verrouillé, ajoute `KAVA_SCREEN_OFF_SECONDS=65` à un scénario `audio`, `video`, `promote` ou `temporary` sur un émulateur de test dont le déverrouillage par balayage est activé, sans code. Le script éteint l’écran, mesure l’avancement du lecteur et les octets reçus puis teste la pause et la reprise sur l’écran verrouillé.
+
+Sur un émulateur de test en portrait sans compte Instagram, l’argument facultatif `kavaInstagram=yes` lance `InstagramLoginTest` avec la page publique de connexion. Ce test nécessite Internet et vérifie que les deux champs sont accessibles au toucher après le logo. Il ne lit et ne saisit aucun identifiant.
+
+Pour vérifier la réutilisation de la session sur cet émulateur, lancer `InstagramSessionTest` avec `kavaInstagramRestart=prepare`, arrêter le processus, puis relancer le test avec `kavaInstagramRestart=verify`. Pour `InstagramAudioTest`, préparer [les fichiers de test hors ligne](plateformes.md#vérification-hors-ligne) et copier `picture.mp4`, `direct.mp4`, `silence.mp4` et `sound.m4a` dans `files/story-test/` du profil de débogage de l’émulateur. L’argument `kavaStoryAudio=yes` active le test du moteur et de FFmpeg avec une réponse simulée et une session fictive. Vérifier que les MP4 avec son sont publiés à l’identique dans MediaStore et qu’aucun fichier silencieux n’y apparaît.
 
 L’argument d’instrumentation facultatif `kavaHttps=yes` teste l’analyse, la lecture et la sauvegarde temporaire des exemples publics MP4 et MP3 de MDN. Les fichiers de test restent dans les dossiers privés de l’application et sont supprimés après le test.

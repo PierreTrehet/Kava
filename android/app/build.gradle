@@ -20,8 +20,8 @@ android {
         applicationId 'com.kava.mobile'
         minSdk = 29
         targetSdk = 36
-        versionCode 8
-        versionName '0.4.5'
+        versionCode 13
+        versionName '0.4.10'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk { abiFilters.addAll(architectures.toList()) }
         buildConfigField 'String', 'ENGINE_VERSION', '"' + engineVersion + '"'

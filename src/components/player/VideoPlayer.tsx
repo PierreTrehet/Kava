@@ -3,6 +3,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent
@@ -28,15 +30,17 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
   X
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { openPath } from '@/lib/ipc';
 import { formatTime } from '@/lib/mediaFormat';
 import { cn } from '@/lib/cn';
-import { useVideoStore } from '@/store/videoStore';
+import { startMedia, useVideoStore } from '@/store/videoStore';
 import { usePlaybackPositions } from '@/store/playbackPositions';
-import type { LibraryEntry } from '@/store/libraryStore';
+import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { attachStream, shouldAdapt, type VideoInfo } from './videoStream';
 
@@ -66,7 +70,22 @@ function VideoSurface({
 }) {
   const { t } = useTranslation();
   const close = useVideoStore((s) => s.close);
-  const open = useVideoStore((s) => s.open);
+  const mode = useVideoStore((s) => s.mode);
+  const setMode = useVideoStore((s) => s.setMode);
+  const docked = mode === 'bar';
+  const floating = mode === 'pip';
+  const repeat = usePlayerStore((s) => s.repeat);
+  const open = (item: LibraryEntry) =>
+    startMedia(item, usePlayerStore.getState().queue, 0, true);
+
+  const [fill, setFill] = useState(false);
+  const fingers = useRef(new Map<number, [number, number]>());
+  const pinch = useRef(0);
+  const ignoreTapUntil = useRef(0);
+  const distance = () => {
+    const [a, b] = fingers.current.values();
+    return Math.hypot(b[0] - a[0], b[1] - a[1]);
+  };
   const player = useRef<HTMLVideoElement>(null);
   const root = useRef<HTMLDivElement>(null);
   const [portal, setPortal] = useState<HTMLDivElement | null>(null);
@@ -85,8 +104,13 @@ function VideoSurface({
   const [position, setPosition] = useState(resume);
   const [duration, setDuration] = useState(entry.durationSec ?? 0);
   const [speed, setSpeed] = useState(1);
-  const [volume, setVolume] = useState(() => usePlayerStore.getState().volume);
-  const [muted, setMuted] = useState(false);
+  const volume = usePlayerStore((s) => s.volume);
+  const setVolume = usePlayerStore((s) => s.setVolume);
+  const lastVolume = useRef(0.7);
+  const toggleMute = () => {
+    if (volume) lastVolume.current = volume;
+    setVolume(volume ? 0 : lastVolume.current);
+  };
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -102,15 +126,19 @@ function VideoSurface({
   const idle = useRef<number>(0);
   const time = useRef({ position: resume, duration: entry.durationSec ?? 0 });
   const wantPlay = useRef(true);
-  const index = queue.findIndex((item) => item.id === entry.id);
-  const previous = queue[index - 1];
-  const next = queue[index + 1];
+  const index = useMemo(
+    () => queue.findIndex((item) => item.id === entry.id),
+    [queue, entry.id]
+  );
+  const previous =
+    queue[index - 1] ?? (repeat === 'all' ? queue.at(-1) : undefined);
+  const next = queue[index + 1] ?? (repeat === 'all' ? queue[0] : undefined);
   const audioTracks = info?.streams.filter((s) => s.kind === 'audio') ?? [];
   const subtitles = (info?.streams.filter((s) => s.kind === 'subtitle') ?? [])
     .map((s, track) => ({ ...s, track }))
     .filter((s) => supportedText.has(s.codec ?? ''));
   const videoTrack = info?.streams.find((s) => s.kind === 'video');
-  const floating = useVideoStore((s) => s.floating);
+
   const [tools, setTools] = useState<'settings' | 'keys'>();
   const lastCaption = useRef(0);
   const show = !fullscreen || awake || !playing || loading || error || !!tools;
@@ -122,24 +150,22 @@ function VideoSurface({
   useEffect(() => {
     const el = player.current;
     if (!el) return;
-    const { setFloating } = useVideoStore.getState();
+
     const enter = () => {
-      setFloating(true);
+      setMode('pip');
       setTools(undefined);
     };
     const leave = () => {
-      setFloating(false);
-      root.current?.focus({ preventScroll: true });
+      setMode('viewer');
     };
     el.addEventListener('enterpictureinpicture', enter);
     el.addEventListener('leavepictureinpicture', leave);
-    root.current?.focus({ preventScroll: true });
     // After a control disappears (restart or a mode change), keep keyboard support.
     const restoreFocus = (event: KeyboardEvent) => {
       if (
         event.target !== document.body ||
         event.defaultPrevented ||
-        useVideoStore.getState().floating
+        useVideoStore.getState().mode !== 'viewer'
       )
         return;
       if (
@@ -153,25 +179,20 @@ function VideoSurface({
         event.preventDefault();
         if (document.fullscreenElement)
           void document.exitFullscreen().catch(() => undefined);
-        else close();
+        else setMode('bar');
       }
     };
     window.addEventListener('keydown', restoreFocus);
-    const off = usePlayerStore.subscribe((state, previousState) => {
-      if (
-        state.status === 'playing' &&
-        previousState.status !== 'playing' &&
-        useVideoStore.getState().floating
-      )
-        close();
-    });
     return () => {
       el.removeEventListener('enterpictureinpicture', enter);
       el.removeEventListener('leavepictureinpicture', leave);
       window.removeEventListener('keydown', restoreFocus);
-      off();
     };
-  }, [close]);
+  }, [setMode]);
+  useEffect(() => {
+    if (mode === 'viewer') root.current?.focus({ preventScroll: true });
+    else setTools(undefined);
+  }, [mode]);
   const wake = () => {
     clearTimeout(idle.current);
     setAwake(true);
@@ -341,8 +362,8 @@ function VideoSurface({
     el.playbackRate = speed;
     el.defaultPlaybackRate = speed;
     el.volume = volume;
-    el.muted = muted;
-  }, [speed, muted, volume, reload, info]);
+    el.muted = volume === 0;
+  }, [speed, volume, reload, info]);
 
   useEffect(() => {
     const el = player.current;
@@ -402,6 +423,27 @@ function VideoSurface({
     }
   }, [captionsReady, show, fullscreen]);
 
+  // The same video element owns the stream in the viewer and in the bar.
+  useLayoutEffect(() => {
+    useVideoStore.setState({ controls: { toggle, seek } });
+  });
+  useEffect(() => {
+    if (
+      useVideoStore.getState().current?.id !== entry.id ||
+      usePlayerStore.getState().currentId !== entry.id
+    )
+      return;
+    usePlayerStore.setState({
+      status: playing
+        ? 'playing'
+        : loading && wantPlay.current
+          ? 'loading'
+          : 'paused',
+      progressSec: position,
+      durationSec: duration
+    });
+  }, [entry.id, playing, loading, position, duration]);
+
   useMediaSession({
     entry,
     playing,
@@ -410,18 +452,18 @@ function VideoSurface({
     speed,
     toggle,
     seek,
-    previous: previous ? () => open(previous, queue) : undefined,
-    next: next ? () => open(next, queue) : undefined
+    previous: previous ? () => open(previous) : undefined,
+    next: next ? () => open(next) : undefined
   });
 
   const keyboard = (event: ReactKeyboardEvent) => {
     wake();
-    if (tools || floating || event.defaultPrevented) return;
+    if (tools || docked || floating || event.defaultPrevented) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
       if (document.fullscreenElement) void full();
-      else close();
+      else setMode('bar');
       return;
     }
     if (
@@ -453,11 +495,10 @@ function VideoSurface({
         seek(0);
         break;
       case 'arrowup':
-        setVolume((v) => Math.min(1, v + 0.05));
-        setMuted(false);
+        setVolume(volume + 0.05);
         break;
       case 'arrowdown':
-        setVolume((v) => Math.max(0, v - 0.05));
+        setVolume(volume - 0.05);
         break;
       case '?':
         setTools('keys');
@@ -465,11 +506,14 @@ function VideoSurface({
       case 'c':
         toggleCaptions();
         break;
+      case 'z':
+        setFill((value) => !value);
+        break;
       case 'f':
         void full();
         break;
       case 'm':
-        setMuted((v) => !v);
+        toggleMute();
         break;
       default:
         return;
@@ -489,17 +533,18 @@ function VideoSurface({
     ['M', t('workspace.video.mute')],
     ['↑ / ↓', t('manager.volume')],
     ['F', t('manager.fullscreen')],
+    ['Z', t('framing.fill')],
     ...(subtitles.length ? [['C', t('manager.captions')]] : [])
   ];
   return (
     <div
       ref={attachRoot}
       tabIndex={-1}
-      role={floating ? undefined : 'dialog'}
-      aria-modal={floating ? undefined : false}
+      role={mode !== 'viewer' ? undefined : 'dialog'}
+      aria-modal={mode !== 'viewer' ? undefined : false}
       aria-labelledby="video-heading"
       aria-describedby="video-details"
-      inert={floating}
+      inert={mode !== 'viewer'}
       onKeyDown={keyboard}
       onPointerMove={wake}
       onPointerDown={wake}
@@ -507,6 +552,7 @@ function VideoSurface({
       className={cn(
         'video-screen',
         !show && 'video-sleep',
+        docked && 'video-docked',
         floating && 'video-floating'
       )}
     >
@@ -516,12 +562,35 @@ function VideoSurface({
           aria-label={entry.title}
           playsInline
           preload="auto"
-          className="kava-video"
+          className={cn('kava-video', fill && mode === 'viewer' && 'video-fill')}
+          onPointerDown={(event) => {
+            if (event.pointerType !== 'touch') return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            fingers.current.set(event.pointerId, [event.clientX, event.clientY]);
+            if (fingers.current.size === 2) pinch.current = distance();
+          }}
+          onPointerMove={(event) => {
+            if (!fingers.current.has(event.pointerId)) return;
+            fingers.current.set(event.pointerId, [event.clientX, event.clientY]);
+            if (fingers.current.size !== 2 || !pinch.current) return;
+            const delta = distance() - pinch.current;
+            if (Math.abs(delta) > 24) {
+              setFill(delta > 0);
+              pinch.current = 0;
+            }
+          }}
+          onLostPointerCapture={(event) => {
+            if (fingers.current.size >= 2) ignoreTapUntil.current = performance.now() + 400;
+            fingers.current.delete(event.pointerId);
+          }}
           onClick={(event) => {
+            if (performance.now() < ignoreTapUntil.current) return;
             event.currentTarget.focus({ preventScroll: true });
             toggle();
           }}
-          onDoubleClick={() => void full()}
+          onDoubleClick={() => {
+            if (performance.now() >= ignoreTapUntil.current) void full();
+          }}
           onPlaying={() => {
             setPlaying(true);
             setLoading(false);
@@ -559,7 +628,11 @@ function VideoSurface({
             savePosition();
             wantPlay.current = false;
             setPlaying(false);
-            if (next) open(next, queue);
+            if (repeat === 'one' || next?.id === entry.id) {
+              seek(0);
+              play();
+            } else if (next) open(next);
+            else setPosition(0);
           }}
         />
         {loading && !error && (
@@ -615,9 +688,9 @@ function VideoSurface({
       <header className="video-header">
         <button
           className={control}
-          aria-label={t('common.actions.close')}
-          title={t('common.actions.close')}
-          onClick={close}
+          aria-label={t('playbackBar.miniPlayer')}
+          title={t('playbackBar.miniPlayer')}
+          onClick={() => setMode('bar')}
         >
           <ArrowLeft />
         </button>
@@ -656,6 +729,14 @@ function VideoSurface({
           <ExternalLink size={17} />
           <span>{t('manager.external')}</span>
         </button>
+        <button
+          className={control}
+          aria-label={t('common.actions.close')}
+          title={t('common.actions.close')}
+          onClick={close}
+        >
+          <X />
+        </button>
       </header>
       <footer className="video-footer">
         <div className="video-timeline" dir="ltr">
@@ -687,7 +768,7 @@ function VideoSurface({
                 className={control}
                 aria-label={t('playbackBar.previous')}
                 disabled={!previous}
-                onClick={() => open(previous, queue)}
+                onClick={() => open(previous)}
               >
                 <SkipBack size={19} />
               </button>
@@ -727,7 +808,7 @@ function VideoSurface({
                 className={control}
                 aria-label={t('playbackBar.next')}
                 disabled={!next}
-                onClick={() => open(next, queue)}
+                onClick={() => open(next)}
               >
                 <SkipForward size={19} />
               </button>
@@ -735,16 +816,11 @@ function VideoSurface({
             <button
               className={control}
               aria-label={t(
-                muted || !volume ? 'playbackBar.unmute' : 'playbackBar.mute'
+                !volume ? 'playbackBar.unmute' : 'playbackBar.mute'
               )}
-              onClick={() => {
-                if (!volume) {
-                  setVolume(0.5);
-                  setMuted(false);
-                } else setMuted(!muted);
-              }}
+              onClick={toggleMute}
             >
-              {muted || !volume ? <VolumeX size={20} /> : <Volume2 size={20} />}
+              {!volume ? <VolumeX size={20} /> : <Volume2 size={20} />}
             </button>
             <input
               className="video-volume"
@@ -754,10 +830,9 @@ function VideoSurface({
               min={0}
               max={1}
               step={0.01}
-              value={muted ? 0 : volume}
+              value={volume}
               onChange={(e) => {
                 setVolume(Number(e.target.value));
-                setMuted(false);
               }}
             />
           </div>
@@ -834,7 +909,7 @@ function VideoSurface({
                   <button
                     key={item.id}
                     title={item.title}
-                    onClick={() => open(item, queue)}
+                    onClick={() => open(item)}
                   >
                     <span className="video-cover">
                       <MediaArtwork
@@ -890,6 +965,18 @@ function VideoSurface({
               </header>
               {tools === 'settings' ? (
                 <>
+                  <button
+                    type="button"
+                    className="k-button"
+                    aria-pressed={fill}
+                    onClick={() => {
+                      setFill(!fill);
+                      closeTools();
+                    }}
+                  >
+                    {fill ? <ZoomOut /> : <ZoomIn />}
+                    {t(fill ? 'framing.fit' : 'framing.fill')}
+                  </button>
                   {audioTracks.length > 0 && (
                     <label>
                       {t('manager.audioTrack')}
@@ -993,7 +1080,15 @@ function VideoSurface({
 
 export default function VideoPlayer() {
   const current = useVideoStore((s) => s.current);
-  const queue = useVideoStore((s) => s.queue);
+  const ids = usePlayerStore((s) => s.queue);
+  const items = useLibraryStore((s) => s.items);
+  const queue = useMemo(() => {
+    const byId = new Map(items.map((item) => [item.id, item]));
+    if (current) byId.set(current.id, current);
+    return ids
+      .map((id) => byId.get(id))
+      .filter((item): item is LibraryEntry => !!item?.path);
+  }, [ids, items, current]);
   return current ? (
     <VideoSurface key={current.id} entry={current} queue={queue} />
   ) : null;

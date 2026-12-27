@@ -10,6 +10,7 @@ import { PlatformSignal } from '@/components/library/PlatformSignal';
 import DownloadDialog from './DownloadDialog';
 
 type Props = {
+  scope?: React.ReactNode;
   name: string;
   url: string;
   entries: Array<{ entry: PlaylistEntrySummary; key: string }>;
@@ -19,6 +20,7 @@ type Props = {
   onQuality: (quality: DownloadQuality) => void;
   selected: Record<string, boolean>;
   count: number;
+  available: number;
   onToggle: (id: string, checked: boolean) => void;
   onSelectAll: () => void;
   onClear: () => void;
@@ -27,6 +29,7 @@ type Props = {
   busy: boolean;
 };
 export default function PlaylistDialog({
+  scope,
   name,
   url,
   entries,
@@ -36,6 +39,7 @@ export default function PlaylistDialog({
   onQuality,
   selected,
   count,
+  available,
   onToggle,
   onSelectAll,
   onClear,
@@ -50,7 +54,7 @@ export default function PlaylistDialog({
         <input
           type="checkbox"
           aria-label={entry.title}
-          disabled={busy}
+          disabled={busy || !!entry.audioIssue}
           checked={selected[key] ?? false}
           onChange={(event) => onToggle(key, event.target.checked)}
         />
@@ -66,7 +70,17 @@ export default function PlaylistDialog({
             {entry.title || t('common.labels.untitled')}
           </strong>
           <span className="k-text k-muted block truncate">
-            {entry.uploader}
+            {[
+              entry.audioIssue &&
+                t(
+                  entry.audioIssue === 'music'
+                    ? 'instagram.music'
+                    : 'instagram.missingAudio'
+                ),
+              entry.uploader
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </span>
         </span>
         <span>{formatDuration(entry.duration)}</span>
@@ -81,6 +95,7 @@ export default function PlaylistDialog({
       description={name + '  ·  ' + t('downloads.page.mode.standard')}
       onClose={onClose}
     >
+      {scope}
       <PlatformSignal url={url} brief />
       <div className="remote-options k-wrap">
         <label>
@@ -91,7 +106,9 @@ export default function PlaylistDialog({
             disabled={busy}
             onChange={(e) => onTarget(e.target.value as Props['target'])}
           >
-            <option value="audio">{t('common.labels.audio')} MP3</option>
+            <option value="audio" disabled={!available}>
+              {t('common.labels.audio')} MP3
+            </option>
             <option value="video">{t('common.labels.video')} MP4</option>
           </Select>
         </label>
@@ -111,6 +128,11 @@ export default function PlaylistDialog({
           </Select>
         </label>
       </div>
+      {available < entries.length && (
+        <p className="k-text k-muted" role="status">
+          {t('instagram.silent', { count: entries.length - available })}
+        </p>
+      )}
       <div className="k-line">
         <strong>
           {t('downloads.playlist.modal.selectionCount', {
@@ -120,12 +142,12 @@ export default function PlaylistDialog({
         </strong>
         <button
           className="k-button soft"
-          disabled={busy}
-          onClick={count === entries.length ? onClear : onSelectAll}
+          disabled={busy || !available}
+          onClick={count === available ? onClear : onSelectAll}
         >
           <Check />
           {t(
-            count === entries.length
+            count === available
               ? 'common.actions.deselectAll'
               : 'common.actions.selectAll'
           )}

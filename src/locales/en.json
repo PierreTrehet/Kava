@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Connected accounts",
+    "login": "Sign in to Instagram",
+    "again": "Retry with my Instagram session",
+    "silent": "Stories excluded because audio is unavailable · {{count}}",
+    "missingAudio": "Audio unavailable",
+    "music": "Music added on Instagram",
+    "musicNotice": "This story contains music added on Instagram. Kava can’t save that soundtrack with the video.",
+    "withSound": "Video with sound",
+    "noSound": "No usable audio track. Kava won’t save a silent story.",
+    "logout": "Disconnect Instagram",
+    "wait": "Signing in…",
+    "hint": "Local session for Instagram video stories, reels and posts.",
+    "error": "Could not open the Instagram session. Try again.",
+    "unavailable": "Instagram video unavailable. Check your connection and account access. A story may have expired or only contain a photo.",
+    "all": "All available video stories",
+    "single": "Back to shared story"
+  },
+  "framing": {
+    "fill": "Fill screen",
+    "fit": "Show entire video"
+  },
+  "playlistBrowser": {
+    "search": "Playlist, title or artist…",
+    "all": "All",
+    "mixed": "Mixed",
+    "recent": "Recently updated",
+    "name": "Name A–Z",
+    "size": "Track count",
+    "duration": "Duration",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "current": "Go to current track",
+    "empty": "Empty",
+    "paused": "Paused"
+  },
   "manager": {
     "parallel": "Simultaneous downloads",
     "preferred": "Preferred format",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "The source refused this stream (403). Try later or check for yt-dlp updates.",
       "FORMAT_UNAVAILABLE": "Format unavailable. Analyze the link again and choose another format.",
+      "AUDIO_UNAVAILABLE": "Audio unavailable.",
       "FFMPEG_BLOCKED": "Could not start FFmpeg. Check FFmpeg and FFprobe in Settings.",
       "FFPROBE_MISSING": "FFprobe is missing or blocked. Install it alongside FFmpeg.",
       "PLAYLIST_INCOMPLETE": "This playlist is incomplete. Retry to download the missing items.",

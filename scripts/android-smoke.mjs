@@ -440,8 +440,8 @@ async function libraryChecks() {
   await shell('am', 'force-stop', pkg);
   await shell('am', 'start', '-W', '-n', component);
   await tap('Bibliothèque');
-  await find('Aube · 001');
   if (libraryTest === 'index') {
+    await find('Aube · 001');
     await tap(/^Titres(?: A–Z)?$/, 4);
     const jump = async (index, to, from) => {
       const rail = (await screen())
@@ -500,6 +500,8 @@ async function libraryChecks() {
     );
     return;
   }
+  if ((await screen()).some((n) => n.label === 'Vue liste'))
+    await tap('Vue liste');
   await tap('Favoris');
   await tap('Aube · 001');
   await find('Pause');
@@ -553,6 +555,72 @@ async function libraryChecks() {
   );
   await tap('File de lecture');
   await find('File de lecture · 3');
+  const controls = await screen();
+  assert.equal(
+    controls.filter((row) => row.label === 'Retirer de la file').length,
+    3
+  );
+  assert(!controls.some((row) => ['Monter', 'Descendre'].includes(row.label)));
+  const preciseTouch =
+    Number(await shell('getprop', 'ro.build.version.sdk')) >= 33;
+  const moveTrack = async (source, destination, finishOnRelease = false) => {
+    const beforeDrag = await playbackState();
+    const from = await find(source, 6);
+    const to = await find(destination, 6);
+    if (preciseTouch && finishOnRelease) {
+      // Deliberately leave the last MOVE on the middle row and release over the target.
+      const middle = Math.round((from.y + to.y) / 2);
+      const timeout = Number(
+        await shell('settings', 'get', 'secure', 'long_press_timeout')
+      );
+      const hold = ((timeout || 500) + 250) / 1000;
+      await shell(
+        `input touchscreen motionevent DOWN ${from.x} ${from.y}; sleep ${hold}; ` +
+          `input touchscreen motionevent MOVE ${from.x} ${middle}; ` +
+          `input touchscreen motionevent UP ${from.x} ${to.y}`
+      );
+    } else {
+      await shell(
+        'input',
+        'touchscreen',
+        'draganddrop',
+        String(from.x),
+        String(from.y),
+        String(from.x),
+        String(to.y),
+        '1200'
+      );
+    }
+    await waitFor(
+      async () => {
+        const rows = await screen();
+        const a = rows.find((row) => row.label === source);
+        const b = rows.find((row) => row.label === destination);
+        return a && b && (a.y - b.y) * (from.y - to.y) < 0;
+      },
+      'Long press did not move ' + source,
+      6
+    );
+    const afterDrag = await playbackState();
+    assert.equal(afterDrag.state, beforeDrag.state);
+    // MediaSession can round the paused frame timestamp after a timeline edit.
+    assert.ok(
+      Math.abs(afterDrag.position - beforeDrag.position) <= 30,
+      'Drag changed playback'
+    );
+  };
+  await moveTrack('Aube · 001', 'Ciel ouvert · 001');
+  await tap('Fermer');
+  await tap('Suivant');
+  await find('Ciel ouvert · 001');
+  await tap('Suivant');
+  await find('Aube · 001');
+  await tap('Précédent');
+  await tap('Précédent');
+  await find('Balade · 001');
+  await tap('File de lecture');
+  await find('File de lecture · 3');
+  await moveTrack('Aube · 001', 'Balade · 001', true);
   await tap('Fermer');
   await tap('Suivant');
   await find('Ciel ouvert · 001');

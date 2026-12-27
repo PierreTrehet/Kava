@@ -179,7 +179,84 @@ try {
               id: 'mock-' + window.sent.length,
               ids: ['mock-' + window.sent.length]
             };
+          case 'instagram_connected':
+            return !!window.instagramSession;
+          case 'instagram_login':
+            window.instagramSession = true;
+            return true;
           case 'analyze_url':
+            if (
+              args.payload.url.startsWith('https://www.instagram.com/stories/')
+            ) {
+              if (!window.instagramSession || window.instagramUnavailable)
+                return { ok: false, reason: 'INSTAGRAM_UNAVAILABLE' };
+              if (args.payload.url.endsWith('/122/'))
+                return { ok: false, reason: 'AUDIO_UNAVAILABLE' };
+              if (args.payload.url.endsWith('/121/'))
+                return { ok: false, reason: 'INSTAGRAM_MUSIC' };
+              const meta = {
+                id: 'test',
+                source: 'instagram',
+                uploader: 'Kava',
+                title: 'Stories Kava',
+                webpageUrl: args.payload.url,
+                formats: [
+                  {
+                    formatId: 'dash-picture',
+                    kind: 'video',
+                    displayExt: 'mp4',
+                    videoCodec: 'avc1',
+                    height: 720
+                  },
+                  {
+                    formatId: 'dash-sound',
+                    kind: 'audio',
+                    displayExt: 'm4a',
+                    audioCodec: 'mp4a',
+                    abr: 128
+                  }
+                ]
+              };
+              if (args.payload.url.endsWith('/123/')) return { ok: true, meta };
+              if (args.payload.url.endsWith('/124/'))
+                return {
+                  ok: true,
+                  meta: {
+                    ...meta,
+                    formats: [
+                      {
+                        formatId: 'direct-mov',
+                        kind: 'progressive',
+                        displayExt: 'mov',
+                        videoCodec: 'avc1',
+                        audioCodec: 'mp4a',
+                        height: 720
+                      }
+                    ]
+                  }
+                };
+              return {
+                ok: true,
+                meta: { ...meta, formats: [] },
+                playlist: {
+                  id: 'stories',
+                  title: meta.title,
+                  source: 'instagram',
+                  count: 3,
+                  entries: ['B-a', 'B_b', 'Bcc'].map((id, i) => ({
+                    id,
+                    audioIssue:
+                      i === 0 && !args.payload.url.includes('/highlights/')
+                        ? 'missing'
+                        : undefined,
+                    title: 'Story ' + (i + 1),
+                    url: args.payload.url,
+                    index: i + 1,
+                    durationSec: 10
+                  }))
+                }
+              };
+            }
             if (window.formatCase)
               return {
                 ok: true,
@@ -255,6 +332,9 @@ try {
   await use('https://instagram.com/profile/', 'down');
   await use('https://instagram.com/p/test/', 'supported');
   await button('Effacer la recherche').click();
+  // The directory uses a deferred query. Wait for the full catalog before
+  // comparing its counters with those after the probe.
+  await dialog.locator('.platform-picks').waitFor();
   const counts = () =>
     dialog.locator('.platform-metrics strong').allInnerTexts();
   const beforeProbes = await counts();
@@ -386,6 +466,110 @@ try {
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   await exerciseExpertDownloads({ page, dialog, jump, button, snap });
+  const collection = 'https://www.instagram.com/stories/kava_mock/';
+  await page.locator('#media-link').fill(collection + '123?utm_source=test');
+  await jump(550);
+  await button('Se connecter à Instagram').click();
+  await jump(600);
+  const all = 'Toutes les stories vidéo disponibles';
+  await dialog.getByText(/Vidéo avec son/).waitFor();
+  assert.match(
+    await dialog.locator('button[aria-pressed="true"]').innerText(),
+    /MP4/
+  );
+  await btn(all, dialog).click();
+  await jump(600);
+  await dialog.locator('.remote-track').first().waitFor();
+  assert.equal(await dialog.locator('input:checked').count(), 2);
+  const format = dialog.locator('.remote-options select').first();
+  assert.equal(await format.inputValue(), 'video');
+  assert(await dialog.getByRole('checkbox').first().isDisabled());
+  assert(
+    await dialog
+      .locator('.remote-track')
+      .first()
+      .getByText(/Piste audio indisponible/)
+      .isVisible()
+  );
+  assert(await dialog.getByText(/Stories exclues/).isVisible());
+  await btn('Tout désélectionner', dialog).click();
+  await btn('Tout sélectionner', dialog).click();
+  assert.equal(await dialog.locator('input:checked').count(), 2);
+  assert(await format.locator('[value="audio"]').isEnabled());
+  await btn('Revenir à la story partagée', dialog).click();
+  await jump(600);
+  await btn(all, dialog).click();
+  await jump(600);
+  await dialog.getByRole('checkbox').nth(1).uncheck();
+  await snap('instagram-collection');
+  await btn('Télécharger la sélection', dialog).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const sent = await page.evaluate(() => window.sent.at(-1));
+  assert.equal(sent.url, collection);
+  assert.equal(sent.target, 'video');
+  assert.equal(sent.videoFmt, 'mp4');
+  assert.deepEqual(
+    sent.playlist.entries.map((item) => item.videoId),
+    ['Bcc']
+  );
+  const highlight = 'https://www.instagram.com/stories/highlights/456/';
+  await page.locator('#media-link').fill(highlight + '?igsh=tracking');
+  await jump(600);
+  await dialog.locator('.remote-track').first().waitFor();
+  assert.equal(await dialog.locator('input:checked').count(), 3);
+  assert.equal(await dialog.getByText(all).count(), 0);
+  await btn('Télécharger la sélection', dialog).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const full = await page.evaluate(() => window.sent.at(-1));
+  assert.equal(full.url, highlight);
+  assert.equal(full.target, 'video');
+  assert.equal(full.playlist.entries.length, 3);
+  await page.evaluate(() => (window.instagramUnavailable = true));
+  await page.locator('#media-link').fill(collection + '123/');
+  await jump(600);
+  const retry = button('Réessayer avec ma session Instagram');
+  await retry.waitFor();
+  await page.evaluate(() => (window.instagramUnavailable = false));
+  await retry.click();
+  await jump(600);
+  await dialog.waitFor();
+  assert.equal(await runCount('instagram_login'), 1);
+  assert.equal(await runCount('instagram_disconnect'), 0);
+  await btn('Télécharger en MP4', dialog).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const story = await page.evaluate(() => window.sent.at(-1));
+  assert.equal(story.formatId, 'dash-picture+dash-sound');
+  assert.equal(story.target, 'video');
+  assert.equal(story.videoFmt, 'mp4');
+  await page.locator('#media-link').fill(collection + '124/');
+  await jump(550);
+  await dialog.getByText(/Vidéo avec son/).waitFor();
+  assert.match(
+    await dialog.locator('button[aria-pressed="true"]').innerText(),
+    /MP4/
+  );
+  await btn('Télécharger en MP4', dialog).click();
+  await dialog.waitFor({ state: 'hidden' });
+  const direct = await page.evaluate(() => window.sent.at(-1));
+  assert.equal(direct.target, 'video');
+  assert.equal(direct.formatId, 'direct-mov');
+  assert.equal(direct.videoFmt, 'mp4');
+  await page.locator('#media-link').fill(collection + '122/');
+  await jump(550);
+  await page.getByText(/Kava n’enregistre pas de story sans son/).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await btn(all, page).count(), 1);
+  await page.locator('#media-link').fill(collection + '121/');
+  await jump(550);
+  await page.getByText(/Cette story contient une musique ajoutée/).waitFor();
+  assert.equal(await retry.count(), 0);
+  assert.equal(await dialog.count(), 0);
+  console.log(
+    'OK video default, silent story selection and reuse of Instagram session'
+  );
+  console.log(
+    'OK simulated Instagram login, story, full collection, selected IDs and highlight'
+  );
   assert.deepEqual(errors, []);
 } catch (error) {
   if (page) {

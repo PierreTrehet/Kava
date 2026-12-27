@@ -322,15 +322,21 @@ try {
   await role('menuitem', 'Lire ensuite').click();
 
   await click('File de lecture');
-  await ready(button('Descendre').first());
   const rows = dialog().locator('.k-queue-item');
+  await ready(rows.nth(1).locator('.k-grip'));
+  assert.equal(await button('Monter', dialog()).count(), 0);
+  assert.equal(await button('Descendre', dialog()).count(), 0);
   const titlesInQueue = () =>
     rows.locator('.k-queue-track strong').allTextContents();
   const initialOrder = await titlesInQueue();
   assert.equal(initialOrder.length, 2);
   await rows.first().locator('.k-grip').dragTo(rows.last());
   assert.deepEqual(await titlesInQueue(), initialOrder.slice().reverse());
-  await button('Descendre').first().click();
+  await rows.first().locator('.k-queue-track').press('Alt+ArrowDown');
+  assert.deepEqual(await titlesInQueue(), initialOrder);
+  await rows.last().locator('.k-queue-track').press('Alt+ArrowUp');
+  assert.deepEqual(await titlesInQueue(), initialOrder.slice().reverse());
+  await rows.last().locator('.k-grip').dragTo(rows.first());
   assert.deepEqual(await titlesInQueue(), initialOrder);
   await shot('grid');
   await button('Retirer de la file de lecture').first().click();
@@ -338,6 +344,7 @@ try {
   await page.setViewportSize({ width: 900, height: 660 });
 
   await ready(dialog());
+  assert(await rows.first().locator('.k-grip').isVisible());
   await shot('queue-small');
   await click('Retirer de la file de lecture', dialog());
   await ready(dialog().getByText('Aucun morceau à suivre'));

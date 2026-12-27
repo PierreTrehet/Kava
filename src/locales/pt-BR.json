@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Contas conectadas",
+    "login": "Entrar no Instagram",
+    "again": "Tentar novamente com minha sessão do Instagram",
+    "silent": "Stories excluídos por falta de áudio · {{count}}",
+    "missingAudio": "Áudio indisponível",
+    "music": "Música adicionada no Instagram",
+    "musicNotice": "Este story contém música adicionada no Instagram. O Kava não pode salvar essa faixa junto com o vídeo.",
+    "withSound": "Vídeo com som",
+    "noSound": "Nenhuma faixa de áudio disponível. O Kava não salva stories sem som.",
+    "logout": "Desconectar Instagram",
+    "wait": "Entrando…",
+    "hint": "Sessão local para stories em vídeo, reels e publicações do Instagram.",
+    "error": "Não foi possível acessar a sessão do Instagram. Tente novamente.",
+    "unavailable": "Vídeo do Instagram indisponível. Confira a conexão e o acesso da conta. O story pode ter expirado ou conter apenas uma foto.",
+    "all": "Todos os stories em vídeo disponíveis",
+    "single": "Voltar ao story compartilhado"
+  },
+  "framing": {
+    "fill": "Preencher tela",
+    "fit": "Mostrar vídeo inteiro"
+  },
+  "playlistBrowser": {
+    "search": "Playlist, título ou artista…",
+    "all": "Todas",
+    "mixed": "Mistas",
+    "recent": "Alteradas recentemente",
+    "name": "Nome de A a Z",
+    "size": "Número de faixas",
+    "duration": "Duração",
+    "pin": "Fixar",
+    "unpin": "Desafixar",
+    "current": "Voltar à faixa atual",
+    "empty": "Vazia",
+    "paused": "Em pausa"
+  },
   "manager": {
     "parallel": "Downloads simultâneos",
     "preferred": "Formato preferido",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "A fonte recusou o fluxo (403). Tente mais tarde ou atualize o yt-dlp.",
       "FORMAT_UNAVAILABLE": "Formato indisponível. Analise o link novamente.",
+      "AUDIO_UNAVAILABLE": "Áudio indisponível.",
       "FFMPEG_BLOCKED": "Falha ao iniciar o FFmpeg. Confira FFmpeg e FFprobe nas configurações.",
       "FFPROBE_MISSING": "FFprobe ausente ou bloqueado. Instale junto ao FFmpeg.",
       "PLAYLIST_INCOMPLETE": "A playlist está incompleta. Tente novamente para baixar os itens que faltam.",

@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 type RepeatMode = 'off' | 'all' | 'one';
 type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused';
-type PlaybackEngine = 'none' | 'mediaElement' | 'mpv';
+type PlaybackEngine = 'video' | 'none' | 'mediaElement' | 'mpv';
 
 type PlayerSnapshotPayload = {
   state: 'idle' | 'playing' | 'paused' | 'stopped' | 'error' | 'ended';
@@ -19,6 +19,7 @@ type PlayerStore = {
   currentId: string | null;
   queue: string[];
   originalOrder: string[] | null;
+  queueEdited: boolean;
   status: PlayerStatus;
   engine: PlaybackEngine;
   shuffle: boolean;
@@ -32,6 +33,7 @@ type PlayerStore = {
     engine?: PlaybackEngine,
     start?: number
   ) => void;
+  replaceQueue: (queue: string[]) => void;
   unload: () => void;
   discard: (ids: Set<string>) => void;
   enqueue: (ids: string[], next: boolean) => void;
@@ -103,6 +105,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   currentId: null,
   queue: [],
   originalOrder: null,
+  queueEdited: false,
   status: 'idle',
   engine: 'none',
   shuffle: false,
@@ -118,6 +121,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
         queue.every((value, i) => value === state.queue[i]));
     set({
       currentId: id,
+      queueEdited: sameQueue && state.queueEdited,
       queue: sameQueue ? state.queue : state.shuffle ? mix(queue, id) : queue,
       originalOrder: state.shuffle
         ? sameQueue
@@ -130,6 +134,17 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       engine
     });
   },
+  // The decoder can resume the current file without calling load again.
+  replaceQueue: (queue) =>
+    set((state) => {
+      const previous = state.originalOrder ?? state.queue;
+      if (previous.length === queue.length && previous.every((id, i) => id === queue[i])) return state;
+      return {
+        queueEdited: false,
+        queue: state.shuffle ? mix(queue,state.currentId) : queue,
+        originalOrder: state.shuffle ? queue : null
+      };
+    }),
   unload: () =>
     set({
       currentId: null,
@@ -148,6 +163,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       const insert = new Set(ids.filter((id) => id !== state.currentId));
       if (!insert.size) return state;
       return {
+        queueEdited: true,
         queue: reorder(state.queue, state.currentId, insert, next),
         originalOrder:
           state.originalOrder &&
@@ -155,7 +171,10 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       };
     }),
   removeUpcoming: (id) => {
-    if (id !== get().currentId) get().discard(new Set([id]));
+    if (id !== get().currentId && get().queue.includes(id)) {
+      get().discard(new Set([id]));
+      set({ queueEdited: true });
+    }
   },
   moveUpcoming: (id, target) =>
     set((state) => {
@@ -169,7 +188,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       const queue = state.queue.slice();
       queue.splice(from, 1);
       queue.splice(to, 0, id);
-      return { queue };
+      return { queue, queueEdited: true };
     }),
   shiftUpcoming: (id, direction) =>
     set((state) => {
@@ -179,7 +198,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
       const j = i + direction;
       if (i <= current || j <= current || j >= queue.length) return state;
       [queue[i], queue[j]] = [queue[j], queue[i]];
-      return { queue };
+      return { queue, queueEdited: true };
     }),
   play: () => set({ status: 'playing' }),
   pause: () => set({ status: 'paused' }),

@@ -29,6 +29,7 @@ function extension({ plan, kind }: StandardChoice) {
 }
 
 type Props = {
+  scope?: React.ReactNode;
   meta: AnalyzeMeta;
   choices: StandardChoice[];
   current: StandardChoice | null;
@@ -40,6 +41,7 @@ type Props = {
   onSettings: () => void;
 };
 export default function StandardDialog({
+  scope,
   meta,
   choices,
   current,
@@ -67,6 +69,7 @@ export default function StandardDialog({
         .join('  ·  ')}
       onClose={onClose}
     >
+      {scope}
       <div className="k-separator standard-preview">
         <span>
           <MediaArtwork
@@ -113,9 +116,11 @@ export default function StandardDialog({
           const detail = [
             plan.videoOnly
               ? t('downloads.formats.audio.videoOnly')
-              : original
-                ? format
-                : t('common.labels.' + kind),
+              : scope && kind === 'video'
+                ? t('instagram.withSound')
+                : original
+                  ? format
+                  : t('common.labels.' + kind),
             kind === 'video'
               ? formatResolution(plan.format)
               : humanizeBitrate(plan.format.abr ?? plan.format.tbr)

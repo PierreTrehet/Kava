@@ -11,6 +11,7 @@ export type Playlist = LibraryPlaylistDTO;
 type PlaylistStore = {
   playlists: Playlist[];
   hydrate: () => Promise<void>;
+  refresh: () => Promise<void>;
   edit: (edit: PlaylistEdit) => Promise<PlaylistReceipt>;
   assign: (ids: string[], id: string | null) => Promise<string | null>;
   removeItems: (ids: string[]) => void;
@@ -52,6 +53,13 @@ export const usePlaylistStore = create<PlaylistStore>((set, get) => {
   return {
     playlists: [],
     hydrate,
+    refresh: () =>
+      serialize(async () => {
+        // The worker may have created a playlist after either view was opened.
+        if (load) await load;
+        load = undefined;
+        await hydrate();
+      }),
     edit: (edit) =>
       serialize(async () => {
         await hydrate();

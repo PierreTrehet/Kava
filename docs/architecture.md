@@ -66,7 +66,7 @@ Les listes de choix conservent le comportement clavier du contrôle HTML. Le sty
 
 ## Navigation et lecture
 
-La vue de la bibliothèque conserve ses filtres, la sélection et le repère de défilement. Le panneau gauche accepte le glissement, les flèches, Début et Fin. Entrée et le double-clic rétablissent la largeur automatique. Sous 761 px, l’ouverture se fait par-dessus le contenu. Les listes longues utilisent des lignes virtualisées. L’écran de lecture vidéo occupe l’espace central et conserve la navigation. Le volet audio permet de déplacer les titres à la souris ou au clavier.
+La vue de la bibliothèque conserve ses filtres, la sélection et le repère de défilement. Le panneau gauche accepte le glissement, les flèches, Début et Fin. Entrée et le double-clic rétablissent la largeur automatique. Sous 761 px, l’ouverture se fait par-dessus le contenu. Les listes longues utilisent des lignes virtualisées. L’écran de lecture vidéo occupe l’espace central et conserve la navigation. Dans la file de lecture, faire glisser la poignée d’un titre à venir ou placer le focus sur son titre et utiliser Alt + haut ou Alt + bas. La croix retire le titre de la file.
 
 La fenêtre principale utilise [le glisser-déposer HTML de Tauri](https://v2.tauri.app/reference/config/#dragdropenabled). Le point d’entrée bloque la navigation involontaire vers les fichiers déposés. Les liens restent acceptés dans le champ prévu. Le mini-lecteur peut être activé manuellement. En lecture audio, sa bascule automatique intervient sous 640 px de largeur ou 420 px de hauteur, sauf si l’utilisateur vient de la refuser.
 

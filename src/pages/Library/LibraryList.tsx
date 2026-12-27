@@ -7,6 +7,7 @@ import {
   type MouseEvent,
   type ReactNode
 } from 'react';
+import { ArtistIndex } from './ArtistIndex';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from 'react-i18next';
 import {
@@ -45,6 +46,7 @@ type RowActions = Actions & {
   onFavorite: (id: string, next: boolean) => Promise<void>;
 };
 type Props = RowActions & {
+  artistIndex: boolean;
   anchor?: string;
   grid: boolean;
   compact: boolean;
@@ -54,6 +56,9 @@ type Props = RowActions & {
   selectedIds: string[];
   primarySelectedId?: string | null;
   activeId?: string | null;
+  reveal?: { id: string };
+  onRevealed: () => void;
+  inPlaylist: boolean;
   isPlaying: boolean;
   header: ReactNode;
   choosing: boolean;
@@ -258,6 +263,8 @@ const MediaRow = memo(function MediaRow({
   grid,
   current,
   playing,
+  highlighted,
+  inPlaylist,
   primary,
   selected,
   progress,
@@ -273,6 +280,8 @@ const MediaRow = memo(function MediaRow({
   grid: boolean;
   current: boolean;
   playing: boolean;
+  highlighted: boolean;
+  inPlaylist: boolean;
   primary: boolean;
   selected: boolean;
   progress: number;
@@ -350,6 +359,11 @@ const MediaRow = memo(function MediaRow({
       <Heart fill={favorite ? 'currentColor' : 'none'} />
     </button>
   );
+  const playback = current && inPlaylist && (
+    <span className="playlist-playing">
+      {t(playing ? 'manager.active' : 'playlistBrowser.paused')} ·{' '}
+    </span>
+  );
   const more = <More entry={entry} onItemContextMenu={onItemContextMenu} />;
   return (
     <div
@@ -359,6 +373,7 @@ const MediaRow = memo(function MediaRow({
       aria-current={primary || undefined}
       data-selected={selected}
       data-current={current}
+      data-highlighted={highlighted || undefined}
       data-playing={playing}
       tabIndex={0}
       className={cn(
@@ -411,6 +426,7 @@ const MediaRow = memo(function MediaRow({
               .join(' · ')}
           >
             <SourceIcon source={source} className="me-1.5" />
+            {playback}
             {subtitle || sourceText(source, t)}
           </p>
         </>
@@ -424,6 +440,7 @@ const MediaRow = memo(function MediaRow({
                 {title}
               </h3>
               <p className="truncate media-by" title={subtitle}>
+                {playback}
                 {subtitle}
               </p>
             </div>
@@ -466,6 +483,7 @@ function GridHeader({ context }: { context?: ReactNode }) {
 const gridParts = { Header: GridHeader };
 
 export function LibraryList({
+  artistIndex,
   anchor,
   grid,
   compact,
@@ -474,6 +492,9 @@ export function LibraryList({
   favorites,
   selectedIds,
   activeId,
+  reveal,
+  onRevealed,
+  inPlaylist,
   isPlaying,
   primarySelectedId,
   header,
@@ -540,6 +561,26 @@ export function LibraryList({
       return () => cancelAnimationFrame(frame);
     }
   }, [columns]);
+  const [highlight, setHighlight] = useState<{ id: string }>();
+  useLayoutEffect(() => {
+    if (!reveal || (grid && !columns)) return;
+    const index = items.findIndex((item) => item.id === reveal.id);
+    if (index < 0) return;
+    const frame = requestAnimationFrame(() => {
+      scroller.current?.scrollToIndex({
+        index: grid ? Math.floor(index / columns) : index,
+        align: 'center'
+      });
+      setHighlight(reveal);
+      onRevealed();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [reveal, items, grid, columns, onRevealed]);
+  useLayoutEffect(() => {
+    if (!highlight) return;
+    const timeout = window.setTimeout(() => setHighlight(undefined), 2400);
+    return () => window.clearTimeout(timeout);
+  }, [highlight]);
   const row = (entry: LibraryEntry) => (
     <MediaRow
       key={entry.id}
@@ -548,6 +589,8 @@ export function LibraryList({
       grid={grid}
       choosing={choosing}
       current={entry.id === activeId}
+      highlighted={entry.id === highlight?.id}
+      inPlaylist={inPlaylist}
       playing={entry.id === activeId && isPlaying}
       primary={entry.id === primarySelectedId}
       selected={selected.has(entry.id)}
@@ -555,44 +598,53 @@ export function LibraryList({
       favorite={favorites.has(entry.id)}
     />
   );
-  if (grid)
-    return (
-      <div className="library-grid h-full min-h-0" ref={host}>
-        {columns > 0 && (
-          <Virtuoso
-            ref={scroller}
-            style={{ height: '100%' }}
-            context={header}
-            components={gridParts}
-            totalCount={Math.ceil(items.length / columns)}
-            initialTopMostItemIndex={
-              start ? Math.floor(start / columns) : undefined
-            }
-            computeItemKey={(index) =>
-              columns + '-' + (items[index * columns]?.id ?? index)
-            }
-            increaseViewportBy={{ top: 180, bottom: 360 }}
-            overscan={110}
-            itemContent={(index) => {
-              const first = index * columns;
-              return (
-                <div
-                  className="library-grid-row"
-                  data-row-start={first}
-                  style={{
-                    gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))'
-                  }}
-                >
-                  {items.slice(first, first + columns).map(row)}
-                </div>
-              );
-            }}
-          />
-        )}
-      </div>
-    );
+  const indexRail = artistIndex && (
+    <ArtistIndex
+      items={items}
+      onJump={(index) =>
+        scroller.current?.scrollToIndex({
+          index: grid ? Math.floor(index / Math.max(1, columns)) : index,
+          align: 'start'
+        })
+      }
+    />
+  );
   const all = selected.size === items.length;
-  return (
+  const list = grid ? (
+    <div className="library-grid h-full min-h-0" ref={host}>
+      {columns > 0 && (
+        <Virtuoso
+          ref={scroller}
+          style={{ height: '100%' }}
+          context={header}
+          components={gridParts}
+          totalCount={Math.ceil(items.length / columns)}
+          initialTopMostItemIndex={
+            start ? Math.floor(start / columns) : undefined
+          }
+          computeItemKey={(index) =>
+            columns + '-' + (items[index * columns]?.id ?? index)
+          }
+          increaseViewportBy={{ top: 180, bottom: 360 }}
+          overscan={110}
+          itemContent={(index) => {
+            const first = index * columns;
+            return (
+              <div
+                className="library-grid-row"
+                data-row-start={first}
+                style={{
+                  gridTemplateColumns: 'repeat(' + columns + ',minmax(0,1fr))'
+                }}
+              >
+                {items.slice(first, first + columns).map(row)}
+              </div>
+            );
+          }}
+        />
+      )}
+    </div>
+  ) : (
     <div className={cn('media-table', compact && 'is-dense')}>
       {header}
       <div className="media-table-row media-table-head">
@@ -619,6 +671,7 @@ export function LibraryList({
         <span className="media-size">{t('manager.size')}</span>
       </div>
       <Virtuoso
+        ref={scroller}
         className="min-h-0 flex-1"
         data={items}
         initialTopMostItemIndex={start}
@@ -628,5 +681,11 @@ export function LibraryList({
         itemContent={(_, entry) => row(entry)}
       />
     </div>
+  );
+  return (
+    <>
+      {list}
+      {indexRail}
+    </>
   );
 }

@@ -127,6 +127,10 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                 LinkField(model)
             }
         }
+        if (Links.instagramStory(model.link) && model.preview == null)
+            item {
+                Box(Modifier.padding(horizontal = 12.dp)) { StoryScope(model) }
+            }
         if (model.analyzing && model.preview == null)
             item {
                 Row(
@@ -155,6 +159,9 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                 ) {
                     Text(model.analysisError, color = Danger, style = type(14, 650))
                     val link = Links.normalize(model.link)
+                    if (link != null && Links.instagramMedia(link) &&
+                        model.analysisError !in listOf(STORY_NO_SOUND, STORY_MUSIC))
+                        InstagramAccount(model, retry = true)
                     if (link != null && Links.source(link) == "YouTube") {
                         val context = LocalContext.current
                         TextAction("Ouvrir dans YouTube", Icons.Outlined.PlayCircle) {

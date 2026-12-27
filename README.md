@@ -36,6 +36,10 @@ Choose one installer. If you're upgrading, let active transfers finish, close Ka
 
 Both installers include **yt-dlp, FFmpeg, FFprobe, and mpv**. Kava also requires the Microsoft Edge WebView2 Runtime. This release is unsigned. Windows may display a warning or block installation. Keep your device’s security protections enabled.
 
+### Chrome extension for Windows
+
+[Kava for Chrome 1.1.1](docs/chrome.md) lets you select media in the active tab, choose quality, and start Kava in the background. The connector requires [Kava 0.4.10 for Windows built from source](docs/windows-packaging.md). The 0.2.0 installers above do not include the connector.
+
 ## What's new in Kava 0.2.0 for Windows
 
 ### Your library and players

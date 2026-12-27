@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -80,6 +81,7 @@ fun KindSelector(
     kind: Kind,
     video: Boolean = true,
     audio: Boolean = true,
+    videoLabel: String = Kind.VIDEO.label,
     onSelect: (Kind) -> Unit,
 ) {
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -101,7 +103,12 @@ fun KindSelector(
             ) {
                 Icon(icon, null, Modifier.size(22.dp), if (active) Gold else Green)
                 Spacer(Modifier.width(8.dp))
-                Text(candidate.label, style = type(15, 800), color = c)
+                Text(
+                    if (candidate == Kind.VIDEO) videoLabel else candidate.label,
+                    style = type(15, 800),
+                    color = c,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -203,20 +210,15 @@ fun PreviewSheet(
 ) {
     val single = !preview.playlist && preview.items.size == 1
     val first = preview.items.firstOrNull()
-    var kind by rememberSaveable {
-        mutableStateOf(
-            when {
-                !preview.allowsAudio -> Kind.VIDEO
-                !preview.allowsVideo -> Kind.AUDIO
-                else -> options.kind
-            }
-        )
-    }
+    val story = Links.instagramStory(model.link) || Links.instagramCollection(model.link)
+    var kind by rememberSaveable(model.link) { mutableStateOf(preview.defaultKind(model.link, options.kind)) }
     var quality by rememberSaveable { mutableStateOf(options.quality) }
     var ext by rememberSaveable { mutableStateOf(options.audioExt) }
     var expert by rememberSaveable { mutableStateOf(false) }
-    val video = remember(preview) { preview.tracks.filter(Track::video) }
     val audio = remember(preview) { preview.tracks.filter { it.audio && !it.video } }
+    val video = remember(preview, story) {
+        preview.tracks.filter { it.video && (!story || it.audio || audio.isNotEmpty()) }
+    }
     val audioChoices = audio.ifEmpty { preview.tracks.filter(Track::audio) }
     var videoId by rememberSaveable { mutableStateOf(video.firstOrNull()?.id.orEmpty()) }
     var audioId by rememberSaveable { mutableStateOf(audioChoices.firstOrNull()?.id.orEmpty()) }
@@ -231,12 +233,16 @@ fun PreviewSheet(
     var name by rememberSaveable {
         mutableStateOf(if (preview.playlist) preview.title.playlistName() else "")
     }
+    val available = remember(preview) { preview.selectable.map { it.index }.toSet() }
+    val excluded = preview.items.size - available.size
     var selected by rememberSaveable {
         mutableStateOf(
-            if (preview.playlist) intArrayOf() else preview.items.map { it.index }.toIntArray()
+            if (preview.playlist && !model.allStories && !Links.instagramCollection(model.link))
+                intArrayOf()
+            else available.toIntArray()
         )
     }
-    val picked = remember(selected) { selected.toSet() }
+    val picked = remember(selected, available) { selected.toSet().intersect(available) }
     val count = picked.size
     val duplicate =
         single &&
@@ -253,6 +259,7 @@ fun PreviewSheet(
     val plan = remember(preview, choice) { preview.streamPlan(choice) }
     val canSave = count > 0 && !model.saving && (!newList || name.isNotBlank())
     val watch = if (kind == Kind.VIDEO) "Regarder" else "Écouter"
+    val storyVideo = story && kind == Kind.VIDEO
     fun start(play: Boolean, keep: Boolean) {
         if (keep) notify()
         val list =
@@ -304,6 +311,7 @@ fun PreviewSheet(
             contentPadding = PaddingValues(bottom = 10.dp),
         ) {
             item {
+                if (Links.instagramStory(model.link) && !model.saving) StoryScope(model)
                 SectionTitle("Format") {
                     if (single && preview.tracks.isNotEmpty())
                         TextAction(
@@ -313,7 +321,19 @@ fun PreviewSheet(
                             expert = !expert
                         }
                 }
-                KindSelector(kind, preview.allowsVideo, preview.allowsAudio) { kind = it }
+                KindSelector(
+                    kind,
+                    preview.allowsVideo,
+                    preview.allowsAudio && available.isNotEmpty(),
+                    if (story && available.isNotEmpty()) "MP4 avec son" else Kind.VIDEO.label,
+                ) { kind = it }
+                if (excluded > 0)
+                    Text(
+                        "Stories exclues faute de piste audio disponible · $excluded",
+                        Modifier.padding(top = 10.dp),
+                        style = type(13, 650),
+                        color = Danger,
+                    )
                 if (kind == Kind.AUDIO) AudioSelector(ext) { ext = it }
                 if (expert) {
                     if (kind == Kind.VIDEO) {
@@ -439,11 +459,11 @@ fun PreviewSheet(
                 if (!single) {
                     HorizontalDivider(color = Rule)
                     SectionTitle("Titres") {
-                        val checked = picked.size == preview.items.size
-                        TextAction(if (checked) "Tout décocher" else "Tout cocher") {
-                            selected =
-                                if (checked) intArrayOf()
-                                else preview.items.map { it.index }.toIntArray()
+                        val checked = picked.size == available.size
+                        if (available.isNotEmpty()) {
+                            TextAction(if (checked) "Tout décocher" else "Tout cocher") {
+                                selected = if (checked) intArrayOf() else available.toIntArray()
+                            }
                         }
                     }
                 }
@@ -459,18 +479,18 @@ fun PreviewSheet(
                     Row(
                         Modifier.fillMaxWidth()
                             .clip(Round)
-                            .clickable { toggle() }
+                            .clickable(enabled = candidate.audioIssue == null) { toggle() }
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Checkbox(checked, { toggle() })
+                        Checkbox(checked, { toggle() }, enabled = candidate.audioIssue == null)
                         if (candidate.thumbnail.isNotBlank()) {
                             Art(null, Modifier.size(48.dp), candidate.thumbnail, kind)
                             Spacer(Modifier.width(10.dp))
                         }
                         ItemText(
                             candidate.title,
-                            candidate.creator.ifBlank { Links.source(candidate.url) },
+                            candidate.audioIssue?.label ?: candidate.creator.ifBlank { Links.source(candidate.url) },
                             Modifier.weight(1f),
                         )
                     }
@@ -502,14 +522,14 @@ fun PreviewSheet(
         } else if (plan != null) {
             HorizontalDivider(color = Rule)
             Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp),
+                Modifier.fillMaxWidth().padding(top = 8.dp).height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                listOf(true, false).forEach { play ->
+                listOf(true, false).forEach { playOnly ->
                     FilledTonalButton(
-                        onClick = { start(play, !play) },
-                        enabled = play || canSave,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        onClick = { start(playOnly || storyVideo, !playOnly) },
+                        enabled = playOnly || canSave,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).fillMaxHeight(),
                         colors =
                             ButtonDefaults.filledTonalButtonColors(
                                 containerColor = Soft,
@@ -519,27 +539,43 @@ fun PreviewSheet(
                     ) {
                         if (labelWidth() >= 300.dp) {
                             Icon(
-                                if (play) Icons.Outlined.PlayArrow else Icons.Outlined.FileDownload,
+                                when {
+                                    playOnly -> Icons.Outlined.PlayArrow
+                                    storyVideo -> Icons.Outlined.PlayCircle
+                                    else -> Icons.Outlined.FileDownload
+                                },
                                 null,
                                 Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(5.dp))
                         }
-                        Text(if (play) watch else "Télécharger", style = type(14, 800))
+                        Text(
+                            when {
+                                playOnly -> watch
+                                storyVideo -> "$watch et télécharger"
+                                else -> "Télécharger"
+                            },
+                            style = type(14, 800),
+                            textAlign = TextAlign.Center,
+                        )
                     }
                 }
             }
             MainButton(
-                "$watch et télécharger",
-                Icons.Outlined.PlayCircle,
+                if (storyVideo) "Télécharger en MP4" else "$watch et télécharger",
+                if (storyVideo) Icons.Outlined.FileDownload else Icons.Outlined.PlayCircle,
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
-                start(true, true)
+                start(!storyVideo, true)
             }
         } else
             MainButton(
-                if (single) "Télécharger" else "Télécharger ($count)",
+                when {
+                    !single -> "Télécharger ($count)"
+                    storyVideo -> "Télécharger en MP4"
+                    else -> "Télécharger"
+                },
                 Icons.Outlined.FileDownload,
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp),

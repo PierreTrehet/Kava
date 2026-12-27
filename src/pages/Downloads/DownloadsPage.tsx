@@ -1,3 +1,8 @@
+import {
+  instagramLink,
+  InstagramAccount,
+  StoryScope
+} from '@/components/InstagramAccount';
 import { Select } from '@/components/ui/Select';
 import { useQueueStore, type BatchAction } from '@/store/queueStore';
 import { isTauriApp } from '@/lib/tauri';
@@ -225,7 +230,17 @@ export function DownloadsPage({
       ? downloadQuality
       : 'high';
   const [downloadBusy, setDownloadBusy] = useState(false);
-  const [draftUrl, setDraftUrl] = useState('');
+  const [draftUrl, setDraft] = useState('');
+  const [allStories, setAllStories] = useState(false);
+  const setDraftUrl = useCallback((value: string) => {
+    setAllStories(false);
+    setDraft(value);
+  }, []);
+  const instagram = instagramLink(draftUrl);
+  const effectiveUrl =
+    (allStories
+      ? instagram?.collection
+      : (instagram?.single ?? instagram?.collection)) ?? draftUrl.trim();
   const [downloadMode, setDownloadMode] = useState<'standard' | 'expert'>(
     'standard'
   );
@@ -437,7 +452,7 @@ export function DownloadsPage({
   }, [playlistDialogItem, folderDialogItem, timelineItems]);
 
   useEffect(() => {
-    const normalizedUrl = draftUrl.trim();
+    const normalizedUrl = effectiveUrl;
     let cancelled = false;
     if (!normalizedUrl) {
       setAnalysisStatus('idle');
@@ -500,7 +515,7 @@ export function DownloadsPage({
       window.clearTimeout(timer);
       cancelled = true;
     };
-  }, [analysisRefreshToken, draftUrl, t]);
+  }, [analysisRefreshToken, effectiveUrl, t]);
 
   const progressiveFormats = useMemo(() => {
     if (!analysisMeta) {
@@ -660,7 +675,7 @@ export function DownloadsPage({
     setAnalysisError(null);
     setAudioChoices({});
     setSelectedStandardChoice(null);
-  }, []);
+  }, [setDraftUrl]);
 
   const standardChoices = useMemo(() => {
     if (!analysisMeta || analysisMeta.kind === 'playlist') {
@@ -726,6 +741,11 @@ export function DownloadsPage({
     }
 
     if (videoChoice && videoPlan) {
+      // The source can be MOV even when the final story is saved as MP4.
+      if (instagramLink(analysisMeta.url)?.single) {
+        videoChoice = { ...videoChoice, displayExt: 'mp4' };
+        videoPlan = { ...videoPlan, format: videoChoice };
+      }
       const label =
         describeFormat(videoChoice) ??
         t('downloads.standard.videoFormatFallback', {
@@ -770,7 +790,11 @@ export function DownloadsPage({
         return prev;
       }
       const preferred = standardChoices.find(({ kind, plan }) => {
-        if (preferredFormat === 'video') return kind === 'video';
+        if (
+          instagramLink(analysisMeta?.url ?? '')?.single ||
+          preferredFormat === 'video'
+        )
+          return kind === 'video';
         if (preferredFormat === 'original')
           return kind === 'audio' && !plan.audioOutputFormat;
         return (
@@ -780,7 +804,7 @@ export function DownloadsPage({
       });
       return preferred?.id ?? standardChoices[0].id;
     });
-  }, [standardChoices, preferredFormat]);
+  }, [standardChoices, preferredFormat, analysisMeta?.url]);
 
   const selectedStandardPlan = useMemo(() => {
     if (!selectedStandardChoice) {
@@ -805,7 +829,10 @@ export function DownloadsPage({
     [playlistEntries]
   );
   const allPlaylistKeys = useMemo(
-    () => playlistEntriesWithKeys.map((item) => item.key),
+    () =>
+      playlistEntriesWithKeys
+        .filter(({ entry }) => !entry.audioIssue)
+        .map(({ key }) => key),
     [playlistEntriesWithKeys]
   );
 
@@ -977,7 +1004,7 @@ export function DownloadsPage({
       options?: { allowSameUrl?: boolean }
     ) => {
       const allowSameUrl = options?.allowSameUrl ?? false;
-      const normalizedUrl = draftUrl.trim();
+      const normalizedUrl = effectiveUrl;
       if (!normalizedUrl) {
         toast.error(t('downloads.errors.urlRequired'));
         return;
@@ -1081,7 +1108,7 @@ export function DownloadsPage({
       actions,
       activeItems,
       analysisMeta,
-      draftUrl,
+      effectiveUrl,
       queueItems,
       resetAnalysisState,
       t
@@ -1131,7 +1158,7 @@ export function DownloadsPage({
     }
 
     const filteredEntries = playlistEntriesWithKeys
-      .filter(({ key }) => playlistSelection[key])
+      .filter(({ key, entry }) => !entry.audioIssue && playlistSelection[key])
       .map(({ entry }) => entry);
 
     if (filteredEntries.length === 0) {
@@ -1214,6 +1241,13 @@ export function DownloadsPage({
       onOpenTools
     ]
   );
+  const storyScope = instagram?.single ? (
+    <StoryScope
+      busy={downloadBusy}
+      all={allStories}
+      toggle={() => setAllStories((value) => !value)}
+    />
+  ) : null;
   const ready = analysisStatus === 'success' && !!analysisMeta;
   useEffect(() => {
     if (!analysisMeta) {
@@ -1225,12 +1259,17 @@ export function DownloadsPage({
     if (analysisMeta.playlist) {
       const initialSelection: Record<string, boolean> = {};
       analysisMeta.playlist.entries.forEach((entry, index) => {
-        initialSelection[getPlaylistEntryKey(entry, index)] = true;
+        initialSelection[getPlaylistEntryKey(entry, index)] = !entry.audioIssue;
       });
       setPlaylistSelection(initialSelection);
       setDownloadMode('standard');
       const defaults = usePreferencesStore.getState();
-      setPlaylistTarget(defaults.audioDefault === 'video' ? 'video' : 'audio');
+      setPlaylistTarget(
+        instagramLink(analysisMeta.url)?.collection ||
+          defaults.audioDefault === 'video'
+          ? 'video'
+          : 'audio'
+      );
       setPlaylistQuality(defaults.downloadQuality);
       setShowPlaylistModal(true);
     } else {
@@ -1354,6 +1393,7 @@ export function DownloadsPage({
             />
           </Suspense>
         )}
+        {storyScope}
         {playlistHint && !ready && (
           <div className="k-info">
             <ListMusic />
@@ -1374,6 +1414,12 @@ export function DownloadsPage({
         {analysisStatus === 'error' && analysisError && (
           <div role="alert" className="transfer-error">
             {analysisError}
+            {instagram &&
+              ![t('instagram.noSound'), t('instagram.musicNotice')].includes(
+                analysisError
+              ) && (
+                <InstagramAccount key={effectiveUrl} retry={handleAnalyze} />
+              )}
           </div>
         )}
         {error && (
@@ -1538,6 +1584,7 @@ export function DownloadsPage({
             showFormatModal &&
             (isStandardMode ? (
               <StandardDialog
+                scope={storyScope}
                 meta={analysisMeta}
                 busy={downloadBusy}
                 onClose={closeOptions}
@@ -1553,6 +1600,7 @@ export function DownloadsPage({
               />
             ) : (
               <ExpertDialog
+                scope={storyScope}
                 meta={analysisMeta}
                 busy={downloadBusy}
                 onClose={closeOptions}
@@ -1575,10 +1623,12 @@ export function DownloadsPage({
             ))}
           {ready && isPlaylist && showPlaylistModal && (
             <PlaylistDialog
-              url={draftUrl}
+              scope={storyScope}
+              url={effectiveUrl}
               name={analysisMeta.playlist?.title || analysisMeta.title}
               busy={downloadBusy}
               entries={playlistEntriesWithKeys}
+              available={allPlaylistKeys.length}
               target={playlistTarget}
               quality={playlistQuality}
               onTarget={setPlaylistTarget}

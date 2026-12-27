@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Kava · Médias de l’onglet</title>
+    <link rel="stylesheet" href="panel.css" />
+    <script type="module" src="panel.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="logo"><img src="assets/kava.svg" alt="Kava" /></span>
+        <button id="connection" aria-live="polite" disabled>Windows</button>
+      </div>
+      <div class="intro">
+        <div class="heading">
+          <h1>Médias de l’onglet</h1>
+          <div class="tools">
+            <button id="walk" disabled>
+              <svg aria-hidden="true">
+                <use href="assets/icons.svg#list-video" />
+              </svg>
+              <span>Parcourir le fil</span>
+            </button>
+            <button
+              id="refresh"
+              title="Actualiser"
+              aria-label="Actualiser"
+              disabled
+            >
+              <svg aria-hidden="true">
+                <use href="assets/icons.svg#refresh-cw" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="page">Clique sur l’icône Kava dans l’onglet à analyser.</div>
+        <div id="warning" role="alert" hidden>
+          <span></span><button id="retry">Réessayer</button>
+        </div>
+        <div id="legacy" hidden>
+          Cette version de Kava choisit la qualité automatiquement. Ouvre la
+          version mise à jour pour la régler.
+        </div>
+      </div>
+    </header>
+    <div class="summary">
+      <label class="all" hidden
+        ><input type="checkbox" id="all" /><span>Tout sélectionner</span></label
+      >
+      <div id="info" role="status"></div>
+    </div>
+    <section class="selection" aria-label="Réglages groupés" hidden>
+      <label class="field">
+        <svg aria-hidden="true"><use href="assets/icons.svg#film" /></svg>
+        <select id="format" aria-label="Format de la sélection">
+          <option value="auto">Format auto</option>
+          <option value="video">Vidéo</option>
+          <option value="audio">Audio MP3</option>
+        </select>
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#chevron-down" />
+        </svg>
+      </label>
+      <label class="field">
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#sliders-horizontal" />
+        </svg>
+        <select id="quality" aria-label="Qualité de la sélection">
+          <option value="">Qualité auto</option>
+        </select>
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#chevron-down" />
+        </svg>
+      </label>
+    </section>
+    <main aria-label="Médias détectés">
+      <div id="empty">
+        <svg aria-hidden="true"><use href="assets/icons.svg#scan-line" /></svg>
+        <span>Les vidéos et les pistes audio repérées apparaîtront ici.</span>
+      </div>
+      <div id="list"></div>
+      <button id="manual" hidden>Analyser les liens directs</button>
+    </main>
+    <footer>
+      <div id="receipt" role="status"></div>
+      <button id="download" disabled>
+        <svg aria-hidden="true"><use href="assets/icons.svg#download" /></svg>
+        <span>Télécharger dans Kava</span>
+        <strong hidden></strong>
+      </button>
+    </footer>
+    <template id="row">
+      <div class="row">
+        <input type="checkbox" />
+        <label class="cover">
+          <svg aria-hidden="true"><use href="assets/icons.svg#film" /></svg>
+          <span class="duration" hidden></span>
+        </label>
+        <div class="details">
+          <label class="title"></label>
+          <a class="source" target="_blank" rel="noreferrer noopener"></a>
+        </div>
+        <div class="bottom"></div>
+      </div>
+    </template>
+    <template id="choices">
+      <label class="field">
+        <svg aria-hidden="true"><use href="assets/icons.svg#video" /></svg>
+        <select class="format"></select>
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#chevron-down" />
+        </svg>
+      </label>
+      <label class="field">
+        <select class="quality"></select>
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#chevron-down" />
+        </svg>
+      </label>
+    </template>
+  </body>
+</html>

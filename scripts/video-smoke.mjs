@@ -138,6 +138,8 @@ try {
     window.__TAURI_INTERNALS__ = {
       convertFileSrc: () => window.mediaUrl,
       async invoke(cmd, args) {
+        if (cmd === 'library_sync') return { revision: 'browser' };
+        if (cmd === 'player_load') return { engine: 'mediaElement' };
         if (cmd === 'video_prepare' && window.rejectProbe) {
           window.rejectProbe = false;
           throw new Error('Temporary probe failure');
@@ -210,6 +212,123 @@ try {
       },
       { bytes, name, width, height }
     );
+    if (name === 'direct') {
+      const bar = page.locator('.k-player');
+      const audioTrack = page.getByRole('group', {
+        name: 'Paradise Sunset',
+        exact: true
+      });
+      await button('Lire', audioTrack).click();
+      await page.waitForFunction(() => !document.querySelector('audio').paused);
+      for (const action of ['Ajouter à la file de lecture', 'Lire ensuite']) {
+        await button('Plus d’actions', track).click();
+        await page.getByRole('menuitem', { name: action, exact: true }).click();
+        await button('File de lecture', bar).click();
+        await page
+          .locator('.k-queue-item .k-queue-track strong')
+          .filter({ hasText: 'Tropical House Live Set' })
+          .waitFor();
+        const titles = await page
+          .locator('.k-queue-item .k-queue-track strong')
+          .allTextContents();
+        assert.equal(
+          titles.at(action === 'Lire ensuite' ? 0 : -1),
+          'Tropical House Live Set'
+        );
+        await button('Masquer le volet de lecture').click();
+      }
+      await page.locator('audio').evaluate((el) => {
+        el.currentTime = el.duration - 0.1;
+      });
+      await ready();
+      assert(await page.locator('audio').evaluate((el) => el.paused));
+      await page.evaluate(() => {
+        window.originalVideo = document.querySelector('video');
+      });
+      const back = () => button('Activer le mini-lecteur', dialog).click();
+      const restore = () => bar.locator('.k-player-cover').click();
+      await back();
+      const preview = page.locator('.video-docked video');
+      await preview.waitFor();
+      assert.match(await bar.innerText(), /Tropical House Live Set/);
+      await button('Mettre en pause', bar).click();
+      await page.waitForFunction(() => window.originalVideo.paused);
+      await bar.locator('.kava-range-seek').fill('3');
+      await restore();
+      await dialog.waitFor();
+      assert(
+        await video.evaluate(
+          (el) => el.paused && Math.abs(el.currentTime - 3) < 0.2
+        )
+      );
+      await button('Lire', dialog).click();
+      for (const title of [
+        'Téléchargements',
+        'Favoris',
+        'Conversions',
+        'Bibliothèque'
+      ]) {
+        const before = await video.evaluate((el) => el.currentTime);
+        await button(title, page.locator('.kava-rail')).click();
+        await preview.waitFor();
+        await page.waitForFunction(
+          (at) => window.originalVideo.currentTime > at + 0.1,
+          before
+        );
+        assert(
+          await preview.evaluate(
+            (el) => el === window.originalVideo && !el.paused
+          )
+        );
+        const box = await preview.boundingBox();
+        const slot = await bar.locator('.video-slot').boundingBox();
+        for (const key of ['x', 'y', 'width', 'height'])
+          assert(Math.abs(box[key] - slot[key]) < 2);
+        if (title === 'Favoris')
+          await page.screenshot({ path: 'output/playwright/video-bar.png' });
+        await restore();
+        await dialog.waitFor();
+      }
+      await back();
+      for (const width of [420, 720, 1280]) {
+        await page.setViewportSize({ width, height: 650 });
+        const slot = await bar.locator('.video-slot').boundingBox();
+        const previewBox = await preview.boundingBox();
+        assert(
+          Math.abs(slot.width - previewBox.width) < 2 &&
+            Math.abs(slot.y - previewBox.y) < 2
+        );
+        assert(
+          await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+        );
+        if (width === 420)
+          await page.screenshot({
+            path: 'output/playwright/video-bar-narrow.png'
+          });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await button('Suivant', bar).click();
+      await page.waitForFunction(
+        () =>
+          !document.querySelector('video') &&
+          !document.querySelector('audio').paused
+      );
+      assert.match(await bar.innerText(), /Ocean Breeze/);
+      await button('Précédent', bar).click();
+      await ready();
+      await video.evaluate((el) => {
+        el.currentTime = el.duration - 0.15;
+      });
+      await page.waitForFunction(
+        () =>
+          !document.querySelector('video') &&
+          !document.querySelector('audio').paused
+      );
+      assert.match(await bar.innerText(), /Ocean Breeze/);
+      console.log(
+        'OK mixed queue, automatic transitions, back, dock, seek, restore and navigation'
+      );
+    }
     await button('Lire', track).click();
     await ready();
     assert.deepEqual(
@@ -272,6 +391,7 @@ try {
     );
     await button('Couper le son', dialog).click();
     await page.waitForFunction(() => document.querySelector('video').muted);
+    await button('Réactiver le son', dialog).click();
     await button('Avancer de 10 s', dialog).click();
     await page.waitForFunction(() => {
       const el = document.querySelector('video');
@@ -318,6 +438,34 @@ try {
     }
     await button('Plein écran', dialog).click();
     await page.waitForFunction(() => !!document.fullscreenElement);
+    if (name === 'direct') {
+      const cdp = await page.context().newCDPSession(page);
+      const viewport = await video.boundingBox();
+      const fingers = (spread) => [-1, 1].map((direction, id) => ({
+        id,
+        x: Math.round(viewport.x + viewport.width * (0.5 + direction * spread)),
+        y: Math.round(viewport.y + viewport.height * 0.45)
+      }));
+      const touch = (type, touchPoints) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+      const paused = await video.evaluate((el) => el.paused);
+      for (const [from, to, fit] of [[0.06, 0.25, 'cover'], [0.25, 0.06, 'contain']]) {
+        await touch('touchStart', fingers(from));
+        await touch('touchMove', fingers(to));
+        await touch('touchEnd', []);
+        await page.waitForFunction(
+          (expected) => getComputedStyle(document.querySelector('video')).objectFit === expected,
+          fit
+        );
+        assert.equal(await video.evaluate((el) => el.paused), paused);
+      }
+      await cdp.detach();
+      console.log('OK two-finger fill and fit without toggling playback');
+    }
+    await page.keyboard.press('z');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('video')).objectFit === 'cover');
+    await page.keyboard.press('z');
+    await page.waitForFunction(() => getComputedStyle(document.querySelector('video')).objectFit === 'contain');
     await button('Quitter le plein écran', dialog).click();
     await page.waitForFunction(() => !document.fullscreenElement);
     await page.screenshot({
@@ -336,6 +484,7 @@ try {
       );
       await page.keyboard.press('Escape');
       await dialog.waitFor({ state: 'hidden' });
+      await button('Fermer', page.locator('.k-player')).click();
     }
     await page.evaluate(() => URL.revokeObjectURL(window.mediaUrl));
     console.log(

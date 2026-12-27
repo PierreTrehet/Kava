@@ -48,6 +48,16 @@ export function startAudio(entry: LibraryEntry, queue: string[], offset = 0) {
   });
 }
 
+// Invalidate pending audio before switching the shared queue to video.
+export function interruptAudio() {
+  ++sequence;
+  if (usePlayerStore.getState().engine === 'mpv') {
+    void serialize(async () => {
+      await playerStop();
+    }).catch(() => toast.error(i18n.t('library.player.errors.playFailedTitle')));
+  }
+}
+
 export function pauseAudio() {
   const state = usePlayerStore.getState();
   if (state.status === 'paused' || state.status === 'idle') return Promise.resolve();

@@ -3,10 +3,8 @@ import { useMemo, useRef, type MouseEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   AudioLines,
-  ArrowDown,
   Clock3,
   ArrowLeft,
-  ArrowUp,
   Ellipsis,
   GripVertical,
   Heart,
@@ -26,7 +24,7 @@ import { usePlayerStore } from '@/store/playerStore';
 import { usePlaybackPositions } from '@/store/playbackPositions';
 import { useFavoriteStore } from '@/store/favoriteStore';
 import { formatBytes, formatDuration, formatTime } from '@/lib/mediaFormat';
-import { pauseAudio, startAudio } from '@/lib/audioPlayback';
+import { pauseMedia, startMedia } from '@/store/videoStore';
 import { MediaArtwork } from '@/components/media/MediaArtwork';
 import { deriveMediaLabels } from '@/pages/Library/mediaDisplay';
 
@@ -41,12 +39,21 @@ function usePlayQueue() {
     const start = currentId ? queue.indexOf(currentId) + 1 : 0;
     for (let i = start; i < queue.length; i++) {
       const item = byId.get(queue[i]);
-      if (item && item.kind === 'audio' && item.id !== currentId)
-        result.push(item);
+      if (item?.path && item.id !== currentId) result.push(item);
     }
     return result;
   }, [byId, currentId, queue]);
-  return { current, upcoming, queue };
+  const context = useMemo(() => {
+    if (!current?.playlistId || !current.playlistName) return;
+    const position = queue.indexOf(current.id);
+    if (
+      position < 0 ||
+      !queue.every((id) => byId.get(id)?.playlistId === current.playlistId)
+    )
+      return;
+    return current.playlistName + ' · ' + (position + 1) + ' / ' + queue.length;
+  }, [current, queue, byId]);
+  return { current, upcoming, context };
 }
 
 function Cover({ entry }: { entry: LibraryEntry }) {
@@ -60,13 +67,29 @@ function Cover({ entry }: { entry: LibraryEntry }) {
     />
   );
 }
-function Track({ entry, action }: { entry: LibraryEntry; action: () => void }) {
+function Track({
+  entry,
+  action,
+  onShift
+}: {
+  entry: LibraryEntry;
+  action: () => void;
+  onShift?: (direction: -1 | 1) => void;
+}) {
   const { title, subtitle } = deriveMediaLabels(entry);
   return (
     <button
       type="button"
       className="k-queue-track"
       onClick={action}
+      aria-keyshortcuts={onShift ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+      onKeyDown={(event) => {
+        if (!onShift || !event.altKey || event.ctrlKey || event.metaKey) return;
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+        event.preventDefault();
+        event.stopPropagation();
+        onShift(event.key === 'ArrowUp' ? -1 : 1);
+      }}
       title={title}
     >
       <span className="k-queue-cover">
@@ -191,8 +214,11 @@ function Upcoming({
           )}
           <Track
             entry={entry}
+            onShift={
+              manage ? (direction) => shift(entry.id, direction) : undefined
+            }
             action={() =>
-              void startAudio(entry, usePlayerStore.getState().queue)
+              void startMedia(entry, usePlayerStore.getState().queue)
             }
           />
           {manage ? (
@@ -200,26 +226,6 @@ function Upcoming({
               <small className="queue-item-duration" dir="ltr">
                 {formatDuration(entry.durationSec)}
               </small>
-              <div className="queue-arrows">
-                <button
-                  className="k-icon"
-                  disabled={index === 0}
-                  aria-label={t('manager.moveUp')}
-                  title={t('manager.moveUp')}
-                  onClick={() => shift(entry.id, -1)}
-                >
-                  <ArrowUp />
-                </button>
-                <button
-                  className="k-icon"
-                  disabled={index === items.length - 1}
-                  aria-label={t('manager.moveDown')}
-                  title={t('manager.moveDown')}
-                  onClick={() => shift(entry.id, 1)}
-                >
-                  <ArrowDown />
-                </button>
-              </div>
               <button
                 className="k-icon queue-remove"
                 aria-label={t('manager.removeUpcoming')}
@@ -246,7 +252,7 @@ export function QueueDrawer({
   onListen: () => void;
 }) {
   const { t } = useTranslation();
-  const { current, upcoming } = usePlayQueue();
+  const { current, upcoming, context } = usePlayQueue();
   const status = usePlayerStore((s) => s.status);
   const playing = status === 'playing';
   return (
@@ -278,7 +284,9 @@ export function QueueDrawer({
             <section className="queue-feature">
               <h3>
                 <AudioLines aria-hidden />
-                {t('workspace.listening')}
+                <span className="truncate" title={context}>
+                  {context || t('workspace.listening')}
+                </span>
               </h3>
               <div className="k-queue-current">
                 <Track entry={current} action={onListen} />
@@ -289,9 +297,9 @@ export function QueueDrawer({
                   )}
                   disabled={status === 'loading'}
                   onClick={() => {
-                    if (playing) void pauseAudio();
+                    if (playing) void pauseMedia();
                     else
-                      void startAudio(current, usePlayerStore.getState().queue);
+                      void startMedia(current, usePlayerStore.getState().queue);
                   }}
                 >
                   {playing ? (
@@ -328,7 +336,7 @@ export function NowPlayingPanel({
   onMore
 }: ListeningProps) {
   const { t, i18n } = useTranslation();
-  const { current, upcoming } = usePlayQueue();
+  const { current, upcoming, context } = usePlayQueue();
   const entry = current ?? upcoming[0] ?? preview;
   const playing = usePlayerStore((s) => s.status === 'playing');
   const go = useLibraryNavigation((s) => s.go);
@@ -349,9 +357,9 @@ export function NowPlayingPanel({
   const pause = Boolean(current && playing);
   const action = () => {
     if (!entry) return;
-    if (pause) void pauseAudio();
+    if (pause) void pauseMedia();
     else if (current || upcoming.length)
-      void startAudio(
+      void startMedia(
         entry,
         usePlayerStore.getState().queue,
         bookmark?.position
@@ -398,6 +406,11 @@ export function NowPlayingPanel({
                 <Heart fill={favorite ? 'currentColor' : 'none'} />
               </button>
             </div>
+            {context && (
+              <p className="playlist-playing truncate" title={context}>
+                {context}
+              </p>
+            )}
             <p className="k-minor k-muted truncate" title={entry.uploader}>
               {entry.uploader}
             </p>
@@ -414,9 +427,20 @@ export function NowPlayingPanel({
                   {t('manager.resume')} · {formatDuration(bookmark.position)}
                 </button>
               )}
-              <button className="k-button primary" onClick={onMiniPlayer}>
+              <button
+                className="k-button primary"
+                onClick={
+                  entry.kind === 'video'
+                    ? () => startMedia(entry, usePlayerStore.getState().queue)
+                    : onMiniPlayer
+                }
+              >
                 <PictureInPicture2 />
-                {t('workspace.mini')}
+                {t(
+                  entry.kind === 'video'
+                    ? 'workspace.video.return'
+                    : 'workspace.mini'
+                )}
               </button>
               <button
                 className="k-button"

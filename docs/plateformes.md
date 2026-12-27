@@ -4,6 +4,20 @@ Dans **Téléchargements**, ouvrir **Plateformes compatibles** puis choisir **V�
 
 ![Vérification des plateformes et résultats des trois essais vidéo](images/kava-0.2-platforms.png)
 
+## Stories Instagram dans la version locale 0.4.10
+
+Sur Windows et Android, une story vidéo partagée s’ouvre seule. **Toutes les stories vidéo disponibles** affiche les vidéos du même compte encore accessibles. Un lien **À la une** ouvre cette collection seulement. Les identifiants des vidéos fixent le choix même si la liste change. Une vidéo expirée peut manquer au transfert. Les photos sont exclues.
+
+Pour une story individuelle, coller le lien puis choisir **Télécharger en MP4**. Kava présélectionne la vidéo avec son, même si le réglage habituel est MP3. La vidéo et sa piste d’origine sont conservées dans un seul MP4 par story. Le moteur assemble les pistes séparées ou change le conteneur si nécessaire, sans réencoder les pistes compatibles.
+
+Les stories signalées comme contenant une musique ajoutée sur Instagram ou dépourvues de piste exploitable restent décochées, même avec **Tout sélectionner**. Avant d’indiquer qu’une story est terminée, Kava vérifie que le fichier contient un signal audio. Une piste absente ou entièrement silencieuse empêche la validation. Kava n’ajoute aucun son de remplacement. Le contrôle ne mesure ni l’intelligibilité ni la qualité du son.
+
+Si la plateforme demande de s’identifier, utiliser **Se connecter à Instagram** ou **Réglages → Comptes connectés**. Kava réutilise la session locale après un redémarrage tant qu’elle reste valide. La déconnexion se fait dans les réglages. L’accès reste soumis aux autorisations du compte et aux éventuelles vérifications demandées par Instagram. Utiliser uniquement des médias dont le téléchargement est autorisé.
+
+### Vérification hors ligne
+
+Après la préparation des outils Windows, `pwsh -File scripts/test-instagram-audio.ps1` utilise les exécutables livrés avec Kava, une page simulée et le signal de test de `public/sample-tone.wav`. Il compare les empreintes des pistes avant et après assemblage pour un MP4 direct, un MOV, des pistes séparées et une collection mixte. Les médias de test se trouvent dans `target/instagram-audio/`. Après une compilation Android, `python3 -B scripts/test-instagram-stories.py` vérifie l’extracteur commun avec le moteur intégré à l’APK.
+
 ## Comment lire le résultat
 
 Chaque service entre dans une seule des trois catégories de compatibilité. Le compteur **Tous** affiche leur somme. Voici le relevé du 22 décembre 2026 à 02 h 47 UTC avec yt-dlp 2026.12.12, sans historique personnel.

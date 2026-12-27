@@ -31,6 +31,7 @@ tasks.register('verifyReleaseApk') {
         def binary = layout.buildDirectory.file('outputs/apk/release/app-release-unsigned.apk').get().asFile
         new ZipFile(binary).withCloseable { apk ->
             if (!apk.getEntry('assets/yt-dlp')) throw new GradleException('Missing yt-dlp')
+            if (!apk.getEntry('assets/kava_stories.py')) throw new GradleException('Missing Instagram story extractor')
             targets.each { abi ->
                 def root = "lib/$abi/"
                 ['python', 'python.zip', 'ffmpeg', 'ffmpeg.zip', 'ffprobe', 'qjs'].each { component ->

@@ -1,4 +1,40 @@
 {
+  "instagram": {
+    "accounts": "Bağlı hesaplar",
+    "login": "Instagram’a giriş yap",
+    "again": "Instagram oturumumla yeniden dene",
+    "silent": "Ses bulunamadığı için hariç tutulan hikâyeler · {{count}}",
+    "missingAudio": "Ses kullanılamıyor",
+    "music": "Instagram’da eklenen müzik",
+    "musicNotice": "Bu hikâyede Instagram’da eklenen müzik var. Kava bu ses parçasını videoyla birlikte kaydedemiyor.",
+    "withSound": "Sesli video",
+    "noSound": "Kullanılabilir ses parçası yok. Kava sessiz hikâye kaydetmez.",
+    "logout": "Instagram bağlantısını kes",
+    "wait": "Giriş yapılıyor…",
+    "hint": "Instagram video hikâyeleri, Reels ve gönderiler için yerel oturum.",
+    "error": "Instagram oturumu açılamadı. Tekrar deneyin.",
+    "unavailable": "Instagram videosu kullanılamıyor. Bağlantınızı ve hesap erişiminizi kontrol edin. Hikâyenin süresi dolmuş olabilir veya yalnızca fotoğraf içeriyor olabilir.",
+    "all": "Tüm kullanılabilir video hikâyeleri",
+    "single": "Paylaşılan hikâyeye dön"
+  },
+  "framing": {
+    "fill": "Ekranı doldur",
+    "fit": "Videonun tamamını göster"
+  },
+  "playlistBrowser": {
+    "search": "Çalma listesi, başlık veya sanatçı…",
+    "all": "Tümü",
+    "mixed": "Karma",
+    "recent": "Son değiştirilenler",
+    "name": "Ad A–Z",
+    "size": "Parça sayısı",
+    "duration": "Süre",
+    "pin": "Sabitle",
+    "unpin": "Sabitlemeyi kaldır",
+    "current": "Geçerli parçaya dön",
+    "empty": "Boş",
+    "paused": "Duraklatıldı"
+  },
   "manager": {
     "parallel": "Eş zamanlı indirmeler",
     "preferred": "Tercih edilen biçim",
@@ -357,6 +393,7 @@
     "issues": {
       "SOURCE_REFUSED": "Kaynak akışı reddetti (403). Daha sonra deneyin veya yt-dlp aracını güncelleyin.",
       "FORMAT_UNAVAILABLE": "Biçim kullanılamıyor. Bağlantıyı tekrar analiz edin.",
+      "AUDIO_UNAVAILABLE": "Ses kullanılamıyor.",
       "FFMPEG_BLOCKED": "FFmpeg başlatılamadı. Ayarlardan FFmpeg ve FFprobe araçlarını kontrol edin.",
       "FFPROBE_MISSING": "FFprobe eksik veya engellendi. FFmpeg ile aynı klasöre kurun.",
       "PLAYLIST_INCOMPLETE": "Çalma listesi eksik. Eksik öğeleri indirmek için yeniden dene.",

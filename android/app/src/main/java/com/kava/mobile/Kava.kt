@@ -16,6 +16,7 @@ class Kava : Application() {
     val catalog
         get() = database.catalog()
 
+    internal val instagram by lazy { InstagramSession(this) }
     val engine by lazy { Engine(this) }
     val updates by lazy { EngineUpdates(this) }
     val files by lazy { MediaFiles(this) }
@@ -26,6 +27,7 @@ class Kava : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        instagram.cleanup()
         scope.launch { updates.cleanPreviousVersions() }
         recovered.start()
         backups.start()

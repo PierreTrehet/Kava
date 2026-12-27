@@ -77,6 +77,8 @@ fun Settings(model: KavaModel, options: Options, items: List<Media>) {
                     )
                 }
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Rule)
+                InstagramAccount(model)
+                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Rule)
                 SectionTitle("Stockage")
                 SheetAction(
                     Icons.Outlined.FolderOpen,

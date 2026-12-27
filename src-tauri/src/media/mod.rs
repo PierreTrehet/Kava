@@ -17,6 +17,23 @@ use crate::process::bounded_output;
 
 pub const YOUTUBE_EXTRACTOR_ARGS: &str = "";
 
+pub(crate) const MP3_BITRATES: &[u16] = &[96, 128, 160, 192, 256, 320];
+// A viewer can contain more videos than the 50 titles allowed in one Chrome batch.
+pub(crate) const STORY_PREVIEW_LIMIT: usize = 100;
+
+// Store the output preset in the existing persistent format field. Resolve
+// it on each attempt, never passing this internal value to the extractor.
+pub(crate) fn mp3_preset(rate: u16) -> Option<String> {
+    MP3_BITRATES
+        .contains(&rate)
+        .then(|| format!("kava:mp3:{rate}"))
+}
+
+pub(crate) fn mp3_rate(preset: &str) -> Option<u16> {
+    let rate = preset.strip_prefix("kava:mp3:")?.parse().ok()?;
+    MP3_BITRATES.contains(&rate).then_some(rate)
+}
+
 pub(crate) fn infer_source_from_url(value: &str) -> Option<&'static str> {
     let url = url::Url::parse(value.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -427,15 +444,15 @@ async fn spawn_analyze_command(
     binary_path: &PathBuf,
     url: &str,
     extra_args: &[&str],
+    cookies: Option<&Path>,
 ) -> Result<std::process::Output> {
     let mut command = Command::new(binary_path);
     command.args(extra_args);
+    let _extractor = crate::instagram::configure(&mut command, url, cookies)?;
     if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
         command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
     }
-    command
-        .args(["--no-plugin-dirs", "--socket-timeout", "15", "--"])
-        .arg(url);
+    command.args(["--socket-timeout", "15", "--"]).arg(url);
     bounded_output(command, 60, 16 * 1024 * 1024)
         .await
         .context("yt-dlp")
@@ -461,7 +478,9 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
         "--ignore-no-formats-error",
     ];
 
-    let mut output = spawn_analyze_command(&binary_path, &url_owned, &base_args).await?;
+    let cookies = crate::instagram::job_file(app, url).await?;
+    let mut output =
+        spawn_analyze_command(&binary_path, &url_owned, &base_args, cookies.as_deref()).await?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -483,7 +502,9 @@ pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
                 "--format",
                 "best",
             ];
-            output = spawn_analyze_command(&binary_path, &url_owned, &fallback_args).await?;
+            output =
+                spawn_analyze_command(&binary_path, &url_owned, &fallback_args, cookies.as_deref())
+                    .await?;
         }
     }
 
@@ -653,6 +674,8 @@ pub struct MediaTagSummary {
 #[derive(Debug, Clone)]
 pub struct PlaylistEntry {
     pub id: String,
+    pub formats: Vec<crate::commands::MediaFormat>,
+    pub audio_issue: Option<&'static str>,
     pub title: String,
     pub url: String,
     pub duration_sec: Option<u64>,
@@ -1261,6 +1284,38 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn flat_feed_playlist_accepts_entries_without_extractor_ids() -> anyhow::Result<()> {
+        let flat = json!({"_type":"playlist","title":"Concert","entries":[
+            {"_type":"url_transparent","title":"Lune","url":"https://example.org/1.mp3"},
+            null,
+            {"_type":"url","title":"Soleil","url":"https://example.org/3.mp3"},
+            {"_type":"url","title":"Not a media entry","url":"file:///other"}
+        ]});
+        let (playlist, needs_full) = super::parse_playlist_value(&flat)?.expect("flat feed");
+        assert_eq!(playlist.entries.len(), 2);
+        assert_ne!(playlist.entries[0].id, playlist.entries[1].id);
+        assert_eq!(playlist.entries[1].index, Some(3));
+        assert!(!needs_full);
+        Ok(())
+    }
+
+    #[test]
+    fn instagram_stories_beyond_one_batch_keep_their_own_formats() {
+        let url = "https://www.instagram.com/stories/highlights/123/";
+        let entries = (1..=58)
+            .map(|n| {
+                json!({
+                    "id":format!("clip{n}"),"webpage_url":url,
+                    "formats":[{"format_id":"direct","height":720,"ext":"mp4"}]
+                })
+            })
+            .collect::<Vec<_>>();
+        let value = json!({"_type":"playlist","extractor":"instagram:story","webpage_url":url,"entries":entries});
+        let (list, _) = super::parse_playlist_value(&value).unwrap().unwrap();
+        assert_eq!(list.entries[57].formats[0].height, Some(720));
+    }
+
+    #[test]
     fn social_posts_keep_complete_formats_and_suitable_artwork() -> anyhow::Result<()> {
         let post = json!({"id":"a","title":"Reel","width":1080,"height":1920,
         "formats":[{"format_id":"mp4"}],
@@ -1282,7 +1337,7 @@ mod tests {
         )
         .is_none());
         let carousel = json!({"_type":"multi_video","extractor":"Instagram","entries":[
-            {"id":"a","title":"A","url":"https://example.org/a","playlist_index":1},
+            {"id":"a","title":"A","url":"https://example.org/a","playlist_index":1,"kava_audio_issue":"music"},
             {"id":"b","title":"B","url":"https://example.org/b","playlist_index":3}
         ]});
         assert!(!super::reusable_single(&carousel));
@@ -1290,6 +1345,18 @@ mod tests {
         assert_eq!(playlist.entries.len(), 2);
         assert_eq!(playlist.entries[1].index, Some(3));
         assert_eq!(playlist.source, "instagram");
+        assert_eq!(playlist.entries[0].audio_issue, Some("music"));
+        assert!(playlist.entries[1].audio_issue.is_none());
+        let thread = json!({"_type":"playlist","extractor":"Twitter",
+            "webpage_url":"https://x.com/test/status/123","entries":[
+            {"id":"v1","formats":[{"format_id":"mp4","ext":"mp4","height":360}]},
+            {"id":"v2","formats":[{"format_id":"mp4","ext":"mp4","height":720}],"playlist_index":3}
+        ]});
+        let (post, _) = super::parse_playlist_value(&thread)?.unwrap();
+        assert_eq!(post.entries[0].formats[0].height, Some(360));
+        assert_eq!(post.entries[1].formats[0].height, Some(720));
+        assert_eq!(post.entries[1].index, Some(3));
+        assert_eq!(post.entries[1].url, "https://x.com/test/status/123");
         Ok(())
     }
 
@@ -1742,9 +1809,34 @@ fn reusable_single(value: &Value) -> bool {
 pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Inspection> {
     let path =
         resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
-    let Some(flat) = dump_playlist_json(path.clone(), url, true).await? else {
+    let cookies = crate::instagram::job_file(app, url).await?;
+    let Some(mut flat) = dump_playlist_json(path.clone(), url, true, cookies.as_deref()).await?
+    else {
         return Ok(Inspection::Incomplete);
     };
+    if crate::instagram::media(url) == Some(crate::instagram::Media::Collection) {
+        // Story entries can have only a temporary CDN URL (or none). Never pass it to the UI.
+        if !flat.is_object() {
+            return Ok(Inspection::Incomplete);
+        }
+        flat["webpage_url"] = Value::String(url.to_owned());
+        if let Some(entries) = flat.get_mut("entries").and_then(Value::as_array_mut) {
+            for (i, entry) in entries
+                .iter_mut()
+                .enumerate()
+                .filter(|(_, item)| item.is_object())
+            {
+                entry["webpage_url"] = Value::String(url.to_string());
+                let title = entry["title"].as_str().unwrap_or("Instagram");
+                entry["title"] = Value::String(format!("{} · {}", i + 1, title));
+            }
+        }
+        return Ok(
+            parse_playlist_value(&flat)?.map_or(Inspection::Incomplete, |(list, _)| {
+                Inspection::Playlist(list)
+            }),
+        );
+    }
     if reusable_single(&flat) {
         return Ok(Inspection::Single(flat));
     }
@@ -1752,7 +1844,7 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Inspection> 
         return Ok(Inspection::Incomplete);
     };
     if needs_full {
-        if let Ok(Some(full)) = dump_playlist_json(path, url, false).await {
+        if let Ok(Some(full)) = dump_playlist_json(path, url, false, cookies.as_deref()).await {
             if let Some((complete, _)) = parse_playlist_value(&full)? {
                 return Ok(Inspection::Playlist(complete));
             }
@@ -1765,18 +1857,18 @@ async fn dump_playlist_json(
     binary_path: PathBuf,
     url: &str,
     use_flat: bool,
+    cookies: Option<&Path>,
 ) -> Result<Option<Value>> {
     let mut command = Command::new(binary_path);
     command.args(["--dump-single-json", "--no-warnings", "--ignore-config"]);
+    let _extractor = crate::instagram::configure(&mut command, url, cookies)?;
     if !YOUTUBE_EXTRACTOR_ARGS.is_empty() {
         command.arg("--extractor-args").arg(YOUTUBE_EXTRACTOR_ARGS);
     }
     if use_flat {
         command.arg("--flat-playlist");
     }
-    command
-        .args(["--no-plugin-dirs", "--socket-timeout", "15", "--"])
-        .arg(url);
+    command.args(["--socket-timeout", "15", "--"]).arg(url);
     let output = bounded_output(command, 120, 32 * 1024 * 1024)
         .await
         .context("yt-dlp")?;
@@ -1876,6 +1968,16 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
         .unwrap_or("unknown");
     let source = normalize_source(source_raw).to_string();
 
+    let story_collection = source == "instagram"
+        && value["webpage_url"]
+            .as_str()
+            .and_then(crate::instagram::media)
+            == Some(crate::instagram::Media::Collection);
+    let format_limit = if story_collection {
+        STORY_PREVIEW_LIMIT
+    } else {
+        50
+    };
     let entries_value = match value.get("entries").and_then(Value::as_array) {
         Some(entries) => entries,
         None => return Ok(None),
@@ -1892,10 +1994,35 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
     let mut missing_titles = 0usize;
 
     for (position, entry) in entries_value.iter().enumerate() {
-        let id = match entry.get("id").and_then(Value::as_str) {
-            Some(id) => id.to_string(),
-            None => continue,
+        let Some(url) = entry["webpage_url"]
+            .as_str()
+            .filter(|url| !url.is_empty())
+            .or_else(|| entry["url"].as_str().filter(|url| !url.is_empty()))
+            // Multi-video posts may carry only formats on each child. Keep
+            // the post permalink and select its original index at transfer.
+            .or_else(|| {
+                let parent = value["webpage_url"].as_str()?;
+                (matches!(source.as_str(), "twitter" | "instagram")
+                    && infer_source_from_url(parent) == Some(source.as_str())
+                    && entry["formats"].as_array().is_some_and(|f| !f.is_empty()))
+                .then_some(parent)
+            })
+        else {
+            continue;
         };
+        let id = match entry["id"].as_str().filter(|id| !id.trim().is_empty()) {
+            Some(id) => id.to_owned(),
+            // Flat RSS entries often carry just a title and an enclosure URL.
+            // The actual download selects by original position, never this UI key.
+            None if !story_collection
+                && matches!(entry["_type"].as_str(), Some("url" | "url_transparent"))
+                && crate::commands::download_url(url, false).is_ok() =>
+            {
+                format!("entry-{}", position + 1)
+            }
+            _ => continue,
+        };
+        let url = url.to_owned();
         let title_value = entry.get("title").and_then(Value::as_str);
         if title_value.is_none() {
             missing_titles += 1;
@@ -1903,15 +2030,6 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
         let title = title_value
             .map(|value| value.to_string())
             .unwrap_or_else(|| format!("Piste {}", position + 1));
-
-        let url_value = entry
-            .get("webpage_url")
-            .or_else(|| entry.get("url"))
-            .and_then(Value::as_str);
-        let url = match url_value {
-            Some(url) if !url.is_empty() => url.to_string(),
-            _ => continue,
-        };
 
         let duration_sec = entry
             .get("duration")
@@ -1934,6 +2052,20 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
 
         entries.push(PlaylistEntry {
             id,
+            // A single social post may include several videos with different streams.
+            // Only retain formats already present in the analysis, never expand a channel.
+            formats: if matches!(source.as_str(), "twitter" | "instagram")
+                && entries.len() < format_limit
+            {
+                crate::commands::parse_formats(entry)
+            } else {
+                Vec::new()
+            },
+            audio_issue: match (source.as_str(), entry["kava_audio_issue"].as_str()) {
+                ("instagram", Some("music")) => Some("music"),
+                ("instagram", Some("missing")) => Some("missing"),
+                _ => None,
+            },
             title,
             url,
             duration_sec,

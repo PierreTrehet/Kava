@@ -4,11 +4,14 @@
 )]
 
 mod artwork;
+#[cfg(any(windows, test))]
+mod chrome;
 mod commands;
 mod conversion;
 mod conversion_plan;
 mod db;
 mod diagnostics;
+mod instagram;
 mod media;
 mod path_utils;
 mod player;
@@ -30,6 +33,13 @@ use tracing_subscriber::EnvFilter;
 #[cfg(all(not(debug_assertions), target_os = "windows"))]
 static TRACING_GUARD: OnceCell<WorkerGuard> = OnceCell::new();
 
+// Apply the label check to every application command, including those added later.
+fn main_window_only(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    move |invoke| invoke.message.webview_ref().label() == "main" && handler(invoke)
+}
+
 fn main() {
     // Check a staged executable before an upgrade without opening WebView2,
     // taking the session lock or migrating the user's database.
@@ -39,6 +49,27 @@ fn main() {
         return;
     }
 
+    #[cfg(windows)]
+    if chrome::native_host() {
+        return;
+    }
+
+    #[cfg(windows)]
+    let Some(launch) = chrome::prepare() else {
+        return;
+    };
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        if launch.background {
+            for window in &mut context.config_mut().app.windows {
+                window.create = false;
+            }
+        }
+        context
+    };
+
     setup_tracing();
     let session = runtime::install::session().ok().flatten();
 
@@ -46,7 +77,10 @@ fn main() {
 
     let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(
         tauri::plugin::Builder::<_, ()>::new("navigation")
-            .on_navigation(|_, url| {
+            .on_navigation(|webview, url| {
+                if webview.label() == instagram::LABEL {
+                    return url.as_str() == "about:blank" || instagram::origin(url);
+                }
                 let local = matches!(
                     (url.scheme(), url.host_str()),
                     ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
@@ -59,8 +93,11 @@ fn main() {
     );
 
     builder
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
+            instagram::cleanup(app.handle());
+            #[cfg(windows)]
+            launch.start(app.handle())?;
             if let Ok(dir) = artwork::directory() {
                 if !dir.is_symlink() && std::fs::create_dir_all(&dir).is_ok() {
                     app.asset_protocol_scope().allow_directory(&dir, false)?;
@@ -70,7 +107,27 @@ fn main() {
         })
         .manage(state::AppState::default())
         .manage(video::VideoSession::default())
-        .invoke_handler(tauri::generate_handler![
+        .on_window_event(|window, event| {
+            use tauri::Manager;
+            #[cfg(windows)]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main"
+                    && window.app_handle().tray_by_id("kava-chrome").is_some()
+                    && window.hide().is_ok()
+                {
+                    api.prevent_close();
+                }
+            }
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                if let Some(login) = window.get_webview_window(instagram::LABEL) {
+                    let _ = login.destroy();
+                }
+            }
+        })
+        .invoke_handler(main_window_only(tauri::generate_handler![
+            instagram::instagram_connected,
+            instagram::instagram_login,
+            instagram::instagram_disconnect,
             artwork::media_thumbnail,
             video::video_prepare,
             video::video_stream_open,
@@ -136,8 +193,8 @@ fn main() {
             commands::player_seek,
             commands::player_set_volume,
             commands::player_state
-        ])
-        .build(tauri::generate_context!())
+        ]))
+        .build(context)
         .expect("failed to build tauri application")
         .run(move |app, event| {
             use tauri::Manager;

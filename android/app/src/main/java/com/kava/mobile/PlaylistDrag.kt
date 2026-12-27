@@ -131,49 +131,18 @@ internal fun PlaylistTracks(
     val selection = rememberTrackSelection(playlist.id, entries)
     val drag = remember(playlist.id) { PlaylistDrag(state) }
     val current by rememberUpdatedState(entries)
-    val order = remember(entries) { entries.mapIndexed { i, m -> m.id to i }.toMap() }
-    val edge = with(LocalDensity.current) { 64.dp.toPx() }
-    val haptics = LocalHapticFeedback.current
-    LaunchedEffect(drag.moving) { if (drag.moving) drag.scroll(edge) }
     LaunchedEffect(edit, entries.isEmpty()) { if (edit || entries.isEmpty()) selection.clear() }
     val gestures =
         if (edit || !canReorder) Modifier
         else
-            Modifier.pointerInput(playlist.id, order) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
-                    val id = drag.start(press.position.y, order) ?: return@awaitEachGesture
-                    try {
-                        if (id !in selection.ids) selection.toggle(id)
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        // Take the gesture only after a long press. Consume the release before
-                        // the row click can toggle the selection off or start playback.
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val change = event.changes.firstOrNull { it.id == press.id } ?: break
-                            if (change.isConsumed || event.changes.size > 1) break
-                            change.consume()
-                            if (change.pressed) {
-                                drag.move(change.position.y, viewConfiguration.touchSlop)
-                                continue
-                            }
-                            if (
-                                drag.moving &&
-                                    drag.from != drag.to &&
-                                    current.getOrNull(drag.from)?.id == id &&
-                                    drag.to in current.indices
-                            ) {
-                                val update = current.toMutableList()
-                                update.add(drag.to, update.removeAt(drag.from))
-                                model.reorder(playlist, update)
-                            }
-                            break
-                        }
-                    } finally {
-                        drag.reset()
-                    }
-                }
+            Modifier.reorderGestures(
+                drag,
+                remember(entries) { entries.map { it.id } },
+                onHold = { id -> if (id !in selection.ids) selection.toggle(id) },
+            ) { from, to ->
+                val update = current.toMutableList()
+                update.add(to, update.removeAt(from))
+                model.reorder(playlist, update)
             }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).clipToBounds()) {
@@ -201,6 +170,48 @@ internal fun PlaylistTracks(
             }
         }
         SelectionBar(model, selection, entries)
+    }
+}
+
+/** Keep the same gesture through progress updates. A changed order cancels an active drag. */
+@Composable
+internal fun Modifier.reorderGestures(
+    drag: PlaylistDrag,
+    ids: List<String>,
+    onHold: (String) -> Unit = {},
+    onMove: (Int, Int) -> Unit,
+): Modifier {
+    val order = remember(ids) { ids.withIndex().associate { it.value to it.index } }
+    val edge = with(LocalDensity.current) { 64.dp.toPx() }
+    val haptics = LocalHapticFeedback.current
+    val hold by rememberUpdatedState(onHold)
+    val commit by rememberUpdatedState(onMove)
+    LaunchedEffect(drag, drag.moving) { if (drag.moving) drag.scroll(edge) }
+    return pointerInput(drag, order) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+            val id = drag.start(press.position.y, order) ?: return@awaitEachGesture
+            try {
+                hold(id)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                // Consume release before a row click can start playback or change the selection.
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == press.id } ?: break
+                    if (change.isConsumed || event.changes.size > 1) break
+                    change.consume()
+                    // The last move event may predate the row where the finger actually lifts.
+                    drag.move(change.position.y, viewConfiguration.touchSlop)
+                    if (change.pressed) continue
+                    if (drag.moving && drag.from != drag.to && drag.to in ids.indices)
+                        commit(drag.from, drag.to)
+                    break
+                }
+            } finally {
+                drag.reset()
+            }
+        }
     }
 }
 

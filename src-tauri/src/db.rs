@@ -1019,7 +1019,9 @@ impl Database {
                 m.id, m.video_id, m.source, m.webpage_url, m.thumb_url, m.license_label, m.title,
                 m.uploader, m.duration_sec, m.size_bytes, m.created_at, m.updated_at
             FROM downloads d LEFT JOIN download_meta m ON m.id = d.id
-            WHERE d.status = 'done'
+            -- A playlist transfer has no file of its own. Never match its
+            -- title to a missing path and claim one of its individual tracks.
+            WHERE d.status = 'done' AND (COALESCE(d.playlist_total, 0) = 0 OR d.path IS NOT NULL)
             ORDER BY d.created_at DESC
             "#,
         )?;

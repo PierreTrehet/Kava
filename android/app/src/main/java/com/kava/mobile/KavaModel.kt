@@ -82,6 +82,16 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     var link by mutableStateOf("")
         private set
 
+    var allStories by mutableStateOf(false)
+        private set
+
+    fun switchStories() {
+        if (saving || !Links.instagramStory(link)) return
+        dismissPreview()
+        allStories = !allStories
+        analyze()
+    }
+
     var analysisError by mutableStateOf("")
     var youTubeVerification by mutableStateOf<String?>(null)
         private set
@@ -174,10 +184,11 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         page = Page.DOWNLOADS
         expanded = false
         menu = null
-        if (!refresh && links.singleOrNull() == link && (analyzing || preview != null)) return
+        if (!refresh && !allStories && links.singleOrNull() == link && (analyzing || preview != null)) return
         if (refresh) recent.clear()
         dismissPreview()
         batch = null
+        allStories = false
         if (links.size == 1) {
             link = links.single()
             analyze()
@@ -186,6 +197,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
 
     fun updateLink(text: String) {
         dismissPreview()
+        allStories = false
         val pasted = text.length - link.length > 5
         link = text.take(8193)
         if (pasted && text.isNotBlank()) {
@@ -211,7 +223,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
 
     fun analyze(debounce: Long = 0, more: Boolean = false) {
         if (analyzing) return
-        val url = Links.normalize(link)
+        val url = if (allStories) Links.storyCollection(link) else Links.normalize(link)
         if (url == null) {
             analysisError = "Utilise une adresse HTTP ou HTTPS valide."
             return
@@ -264,6 +276,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         val valid = lines.mapNotNull(Links::normalize).distinctBy(Links::key)
         require(valid.size in 1..Links.MAX_BATCH)
         batch = null
+        allStories = false
         if (valid.size == 1) {
             shared(valid.single())
             return
@@ -314,6 +327,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                         if (!session.attached) app.streams.detached(pending.id)
                     }
                     link = ""
+                    allStories = false
                     dismissPreview()
                     return@launch
                 }
@@ -327,6 +341,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                         automatic = automatic,
                     )
                 link = ""
+                allStories = false
                 dismissPreview()
                 message(
                     if (automatic && playlist != null) {
@@ -387,6 +402,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     ) {
         val item = session.media
         playbackError = ""
+        queueEdited = false
         session.attached = true
         controller.setMediaItem(item.asPlayerItem("$STREAM_SCHEME://media/${item.id}"), position)
         controller.prepare()
@@ -595,6 +611,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
             if (p.currentMediaItem?.mediaId == item.id && p.playbackState != Player.STATE_ENDED)
                 p.currentPosition.coerceAtLeast(0)
             else item.position
+        queueEdited = false
         p.setMediaItems(queue.map { it.asPlayerItem(playlistId = playlistId) }, index, position)
         p.prepare()
         p.play()
@@ -631,7 +648,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         val indices = 0 until p.mediaItemCount
         val target = indices.firstOrNull { p.getMediaItemAt(it).mediaId == item.id }
         if (
-            target != null && indices.any { p.getMediaItemAt(it).mediaMetadata.mediaType != type }
+            target != null &&
+                (queueEdited || indices.any { p.getMediaItemAt(it).mediaMetadata.mediaType != type })
         ) {
             p.seekTo(target, item.position)
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
@@ -642,12 +660,37 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         play(item, results.filter { it.kind == item.kind })
     }
 
+    private var queueEdited = false
+
+    private fun Player.matchesQueue(ids: List<String>) =
+        mediaItemCount == ids.size && ids.indices.all { getMediaItemAt(it).mediaId == ids[it] }
+
+    fun moveInQueue(ids: List<String>, from: Int, to: Int) {
+        val p = player ?: return
+        if (from == to || from !in ids.indices || to !in ids.indices || !p.matchesQueue(ids)) return
+        queueEdited = true
+        if (p.shuffleModeEnabled) p.shuffleModeEnabled = false
+        p.moveMediaItem(from, to)
+    }
+
+    fun removeFromQueue(ids: List<String>, index: Int) {
+        val p = player ?: return
+        if (index !in ids.indices || !p.matchesQueue(ids)) return
+        queueEdited = true
+        p.removeMediaItem(index)
+    }
+
     fun enqueuePlayback(item: Media, next: Boolean) {
         val p = player ?: return
         if (!item.ready || item.uri == null || p.currentMediaItem?.mediaId == item.id) return
         if (p.mediaItemCount == 0) return play(item, show = false)
         val existing =
             (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == item.id }
+        queueEdited = true
+        if (p.shuffleModeEnabled) {
+            p.shuffleModeEnabled = false
+            message("Lecture aléatoire désactivée pour respecter la file.")
+        }
         val at = if (next) p.currentMediaItemIndex + 1 else p.mediaItemCount
         if (existing == null) p.addMediaItem(at, item.asPlayerItem())
         else {

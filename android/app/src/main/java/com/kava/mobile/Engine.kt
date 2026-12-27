@@ -86,18 +86,12 @@ class Engine(private val context: Context) {
             require(start >= 1)
             withTimeoutOrNull(90_000) {
                 var data: JSONObject? = null
+                val page = if (Links.instagramCollection(url)) emptyList() else listOf(
+                    "--playlist-start", start.toString(), "--playlist-end", (start + PAGE).toString(),
+                )
                 execute(
-                    listOf(
-                        "--dump-single-json",
-                        "--flat-playlist",
-                        "--skip-download",
-                        "--playlist-start",
-                        start.toString(),
-                        "--playlist-end",
-                        (start + PAGE).toString(),
-                        "--",
-                        url,
-                    )
+                    listOf("--dump-single-json", "--flat-playlist", "--skip-download") +
+                        page + listOf("--", url)
                 ) { line ->
                     if (line.startsWith("{")) data = JSONObject(line)
                 }
@@ -120,10 +114,13 @@ class Engine(private val context: Context) {
             directory.mkdirs()
             var title = item
             var output: String? = null
-            execute(choice.arguments(directory, item.playlistIndex) + listOf("--", url)) { line ->
+            val highlightId = Links.highlightItem(item.url)
+            if (Links.instagramCollection(url) && highlightId == null && item.playlistIndex == 0)
+                throw KavaError("Ouvre la collection Instagram pour sélectionner les stories à télécharger.")
+            execute(choice.arguments(directory, item.playlistIndex, highlightId) + listOf("--", url)) { line ->
                 when {
                     line.startsWith("KAVA_INFO:") ->
-                        title = JSONObject(line.substringAfter(':')).toCandidate(url)
+                        title = JSONObject(line.substringAfter(':')).toCandidate(item.url)
                     line.startsWith("KAVA_DONE:") -> {
                         if (output != null)
                             throw KavaError("Plusieurs fichiers reçus pour un seul titre.")
@@ -134,6 +131,39 @@ class Engine(private val context: Context) {
             }
             verifiedOutput(directory, output, choice.kind) to title
         }
+
+    // This also handles direct files saved from the playback cache, outside yt-dlp.
+    internal suspend fun remuxStory(input: File, output: File) = withContext(Dispatchers.IO) {
+        prepare()
+        runTool(
+            listOf(
+                File(nativeDir, "libffmpeg.so").path,
+                "-hide_banner", "-nostdin", "-v", "error", "-y",
+                "-protocol_whitelist", "file", "-i", input.path,
+                "-map", "0:V:0", "-map", "0:a:0?", "-c", "copy", output.path,
+            ),
+            instagram = true,
+        ) {}
+    }
+
+    // Validate the actual output before MediaStore sees it. A successful
+    // mux may still contain no audio packets, or only digital silence.
+    internal suspend fun verifyStorySound(file: File, video: Boolean) = withContext(Dispatchers.IO) {
+        prepare()
+        val args = buildList {
+            add(File(nativeDir, "libffmpeg.so").path)
+            addAll(listOf("-hide_banner", "-nostdin", "-nostats", "-v", "info", "-protocol_whitelist", "file", "-i", file.path))
+            if (video) addAll(listOf("-map", "0:V:0", "-c:v", "copy"))
+            addAll(listOf("-map", "0:a:0?", "-af", "volumedetect", "-f", "null", "-"))
+        }
+        var sound = false
+        val complete = withTimeoutOrNull(30_000) {
+            runTool(args, instagram = true) { if (hasStorySound(it)) sound = true }
+            true
+        }
+        if (complete == null) throw KavaError("La vérification du son a pris trop de temps.")
+        if (!sound) throw KavaError(STORY_NO_SOUND)
+    }
 
     suspend fun version(): String = probeVersion(null)
 
@@ -283,11 +313,22 @@ class Engine(private val context: Context) {
                 "quickjs:${File(nativeDir, "libqjs.so")}",
                 "--ffmpeg-location",
                 File(nativeDir, "libffmpeg.so").path,
-            ) + args
-        runTool(command, onLine)
+            )
+        val url = args.lastOrNull().orEmpty()
+        val instagram = Links.instagramMedia(url)
+        val options =
+            if (Links.instagramStory(url) && "--no-playlist" !in args) listOf("--no-playlist")
+            else emptyList()
+        (context.applicationContext as Kava).instagram.withCookies(url) { cookies ->
+            runTool(command + cookies + options + args, instagram, onLine)
+        }
     }
 
-    private suspend fun runTool(command: List<String>, onLine: (String) -> Unit) {
+    private suspend fun runTool(
+        command: List<String>,
+        instagram: Boolean = false,
+        onLine: (String) -> Unit,
+    ) {
         val builder = ProcessBuilder(command).directory(context.cacheDir).redirectErrorStream(true)
         builder.environment().apply {
             put("LD_LIBRARY_PATH", "$pythonHome/lib:$ffmpegHome/lib:$nativeDir")
@@ -311,6 +352,7 @@ class Engine(private val context: Context) {
                         if (!continuation.isActive) break
                         if (
                             line.startsWith("KAVA_") ||
+                                line.startsWith("[Parsed_volumedetect_") ||
                                 line.startsWith("{") ||
                                 engineTag.matches(line)
                         ) {
@@ -322,7 +364,7 @@ class Engine(private val context: Context) {
                     }
                 }
                 if (continuation.isActive) {
-                    if (process.waitFor() != 0) throw engineError(tail.joinToString("\n"))
+                    if (process.waitFor() != 0) throw engineError(tail.joinToString("\n"), instagram)
                     continuation.resume(Unit)
                 }
             } catch (e: Exception) {
@@ -337,15 +379,28 @@ class Engine(private val context: Context) {
     }
 }
 
-internal fun engineError(output: String): KavaError {
+// FFmpeg volumedetect uses −91 dB as its floor for 16-bit silence.
+internal fun hasStorySound(line: String): Boolean {
+    if (!line.startsWith("[Parsed_volumedetect_")) return false
+    val peak = line.substringAfter("] max_volume: ", "").substringBefore(" dB").toDoubleOrNull()
+    return peak != null && peak.isFinite() && peak > -91.0 && peak <= 0.0
+}
+
+internal fun engineError(output: String, instagram: Boolean = false): KavaError {
     val lower = output.lowercase()
     val verification = "not a bot" in lower || "captcha" in lower
     val message =
         when {
+            instagram && "kava_audio_unavailable_music" in lower -> STORY_MUSIC
+            "kava_audio_unavailable" in lower || "unable to obtain file audio codec" in lower ->
+                if (instagram) STORY_NO_SOUND else "Aucune piste audio utilisable pour cette vidéo."
             "no space left" in lower ->
                 "Espace insuffisant. Libère de la place sur le téléphone et reprends le transfert."
             verification ->
                 "La plateforme demande une vérification avant de donner accès au média. Réessaie plus tard."
+            instagram && ("login" in lower || "log in" in lower || "sign in" in lower ||
+                "cookies" in lower || "unreachable" in lower || "private video" in lower) ->
+                "Instagram demande une connexion ou refuse l’accès. Vérifie que ce compte peut encore voir la vidéo."
             "private video" in lower ||
                 "login" in lower ||
                 "sign in" in lower ||
@@ -371,6 +426,7 @@ internal fun engineError(output: String): KavaError {
                 "name resolution" in lower ||
                 "no address" in lower ->
                 "Connexion interrompue. Vérifie ton accès à Internet et réessaie."
+            instagram -> "Vidéo Instagram indisponible. Une story peut avoir expiré ou ne contenir qu’une photo."
             else ->
                 output
                     .lineSequence()

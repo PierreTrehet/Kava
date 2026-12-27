@@ -36,6 +36,10 @@ Choisissez un seul installateur. Si vous mettez Kava à jour, terminez les trans
 
 Les deux installateurs incluent **yt-dlp, FFmpeg, FFprobe et mpv**. Kava utilise WebView2. Cette version est distribuée sans signature de code. Windows peut afficher un avertissement ou bloquer l’installation. Conservez les protections de votre poste activées.
 
+### Extension Chrome pour Windows
+
+[Kava pour Chrome 1.1.1](docs/chrome.md) permet de sélectionner des médias dans l’onglet actif, de choisir leur qualité et de lancer Kava en arrière-plan. Le connecteur nécessite la [version Windows 0.4.10 à compiler depuis les sources](docs/windows-packaging.md). Les installateurs 0.2.0 ci-dessus ne contiennent pas ce connecteur.
+
 ## Nouveautés de Kava 0.2.0 pour Windows
 
 ### De la bibliothèque au lecteur

@@ -15,6 +15,11 @@ enum class Quality(val label: String, val height: Int, val bitrate: Int) {
     HIGH("Haute", 0, 256),
 }
 
+enum class StoryAudioIssue(val label: String) {
+    MUSIC("Musique ajoutée sur Instagram"),
+    MISSING("Piste audio indisponible"),
+}
+
 data class Candidate(
     val url: String,
     val title: String,
@@ -23,6 +28,7 @@ data class Candidate(
     val seconds: Long = 0,
     val index: Int = 0,
     val playlistIndex: Int = 0,
+    val audioIssue: StoryAudioIssue? = null,
 )
 
 data class Track(
@@ -64,7 +70,21 @@ data class Preview(
 
     val allowsAudio
         get() = tracks.isEmpty() || tracks.any { it.audio }
+
+    val selectable
+        get() = items.filter { it.audioIssue == null }
+
+    fun defaultKind(url: String, preferred: Kind) = when {
+        !allowsVideo -> Kind.AUDIO
+        !allowsAudio || Links.instagramStory(url) || Links.instagramCollection(url) -> Kind.VIDEO
+        else -> preferred
+    }
 }
+
+internal const val STORY_NO_SOUND =
+    "Aucune piste audio utilisable pour cette story. Kava ne l’enregistrera pas sans son."
+internal const val STORY_MUSIC =
+    "Cette story contient une musique ajoutée sur Instagram. Kava ne peut pas enregistrer cette bande-son avec la vidéo."
 
 class KavaError(message: String, val verificationRequired: Boolean = false) : Exception(message)
 
@@ -127,8 +147,12 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
             "Ce direct n’est pas terminé. Réessaie quand la rediffusion sera disponible."
         )
     val entries = value.optJSONArray("entries")
+    if (Links.instagramStory(url) && entries != null)
+        throw KavaError("Instagram n’a pas identifié la story partagée. Vérifie le lien.")
+    val stories = Links.instagramCollection(url)
+    if (stories && entries == null) throw KavaError("Aucune story vidéo disponible.")
     if (entries != null) {
-        val count = minOf(entries.length(), PAGE)
+        val count = if (stories) entries.length() else minOf(entries.length(), PAGE)
         val positions = hashSetOf<Int>()
         val items =
             (0 until count).mapNotNull { offset ->
@@ -144,6 +168,18 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
                     item.optInt("playlist_index", start + offset).takeIf { it > 0 }
                         ?: (start + offset)
                 if (!positions.add(number)) return@mapNotNull null
+                if (stories) {
+                    val story = Links.storyLink(url, item.text("id")) ?: return@mapNotNull null
+                    val track = item.toCandidate(story, number)
+                    return@mapNotNull track.copy(
+                        title = "$number · ${track.title}",
+                        audioIssue = when (item.text("kava_audio_issue")) {
+                            "music" -> StoryAudioIssue.MUSIC
+                            "missing" -> StoryAudioIssue.MISSING
+                            else -> null
+                        },
+                    )
+                }
                 // Only use an independent webpage for a flat URL entry. For expanded
                 // entries, "url" may be a short-lived CDN stream, not a stable link.
                 val link =
@@ -154,14 +190,17 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
                 val ownLink = link?.takeIf { it != url && !it.contains("/playlist?") }
                 item.toCandidate(ownLink ?: url, number, if (ownLink == null) number else 0)
             }
+        if (stories && items.isEmpty()) throw KavaError("Aucune story vidéo accessible pour ce compte.")
         if (items.isEmpty() && start == 1 && entries.length() <= PAGE)
             throw KavaError("Aucun titre accessible dans cette playlist.")
         return Preview(
-            value.text("title").ifEmpty { "Playlist" },
+            if (Links.instagramHighlight(url)) value.text("title").ifEmpty { "Stories à la une" }
+            else if (stories) "Stories · @${url.trimEnd('/').substringAfterLast('/')}"
+            else value.text("title").ifEmpty { "Playlist" },
             items,
             playlist = true,
             sourceKey = playlistSourceKey(url),
-            hasMore = entries.length() > PAGE,
+            hasMore = !stories && entries.length() > PAGE,
             skipped = count - items.size,
         )
     }
@@ -176,6 +215,9 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
             .sortedWith(compareByDescending<Track> { it.height }.thenByDescending { it.bitrate })
     if (tracks.isEmpty() && rawTracks.isNotEmpty() && rawTracks.all { it.optBoolean("has_drm") })
         throw KavaError("Aucune piste non protégée n’est disponible.")
+    if (Links.instagramStory(url) && tracks.none { it.video })
+        throw KavaError("Aucune vidéo dans cette story. Elle peut avoir expiré ou contenir une photo.")
+    if (Links.instagramStory(url) && tracks.none { it.audio }) throw KavaError(STORY_NO_SOUND)
     val item = value.toCandidate(url)
     return Preview(item.title, listOf(item), tracks)
 }
@@ -205,10 +247,17 @@ data class DownloadChoice(
             if (limit.isEmpty()) "" else "/wv+ba/w/wv"
     }
 
-    fun arguments(directory: File, playlistIndex: Int): List<String> = buildList {
+    fun arguments(directory: File, playlistIndex: Int, highlightId: String? = null): List<String> = buildList {
         require(playlistIndex >= 0 && audioExt in setOf("m4a", "mp3"))
-        if (playlistIndex == 0) add("--no-playlist")
-        else addAll(listOf("--yes-playlist", "--playlist-items", playlistIndex.toString()))
+        val filter = if (highlightId != null) {
+            require(playlistIndex == 0 && Regex("[A-Za-z0-9_-]{1,11}").matches(highlightId))
+            add("--yes-playlist")
+            "!is_live & id~=^${highlightId}$"
+        } else {
+            if (playlistIndex == 0) add("--no-playlist")
+            else addAll(listOf("--yes-playlist", "--playlist-items", playlistIndex.toString()))
+            "!is_live"
+        }
         addAll(
             listOf(
                 "--no-simulate",
@@ -217,7 +266,7 @@ data class DownloadChoice(
                 "--no-mtime",
                 "--no-write-playlist-metafiles",
                 "--match-filters",
-                "!is_live",
+                filter,
                 "--newline",
                 "--progress",
                 "--progress-delta",

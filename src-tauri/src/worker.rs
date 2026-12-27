@@ -109,7 +109,20 @@ fn classify_failure(message: &str) -> JobError {
         JobError::PlaylistIncomplete
     } else if text.contains("ffmpeg_blocked") {
         JobError::FfmpegBlocked
-    } else if text.contains("ffprobe") {
+    } else if text.contains("unable to obtain file audio codec")
+        || text.contains("kava_audio_unavailable")
+    {
+        JobError::AudioUnavailable
+    } else if [
+        "ffprobe_missing",
+        "ffprobe not found",
+        "ffprobe unavailable",
+        "ffprobe and ffmpeg not found",
+        "ffprobe is not installed",
+    ]
+    .iter()
+    .any(|s| text.contains(s))
+    {
         JobError::FfprobeMissing
     } else if text.contains("ffmpeg not found") || text.contains("ffmpeg_missing") {
         JobError::FfmpegMissing
@@ -124,6 +137,8 @@ fn classify_failure(message: &str) -> JobError {
         JobError::FormatUnavailable
     } else if text.contains("sign in")
         || text.contains("login required")
+        || text.contains("log in")
+        || text.contains("use --cookies")
         || text.contains("401 unauthorized")
     {
         JobError::AuthRequired
@@ -350,8 +365,12 @@ async fn run_worker(app: AppHandle, job_id: String) {
                 );
                 break;
             }
-            Err(DownloadFlowError::Failed(error)) => {
-                let code = classify_failure(&error.to_string());
+            Err(failure) => {
+                let code = match failure {
+                    DownloadFlowError::Classified(code) => code,
+                    DownloadFlowError::Failed(error) => classify_failure(&error.to_string()),
+                    _ => unreachable!("pause and cancel handled above"),
+                };
                 if attempt < MAX_DOWNLOAD_ATTEMPTS
                     && matches!(
                         code,
@@ -416,6 +435,7 @@ enum DownloadFlowError {
     Paused,
     Cancelled(JobError),
     Failed(anyhow::Error),
+    Classified(JobError),
 }
 
 fn normalize_nfc(text: &str) -> String {
@@ -683,9 +703,12 @@ async fn tidy_playlist_outputs(
     files: Vec<PathBuf>,
     job: &DownloadJob,
     mut sidecars: Sidecars,
-) -> anyhow::Result<()> {
+) -> Vec<PathBuf> {
+    // Keep yt-dlp's selected order, including any suffix added for a name collision.
+    let mut outputs = Vec::with_capacity(files.len());
     for path in files {
         let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            outputs.push(path);
             continue;
         };
         let preferred_title = match media::extract_media_tag_summary(app, &path).await {
@@ -709,8 +732,9 @@ async fn tidy_playlist_outputs(
             path.clone()
         };
         save_sidecar(&mut sidecars, &path, Some(&final_path)).await;
+        outputs.push(final_path);
     }
-    Ok(())
+    outputs
 }
 
 #[derive(Debug, Deserialize)]
@@ -719,6 +743,75 @@ struct ProgressEvent {
     percent: Option<f32>,
     speed: Option<u64>,
     eta: Option<u64>,
+}
+
+fn mp3_options(chosen: Option<&str>) -> (String, String) {
+    const BEST: &str = "bestaudio/best";
+    if let Some(rate) = chosen.and_then(media::mp3_rate) {
+        return (BEST.to_owned(), format!("{rate}K"));
+    }
+    // Existing desktop jobs can specify an audio track that has since expired.
+    let selector = match chosen.filter(|v| !v.is_empty()) {
+        Some(v) if !v.ends_with(BEST) => format!("{v}/{BEST}"),
+        other => other.unwrap_or(BEST).to_owned(),
+    };
+    (selector, "0".into())
+}
+
+async fn mp3_stream(ffprobe: &Path, path: &Path) -> Result<media::ProbeStream> {
+    media::probe_file(ffprobe, path)
+        .await?
+        .meta
+        .streams
+        .into_iter()
+        .find(|s| s.kind == "audio" && s.codec.as_deref() == Some("mp3"))
+        .ok_or_else(|| anyhow!("Missing MP3 audio stream"))
+}
+
+// yt-dlp skips extraction if the input is already MP3. Keep a matching file
+// untouched. Otherwise check the new copy before replacing this job's work file.
+async fn mp3_replacement(
+    ffmpeg: &Path,
+    path: &Path,
+    rate: u16,
+) -> Result<Option<tempfile::TempPath>> {
+    let ffprobe = ffmpeg.with_file_name(BinaryKind::Ffprobe.filename());
+    let requested = u64::from(rate) * 1000;
+    let input = mp3_stream(&ffprobe, path).await?;
+    if input.bitrate == Some(requested) {
+        return Ok(None);
+    }
+    let temp = tempfile::Builder::new()
+        .suffix(".part")
+        .tempfile_in(
+            path.parent()
+                .ok_or_else(|| anyhow!("Missing work directory"))?,
+        )?
+        .into_temp_path();
+    let mut command = std::process::Command::new(ffmpeg);
+    command
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+        ])
+        .arg(path)
+        .args(["-map", "0:a:0", "-map", "0:v?", "-map_metadata", "0"])
+        .args(["-c:v", "copy", "-c:a", "libmp3lame", "-b:a"])
+        .arg(format!("{rate}k"));
+    if input.sample_rate.is_some_and(|hz| hz < 32000) && rate > 160 {
+        command.args(["-ar", "44100"]);
+    }
+    command.args(["-f", "mp3"]).arg(&temp);
+    let output = crate::process::bounded_output(command, 3600, 16384).await?;
+    if !output.status.success() || mp3_stream(&ffprobe, &temp).await?.bitrate != Some(requested) {
+        return Err(anyhow!("MP3 bitrate verification failed"));
+    }
+    Ok(Some(temp))
 }
 
 async fn run_download(
@@ -732,7 +825,12 @@ async fn run_download(
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
 
     let ffmpeg_path = media::binary_path(app, BinaryKind::Ffmpeg);
-    if matches!(job.target, TargetKind::Audio) {
+    let instagram = crate::instagram::media(&request.url);
+    let story = matches!(
+        instagram,
+        Some(crate::instagram::Media::Story | crate::instagram::Media::Collection)
+    );
+    if matches!(job.target, TargetKind::Audio) || story {
         require_audio_tools(ffmpeg_path.as_deref())
             .await
             .map_err(DownloadFlowError::Failed)?;
@@ -755,7 +853,11 @@ async fn run_download(
     let mut reported = std::collections::HashSet::new();
     let is_playlist = playlist_total > 0;
 
-    let name_template = if is_playlist {
+    let stories = instagram == Some(crate::instagram::Media::Collection);
+    let name_template = if stories {
+        // An earlier story may expire before resume. Never reuse another video's partial file.
+        format!("{}__%(id)s__%(title)s", job_id)
+    } else if is_playlist {
         format!("{}__%(playlist_index)s__%(title)s", job_id)
     } else {
         format!("{}__%(title)s", job_id)
@@ -768,14 +870,18 @@ async fn run_download(
     // Quoting numeric fields keeps yt-dlp's "NA" for unknown length/speed valid JSON.
     const PROGRESS_TEMPLATE: &str = r#"{"status":"%(progress.status)s","downloaded":"%(progress.downloaded_bytes)s","total":"%(progress.total_bytes,progress.total_bytes_estimate)s","speed":"%(progress.speed)s","eta":"%(progress.eta)s"}"#;
 
+    let cookies = crate::instagram::job_file(app, &url)
+        .await
+        .map_err(DownloadFlowError::Failed)?;
     let mut command = TokioCommand::new(&yt_dlp_path);
+    let extractor = crate::instagram::configure(command.as_std_mut(), &url, cookies.as_deref())
+        .map_err(DownloadFlowError::Failed)?;
     configure_background_tokio_command(&mut command);
     command
         .arg("--newline")
         .arg("--ignore-config")
         .arg("--no-warnings")
         .arg("--no-simulate")
-        .arg("--no-plugin-dirs")
         .args(["--socket-timeout", "20", "--progress-delta", "0.25"])
         .kill_on_drop(true)
         .args([
@@ -804,17 +910,12 @@ async fn run_download(
         command.arg("--ffmpeg-location").arg(path);
     }
 
+    let mut audio_quality = "0".to_string();
     if request.audio_format.as_deref() == Some("mp3") {
         // An old format ID from analysis can expire. Test the stream before extracting.
         command.args(["--check-formats", "-f"]);
-        let chosen = request
-            .format_selector
-            .as_deref()
-            .filter(|value| !value.is_empty());
-        let selector = match chosen {
-            Some(v) if !v.ends_with("bestaudio/best") => format!("{v}/bestaudio/best"),
-            _ => chosen.unwrap_or("bestaudio/best").to_owned(),
-        };
+        let (selector, rate) = mp3_options(request.format_selector.as_deref());
+        audio_quality = rate;
         command.arg(selector);
     } else if let Some(selector) = request.format_selector.as_deref() {
         command.arg("-f").arg(selector);
@@ -837,7 +938,7 @@ async fn run_download(
                         other => other,
                     })
                     .arg("--audio-quality")
-                    .arg("0");
+                    .arg(&audio_quality);
 
                 let normalized_value = fmt.trim().to_ascii_lowercase();
                 let normalized = match normalized_value.as_str() {
@@ -862,7 +963,11 @@ async fn run_download(
         TargetKind::Video => {
             let mut merge_format: Option<String> = None;
 
-            if let Some(fmt) = request.video_format.as_deref() {
+            if story {
+                // A direct video skips yt-dlp's merger. Remux it without re-encoding.
+                command.args(["--merge-output-format", "mp4", "--remux-video", "mp4"]);
+                merge_format = Some("mp4".into());
+            } else if let Some(fmt) = request.video_format.as_deref() {
                 if !fmt.eq_ignore_ascii_case("auto") {
                     let normalized = fmt.trim().to_ascii_lowercase();
                     merge_format = Some(normalized);
@@ -888,7 +993,19 @@ async fn run_download(
         }
     }
 
-    if let Some(items) = request.playlist_items.as_deref() {
+    if stories {
+        let selection = request.playlist_items.as_deref().unwrap_or_default();
+        let filter =
+            crate::instagram::story_filter(selection).map_err(DownloadFlowError::Failed)?;
+        if extractor.is_some() {
+            // Recheck the exact selection before downloading any item on an old retry.
+            let ids = selection.trim_start_matches("stories:").replace('|', ",");
+            command
+                .arg("--extractor-args")
+                .arg(format!("KavaInstagramStory:selected={ids}"));
+        }
+        command.arg("--match-filters").arg(filter);
+    } else if let Some(items) = request.playlist_items.as_deref() {
         if !items.is_empty() {
             command.arg("--playlist-items").arg(items);
         }
@@ -1017,6 +1134,12 @@ async fn run_download(
     if !status.success() {
         let buffer = stderr_task.await.unwrap_or_default();
         let stderr_message = String::from_utf8_lossy(&buffer);
+        if cookies.is_some() {
+            // Keep the failure class without forwarding diagnostics from a signed-in request.
+            return Err(DownloadFlowError::Classified(classify_failure(
+                &stderr_message,
+            )));
+        }
         return Err(DownloadFlowError::Failed(anyhow!(
             "yt-dlp exited with {:?}: {}",
             status.code(),
@@ -1024,6 +1147,66 @@ async fn run_download(
         )));
     }
 
+    if let Some(rate) = request
+        .format_selector
+        .as_deref()
+        .filter(|_| request.audio_format.as_deref() == Some("mp3"))
+        .and_then(media::mp3_rate)
+    {
+        let ffmpeg = ffmpeg_path
+            .as_deref()
+            .ok_or(DownloadFlowError::Classified(JobError::FfmpegMissing))?;
+        for path in &files {
+            let replacement = mp3_replacement(ffmpeg, path, rate);
+            tokio::pin!(replacement);
+            let checked = loop {
+                tokio::select! {
+                    _ = control.tick() => check_control(app_state, job_id)?,
+                    result = &mut replacement => break result,
+                }
+            };
+            check_control(app_state, job_id)?;
+            let persisted = checked.and_then(|temp| {
+                if let Some(temp) = temp {
+                    temp.persist(path)?;
+                }
+                Ok(())
+            });
+            persisted.map_err(|_| DownloadFlowError::Classified(JobError::PostprocessingFailed))?;
+        }
+    }
+
+    if story {
+        let ffmpeg = ffmpeg_path
+            .as_deref()
+            .ok_or(DownloadFlowError::Classified(JobError::FfmpegMissing))?;
+        for path in &files {
+            check_control(app_state, job_id)?;
+            if matches!(job.target, TargetKind::Video)
+                && !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+            {
+                return Err(DownloadFlowError::Classified(
+                    JobError::PostprocessingFailed,
+                ));
+            }
+            let sound = crate::instagram::verify_sound(
+                ffmpeg,
+                path,
+                matches!(job.target, TargetKind::Video),
+            )
+            .await
+            .map_err(|_| DownloadFlowError::Classified(JobError::PostprocessingFailed))?;
+            check_control(app_state, job_id)?;
+            if !sound {
+                // Only files validated by completed_output still have this job's
+                // prefix. Do not let --no-force-overwrites reuse a muted result.
+                let _ = tokio::fs::remove_file(path).await;
+                return Err(DownloadFlowError::Classified(JobError::AudioUnavailable));
+            }
+        }
+    }
     // Keep the job prefix until every selected file exists. A retry can
     // then reuse existing partial results instead of producing duplicates.
     if is_playlist && files.len() != playlist_total as usize {
@@ -1038,12 +1221,16 @@ async fn run_download(
 
     if is_playlist {
         let sidecars = job_sidecars(&output_dir, job_id).await;
-        if let Err(err) = tidy_playlist_outputs(app, files, job, sidecars).await {
+        let outputs = tidy_playlist_outputs(app, files, job, sidecars).await;
+        // Retrying a successful transfer here would download the renamed files again.
+        if let Err(err) =
+            crate::commands::save_downloaded_playlist(app, app_state, job, outputs).await
+        {
             tracing::warn!(
                 target = "kava",
                 job_id = %job_id,
                 error = %err,
-                "playlist cleanup failed"
+                "could not register the downloaded playlist"
             );
         }
         Ok(DownloadOutcome {
@@ -1257,6 +1444,34 @@ fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_st
 mod tests {
     use super::*;
 
+    #[test]
+    fn mp3_encoding_rate_survives_the_queue_without_becoming_a_stream_selector() -> Result<()> {
+        use crate::state::{AudioFormat, Source};
+        let db = crate::db::Database::memory()?;
+        let mut job = DownloadJob::new(
+            "id".into(),
+            "https://example.org/media".into(),
+            Source::Unknown,
+            TargetKind::Audio,
+        );
+        job.audio_fmt = Some(AudioFormat::Mp3);
+        job.fmt = media::mp3_preset(192);
+        db.upsert_download(&job)?;
+        let saved = db.list_downloads()?;
+        let (selector, rate) = mp3_options(saved[0].fmt.as_deref());
+        assert_eq!(
+            (selector.as_str(), rate.as_str()),
+            ("bestaudio/best", "192K")
+        );
+        assert!(media::mp3_preset(123).is_none());
+        assert_eq!(
+            mp3_options(Some("251")),
+            ("251/bestaudio/best".into(), "0".into())
+        );
+        assert_eq!(mp3_options(None), ("bestaudio/best".into(), "0".into()));
+        Ok(())
+    }
+
     #[tokio::test]
     async fn separate_playlist_thumbnails_follow_renamed_files() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
@@ -1291,6 +1506,15 @@ mod tests {
             ("ERROR: Postprocessing: ffmpeg not found", "FFMPEG_MISSING"),
             ("FFMPEG_BLOCKED", "FFMPEG_BLOCKED"),
             ("ffprobe unavailable", "FFPROBE_MISSING"),
+            ("ffprobe not found. Please install", "FFPROBE_MISSING"),
+            (
+                "ERROR: Postprocessing: WARNING: unable to obtain file audio codec with ffprobe",
+                "AUDIO_UNAVAILABLE",
+            ),
+            (
+                "Postprocessing: ffprobe failed to read the file",
+                "POSTPROCESSING_FAILED",
+            ),
             ("Requested format is not available", "FORMAT_UNAVAILABLE"),
             ("network timed out", "NETWORK_ERROR"),
             ("No space left on device", "DISK_FULL"),

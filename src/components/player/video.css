@@ -32,7 +32,11 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  touch-action: none;
   outline: none;
+}
+.kava-video.video-fill {
+  object-fit: cover;
 }
 .video-header,
 .video-footer {
@@ -157,10 +161,10 @@
   border-radius: 10px;
 }
 @supports not (appearance: base-select) {
-.video-speed option {
-  background: var(--forest);
-  color: var(--sheet);
-}
+  .video-speed option {
+    background: var(--forest);
+    color: var(--sheet);
+  }
 }
 :is(.video-control, .video-external, .video-speed):enabled:hover {
   background: #ffffff20;
@@ -354,5 +358,52 @@
   }
   .video-strip {
     display: none;
+  }
+}
+
+/* The bar reserves the artwork slot. Keep the stream mounted across layouts. */
+.kava-shell > .video-screen:not(.video-docked, :fullscreen) {
+  inset-inline-start: var(--rail);
+}
+@media (max-width: 760px) {
+  .kava-shell > .video-screen:not(.video-docked, :fullscreen) {
+    inset-inline-start: var(--compact-rail);
+  }
+}
+.video-screen.video-docked {
+  position: absolute;
+  position-anchor: --video-slot;
+  inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  border-radius: 8px;
+  background: black;
+  pointer-events: none;
+}
+.video-docked .video-stage {
+  background: black;
+}
+.video-docked
+  :is(.video-header, .video-footer, .video-restart, [role='alert']) {
+  display: none;
+}
+
+@supports not (top: anchor(top)) {
+  .video-screen.video-docked {
+    inset: auto;
+    inset-inline-start: clamp(12px, 1.55vw, 24px);
+    bottom: 10px;
+    width: clamp(100px, 12vw, 168px);
+    aspect-ratio: 16 / 9;
+  }
+  @media (max-width: 900px) {
+    .video-screen.video-docked {
+      width: 92px;
+    }
+  }
+  @media (max-width: 680px) {
+    .video-screen.video-docked {
+      inset-inline-start: 10px;
+      bottom: 76px;
+      width: clamp(72px, 18vw, 100px);
+    }
   }
 }
