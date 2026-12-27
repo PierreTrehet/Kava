@@ -3,17 +3,22 @@
 <p align="center">Download, organize, and play your media on Windows and Android.</p>
 
 <p align="center">
-  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe">Download Kava 0.2.0 for Windows x64</a></strong>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0">Release notes</a>
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64-setup.exe">Download Kava 0.4.11 for Windows x64</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Release notes</a>
   · <a href="#installation">Installation</a>
   · <a href="README.fr.md">French README</a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-arm64-v8a.apk">Download Kava 0.4.5 for Android (ARM64)</a></strong>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-universal.apk">Universal APK</a>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5">Android release notes</a>
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk">Download Kava 0.4.11 for Android (ARM64)</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk">Universal APK</a>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Release notes</a>
   · <a href="docs/android.md">Android guide (French)</a>
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip">Download Kava for Chrome 1.1.1 (ZIP)</a></strong>
+  · <a href="docs/chrome.md">Windows setup (French)</a>
 </p>
 
 ![Kava Library showing videos to resume, recently added media, playlists, folders, and the audio player](docs/images/en/library.png)
@@ -22,25 +27,31 @@
 
 ### Android 10 or later
 
-Choose the **ARM64 APK** for most recent phones, or the **universal APK** if you're unsure. Open the file on your phone. If Kava is already installed, choose **Update** to keep your library and playlists. The Android app is in French and stores its data on the device. [Android checksums](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/SHA256SUMS.txt)
+Choose the **ARM64 APK** for most recent phones, or the **universal APK** if you're unsure. Open the file on your phone. If Kava is already installed, choose **Update** to keep your library and playlists. The Android app is in French and stores its data on the device. [Android checksums](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt)
 
 ### Windows
 
-Choose one installer. If you're upgrading, let active transfers finish, close Kava, and use the same installer format as before.
+Choose one installer. If you're upgrading, let active transfers finish and quit Kava. Use the system tray icon if Kava is running in the background. Keep the same installer format as before.
 
 | Windows x64 | Download |
 | --- | --- |
-| Setup wizard in English or French | [Kava_0.2.0_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe) |
-| Windows Installer package in French | [Kava_0.2.0_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi) |
-| Checksums for both installers | [SHA256SUMS.txt](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/SHA256SUMS.txt) |
+| Setup wizard in English or French | [Kava_0.4.11_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64-setup.exe) |
+| Windows Installer package in French | [Kava_0.4.11_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64_fr-FR.msi) |
+| Checksums for both installers | [SHA256SUMS.txt](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt) |
 
 Both installers include **yt-dlp, FFmpeg, FFprobe, and mpv**. Kava also requires the Microsoft Edge WebView2 Runtime. This release is unsigned. Windows may display a warning or block installation. Keep your device’s security protections enabled.
 
 ### Chrome extension for Windows
 
-[Kava for Chrome 1.1.1](docs/chrome.md) lets you select media in the active tab, choose quality, and start Kava in the background. The connector requires [Kava 0.4.10 for Windows built from source](docs/windows-packaging.md). The 0.2.0 installers above do not include the connector.
+[Download the ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) and extract it to a permanent folder. Install Kava 0.4.11 on your PC, then follow the [setup guide](docs/chrome.md) to register the connector and load the `chrome` folder in Chrome 116 or later. The panel can start Kava in the background, show thumbnails, and set quality for one item or a batch.
 
-## What's new in Kava 0.2.0 for Windows
+## What's new in Kava 0.4.11
+
+- **Windows and Android**. Select Instagram video stories, including Highlights. Kava checks the original audio before saving each MP4. You may need to sign in to Instagram in Kava.
+- **Windows**. Keep playing video in the bottom bar as you browse, reorder the shared audio and video queue, and jump to an artist with the alphabetical index.
+- **Android**. Press and hold to move tracks in the queue, rotate the phone for full-screen video, and pinch to adjust framing.
+
+## Explore Kava for Windows
 
 ### Your library and players
 
@@ -91,7 +102,7 @@ The screenshots use local samples and [U.S. public domain media](docs/ameliorati
 
 </details>
 
-**Updates.** On startup, Kava checks whether each media tool is due for an update. After a successful check, it waits seven days before checking that tool again. New jobs use the updated tool as soon as it is ready. To upgrade Kava itself from 0.2.0, download the next installer from [GitHub Releases](https://github.com/PierreTrehet/Kava/releases).
+**Updates.** On startup, Kava checks whether each media tool is due for an update. After a successful check, it waits seven days before checking that tool again. New jobs use the updated tool as soon as it is ready. To upgrade Kava itself, download the next installer from [GitHub Releases](https://github.com/PierreTrehet/Kava/releases).
 
 **Files and folders.** Removing a folder from the library leaves its files on disk. Deleting media asks for confirmation before sending files to the Windows Recycle Bin.
 
@@ -145,6 +156,8 @@ Run `npm run runtime:windows` before Windows tests that use the media tools. Pla
 
 The following guides are in French.
 
+- [Chrome side panel and Windows connector](docs/chrome.md)
+- [Android installation and development](docs/android.md)
 - [Interface review and screenshots](design-qa.md)
 - [Platform status, limitations, and logo sources](docs/plateformes.md)
 - [Architecture and storage](docs/architecture.md)

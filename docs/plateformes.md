@@ -4,7 +4,7 @@ Dans **Téléchargements**, ouvrir **Plateformes compatibles** puis choisir **V�
 
 ![Vérification des plateformes et résultats des trois essais vidéo](images/kava-0.2-platforms.png)
 
-## Stories Instagram dans la version locale 0.4.10
+## Stories Instagram dans Kava 0.4.11
 
 Sur Windows et Android, une story vidéo partagée s’ouvre seule. **Toutes les stories vidéo disponibles** affiche les vidéos du même compte encore accessibles. Un lien **À la une** ouvre cette collection seulement. Les identifiants des vidéos fixent le choix même si la liste change. Une vidéo expirée peut manquer au transfert. Les photos sont exclues.
 

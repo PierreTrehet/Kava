@@ -4,19 +4,19 @@ Kava fonctionne sur les téléphones équipés d’Android 10 ou d’une version
 
 ## Installer sur le téléphone
 
-Télécharge **un seul APK** depuis la [version Android 0.4.5 sur GitHub](https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5).
+Télécharge **un seul APK** depuis la [version 0.4.11 sur GitHub](https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11).
 
 | Fichier | Quand le choisir |
 | --- | --- |
-| [Kava-0.4.5-arm64-v8a.apk](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-arm64-v8a.apk) · 57,1 Mio | Premier choix pour un smartphone ARM 64 bits. |
-| [Kava-0.4.5-universal.apk](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-universal.apk) · 149,3 Mio | Si l’architecture est inconnue ou si Android indique une incompatibilité de processeur. Inclut ARM64, ARM 32 bits et x86-64. |
+| [Kava-0.4.11-arm64-v8a.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk) · 57,1 Mio | Premier choix pour un smartphone ARM 64 bits. |
+| [Kava-0.4.11-universal.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk) · 149,3 Mio | Si l’architecture est inconnue ou si Android indique une incompatibilité de processeur. Inclut ARM64, ARM 32 bits et x86-64. |
 
-1. Si tu as téléchargé le fichier sur un PC, copie-le dans **Téléchargements** sur ton téléphone, par exemple par USB. Les [empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/SHA256SUMS.txt) permettent de vérifier les fichiers.
+1. Si tu as téléchargé le fichier sur un PC, copie-le dans **Téléchargements** sur ton téléphone, par exemple par USB. Les [empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt) permettent de vérifier les fichiers.
 2. Dans **Fichiers**, ouvre l’APK et touche **Mettre à jour** si Kava est déjà installé ou **Installer** pour une première installation. Si Android te demande une autorisation, accorde-la uniquement à l’application qui ouvre cet APK. Tu peux la retirer ensuite. Garde Play Protect actif. [Aide Android](https://support.google.com/android/answer/9457058?hl=fr)
 3. Ouvre **Kava**. Dans **Réglages**, touche **Vérifier le moteur** pour contrôler son démarrage. La première préparation peut prendre quelques secondes.
 4. Au premier téléchargement, active les notifications si tu veux suivre les transferts hors de Kava.
 
-Garde Kava installé pour conserver ta bibliothèque et tes playlists. Les deux variantes ont le même identifiant `com.kava.mobile` et utilisent le même certificat de signature que la version 0.4.4. [Signature des applications Android](https://developer.android.com/studio/publish/app-signing?hl=fr)
+Garde Kava installé pour conserver ta bibliothèque et tes playlists. Les deux variantes ont le même identifiant `com.kava.mobile` et utilisent le même certificat de signature que les versions 0.4.5 et 0.4.10. [Signature des applications Android](https://developer.android.com/studio/publish/app-signing?hl=fr)
 
 ## Sauvegarder et retrouver les playlists et les dossiers
 
@@ -58,9 +58,7 @@ Pour les nouveaux MP3 et M4A YouTube, Kava essaie d’intégrer la pochette avan
 - Recherche par mots, filtre par type, favori, source, format, playlist ou dossier et bascule entre liste et mosaïque. Dans **Playlists**, tu peux réordonner les titres.
 - Le lecteur propose la lecture en arrière-plan, un mini-lecteur dans Kava, la vitesse, la répétition, la lecture aléatoire et une file modifiable. La position est mémorisée pour les vidéos et les pistes audio d’au moins dix minutes. Le mode vidéo plein écran permet de pivoter et masque le décor.
 
-### Stories et lecture dans la version locale 0.4.10
-
-Les liens d’installation ci-dessus pointent encore vers la version publiée 0.4.5.
+### Stories et lecture dans Kava 0.4.11
 
 - **Instagram**. Colle un lien de story ou choisis **Partager → Kava**. Garde **MP4 avec son** et touche **Télécharger en MP4**. Si tu choisis **Regarder et télécharger**, Kava enregistre le même format à partir des données du lecteur. Dans les deux cas, il vérifie le son avant de rendre la vidéo visible dans la galerie.
 - **Collections**. **Toutes les stories vidéo disponibles** affiche les vidéos en cours du même compte. Un lien vers des stories **À la une** ouvre directement cette collection. Décoche les vidéos à exclure puis touche **Télécharger**. Les stories signalées avec une musique ajoutée sur Instagram ou sans piste audio disponible restent désactivées. Voir [les limites et les tests](plateformes.md#stories-instagram-dans-la-version-locale-0410).
@@ -147,7 +145,7 @@ Pour un ancien import en lecture seule, Kava peut te demander de sélectionner �
 
 L’outil de conversion de fichiers locaux est absent de l’édition Android. FFmpeg sert à assembler les pistes reçues et à enregistrer la piste audio au format choisi lors du téléchargement.
 
-Utilise des médias que tu es autorisé à télécharger. La connexion facultative à Instagram dans la version locale reste propre à cet appareil. Les directs en cours, les contenus protégés et certaines pages exigeant une connexion ou une vérification humaine peuvent être indisponibles. La reconnaissance d’un lien ne garantit pas que la plateforme livrera le fichier.
+Utilise des médias que tu es autorisé à télécharger. La connexion facultative à Instagram reste propre à cet appareil. Les directs en cours, les contenus protégés et certaines pages exigeant une connexion ou une vérification humaine peuvent être indisponibles. La reconnaissance d’un lien ne garantit pas que la plateforme livrera le fichier.
 
 ## Reconstruire sous Windows
 

@@ -31,15 +31,15 @@ Kava permet de télécharger, classer et lire des fichiers audio et vidéo sur *
 
 | Champ | État au 27 décembre 2026 |
 | --- | --- |
-| Intervention | Sources Windows et Android 0.4.10 et extension Chrome 1.1.1 réunies sur [main](https://github.com/PierreTrehet/Kava/tree/main). Extracteur de stories Instagram commun aux deux applications. |
-| Windows | Lecteur réduit, file audio et vidéo, index des artistes et recherche de playlists. Le panneau Chrome permet le démarrage en arrière-plan, la sélection par titre, les miniatures et le choix de qualité, y compris pour les collections compatibles. |
-| Android | 0.4.10, `versionCode 13`, Room 4. Partage des stories et collections « À la une », connexion Instagram locale, contrôle du son du MP4, cadrage vidéo et déplacement des titres dans la file tactile. Le connecteur Chrome est réservé à Windows. |
-| Vérification | Lint, compilation web, Playwright, 44 tests JavaScript, 93 tests Rust et 5 supplémentaires, 14 optionnels non exécutés. Panneau Chrome de 320 à 600 px avec moteur simulé. Huit tests de l’extracteur. Android, 49 tests unitaires et lint. Aucun nouvel essai sur émulateur, téléphone ou compte Instagram réel pour cet envoi. |
-| Livraison | Sources, tests et guides uniquement. Les téléchargements publics restent [Windows 0.2.0](https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0) et [Android 0.4.5](https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5). Le [guide Chrome](docs/chrome.md) décrit la liaison à un exécutable Windows compilé depuis ces sources. |
+| Intervention | Livraison commune Windows et Android 0.4.11 et extension Chrome 1.1.1. L’extracteur de stories Instagram est commun aux deux applications. |
+| Windows | Kava x64, lecteur réduit, file audio et vidéo, index des artistes et recherche de playlists. Le panneau Chrome permet le démarrage en arrière-plan, la sélection par titre, les miniatures et le choix de qualité. |
+| Android | 0.4.11, `versionCode 14`, Room 4. Partage des stories et collections « À la une », connexion Instagram locale, contrôle du son du MP4, cadrage vidéo et déplacement des titres dans la file tactile. Le connecteur Chrome est réservé à Windows. |
+| Vérification | Lint, compilations, Playwright, 44 tests JavaScript, 98 Rust, 14 optionnels non exécutés, 8 de l’extracteur. Panneau Chrome du ZIP testé de 320 à 600 px avec moteur simulé. EXE extrait et installation administrative du MSI, démarrage avec `--version`, outils et origine Chrome contrôlés sans installation sur le profil personnel. Android, 49 tests unitaires, instrumentation, lecture progressive et mises à niveau sur émulateurs Android 10 et 16 avec 36 fichiers intacts. Aucun essai sur téléphone physique ou compte Instagram réel. |
+| Livraison | Paquets vérifiés dans `target/release-v0.4.11/`. EXE et MSI x64 sans signature, APK ARM64 et universel signés avec le certificat précédent, ZIP Chrome et manifeste SHA-256 commun. |
 
 ## Ce que les deux applications permettent
 
-Les repères ci-dessous décrivent les sources locales. Se reporter aux versions indiquées dans le dernier relevé pour les fonctions déjà publiées.
+Les repères ci-dessous décrivent les sources du dépôt. Le dernier relevé précise les versions livrées et les vérifications effectuées.
 
 - **Analyser un lien.** Coller une URL HTTP ou HTTPS déclenche l’analyse. Kava identifie le média ou la collection et propose les formats fournis par yt-dlp. L’utilisateur choisit avant de lancer le transfert. Pour une vidéo YouTube individuelle, les paramètres de radio automatique ne doivent pas transformer le choix en playlist.
 - **Stories Instagram.** Analyser la story partagée seule ou les vidéos du compte via « Toutes les stories vidéo disponibles ». Un lien « À la une » vise sa propre collection. Exclure les photos et conserver les identifiants choisis même si la liste change. Pour les stories en cours, `shared/kava_stories.py` lit la page du compte connecté. Réserver les lignes désactivées de musique ajoutée ou d’audio indisponible à l’aperçu. Proposer « Télécharger en MP4 » par défaut. Conserver le son intégré ou assembler les pistes d’origine dans un MP4 par vidéo, y compris après lecture progressive. Vérifier le signal audio avec FFmpeg avant validation. Ne jamais ajouter de son de remplacement. Voir [le guide des plateformes](docs/plateformes.md).
@@ -198,4 +198,4 @@ Présenter les changements, les résultats et les éventuelles limites avant pub
 3. Ouvrir la page publiée, vérifier le tag, la révision, la disponibilité et les noms des pièces jointes. Comparer leurs empreintes distantes aux valeurs locales, en retéléchargeant les fichiers si nécessaire. Vérifier les liens de téléchargement dans les README et les guides concernés.
 4. Actualiser le dernier relevé de ce fichier et transmettre à l’utilisateur le lien de la version et les liens directs des installateurs et APK. En cas d’échec, préciser ce qui est en ligne et ce qui reste à publier. Ne déclarer la livraison terminée qu’après vérification.
 
-Pour les procédures détaillées, consulter les guides [Windows](docs/windows-packaging.md), [Android](docs/android.md), [architecture PC](docs/architecture.md) et [plateformes](docs/plateformes.md).
+Pour les procédures détaillées, consulter les guides [Windows](docs/windows-packaging.md), [Android](docs/android.md), [Chrome](docs/chrome.md), [architecture PC](docs/architecture.md) et [plateformes](docs/plateformes.md).

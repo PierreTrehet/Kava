@@ -1,6 +1,6 @@
 # Kava pour Chrome sur Windows x64
 
-L’extension 1.1.1 fonctionne avec Chrome 116 ou ultérieur et le connecteur de Kava 0.4.10 pour Windows. Pour une première installation, [enregistrer le connecteur](#installation-du-connecteur-et-dépannage) avant d’ouvrir le panneau. Les installateurs Windows 0.2.0 ne contiennent pas ce connecteur.
+L’extension 1.1.1 nécessite Chrome 116 ou ultérieur et Kava 0.4.11 pour Windows x64. Télécharger [l’archive Chrome](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) et [un seul installateur Windows](https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11). Pour une première installation, [enregistrer le connecteur](#installation-du-connecteur-et-dépannage) avant d’ouvrir le panneau.
 
 ## Utiliser Kava depuis Chrome
 
@@ -12,13 +12,23 @@ Quand Chrome a lancé Kava, fermer sa fenêtre la masque. Fermer Chrome laisse K
 
 ## Installation du connecteur et dépannage
 
-Suivre le [guide de compilation Windows](windows-packaging.md) et installer Kava 0.4.10. Attendre la fin des transferts puis fermer Kava, y compris via **Quitter Kava** si la feuille est visible près de l’horloge. Depuis la racine du dépôt, exécuter la commande suivante dans PowerShell en remplaçant le chemin d’exemple par celui du fichier `Kava.exe` indiqué dans les propriétés du raccourci Windows.
+1. Attendre la fin des transferts et quitter Kava, y compris via **Quitter Kava** si la feuille est visible près de l’horloge. Installer la [version Windows 0.4.11](https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11). En cas de mise à jour, conserver le même format d’installation, EXE ou MSI. Fermer Kava si l’assistant vient de le lancer.
+2. Extraire tout le ZIP vers un dossier permanent. Ouvrir PowerShell dans le dossier contenant `chrome` et `scripts`.
+3. Exécuter **une seule** des commandes suivantes. Elles utilisent les emplacements par défaut des deux installateurs. Si Kava se trouve ailleurs, indiquer le chemin de `Kava.exe` dans les propriétés du raccourci Windows.
+
+Avec l’assistant EXE installé pour l’utilisateur Windows
 
 ```powershell
-pwsh -File .\scripts\connect-chrome.ps1 -KavaExe "C:\Program Files\Kava\Kava.exe"
+.\scripts\connect-chrome.ps1 -KavaExe "$env:LOCALAPPDATA\Kava\Kava.exe"
 ```
 
-Le script affiche le chemin enregistré pour l’utilisateur Windows. Répéter cette commande si l’exécutable change d’emplacement. Après une mise à jour, quitter l’ancien moteur, recharger **Kava pour Chrome** dans `chrome://extensions` et vérifier que la version affichée est **1.1.1**. Cliquer ensuite sur la feuille dans un onglet web. Un ancien moteur peut limiter la qualité au mode automatique ou refuser les collections.
+Avec le MSI installé pour tous les utilisateurs
+
+```powershell
+.\scripts\connect-chrome.ps1 -KavaExe "$env:ProgramFiles\Kava\Kava.exe"
+```
+
+Le script affiche le chemin enregistré pour l’utilisateur Windows. [Charger ensuite le dossier `chrome` dans Chrome](#utiliser-kava-depuis-chrome). Répéter cette commande si l’exécutable change d’emplacement. Après une mise à jour, quitter l’ancien moteur, recharger **Kava pour Chrome** dans `chrome://extensions` et vérifier que la version affichée est **1.1.1**. Cliquer ensuite sur la feuille dans un onglet web. Un ancien moteur peut limiter la qualité au mode automatique ou refuser les collections.
 
 En cas de message **Hors ligne**, vérifier que le raccourci utilisé et le connecteur désignent le même exécutable, puis cliquer sur **Réessayer**.
 
@@ -46,9 +56,11 @@ Le panneau ne demande aucun accès permanent à tous les sites. Il transmet les 
 
 Les miniatures publiques sont chargées depuis les serveurs d’images reconnus, en HTTPS, sans identifiants ni adresse de la page en référence. L’image YouTube peut apparaître avant la fin de l’analyse. Pour les aperçus Instagram fournis par le moteur, les adresses temporaires restent dans Kava. Le panneau demande les images visibles via les identifiants temporaires de sélection. Kava ne suit aucune redirection et transmet uniquement des images JPEG, PNG ou WebP de 512 Kio maximum. Une icône remplace une miniature indisponible. Aucun fichier de miniature distinct n’est ajouté à la bibliothèque par l’extension.
 
-## Déconnexion et tests
+## Déconnexion
 
-Pour retirer la liaison, fermer Kava, supprimer l’extension dans Chrome puis exécuter `pwsh -File .\scripts\connect-chrome.ps1 -Disconnect`. Les médias et la bibliothèque restent en place. Le script gère uniquement le connecteur de l’utilisateur Windows dans `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.kava.desktop` et ses deux fichiers dans `%LOCALAPPDATA%\Kava\Chrome`.
+Pour retirer la liaison, fermer Kava, supprimer l’extension dans Chrome puis exécuter `.\scripts\connect-chrome.ps1 -Disconnect`. Les médias et la bibliothèque restent en place. Le script gère uniquement le connecteur de l’utilisateur Windows dans `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.kava.desktop` et ses deux fichiers dans `%LOCALAPPDATA%\Kava\Chrome`.
+
+## Tests depuis le dépôt source
 
 - `node scripts/chrome-smoke.mjs` utilise Chrome for Testing installé avec Playwright et un profil temporaire. Il teste le panneau de 320 à 600 px, les images, les réglages par ligne et par lot, le défilement sur X, les collections Instagram, le changement de story, les doublons, la limite de 50 et la reconnexion avec un moteur simulé.
 - `node scripts/chrome-smoke.mjs --native` requiert un profil Windows de test et un Kava de débogage enregistré par le script. Lancer cette copie avec `KAVA_TEST_DATA_DIR` et `WEBVIEW2_USER_DATA_FOLDER` absolus et isolés. Conserver ces variables pour Node et définir `KAVA_CHROME_TEST_CLIP` vers un court MP4 de test autorisé avec son. Le test utilise les binaires FFmpeg et FFprobe de `src-tauri/resources/bin/win-x64/`. Il vérifie cinq transferts sur la boucle locale, dont le deuxième élément d’un carrousel, un flux HLS en 360p avec audio, un MP3 à 192 kb/s et un MP3 direct réencodé à 96 kb/s. Il vérifie aussi le refus d’une qualité indisponible et d’un doublon. La version de diffusion refuse les liens de boucle locale.

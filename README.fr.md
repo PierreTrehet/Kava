@@ -3,17 +3,22 @@
 <p align="center">Téléchargez, organisez et lisez vos médias sur Windows et Android.</p>
 
 <p align="center">
-  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi">Télécharger Kava 0.2.0 pour Windows x64</a></strong>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.2.0">Notes de version</a>
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64_fr-FR.msi">Télécharger Kava 0.4.11 pour Windows x64</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Notes de version</a>
   · <a href="#installation">Installation</a>
   · <a href="README.md">English README</a>
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-arm64-v8a.apk">Télécharger Kava 0.4.5 pour Android (ARM64)</a></strong>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/Kava-0.4.5-universal.apk">APK universel</a>
-  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/android-v0.4.5">Notes de version Android</a>
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk">Télécharger Kava 0.4.11 pour Android (ARM64)</a></strong>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk">APK universel</a>
+  · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Notes de version</a>
   · <a href="docs/android.md">Guide Android</a>
+</p>
+
+<p align="center">
+  <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip">Télécharger Kava pour Chrome 1.1.1 (ZIP)</a></strong>
+  · <a href="docs/chrome.md">Installation sur Windows</a>
 </p>
 
 ![La bibliothèque de Kava avec les vidéos à reprendre, les ajouts récents, les playlists et le lecteur audio](docs/images/kava-0.2-library.png)
@@ -22,25 +27,31 @@
 
 ### Android 10 ou plus récent
 
-Choisissez l’**APK ARM64** pour la plupart des téléphones récents ou l’**APK universel** en cas de doute. Ouvrez le fichier sur votre téléphone. Si Kava est déjà installé, choisissez **Mettre à jour** pour conserver votre bibliothèque et vos playlists. L’application Android est en français et conserve ses données sur l’appareil. [Empreintes SHA-256 Android](https://github.com/PierreTrehet/Kava/releases/download/android-v0.4.5/SHA256SUMS.txt)
+Choisissez l’**APK ARM64** pour la plupart des téléphones récents ou l’**APK universel** en cas de doute. Ouvrez le fichier sur votre téléphone. Si Kava est déjà installé, choisissez **Mettre à jour** pour conserver votre bibliothèque et vos playlists. L’application Android est en français et conserve ses données sur l’appareil. [Empreintes SHA-256 Android](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt)
 
 ### Windows
 
-Choisissez un seul installateur. Si vous mettez Kava à jour, terminez les transferts, fermez l’application et conservez le même format d’installation.
+Choisissez un seul installateur. Pour une mise à jour, terminez les transferts et quittez Kava. Utilisez l’icône près de l’horloge si Kava fonctionne en arrière-plan. Conservez le même format d’installation.
 
 | Windows x64 | Fichier |
 | --- | --- |
-| Installation MSI en français | [Kava_0.2.0_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64_fr-FR.msi) |
-| Assistant d’installation en français ou en anglais | [Kava_0.2.0_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/Kava_0.2.0_x64-setup.exe) |
-| Vérification des fichiers | [Empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.2.0/SHA256SUMS.txt) |
+| Installation MSI en français | [Kava_0.4.11_x64_fr-FR.msi](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64_fr-FR.msi) |
+| Assistant d’installation en français ou en anglais | [Kava_0.4.11_x64-setup.exe](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava_0.4.11_x64-setup.exe) |
+| Vérification des fichiers | [Empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt) |
 
 Les deux installateurs incluent **yt-dlp, FFmpeg, FFprobe et mpv**. Kava utilise WebView2. Cette version est distribuée sans signature de code. Windows peut afficher un avertissement ou bloquer l’installation. Conservez les protections de votre poste activées.
 
 ### Extension Chrome pour Windows
 
-[Kava pour Chrome 1.1.1](docs/chrome.md) permet de sélectionner des médias dans l’onglet actif, de choisir leur qualité et de lancer Kava en arrière-plan. Le connecteur nécessite la [version Windows 0.4.10 à compiler depuis les sources](docs/windows-packaging.md). Les installateurs 0.2.0 ci-dessus ne contiennent pas ce connecteur.
+[Téléchargez l’archive ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) et décompressez-la dans un dossier permanent. Installez Kava 0.4.11 sur le PC, puis suivez le [guide de connexion](docs/chrome.md) pour enregistrer le connecteur et charger le dossier `chrome` dans Chrome 116 ou ultérieur. Le panneau peut lancer Kava en arrière-plan, afficher les miniatures et régler la qualité pour un titre ou toute la sélection.
 
-## Nouveautés de Kava 0.2.0 pour Windows
+## Nouveautés de Kava 0.4.11
+
+- **Windows et Android**. Choisissez des stories vidéo Instagram dans une collection, y compris « À la une ». Kava vérifie le son d’origine avant de valider le MP4. Une connexion à Instagram dans Kava peut être nécessaire.
+- **Windows**. Gardez le lecteur vidéo dans la barre inférieure pendant la navigation, réorganisez la file audio et vidéo et utilisez l’index des artistes pour parcourir votre bibliothèque.
+- **Android**. Déplacez les titres dans la file par appui long, passez en plein écran en tournant le téléphone et ajustez le cadrage à deux doigts.
+
+## Découvrir Kava pour Windows
 
 ### De la bibliothèque au lecteur
 
@@ -94,7 +105,7 @@ Les captures montrent des exemples locaux et des [médias du domaine public amé
 
 </details>
 
-**Mises à jour.** À l’ouverture, Kava vérifie si une mise à jour des outils est nécessaire. Après un contrôle réussi, la prochaine vérification de l’outil a lieu sept jours plus tard. Les nouvelles tâches utilisent la version activée en arrière-plan. Pour mettre à jour l’application elle-même depuis la 0.2.0, utilisez les [versions publiées](https://github.com/PierreTrehet/Kava/releases).
+**Mises à jour.** À l’ouverture, Kava vérifie si une mise à jour des outils est nécessaire. Après un contrôle réussi, la prochaine vérification de l’outil a lieu sept jours plus tard. Les nouvelles tâches utilisent la version activée en arrière-plan. Pour mettre à jour l’application elle-même, utilisez les [versions publiées](https://github.com/PierreTrehet/Kava/releases).
 
 **Fichiers et dossiers.** Retirer un dossier de la bibliothèque laisse les fichiers sur le disque. La suppression de médias demande confirmation avant leur envoi à la Corbeille de Windows.
 
@@ -146,6 +157,8 @@ Les tests Windows qui utilisent les outils demandent d’abord `npm run runtime:
 
 ## Documentation
 
+- [Panneau Chrome et connecteur Windows](docs/chrome.md)
+- [Utilisation et compilation Android](docs/android.md)
 - [Comparaison de l’interface et de la maquette](design-qa.md)
 - [État des plateformes, limites et origine des logos](docs/plateformes.md)
 - [Architecture et stockage](docs/architecture.md)
