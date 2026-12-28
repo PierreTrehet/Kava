@@ -1,9 +1,17 @@
 import { create } from 'zustand';
 
 type Section = 'media' | 'playlists' | 'folders' | 'conversions' | 'listening';
+// Kept in memory only. A query may contain private library data.
+export type SearchCursor = {
+  query: string;
+  expanded: string;
+  offset: number;
+  target: string;
+  scroll: number;
+};
 export type Destination =
-  | { type: 'playlist'; id: string; reveal?: string }
-  | { type: 'folder'; id: string }
+  | { type: 'playlist'; id: string; reveal?: string; results?: SearchCursor }
+  | { type: 'folder'; id: string; results?: SearchCursor }
   | { type: Section | 'favorites' | 'newPlaylist' | 'newFolder' | 'back' };
 
 type Scope = {
@@ -15,6 +23,7 @@ type Navigation = Scope & {
   section: Section;
   creator: 'playlist' | 'folder' | null;
   revision: number;
+  results?: SearchCursor;
   reveal?: { id: string };
   revealTrack: (id?: string) => void;
   go: (target: Destination) => void;
@@ -36,7 +45,7 @@ export const useLibraryNavigation = create<Navigation>((set) => ({
   creator: null,
   revision: 0,
   revealTrack: (id) => set({ reveal: id ? { id } : undefined }),
-  filter: (scope) => set({ ...scope, reveal: undefined }),
+  filter: (scope) => set({ ...scope, reveal: undefined, results: undefined }),
   closeCreator: () => set({ creator: null }),
   go: (target) =>
     set((state) => {
@@ -50,7 +59,7 @@ export const useLibraryNavigation = create<Navigation>((set) => ({
         case 'folders':
         case 'conversions':
         case 'listening':
-          return { section: target.type, creator: null };
+          return { section: target.type, creator: null, results: undefined };
         case 'back':
           return { section: 'media', creator: null };
         default: {
@@ -69,6 +78,7 @@ export const useLibraryNavigation = create<Navigation>((set) => ({
           return {
             ...scope,
             reveal,
+            results: 'results' in target ? target.results : undefined,
             section: 'media',
             creator: null,
             revision: state.revision + Number(!same || !!reveal)

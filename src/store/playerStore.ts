@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 type RepeatMode = 'off' | 'all' | 'one';
+type Playable = { has: (id: string) => boolean };
 type PlayerStatus = 'idle' | 'loading' | 'playing' | 'paused';
 type PlaybackEngine = 'video' | 'none' | 'mediaElement' | 'mpv';
 
@@ -20,6 +21,9 @@ type PlayerStore = {
   queue: string[];
   originalOrder: string[] | null;
   queueEdited: boolean;
+  // Kept only in memory. Advancing, shuffling or editing a queue cannot
+  // turn a private listening session into a public one.
+  privateQueue: boolean;
   status: PlayerStatus;
   engine: PlaybackEngine;
   shuffle: boolean;
@@ -48,8 +52,8 @@ type PlayerStore = {
   setVolume: (value: number) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
-  next: (manual?: boolean) => string | null;
-  previous: () => string | null;
+  next: (manual?: boolean, playable?: Playable) => string | null;
+  previous: (playable?: Playable) => string | null;
   applySnapshot: (snapshot: PlayerSnapshotPayload) => void;
 };
 
@@ -92,6 +96,25 @@ function reorder(
   return [...remaining.slice(0, at), ...insert, ...remaining.slice(at)];
 }
 
+// The catalog can change while a queue is playing. Look up a real target
+// before changing the cursor, without dropping the rest of the user's order.
+function neighbour(
+  { queue, currentId, repeat }: PlayerStore,
+  direction: 1 | -1,
+  playable?: Playable
+) {
+  let index = currentId ? queue.indexOf(currentId) : direction === 1 ? -1 : 0;
+  for (let n = 0; n < queue.length; n++) {
+    index += direction;
+    if (index < 0 || index >= queue.length) {
+      if (repeat !== 'all') return null;
+      index = direction === 1 ? 0 : queue.length - 1;
+    }
+    if (!playable || playable.has(queue[index])) return queue[index];
+  }
+  return null;
+}
+
 function savedVolume() {
   try {
     const value = Number(localStorage.getItem('kava.audio.volume') ?? '0.8');
@@ -106,6 +129,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   queue: [],
   originalOrder: null,
   queueEdited: false,
+  privateQueue: false,
   status: 'idle',
   engine: 'none',
   shuffle: false,
@@ -122,6 +146,7 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set({
       currentId: id,
       queueEdited: sameQueue && state.queueEdited,
+      privateQueue: sameQueue && state.privateQueue,
       queue: sameQueue ? state.queue : state.shuffle ? mix(queue, id) : queue,
       originalOrder: state.shuffle
         ? sameQueue
@@ -138,10 +163,14 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
   replaceQueue: (queue) =>
     set((state) => {
       const previous = state.originalOrder ?? state.queue;
-      if (previous.length === queue.length && previous.every((id, i) => id === queue[i])) return state;
+      if (
+        previous.length === queue.length &&
+        previous.every((id, i) => id === queue[i])
+      )
+        return state;
       return {
         queueEdited: false,
-        queue: state.shuffle ? mix(queue,state.currentId) : queue,
+        queue: state.shuffle ? mix(queue, state.currentId) : queue,
         originalOrder: state.shuffle ? queue : null
       };
     }),
@@ -249,14 +278,17 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     set((state) => ({
       repeat: cycleRepeatMode(state.repeat)
     })),
-  next: (manual = false) => {
-    const { queue, currentId, repeat } = get();
+  next: (manual = false, playable) => {
+    const state = get();
+    const { queue, currentId, repeat } = state;
     if (!queue.length) return null;
-    const index = currentId ? queue.indexOf(currentId) : -1;
     const nextId =
-      !manual && repeat === 'one' && currentId
+      !manual &&
+      repeat === 'one' &&
+      currentId &&
+      (!playable || playable.has(currentId))
         ? currentId
-        : (queue[index + 1] ?? (repeat === 'all' ? queue[0] : null));
+        : neighbour(state, 1, playable);
     if (!nextId) return null;
     set({
       currentId: nextId,
@@ -266,10 +298,8 @@ export const usePlayerStore = create<PlayerStore>((set, get) => ({
     });
     return nextId;
   },
-  previous: () => {
-    const { queue, currentId, repeat } = get();
-    const index = currentId ? queue.indexOf(currentId) : 0;
-    const id = queue[index - 1] ?? (repeat === 'all' ? queue.at(-1) : null);
+  previous: (playable) => {
+    const id = neighbour(get(), -1, playable);
     if (!id) return null;
     set({ currentId: id, status: 'loading', progressSec: 0, durationSec: 0 });
     return id;

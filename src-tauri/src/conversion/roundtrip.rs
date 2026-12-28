@@ -93,6 +93,104 @@ async fn run(
 }
 
 #[tokio::test]
+#[ignore = "requires FFmpeg with libx264, AAC and FFprobe"]
+async fn mp4_preserves_the_quicktime_track_as_well_as_the_chapter_names() -> Result<()> {
+    // 25 fps, 44.1 kHz and a subtitle stream can give an automatic MP4
+    // timebase of 1/441000000. Even a 6.5 s chapter then exceeds i32 ticks.
+    let dir = tempfile::tempdir()?;
+    let base = dir.path();
+    let src = base.join("chapters.mkv");
+    let sub = base.join("caption.srt");
+    let chapters = base.join("markers.txt");
+    fs::write(&sub, "1\n00:00:02,100 --> 00:00:07,100\nEssai\n\n")?;
+    fs::write(
+        &chapters,
+        concat!(
+            ";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=6500\ntitle=Début\n",
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART=6500\nEND=16500\ntitle=Suite\n"
+        ),
+    )?;
+    generate(
+        &src,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x180:rate=25:duration=16.5",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo:d=16.5",
+            "-i",
+            sub.to_str().unwrap(),
+            "-f",
+            "ffmetadata",
+            "-i",
+            chapters.to_str().unwrap(),
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-map",
+            "2:s",
+            "-map_chapters",
+            "3",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+            "-c:s",
+            "srt",
+        ],
+    )
+    .await?;
+    let info = probe(&src).await?;
+    let mp4 = info
+        .suggestions
+        .iter()
+        .find(|s| s.id == "video_mp4_h264")
+        .unwrap();
+    let mut plan = plan_for(&src, base, mp4)?;
+    plan.target.params.fps = Some(25);
+    let actual = run("chapters-ready", &plan, &info, base).await?;
+    // FFprobe may still report two chapters via the alternative chpl atom
+    // even if the QuickTime chapter track was completely dropped.
+    assert_eq!(actual.meta.chapter_count, 2);
+    let output = TokioCommand::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_tag_string:chapter=start_time,end_time",
+            "-of",
+            "json",
+        ])
+        .arg(base.join("chapters-ready.mp4"))
+        .output()
+        .await?;
+    assert!(output.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    assert!(
+        result["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["codec_type"] == "data" && s["codec_tag_string"] == "text"),
+        "missing QuickTime chapter track: {result}"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(result["chapters"][1]["start_time"], "6.500000");
+    assert_eq!(result["chapters"][1]["end_time"], "16.500000");
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires FFmpeg, FFprobe and the encoders offered by Kava"]
 async fn all_profiles_preserve_requested_tracks_and_options() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -329,5 +427,75 @@ async fn silent_odd_source_is_even_and_stays_silent() -> Result<()> {
     let picture = &result.meta.streams[0];
     assert_eq!((picture.width, picture.height), (Some(182), Some(320)));
     assert!(!result.meta.streams.iter().any(|s| s.kind == "audio"));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg, FFprobe and libx264"]
+async fn bounded_batch_rechecks_fresh_duration_and_removes_two_pass_files() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Démo originale.mp4");
+    generate(
+        &path,
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=25:duration=12",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=12",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-c:a",
+            "aac",
+        ],
+    )
+    .await?;
+    let source = probe(&path).await?;
+    let saved = fs::read(&path)?;
+    let config = json!({
+        "sourcePath":path,
+        "out":{"dir":dir.path(), "template":"phone.mp4"},
+        "batch":{"id":uuid::Uuid::new_v4().to_string(),"estimatedBytes":770000,
+            "profile":{"name":"Téléphone","format":"phone","height":720,"audioBitrate":128,"maxBytes":1000000}},
+        "target":{"container":"mp4","vcodec":"libx264","acodec":"aac",
+            "params":{"videoPreset":"fast","maxHeight":240,"videoBitrate":380,"audioBitrate":96}}
+    });
+    let parse = |value| serde_json::from_value::<ConversionPlan>(value).unwrap();
+    for (field, value) in [
+        ("/out/overwrite", json!(true)),
+        ("/batch/profile/maxBytes", json!(150000)),
+        ("/target/params/videoBitrate", json!(0)),
+        ("/target/params/videoBitrate", json!(999999)),
+        ("/target/params/videoBitrate", json!(null)),
+        ("/batch/id", json!("not an identifier")),
+    ] {
+        let mut changed = config.clone();
+        if field == "/out/overwrite" {
+            changed["out"]["overwrite"] = value;
+        } else {
+            *changed.pointer_mut(field).unwrap() = value;
+        }
+        assert!(validate_plan(&parse(changed), &source).is_err(), "{field}");
+    }
+    let mut conflict = config.clone();
+    conflict["target"]["params"]["videoCrf"] = json!(20);
+    assert!(validate_plan(&parse(conflict), &source).is_err());
+    let plan = parse(config);
+    let mut longer = source.clone();
+    longer.meta.duration_sec = Some(600);
+    assert!(validate_plan(&plan, &longer).is_err());
+    let result = run("phone", &plan, &source, dir.path()).await?;
+    let actual = result.meta.size_bytes.unwrap();
+    assert!((450000..=1000000).contains(&actual), "{actual} bytes");
+    assert_eq!(result.meta.duration_sec, source.meta.duration_sec);
+    assert_eq!(result.meta.streams[0].height, Some(240));
+    assert_eq!(result.meta.streams[1].codec.as_deref(), Some("aac"));
+    assert_eq!(fs::read(path)?, saved);
+    assert_eq!(fs::read_dir(dir.path())?.count(), 2);
     Ok(())
 }

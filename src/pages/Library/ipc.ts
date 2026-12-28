@@ -11,6 +11,9 @@ export type LibraryItemDTO = {
   uploader: string;
   licenseLabel?: string | null;
   path: string;
+  part?: number | null;
+  savedLink?: boolean;
+  missing?: boolean;
   artworkPath?: string | null;
   webpageUrl?: string | null;
   durationSec?: number | null;

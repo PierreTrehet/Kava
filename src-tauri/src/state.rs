@@ -26,9 +26,38 @@ pub enum QueueAction {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum PlaylistEdit {
-    Create { name: String, ids: Vec<String> },
-    Rename { id: String, name: String },
-    Delete { id: String },
+    Classify {
+        ids: Vec<String>,
+        targets: HashMap<String, bool>,
+        create: Option<String>,
+    },
+    Create {
+        name: String,
+        ids: Vec<String>,
+    },
+    Collect {
+        name: String,
+        ids: Vec<String>,
+    },
+    Add {
+        id: String,
+        ids: Vec<String>,
+    },
+    Exclude {
+        id: String,
+        ids: Vec<String>,
+    },
+    Order {
+        id: String,
+        ids: Vec<String>,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    Delete {
+        id: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -45,21 +74,23 @@ pub struct AppState {
 }
 
 struct AppStateInner {
+    playlist_edits: Mutex<()>,
+    directory_index: crate::commands::index::DirectoryIndex,
     queue: Mutex<QueueState>,
     conversions: Mutex<ConversionQueueState>,
     db: Database,
     player: Mutex<PlayerController>,
 }
 
-impl Default for AppState {
-    fn default() -> Self {
-        Self::from_database(Database::new().expect("failed to initialize database"))
-    }
-}
+pub mod dispatch;
 
 impl AppState {
+    pub(crate) fn open() -> Result<Self> {
+        Database::new().map(Self::from_database)
+    }
+
     pub(crate) fn from_database(db: Database) -> Self {
-        let restored_jobs = match db.list_downloads() {
+        let mut restored_jobs = match db.list_downloads() {
             Ok(jobs) => jobs,
             Err(err) => {
                 tracing::warn!(
@@ -71,7 +102,9 @@ impl AppState {
             }
         };
 
+        let policy = dispatch::restore(&db, &mut restored_jobs);
         let mut queue_state = QueueState {
+            policy,
             limit: usize::from(
                 db.get_preferences()
                     .ok()
@@ -85,8 +118,9 @@ impl AppState {
         for mut job in restored_jobs {
             if matches!(
                 job.state,
-                JobState::Queued | JobState::Downloading | JobState::Probing | JobState::Postproc
-            ) {
+                JobState::Downloading | JobState::Probing | JobState::Postproc
+            ) || matches!(job.state, JobState::Queued) && !queue_state.policy.enabled
+            {
                 job.state = JobState::Error;
                 job.error = Some(JobError::Recovered);
                 job.rate_bps = None;
@@ -121,6 +155,8 @@ impl AppState {
             Err(err) => tracing::warn!(target = "kava", %err, "could not restore conversions"),
         }
         let inner = AppStateInner {
+            playlist_edits: Mutex::new(()),
+            directory_index: Default::default(),
             queue: Mutex::new(queue_state),
             conversions: Mutex::new(conversions),
             db,
@@ -133,7 +169,30 @@ impl AppState {
 }
 
 impl AppState {
-    pub fn enqueue_job(&self, mut job: DownloadJob) -> Result<()> {
+    pub(crate) fn db(&self) -> &Database {
+        &self.inner.db
+    }
+
+    pub(crate) fn directory_index(&self) -> &crate::commands::index::DirectoryIndex {
+        &self.inner.directory_index
+    }
+
+    pub(crate) fn lock_playlists(&self) -> MutexGuard<'_, ()> {
+        self.inner.playlist_edits.lock()
+    }
+
+    #[cfg(test)]
+    pub fn enqueue_job(&self, job: DownloadJob) -> Result<()> {
+        self.enqueue_with_collection(job, &[], None)
+    }
+
+    pub(crate) fn enqueue_with_collection(
+        &self,
+        mut job: DownloadJob,
+        tracks: &[crate::intake::CollectionTrack],
+        required: Option<&crate::online::SavedLink>,
+    ) -> Result<()> {
+        use crate::db::DownloadInsert;
         tracing::debug!(
             target = "kava",
             job_id = %job.id,
@@ -141,12 +200,29 @@ impl AppState {
         );
         {
             let mut queue = self.queue_mut();
+            anyhow::ensure!(
+                !queue.workers.contains(&job.id)
+                    && !queue
+                        .jobs
+                        .iter()
+                        .any(|entry| entry.id == job.id && !matches!(entry.state, JobState::Error)),
+                "Une copie ou un transfert existe déjà pour ce titre."
+            );
             job.created_at = utc_now_string();
             job.updated_at = job.created_at.clone();
-            self.inner
+            let inserted = self
+                .inner
                 .db
-                .upsert_download(&job)
+                .insert_download(&job, tracks, required)
                 .context("failed to persist download")?;
+            match inserted {
+                DownloadInsert::Queued => {}
+                DownloadInsert::SourceChanged => anyhow::bail!("SOURCE_CHANGED"),
+                DownloadInsert::Existing => anyhow::bail!(
+                    "Ce titre existe déjà. Retrouvez sa copie dans la bibliothèque ou consultez les transferts en cours."
+                ),
+            }
+            queue.jobs.retain(|entry| entry.id != job.id);
             queue.jobs.push_back(job.clone());
         }
 
@@ -162,8 +238,12 @@ impl AppState {
     // Reserve a slot before spawning. A paused worker keeps its slot until
     // its process tree has stopped, so resume cannot race on the partial file.
     pub fn reserve_download(&self) -> Option<String> {
+        self.reserve_at(dispatch::now())
+    }
+
+    fn reserve_at(&self, minute: u16) -> Option<String> {
         let mut queue = self.queue_mut();
-        if queue.workers.len() >= queue.limit {
+        if queue.workers.len() >= queue.limit || !queue.policy.open(minute) {
             return None;
         }
         let id = queue
@@ -360,6 +440,21 @@ impl AppState {
         Ok(queue.remove_job(id))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn transfer_counts(&self) -> (usize, usize, usize) {
+        let queue = self.queue_mut();
+        let mut counts = (0, 0, 0);
+        for job in &queue.jobs {
+            match job.state {
+                JobState::Queued | JobState::Probing | JobState::Downloading => counts.0 += 1,
+                JobState::Paused => counts.1 += 1,
+                JobState::Postproc => counts.2 += 1,
+                _ => (),
+            }
+        }
+        counts
+    }
+
     pub fn queue_snapshot(&self) -> Vec<DownloadJob> {
         let queue = self.queue_mut();
         queue.jobs.iter().cloned().collect()
@@ -448,6 +543,158 @@ impl AppState {
         Ok(removed)
     }
 
+    /// The old id owns history, lists and resume points. The user explicitly
+    /// chose an indexed file. Never move, rename or delete either file.
+    pub(crate) fn relink_index(
+        &self,
+        id: &str,
+        expected: &str,
+        other: &str,
+        path: &str,
+        size: u64,
+    ) -> Result<()> {
+        use rusqlite::params;
+        let _lists = self.lock_playlists();
+        let mut lists = self.playlists()?;
+        let mut queue = self.queue_mut();
+        let mut conn = self.db().connection();
+        let tx = conn.transaction()?;
+        let valid:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM missing_media WHERE id=?1)
+            AND NOT EXISTS(SELECT 1 FROM missing_media WHERE id=?2)
+            AND NOT EXISTS(SELECT 1 FROM downloads WHERE id=?2)
+            AND NOT EXISTS(SELECT 1 FROM saved_links WHERE id=?2)
+            AND NOT EXISTS(SELECT 1 FROM library_details WHERE id=?2)
+            AND EXISTS(SELECT 1 FROM library_cache WHERE id=?2 AND path=?3 AND size_bytes=?4
+                AND (kind=(SELECT kind FROM library_cache WHERE id=?1 AND path=?5)
+                     OR kind=(SELECT kind FROM downloads WHERE id=?1 AND status='done' AND path=?5)))",
+            params![id,other,path,i64::try_from(size)?,expected],|r|r.get(0))?;
+        anyhow::ensure!(valid,"Le candidat a changé ou possède déjà une fiche personnalisée. Actualisez les deux titres.");
+        let now = utc_now_string();
+        for p in &mut lists {
+            if p.item_ids.iter().any(|key| key == other) {
+                let already = p.item_ids.iter().any(|key| key == id);
+                if already {
+                    p.item_ids.retain(|key| key != other);
+                } else {
+                    for key in &mut p.item_ids {
+                        if key == other {
+                            *key = id.to_owned();
+                        }
+                    }
+                }
+                tx.execute(
+                    "UPDATE library_playlists SET item_ids=?1,updated_at=?2 WHERE id=?3",
+                    params![serde_json::to_string(&p.item_ids)?, now, p.id],
+                )?;
+            }
+        }
+        tx.execute("INSERT OR IGNORE INTO library_favorites(id) SELECT ?1 FROM library_favorites WHERE id=?2",params![id,other])?;
+        tx.execute("DELETE FROM library_favorites WHERE id=?1", [other])?;
+        crate::captions::relink_media(&tx, other, id)?;
+        tx.execute(
+            "DELETE FROM media_tags WHERE id=?1 OR id=?2",
+            params![other, id],
+        )?;
+        let updated=tx.execute("UPDATE downloads SET path=?3,size_bytes=?4,updated_at=?5,
+            (folder_id,folder_name,folder_kind,folder_path)=(SELECT folder_id,folder_name,folder_kind,folder_path FROM library_cache WHERE id=?2)
+            WHERE id=?1 AND status='done'",params![id,other,path,i64::try_from(size)?,now])?;
+        tx.execute("DELETE FROM library_cache WHERE id=?1", [id])?;
+        if updated == 0 {
+            let first = lists
+                .iter()
+                .find(|p| p.item_ids.iter().any(|key| key == id));
+            tx.execute(
+                "UPDATE library_cache SET id=?1,playlist_id=?3,playlist_name=?4 WHERE id=?2",
+                params![id, other, first.map(|p| &p.id), first.map(|p| &p.name)],
+            )?;
+        } else {
+            // Keep provenance separate from editable metadata, including
+            // after a restart, a move or clearing the transfer history.
+            tx.execute(
+                "INSERT OR REPLACE INTO library_options(key,value) VALUES('relinked_import:' || ?1,'true')",
+                [id],
+            )?;
+            tx.execute("DELETE FROM library_cache WHERE id=?1", [other])?;
+        }
+        tx.execute("DELETE FROM missing_media WHERE id=?1", [id])?;
+        tx.commit()?;
+        if let Some(job) = queue.jobs.iter_mut().find(|j| j.id == id) {
+            job.path = Some(path.into());
+            job.size_bytes = Some(size);
+        }
+        Ok(())
+    }
+
+    /// Erase both the reusable reference and the completed job's fallback URL.
+    /// An in-progress transfer must keep its own input until it has finished.
+    pub(crate) fn forget_page(&self, id: &str) -> Result<()> {
+        let mut queue = self.queue_mut();
+        let mut conn = self.db().connection();
+        let tx = conn.transaction()?;
+        let local:bool=tx.query_row("SELECT (EXISTS(SELECT 1 FROM downloads WHERE id=?1 AND status='done' AND length(path)>0)
+            OR EXISTS(SELECT 1 FROM library_cache WHERE id=?1)) AND NOT EXISTS(SELECT 1 FROM downloads WHERE id=?1 AND status!='done')",
+            [id],|r|r.get(0))?;
+        anyhow::ensure!(
+            local,
+            "Conservez d’abord une copie locale ou retirez la fiche."
+        );
+        tx.execute("DELETE FROM saved_links WHERE id=?1", [id])?;
+        tx.execute(
+            "UPDATE collection_entries SET page=NULL,source_video=NULL,part=NULL WHERE media_id=?1",
+            [id],
+        )?;
+        tx.execute(
+            "UPDATE downloads SET url='',webpage_url=NULL WHERE id=?1 AND status='done'",
+            [id],
+        )?;
+        for sql in [
+            "UPDATE library_cache SET webpage_url=NULL WHERE id=?1",
+            "UPDATE download_meta SET webpage_url=NULL WHERE id=?1",
+        ] {
+            tx.execute(sql, [id])?;
+        }
+        tx.execute("INSERT INTO library_details(id,data) VALUES(?1,json_object('hideSource',json('true'),'updatedAt',?2))
+            ON CONFLICT(id) DO UPDATE SET data=json_set(data,'$.hideSource',json('true'),'$.updatedAt',?2)",rusqlite::params![id,crate::db::utc_now_string()])?;
+        tx.commit()?;
+        if let Some(job) = queue.jobs.iter_mut().find(|j| j.id == id) {
+            job.url.clear();
+            job.webpage_url = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn detach_offline_copy(&self, id: &str, path: &str) -> Result<Option<DownloadJob>> {
+        let mut queue = self.queue_mut();
+        let mut conn = self.db().connection();
+        let tx = conn.transaction()?;
+        anyhow::ensure!(
+            !Database::relinked_import(&tx, id)?,
+            "Ce fichier est un original importé."
+        );
+        let deleted = tx.execute(
+            "DELETE FROM downloads WHERE id=?1 AND status='done' AND path=?2 AND
+            EXISTS (SELECT 1 FROM saved_links WHERE id=?1)",
+            rusqlite::params![id, path],
+        )?;
+        anyhow::ensure!(
+            deleted == 1,
+            "La copie a changé. Actualisez la bibliothèque."
+        );
+        tx.execute(
+            "DELETE FROM library_cache WHERE id=?1 OR path=?2",
+            rusqlite::params![id, path],
+        )?;
+        for sql in [
+            "DELETE FROM download_meta WHERE id=?1",
+            "DELETE FROM missing_media WHERE id=?1",
+            "DELETE FROM transfer_destinations WHERE id=?1",
+        ] {
+            tx.execute(sql, [id])?;
+        }
+        tx.commit()?;
+        Ok(queue.remove_job(id))
+    }
+
     pub fn cached_media_path(&self, id: &str) -> Result<Option<String>> {
         self.inner.db.cached_media_path(id)
     }
@@ -463,10 +710,6 @@ impl AppState {
                 (path, target)
             })
         })
-    }
-
-    pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
-        self.inner.db.update_download_path(id, path)
     }
 
     pub fn sync_download_meta_from_job(&self, job: &DownloadJob) -> Result<()> {
@@ -527,17 +770,72 @@ impl AppState {
             );
             Ok(name.to_owned())
         }
+        let _guard = self.lock_playlists();
         let mut lists = self.playlists()?;
         let now = utc_now_string();
+        let exclusive = matches!(edit, PlaylistEdit::Create { .. });
         let (id, name) = match edit {
-            PlaylistEdit::Create { name, mut ids } => {
+            // Selections from the membership dialog are one transaction, even
+            // when the final choice creates a new playlist. Only the explicitly
+            // checked or unchecked lists change. Unchecked omissions are not moves.
+            PlaylistEdit::Classify {
+                mut ids,
+                targets,
+                create,
+            } => {
+                anyhow::ensure!(!ids.is_empty(), "Aucun titre sélectionné.");
+                let mut selected = HashSet::new();
+                ids.retain(|id| selected.insert(id.clone()));
+                self.selected_media_paths(&selected)?;
+                let mut touched = 0;
+                let mut receipt = None;
+                for list in &mut lists {
+                    let Some(&include) = targets.get(&list.id) else {
+                        continue;
+                    };
+                    let before = list.item_ids.len();
+                    if include {
+                        let mut present: HashSet<_> = list.item_ids.iter().cloned().collect();
+                        list.item_ids.extend(
+                            ids.iter()
+                                .filter(|id| present.insert((*id).clone()))
+                                .cloned(),
+                        );
+                    } else {
+                        list.item_ids.retain(|id| !selected.contains(id));
+                    }
+                    if before != list.item_ids.len() {
+                        list.updated_at.clone_from(&now);
+                    }
+                    receipt.get_or_insert_with(|| (list.id.clone(), list.name.clone()));
+                    touched += 1;
+                }
+                anyhow::ensure!(
+                    touched == targets.len(),
+                    "Une playlist a disparu. Actualisez la bibliothèque avant de réessayer."
+                );
+                if let Some(name) = create {
+                    let name = label(&name)?;
+                    let id = uuid::Uuid::new_v4().to_string();
+                    lists.push(PlaylistRecord {
+                        id: id.clone(),
+                        name: name.clone(),
+                        item_ids: ids,
+                        created_at: now.clone(),
+                        updated_at: now.clone(),
+                    });
+                    receipt = Some((id, name));
+                }
+                receipt.context("Choisissez une playlist.")?
+            }
+            PlaylistEdit::Create { name, mut ids } | PlaylistEdit::Collect { name, mut ids } => {
                 let name = label(&name)?;
                 let id = uuid::Uuid::new_v4().to_string();
                 if !ids.is_empty() {
                     let mut selected = HashSet::new();
                     ids.retain(|key| selected.insert(key.clone()));
                     self.selected_media_paths(&selected)?;
-                    for list in &mut lists {
+                    for list in lists.iter_mut().filter(|_| exclusive) {
                         let count = list.item_ids.len();
                         list.item_ids.retain(|key| !selected.contains(key));
                         if count != list.item_ids.len() {
@@ -553,6 +851,42 @@ impl AppState {
                     updated_at: now.clone(),
                 });
                 (id, name)
+            }
+            PlaylistEdit::Add { id, ids } => {
+                let list = lists
+                    .iter_mut()
+                    .find(|l| l.id == id)
+                    .context("Playlist introuvable")?;
+                self.selected_media_paths(&ids.iter().cloned().collect())?;
+                let mut present: HashSet<_> = list.item_ids.iter().cloned().collect();
+                list.item_ids
+                    .extend(ids.into_iter().filter(|k| present.insert(k.clone())));
+                list.updated_at.clone_from(&now);
+                (id, list.name.clone())
+            }
+            PlaylistEdit::Exclude { id, ids } => {
+                let list = lists
+                    .iter_mut()
+                    .find(|l| l.id == id)
+                    .context("Playlist introuvable")?;
+                let selected: HashSet<_> = ids.into_iter().collect();
+                list.item_ids.retain(|k| !selected.contains(k));
+                list.updated_at.clone_from(&now);
+                (id, list.name.clone())
+            }
+            PlaylistEdit::Order { id, ids } => {
+                let list = lists
+                    .iter_mut()
+                    .find(|l| l.id == id)
+                    .context("Playlist introuvable")?;
+                let current: HashSet<_> = list.item_ids.iter().collect();
+                anyhow::ensure!(
+                    current.len() == ids.len() && current == ids.iter().collect(),
+                    "Le contenu de la playlist a changé. Actualisez-la avant de réordonner."
+                );
+                list.item_ids = ids;
+                list.updated_at.clone_from(&now);
+                (id, list.name.clone())
             }
             PlaylistEdit::Rename { id, name } => {
                 let name = label(&name)?;
@@ -583,6 +917,27 @@ impl AppState {
         ))
     }
 
+    /// Add to one list, without changing membership or order elsewhere.
+    pub fn add_to_playlist(&self, ids: Vec<String>, target: &str) -> Result<Vec<DownloadJob>> {
+        let _guard = self.lock_playlists();
+        anyhow::ensure!(!ids.is_empty(), "Aucun titre sélectionné");
+        self.selected_media_paths(&ids.iter().cloned().collect())?;
+        let mut lists = self.playlists()?;
+        let list = lists
+            .iter_mut()
+            .find(|p| p.id == target)
+            .context("Playlist introuvable")?;
+        let before = list.item_ids.len();
+        let mut seen: HashSet<_> = list.item_ids.iter().cloned().collect();
+        list.item_ids
+            .extend(ids.into_iter().filter(|id| seen.insert(id.clone())));
+        if list.item_ids.len() == before {
+            return Ok(Vec::new());
+        }
+        list.updated_at = utc_now_string();
+        self.save_playlists(&lists)
+    }
+
     /// Reassign an ordered selection in one transaction. Existing entries
     /// retain their positions. Append new entries in selection order.
     pub fn assign_playlist(
@@ -590,6 +945,7 @@ impl AppState {
         ids: Vec<String>,
         target: Option<&str>,
     ) -> Result<(Option<String>, Vec<DownloadJob>)> {
+        let _guard = self.lock_playlists();
         anyhow::ensure!(!ids.is_empty(), "No media selected");
         let selected: HashSet<_> = ids.iter().cloned().collect();
         self.selected_media_paths(&selected)?;
@@ -629,6 +985,23 @@ impl AppState {
     }
 
     pub fn save_playlists(&self, playlists: &[PlaylistRecord]) -> Result<Vec<DownloadJob>> {
+        self.save_catalog(playlists, &[], &[])
+    }
+    pub(crate) fn save_catalog(
+        &self,
+        playlists: &[PlaylistRecord],
+        favorites: &[String],
+        corrections: &[(String, String)],
+    ) -> Result<Vec<DownloadJob>> {
+        self.save_catalog_with_files(playlists, favorites, corrections, &[])
+    }
+    pub(crate) fn save_catalog_with_files(
+        &self,
+        playlists: &[PlaylistRecord],
+        favorites: &[String],
+        corrections: &[(String, String)],
+        imported: &[LibraryCacheRecord],
+    ) -> Result<Vec<DownloadJob>> {
         let mut assignments = HashMap::new();
         for playlist in playlists {
             for id in &playlist.item_ids {
@@ -638,10 +1011,23 @@ impl AppState {
             }
         }
         let mut queue = self.queue_mut();
-        self.inner.db.replace_playlists(playlists, &assignments)?;
+        let pending = if imported.is_empty() {
+            self.inner
+                .db
+                .replace_playlists(playlists, &assignments, favorites, corrections)?
+        } else {
+            self.inner.db.replace_playlists_with_files(
+                playlists,
+                &assignments,
+                favorites,
+                corrections,
+                imported,
+            )?
+        };
         let mut changed = Vec::new();
         for job in &mut queue.jobs {
-            let (playlist, name) = assignments.get(job.id.as_str()).copied().unzip();
+            let (playlist, name) =
+                pending.for_download(&job.id, assignments.get(job.id.as_str()).copied());
             if job.playlist_id.as_deref() != playlist || job.playlist_name.as_deref() != name {
                 job.playlist_id = playlist.map(str::to_owned);
                 job.playlist_name = name.map(str::to_owned);
@@ -921,6 +1307,7 @@ impl AppState {
 
 #[derive(Default)]
 pub struct QueueState {
+    policy: dispatch::DispatchPolicy,
     checkpoints: HashMap<String, Instant>,
     workers: HashSet<String>,
     limit: usize,
@@ -1336,6 +1723,7 @@ pub enum JobError {
     SourceRefused,
     ServiceUnavailable,
     FormatUnavailable,
+    SourceChanged,
     AudioUnavailable,
     FfmpegBlocked,
     FfprobeMissing,
@@ -1363,6 +1751,7 @@ impl JobError {
             JobError::SourceRefused => "SOURCE_REFUSED",
             JobError::ServiceUnavailable => "SERVICE_UNAVAILABLE",
             JobError::FormatUnavailable => "FORMAT_UNAVAILABLE",
+            JobError::SourceChanged => "SOURCE_CHANGED",
             JobError::AudioUnavailable => "AUDIO_UNAVAILABLE",
             JobError::FfmpegBlocked => "FFMPEG_BLOCKED",
             JobError::FfprobeMissing => "FFPROBE_MISSING",
@@ -1390,6 +1779,7 @@ impl JobError {
             "SOURCE_REFUSED" => Some(JobError::SourceRefused),
             "SERVICE_UNAVAILABLE" => Some(JobError::ServiceUnavailable),
             "FORMAT_UNAVAILABLE" => Some(JobError::FormatUnavailable),
+            "SOURCE_CHANGED" => Some(JobError::SourceChanged),
             "AUDIO_UNAVAILABLE" => Some(JobError::AudioUnavailable),
             "FFMPEG_BLOCKED" => Some(JobError::FfmpegBlocked),
             "FFPROBE_MISSING" => Some(JobError::FfprobeMissing),
@@ -1414,6 +1804,42 @@ impl JobError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collection_cannot_be_queued_without_persisting_its_selected_media() -> Result<()> {
+        let state = AppState::from_database(Database::memory()?);
+        let mut job = DownloadJob::new(
+            "html5".into(),
+            "https://example.org/watch".into(),
+            Source::default(),
+            TargetKind::Video,
+        );
+        job.playlist_total = Some(2);
+        let tracks = vec![
+            (Some("film-A".into()), None, Some(1)),
+            (Some("film-B".into()), None, Some(2)),
+        ];
+        state.db().connection().execute_batch("CREATE TRIGGER refuse_second BEFORE INSERT ON collection_entries WHEN NEW.seq=1 BEGIN SELECT RAISE(ABORT,'simulated'); END;")?;
+        assert!(state
+            .enqueue_with_collection(job.clone(), &tracks, None)
+            .is_err());
+        assert!(state.job_state("html5").is_none());
+        let count = || {
+            state.db().connection().query_row(
+                "SELECT (SELECT COUNT(*) FROM collection_entries)+(SELECT COUNT(*) FROM downloads)",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        };
+        assert_eq!(count()?, 0);
+        state
+            .db()
+            .connection()
+            .execute_batch("DROP TRIGGER refuse_second")?;
+        state.enqueue_with_collection(job, &tracks, None)?;
+        assert_eq!(count()?, 3);
+        Ok(())
+    }
 
     fn sample_conversion(id: &str) -> ConversionJob {
         ConversionJob::new(
@@ -1530,6 +1956,114 @@ mod tests {
             Source::Youtube,
             TargetKind::Audio,
         )
+    }
+
+    #[test]
+    fn playlist_memberships_commit_as_one_change_or_not_at_all() -> Result<()> {
+        let state = AppState::from_database(Database::memory()?);
+        let link = crate::online::save_record(
+            &state,
+            crate::online::SavedLink {
+                url: "https://example.org/episode".into(),
+                kind: "audio".into(),
+                title: "Un titre".into(),
+                ..Default::default()
+            },
+            None,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let ids = vec![link.id];
+        let (a, _) = state.edit_playlist(PlaylistEdit::Collect {
+            ids: ids.clone(),
+            name: "Une".into(),
+        })?;
+        let (b, _) = state.edit_playlist(PlaylistEdit::Collect {
+            ids: vec![],
+            name: "Deux".into(),
+        })?;
+        let payload = |target: &str| {
+            serde_json::from_value::<PlaylistEdit>(serde_json::json!({
+               "action":"classify","ids":ids,"create":"Trois","targets":{ (a.id.clone()): false, (target): true }
+            }))
+        };
+        assert!(state.edit_playlist(payload("obsolete")?).is_err());
+        assert_eq!(state.playlists()?.len(), 2);
+        assert_eq!(
+            state
+                .playlists()?
+                .iter()
+                .find(|l| l.id == a.id)
+                .unwrap()
+                .item_ids,
+            ids
+        );
+        let (created, _) = state.edit_playlist(payload(&b.id)?)?;
+        let lists = state.playlists()?;
+        assert_eq!(lists.len(), 3);
+        assert!(lists
+            .iter()
+            .find(|l| l.id == a.id)
+            .unwrap()
+            .item_ids
+            .is_empty());
+        for id in [&b.id, &created.id] {
+            assert_eq!(lists.iter().find(|l| &l.id == id).unwrap().item_ids, ids);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn playlist_edits_keep_unpublished_transfer_intent_out_of_local_memberships() -> Result<()> {
+        let state = AppState::from_database(Database::memory()?);
+        let (list, _) = state.edit_playlist(PlaylistEdit::Collect {
+            ids: vec![],
+            name: "Cible".into(),
+        })?;
+        let mut job = test_job();
+        job.playlist_id = Some(list.id.clone());
+        job.playlist_name = Some(list.name.clone());
+        state.enqueue_job(job)?;
+        for phase in [
+            JobState::Queued,
+            JobState::Probing,
+            JobState::Downloading,
+            JobState::Paused,
+            JobState::Queued,
+            JobState::Error,
+        ] {
+            state.update_job_state("job", phase.clone())?;
+            let name = format!("Cible {}", phase.as_str());
+            state.edit_playlist(PlaylistEdit::Rename {
+                id: list.id.clone(),
+                name: name.clone(),
+            })?;
+            let (other, _) = state.edit_playlist(PlaylistEdit::Collect {
+                ids: vec![],
+                name: "Autre".into(),
+            })?;
+            state.edit_playlist(PlaylistEdit::Delete { id: other.id })?;
+            for item in [
+                state.get_job("job").unwrap(),
+                state.db().list_downloads()?.remove(0),
+            ] {
+                assert_eq!(item.playlist_id.as_deref(), Some(list.id.as_str()));
+                assert_eq!(item.playlist_name.as_deref(), Some(name.as_str()));
+            }
+            assert_eq!(
+                crate::intake::chosen_playlist(&state, "job")?.as_deref(),
+                Some(list.id.as_str())
+            );
+            assert!(state.playlists()?[0].item_ids.is_empty());
+        }
+        state.edit_playlist(PlaylistEdit::Delete {
+            id: list.id.clone(),
+        })?;
+        assert!(state.get_job("job").unwrap().playlist_name.is_none());
+        assert_eq!(
+            crate::intake::chosen_playlist(&state, "job")?.as_deref(),
+            Some(list.id.as_str())
+        );
+        Ok(())
     }
 
     #[test]

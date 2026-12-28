@@ -23,7 +23,11 @@ import {
 import { toast } from 'sonner';
 import { useQueueStore } from '@/store/queueStore';
 import type { QueueItem } from './types';
-import { inspectLinks } from './links';
+import { batchReview, errorReport, nextBatch, type CheckResult } from './links';
+import { readText, saveText } from '@/lib/textDocument';
+import { messageOf, type Destination } from '@/lib/onlineMedia';
+import { Destinations } from './DeliveryOptions';
+import { analyzeMedia } from './ipc';
 import DownloadDialog from './DownloadDialog';
 
 const LIMIT = 50;
@@ -49,9 +53,13 @@ export default function BatchDialog({
   const [progress, setProgress] = useState<{ done: number; total: number }>();
   const input = useRef<HTMLTextAreaElement>(null);
   const health = usePlatformHealth();
-  const { links, problems } = useMemo(
+  const [destination, setDestination] = useState<Destination>({});
+  const [checks, setChecks] = useState(new Map<string, CheckResult>());
+  const [reviewing, setReviewing] = useState(false);
+  const cancel = useRef(false);
+  const { links, problems, group, recognized } = useMemo(
     () =>
-      inspectLinks(
+      batchReview(
         text,
         items
           .filter(
@@ -60,11 +68,24 @@ export default function BatchDialog({
               item.state !== 'canceled' &&
               (video ? item.kind === 'video' : item.format === 'mp3')
           )
-          .map((item) => item.url)
+          .map((item) => item.url),
+        checks
       ),
-    [items, text, video]
+    [items, text, video, checks]
   );
 
+  const reasonText = (reason: (typeof problems)[number]['reason']) =>
+    t(
+      {
+        invalid: 'panels.invalid',
+        playlist: 'panels.playlist',
+        duplicate: 'panels.duplicate',
+        queued: 'intake.alreadySent',
+        failed: 'intake.invalidAnalysis',
+        unavailable: 'intake.noFormat',
+        rejected: 'intake.addFailed'
+      }[reason]
+    );
   const now = usePlatformTime();
   const warnings = useMemo(() => {
     const result = new Map<string, string>();
@@ -103,44 +124,115 @@ export default function BatchDialog({
     }
   }
 
-  async function submit() {
-    if (busy || !links.length || links.length > LIMIT) return;
+  async function review() {
+    if (busy) return;
+    const targets =
+      checks.size &&
+      problems.some((p) =>
+        ['failed', 'unavailable', 'rejected'].includes(p.reason)
+      )
+        ? problems
+            .filter((p) =>
+              ['failed', 'unavailable', 'rejected'].includes(p.reason)
+            )
+            .slice(0, LIMIT)
+            .map((p) => p.link)
+        : links.filter((url) => !checks.has(url)).slice(0, LIMIT);
+    if (!targets.length) return;
+    cancel.current = false;
+    setReviewing(true);
     setBusy(true);
-    setProgress({ done: 0, total: links.length });
+    const next = new Map(checks);
+    try {
+      for (const [index, url] of targets.entries()) {
+        if (cancel.current) break;
+        setProgress({ done: index, total: targets.length });
+        try {
+          const meta = await analyzeMedia(url);
+          const available =
+            meta.kind === 'single' &&
+            meta.formats.some(
+              (f) =>
+                !f.isDrm &&
+                (f.kind === 'progressive' ||
+                  f.kind === (video ? 'video' : 'audio'))
+            );
+          next.set(url, available ? 'ok' : 'unavailable');
+        } catch {
+          next.set(url, 'failed');
+        }
+      }
+      setChecks(next);
+    } finally {
+      setReviewing(false);
+      setBusy(false);
+      setProgress(undefined);
+    }
+  }
+
+  async function loadText() {
+    try {
+      const file = await readText('batch');
+      if (!file) return;
+      const next = [text.trimEnd(), file.content.trim()]
+        .filter(Boolean)
+        .join('\n');
+      if (next.length > 8193 * 1000) throw new Error(t('intake.batchLimit'));
+      setValue(next);
+    } catch (e) {
+      toast.error(messageOf(e));
+    }
+  }
+  async function submit() {
+    if (busy || !group.length) return;
+    setBusy(true);
+    setProgress({ done: 0, total: group.length });
     const failed: string[] = [];
+    const accepted: string[] = [];
     let first: string | undefined;
     try {
-      for (const [index, url] of links.entries()) {
+      for (const [index, url] of group.entries()) {
         try {
           const id = await useQueueStore.getState().enqueue(
             video
               ? {
                   url,
+                  ...destination,
                   target: 'video',
                   videoFmt: 'mp4',
                   formatId: 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b'
                 }
               : {
                   url,
+                  ...destination,
                   target: 'audio',
                   audioFmt: 'mp3',
                   formatId: 'bestaudio/best'
                 }
           );
           if (!id) failed.push(url);
-          else first ??= id;
+          else {
+            first ??= id;
+            accepted.push(url);
+          }
         } catch {
           failed.push(url);
         }
-        setProgress({ done: index + 1, total: links.length });
+        setProgress({ done: index + 1, total: group.length });
       }
       if (first) onAdded(first);
-      if (failed.length) {
-        setValue(failed.join('\n'));
-        toast.error(t('manager.retryFailed'));
-      } else {
+      const left = nextBatch(text, accepted);
+      if (!left.trim()) {
         onClose();
+        return;
       }
+      setValue(left);
+      if (failed.length) {
+        const next = new Map(checks);
+        for (const url of failed) next.set(url, 'rejected');
+        setChecks(next);
+        toast.error(t('manager.retryFailed'));
+      } else toast.success(t('intake.batchAdded', { n: accepted.length }));
     } finally {
       setBusy(false);
       setProgress(undefined);
@@ -165,19 +257,27 @@ export default function BatchDialog({
           void submit();
         }}
       >
-        <div className="k-line batch-actions">
+        <div className="k-line batch-actions flex-wrap">
           <label htmlFor="batch-links" className="font-bold">
             {t('manager.links')}
           </label>
           <span
             className="batch-total"
             role="status"
-            aria-live="polite"
+            aria-atomic="true"
             data-over={links.length > LIMIT}
             dir="ltr"
           >
             {links.length} / {LIMIT}
           </span>
+          <button
+            className="panel-text-action"
+            type="button"
+            disabled={busy}
+            onClick={() => void loadText()}
+          >
+            {t('intake.importTxt')}
+          </button>
           {navigator.clipboard && (
             <button
               className="panel-text-action ms-auto"
@@ -210,15 +310,56 @@ export default function BatchDialog({
           dir="ltr"
           rows={6}
           spellCheck={false}
-          maxLength={LIMIT * 8193}
+          maxLength={1000 * 8193}
           placeholder={'https://…\nhttps://…'}
           className="k-field"
         />
         {links.length > LIMIT && (
-          <p role="alert" className="text-coral">
-            {t('panels.over', { count: links.length - LIMIT })}
+          <p role="status" className="k-info">
+            {t('intake.confirmLater', { max: LIMIT, n: links.length - LIMIT })}
           </p>
         )}
+        <div className="k-wrap">
+          <span className="k-muted" role="status" aria-atomic="true">
+            {t('intake.analysisCount', {
+              done: recognized,
+              remaining: links.length - recognized
+            })}
+          </span>
+          {!busy ? (
+            <button
+              type="button"
+              className="panel-text-action ms-auto"
+              onClick={() => void review()}
+              disabled={
+                recognized === links.length &&
+                !problems.some((p) =>
+                  ['failed', 'unavailable', 'rejected'].includes(p.reason)
+                )
+              }
+            >
+              {t(
+                problems.some((p) =>
+                  ['failed', 'unavailable', 'rejected'].includes(p.reason)
+                )
+                  ? 'manager.retryAll'
+                  : 'intake.checkLinks'
+              )}
+            </button>
+          ) : (
+            reviewing && (
+              <button
+                type="button"
+                className="panel-text-action"
+                onClick={() => {
+                  cancel.current = true;
+                }}
+              >
+                {t('intake.stopAfter')}
+              </button>
+            )
+          )}
+        </div>
         {problems.length > 0 && !busy && (
           <section className="batch-issues">
             <div className="k-line flex-wrap">
@@ -226,6 +367,23 @@ export default function BatchDialog({
                 <CircleAlert aria-hidden />
                 {t('manager.skipped')} · {problems.length}
               </strong>
+              <button
+                type="button"
+                className="panel-text-action"
+                onClick={() =>
+                  void saveText(
+                    'report',
+                    'Kava-report.txt',
+                    errorReport(
+                      problems,
+                      (n, reason) =>
+                        t('panels.line', { n }) + ' — ' + reasonText(reason)
+                    )
+                  ).catch((e) => toast.error(messageOf(e)))
+                }
+              >
+                {t('intake.exportErrors')}
+              </button>
               <button
                 type="button"
                 className="panel-text-action"
@@ -256,7 +414,7 @@ export default function BatchDialog({
                   }}
                 >
                   <span>{t('panels.line', { n: problem.line })}</span>
-                  {t('panels.' + problem.reason)}
+                  {reasonText(problem.reason)}
                 </button>
               ))}
             </div>
@@ -292,7 +450,13 @@ export default function BatchDialog({
               type="button"
               key={String(v)}
               disabled={busy}
-              onClick={() => setVideo(v)}
+              onClick={() => {
+                if (v !== video) {
+                  setVideo(v);
+                  setDestination((d) => ({ playlistId: d.playlistId }));
+                  setChecks(new Map());
+                }
+              }}
               aria-pressed={v === video}
             >
               {v ? <Film /> : <Music />}
@@ -303,6 +467,12 @@ export default function BatchDialog({
             </button>
           ))}
         </div>
+        <Destinations
+          kind={video ? 'video' : 'audio'}
+          disabled={busy}
+          value={destination}
+          onChange={setDestination}
+        />
         {progress && (
           <progress
             className="w-full"
@@ -322,7 +492,7 @@ export default function BatchDialog({
           </button>
           <button
             type="submit"
-            disabled={busy || !links.length || links.length > LIMIT}
+            disabled={busy || !group.length}
             className="k-button primary"
           >
             <ListPlus size={17} />{' '}
@@ -333,7 +503,7 @@ export default function BatchDialog({
                 ' / ' +
                 (progress?.total ?? 0)
               : t('manager.add') +
-                (links.length ? ' (' + links.length + ')' : '')}
+                (group.length ? ' (' + group.length + ')' : '')}
           </button>
         </div>
       </form>

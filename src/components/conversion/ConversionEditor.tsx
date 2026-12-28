@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
+  SlidersHorizontal,
   ListChecks,
   Loader2,
   RotateCcw,
@@ -35,6 +36,7 @@ import { isAbsoluteFolderPath } from '@/utils/folderPath';
 import type { LibraryEntry } from '@/store/libraryStore';
 import { MediaArtwork } from '@/components/media/MediaArtwork';
 import { PickFile } from './ConversionPicker';
+import { openBatch } from './batch';
 import type { PickerContext } from '@/lib/conversionPicker';
 import { ConversionOptions, ConversionOutput } from './ConversionOptions';
 
@@ -220,6 +222,14 @@ export function ConversionEditor({
         >
           {t('conversion.dialog.title')}
         </h1>
+        <button
+          className="k-button"
+          disabled={busy}
+          onClick={() => openBatch([{ ...entry, preparation }], { onSuccess })}
+        >
+          <SlidersHorizontal />
+          {t('conversion.batch.title')}
+        </button>
         <button className="k-button" disabled={busy} onClick={onHistory}>
           <Activity />
           {t('workspace.convert.history')}

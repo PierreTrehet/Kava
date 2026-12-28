@@ -4,20 +4,31 @@ import java.net.URI
 import org.json.JSONObject
 
 /** Short-lived CDN details stay in memory, never in Room, logs or the media session. */
-class StreamEndpoint(val url: String, val headers: Map<String, String>)
+enum class StreamType(val label: String) {
+    DIRECT("Fichier direct"),
+    HLS("HLS à la demande"),
+    DASH("DASH à la demande"),
+}
+
+class StreamEndpoint(val url: String, val headers: Map<String, String>, val type: StreamType = StreamType.DIRECT)
 
 internal fun JSONObject.streamEndpoint(): StreamEndpoint? {
-    if (optBoolean("has_drm") || optBoolean("is_live") || has("fragments") && !isNull("fragments"))
-        return null
-    val url = Links.normalize(optString("url")) ?: return null
+    if (optBoolean("has_drm") || optBoolean("is_live")) return null
+    val raw = Links.normalize(optString("url")) ?: return null
+    val protocol = optString("protocol", URI(raw).scheme)
+    val path = URI(raw).path.lowercase()
+    val type = when {
+        protocol in setOf("m3u8_native", "m3u8") || path.endsWith(".m3u8") -> StreamType.HLS
+        protocol in setOf("dash", "http_dash_segments") || path.endsWith(".mpd") -> StreamType.DASH
+        protocol in setOf("http", "https") && (!has("fragments") || isNull("fragments")) -> StreamType.DIRECT
+        else -> return null
+    }
+    // Do not infer that an incomplete preview has a playable adaptive audio representation.
+    if (type != StreamType.DIRECT && isNull("vcodec") && isNull("acodec")) return null
+    val url = if (type == StreamType.DASH)
+        Links.normalize(optString("manifest_url")) ?: raw.takeIf { path.endsWith(".mpd") } ?: return null
+    else raw
     val uri = URI(url)
-    val protocol = optString("protocol", uri.scheme)
-    if (
-        protocol !in setOf("http", "https") ||
-            uri.path.lowercase().endsWith(".m3u8") ||
-            uri.path.lowercase().endsWith(".mpd")
-    )
-        return null
     if (uri.scheme != "https" && uri.host != "127.0.0.1") return null
     val headers = optJSONObject("http_headers")
     val allow = setOf("user-agent", "referer", "origin", "accept", "accept-language")
@@ -28,11 +39,12 @@ internal fun JSONObject.streamEndpoint(): StreamEndpoint? {
                 put(key, value)
         }
     }
-    return StreamEndpoint(url, safe)
+    return StreamEndpoint(url, safe, type)
 }
 
 data class StreamPlan(val primary: Track, val sound: Track? = null) {
     val tracks = listOfNotNull(primary, sound)
+    val adaptive = tracks.any { it.stream?.type != StreamType.DIRECT }
     val extension =
         when {
             sound == null -> primary.ext
@@ -69,6 +81,22 @@ fun Preview.streamPlan(choice: DownloadChoice): StreamPlan? {
                         "weba",
                     )
         }
+    return chooseTracks(choice, direct)
+}
+
+/** A transferable format can be unavailable for immediate playback. Never infer the reverse. */
+internal fun Preview.downloadPlan(choice: DownloadChoice, strict: Boolean = false): StreamPlan? {
+    if (playlist || items.size != 1) return null
+    val eligible = when {
+        !strict -> tracks
+        choice.kind == Kind.AUDIO -> tracks.filter { it.audio && it.bitrate >= choice.quality.bitrate }
+        choice.quality.height > 0 -> tracks.filter { !it.video || it.height == choice.quality.height }
+        else -> tracks.filter { !it.video || it.height > 0 }
+    }
+    return chooseTracks(choice, eligible)
+}
+
+private fun Preview.chooseTracks(choice: DownloadChoice, direct: List<Track>): StreamPlan? {
     val audio = direct.filter { it.audio && !it.video }
     val videos = direct.filter { it.video }
     if (choice.kind == Kind.AUDIO) {

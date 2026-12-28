@@ -3,22 +3,37 @@
     windows_subsystem = "windows"
 )]
 
+mod archive;
 mod artwork;
+mod audio_levels;
+mod captions;
 #[cfg(any(windows, test))]
 mod chrome;
 mod commands;
 mod conversion;
 mod conversion_plan;
 mod db;
+#[cfg(windows)]
+mod desktop;
 mod diagnostics;
+mod documents;
+mod dropped;
 mod instagram;
+mod intake;
+mod listening;
 mod media;
+mod nearby;
+mod online;
+mod organizer;
+mod passages;
 mod path_utils;
 mod player;
+mod portable;
 mod process;
 mod recycle;
 mod runtime;
 mod state;
+mod storage;
 mod video;
 mod worker;
 
@@ -38,6 +53,14 @@ fn main_window_only(
     handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
 ) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
     move |invoke| invoke.message.webview_ref().label() == "main" && handler(invoke)
+}
+
+#[cfg(debug_assertions)]
+pub(crate) fn isolated_ui_test() -> bool {
+    std::env::var_os("KAVA_ISOLATED_UI_TEST").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && std::env::var_os("KAVA_TEST_DATA_DIR")
+            .map(std::path::PathBuf::from)
+            .is_some_and(|dir| dir.is_absolute() && dir.join(".kava-synthetic-ui").is_file())
 }
 
 fn main() {
@@ -62,6 +85,13 @@ fn main() {
     #[cfg(windows)]
     let context = {
         let mut context = context;
+        #[cfg(debug_assertions)]
+        if isolated_ui_test() {
+            for window in &mut context.config_mut().app.windows {
+                window.visible = false;
+                window.focus = false;
+            }
+        }
         if launch.background {
             for window in &mut context.config_mut().app.windows {
                 window.create = false;
@@ -71,12 +101,34 @@ fn main() {
     };
 
     setup_tracing();
+    let app_state = match state::AppState::open() {
+        Ok(state) => state,
+        Err(error) => {
+            let newer = error.is::<db::NewerLibrary>();
+            let reason = if newer { "newer-library" } else { "storage" };
+            tracing::error!(reason, "database unavailable");
+            #[cfg(debug_assertions)]
+            if isolated_ui_test() {
+                eprintln!("KAVA_OPEN_REFUSED {reason}");
+                return;
+            }
+            #[cfg(windows)]
+            desktop::library_unavailable(newer);
+            return;
+        }
+    };
     let session = runtime::install::session().ok().flatten();
 
     let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(desktop::Controller::default());
 
     let builder = builder.plugin(tauri_plugin_dialog::init()).plugin(
         tauri::plugin::Builder::<_, ()>::new("navigation")
+            .on_webview_ready(dropped::setup)
+            .on_page_load(dropped::page_loaded)
             .on_navigation(|webview, url| {
                 if webview.label() == instagram::LABEL {
                     return url.as_str() == "about:blank" || instagram::origin(url);
@@ -95,9 +147,20 @@ fn main() {
     builder
         .setup(move |app| {
             use tauri::Manager;
+            #[cfg(debug_assertions)]
+            if isolated_ui_test() {
+                let state = app.state::<state::AppState>();
+                let mut prefs = state.preferences()?.unwrap_or_default();
+                prefs.updates_auto = false;
+                prefs.lang = Some("fr".to_owned());
+                state.save_preferences(&prefs)?;
+            }
             instagram::cleanup(app.handle());
+            state::dispatch::start(app.handle());
             #[cfg(windows)]
             launch.start(app.handle())?;
+            #[cfg(windows)]
+            desktop::start(app.handle());
             if let Ok(dir) = artwork::directory() {
                 if !dir.is_symlink() && std::fs::create_dir_all(&dir).is_ok() {
                     app.asset_protocol_scope().allow_directory(&dir, false)?;
@@ -105,8 +168,15 @@ fn main() {
             }
             Ok(())
         })
-        .manage(state::AppState::default())
+        .register_asynchronous_uri_scheme_protocol("kavastream", online::streams::serve)
+        .manage(app_state)
+        .manage(dropped::Inbox::default())
+        .manage(nearby::Nearby::default())
+        .manage(portable::Portable::default())
         .manage(video::VideoSession::default())
+        .manage(listening::SleepClock::default())
+        .manage(audio_levels::Analysis::default())
+        .manage(passages::Passages::default())
         .on_window_event(|window, event| {
             use tauri::Manager;
             #[cfg(windows)]
@@ -119,21 +189,90 @@ fn main() {
                 }
             }
             if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                dropped::clear(window.app_handle());
                 if let Some(login) = window.get_webview_window(instagram::LABEL) {
                     let _ = login.destroy();
                 }
             }
         })
         .invoke_handler(main_window_only(tauri::generate_handler![
+            #[cfg(windows)]
+            chrome::chrome_ready,
+            #[cfg(windows)]
+            desktop::desktop_options,
+            #[cfg(windows)]
+            desktop::desktop_player,
+            #[cfg(windows)]
+            chrome::chrome_connect,
+            #[cfg(windows)]
+            chrome::chrome_test,
+            #[cfg(windows)]
+            chrome::chrome_quality,
             instagram::instagram_connected,
+            nearby::nearby_status,
+            nearby::nearby_control,
+            nearby::nearby_bookmarks,
             instagram::instagram_login,
             instagram::instagram_disconnect,
             artwork::media_thumbnail,
             video::video_prepare,
+            captions::caption_library,
+            listening::listening_metadata,
+            listening::listening_picture,
+            listening::listening_sleep,
+            listening::player_speed,
+            audio_levels::player_analyze_level,
+            audio_levels::player_cancel_analysis,
+            passages::passage_status,
+            passages::passage_work,
+            passages::passage_cancel,
             video::video_stream_open,
             video::video_stream_next,
             video::video_stream_close,
             video::video_captions,
+            online::streams::online_open,
+            online::streams::online_close,
+            online::streams::online_segment,
+            state::dispatch::transfer_dispatch,
+            state::dispatch::transfer_priority,
+            state::dispatch::transfer_schedule,
+            intake::intake_feed,
+            intake::intake_validate_endpoint,
+            intake::intake_members,
+            intake::retry::intake_retry_part,
+            intake::retry::intake_retry_selection,
+            intake::intake_collection,
+            intake::intake_collections,
+            intake::intake_link_collection,
+            documents::document_open,
+            documents::document_destination,
+            documents::document_write,
+            documents::document_open_note,
+            archive::archive_hashes,
+            archive::archive_restore,
+            portable::portable_prepare,
+            portable::portable_apply,
+            portable::portable_cancel,
+            storage::storage_overview,
+            storage::storage_check,
+            storage::storage_evict,
+            organizer::organizer_details,
+            organizer::organizer_edit,
+            organizer::organizer_artwork,
+            organizer::organizer_origin,
+            organizer::organizer_inspect,
+            organizer::organizer_relink,
+            organizer::organizer_tags,
+            online::online_list,
+            online::online_save,
+            online::online_replace,
+            online::online_forget,
+            online::online_offline,
+            commands::online_drop_copy,
+            online::online_inspect,
+            intake::intake_profiles,
+            intake::intake_save_profiles,
+            intake::intake_space,
             commands::analyze_url,
             commands::enqueue_download,
             commands::get_queue_snapshot,
@@ -147,6 +286,8 @@ fn main() {
             commands::library_get_items,
             commands::library_sync,
             commands::library_request_rescan,
+            commands::library_index_status,
+            commands::library_retry_folder,
             commands::library_rescan_items,
             commands::library_get_playlists,
             commands::library_get_favorites,
@@ -177,6 +318,9 @@ fn main() {
             commands::window_set_mini_player_chrome,
             commands::window_set_transitions_disabled,
             commands::convert_prepare,
+            dropped::drop_status,
+            dropped::drop_accept,
+            dropped::drop_forget,
             commands::convert_enqueue,
             commands::convert_control,
             commands::convert_remove,
@@ -186,6 +330,8 @@ fn main() {
             commands::library_edit_playlist,
             commands::downloads_set_playlist,
             commands::downloads_set_folder,
+            player::mix::player_mix,
+            player::mix::player_unqueue,
             commands::player_load,
             commands::player_play,
             commands::player_pause,
@@ -198,6 +344,9 @@ fn main() {
         .expect("failed to build tauri application")
         .run(move |app, event| {
             use tauri::Manager;
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<nearby::Nearby>().shutdown();
+            }
             if matches!(event, tauri::RunEvent::Exit)
                 && session.is_some()
                 && app

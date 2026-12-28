@@ -30,6 +30,8 @@ function extension({ plan, kind }: StandardChoice) {
 
 type Props = {
   scope?: React.ReactNode;
+  options?: React.ReactNode;
+  blocked?: boolean;
   meta: AnalyzeMeta;
   choices: StandardChoice[];
   current: StandardChoice | null;
@@ -42,6 +44,8 @@ type Props = {
 };
 export default function StandardDialog({
   scope,
+  options,
+  blocked,
   meta,
   choices,
   current,
@@ -155,6 +159,7 @@ export default function StandardDialog({
             : current.label}
         </p>
       )}
+      {options}
       <footer>
         <button
           type="button"
@@ -168,7 +173,7 @@ export default function StandardDialog({
         <button
           type="button"
           className="k-button primary"
-          disabled={busy || !current}
+          disabled={busy || !current || blocked}
           onClick={onDownload}
         >
           <Download />

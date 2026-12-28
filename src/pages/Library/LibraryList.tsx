@@ -7,6 +7,7 @@ import {
   type MouseEvent,
   type ReactNode
 } from 'react';
+import { usePlaylistNames } from '@/store/playlistStore';
 import { ArtistIndex } from './ArtistIndex';
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso';
 import { useTranslation } from 'react-i18next';
@@ -260,6 +261,7 @@ export function ResumeShelf({
 
 const MediaRow = memo(function MediaRow({
   entry,
+  memberships,
   grid,
   current,
   playing,
@@ -277,6 +279,7 @@ const MediaRow = memo(function MediaRow({
   onFavorite
 }: RowActions & {
   entry: LibraryEntry;
+  memberships?: string;
   grid: boolean;
   current: boolean;
   playing: boolean;
@@ -291,9 +294,18 @@ const MediaRow = memo(function MediaRow({
   const { t, i18n } = useTranslation();
   const { title, subtitle } = deriveMediaLabels(entry);
   const source = sourceName(entry);
-  const format =
-    entry.path.split('.').pop()?.toUpperCase() ||
-    (entry.kind === 'audio' ? 'MP3' : 'MP4');
+  const format = entry.missing
+    ? entry.savedLink
+      ? t('desk.linkMissing')
+      : t('desk.toRelink')
+    : !entry.path && entry.savedLink
+      ? t('desk.online')
+      : [
+          entry.path.split('.').pop()?.toUpperCase(),
+          entry.savedLink ? 'Hors ligne' : ''
+        ]
+          .filter(Boolean)
+          .join(' · ');
   const duration = formatDuration(entry.durationSec);
   const toggle = () => (playing ? onPause() : onPlay(entry));
   const favoriteLabel = t(favorite ? 'manager.unfavorite' : 'manager.favorite');
@@ -455,8 +467,8 @@ const MediaRow = memo(function MediaRow({
             <SourceLabel source={source} />
           </span>
           <div className="media-location truncate">
-            <span title={entry.playlistName}>
-              {entry.playlistName || t('workspace.noPlaylist')}
+            <span title={memberships || entry.playlistName}>
+              {memberships || entry.playlistName || t('workspace.noPlaylist')}
             </span>
             <small title={entry.folderPath || entry.folderName}>
               {entry.folderName || t('library.filters.folder.none')}
@@ -506,6 +518,7 @@ export function LibraryList({
   const host = useRef<HTMLDivElement>(null);
   const scroller = useRef<VirtuosoHandle>(null);
   const [columns, setColumns] = useState(0);
+  const memberships = usePlaylistNames();
   const selected = useMemo(() => new Set(selectedIds), [selectedIds]);
   const [start] = useState(() =>
     anchor
@@ -586,6 +599,7 @@ export function LibraryList({
       key={entry.id}
       {...actions}
       entry={entry}
+      memberships={memberships.get(entry.id)}
       grid={grid}
       choosing={choosing}
       current={entry.id === activeId}

@@ -1,0 +1,30 @@
+// Opt in with -p android -I cast-tests.gradle. The normal Android build does not resolve
+// Robolectric, Mockito or the simulated Android system image, or compile this source set.
+beforeProject { p ->
+    if (p.path != ':app' || !p.file('src/castTest/java').isDirectory()) return
+    p.afterEvaluate {
+        p.dependencies.add('testImplementation', 'org.robolectric:robolectric:4.16.1')
+        p.dependencies.add('testImplementation', 'org.mockito:mockito-core:5.20.0')
+        p.android.sourceSets.test.java.srcDir(p.file('src/castTest/java'))
+        def scratch = p.layout.buildDirectory.dir('cast-tests').get().asFile
+        p.tasks.withType(Test).configureEach {
+            def home = new File(scratch, 'home')
+            def temporary = new File(scratch, 'tmp')
+            def maven = new File(scratch, 'm2')
+            doFirst {
+                [home, temporary, maven].each { dir ->
+                    if (!dir.mkdirs() && !dir.isDirectory()) throw new GradleException('Cannot prepare Cast test files')
+                }
+            }
+            systemProperty 'user.home', home.absolutePath
+            systemProperty 'java.io.tmpdir', temporary.absolutePath
+            systemProperty 'maven.repo.local', maven.absolutePath
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+            maxHeapSize = '1536m'
+            testLogging {
+                exceptionFormat 'full'
+                events 'failed', 'passed', 'skipped'
+            }
+        }
+    }
+}

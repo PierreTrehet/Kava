@@ -1,4 +1,5 @@
 import { Select } from '@/components/ui/Select';
+import { blockedEntry, protectedTracks } from '@/lib/collections';
 import { Download, ListMusic, Check } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Virtuoso } from 'react-virtuoso';
@@ -11,6 +12,8 @@ import DownloadDialog from './DownloadDialog';
 
 type Props = {
   scope?: React.ReactNode;
+  options?: React.ReactNode;
+  blocked?: boolean;
   name: string;
   url: string;
   entries: Array<{ entry: PlaylistEntrySummary; key: string }>;
@@ -30,6 +33,8 @@ type Props = {
 };
 export default function PlaylistDialog({
   scope,
+  options,
+  blocked,
   name,
   url,
   entries,
@@ -48,13 +53,21 @@ export default function PlaylistDialog({
   busy
 }: Props) {
   const { t } = useTranslation();
+  const audioIssues = entries.filter(({ entry }) => entry.audioIssue).length;
+  const protectedCount = entries.length - available - audioIssues;
   function row({ entry, key }: Props['entries'][number]) {
     return (
       <label className="remote-track" key={key}>
         <input
           type="checkbox"
-          aria-label={entry.title}
-          disabled={busy || !!entry.audioIssue}
+          aria-label={
+            entry.title ||
+            t('intake.item', {
+              n:
+                entry.index ?? entries.findIndex((item) => item.key === key) + 1
+            })
+          }
+          disabled={busy || blockedEntry(entry)}
           checked={selected[key] ?? false}
           onChange={(event) => onToggle(key, event.target.checked)}
         />
@@ -77,6 +90,9 @@ export default function PlaylistDialog({
                     ? 'instagram.music'
                     : 'instagram.missingAudio'
                 ),
+              !entry.audioIssue &&
+                protectedTracks(entry) &&
+                t('intake.lockedTrack'),
               entry.uploader
             ]
               .filter(Boolean)
@@ -128,13 +144,18 @@ export default function PlaylistDialog({
           </Select>
         </label>
       </div>
-      {available < entries.length && (
+      {audioIssues > 0 && (
         <p className="k-text k-muted" role="status">
-          {t('instagram.silent', { count: entries.length - available })}
+          {t('instagram.silent', { count: audioIssues })}
         </p>
       )}
-      <div className="k-line">
-        <strong>
+      {protectedCount > 0 && (
+        <p className="k-text k-muted" role="status">
+          {t('intake.lockedSources', { n: protectedCount })}
+        </p>
+      )}
+      <div className="k-line flex-wrap">
+        <strong role="status" aria-atomic="true">
           {t('downloads.playlist.modal.selectionCount', {
             selected: count,
             total: entries.length
@@ -165,6 +186,7 @@ export default function PlaylistDialog({
           />
         )}
       </div>
+      {options}
       <footer>
         <button
           type="button"
@@ -177,7 +199,7 @@ export default function PlaylistDialog({
         <button
           type="button"
           className="k-button primary"
-          disabled={busy || !count}
+          disabled={busy || !count || blocked}
           onClick={onDownload}
         >
           <Download />

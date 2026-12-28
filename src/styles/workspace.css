@@ -277,6 +277,11 @@
   z-index: 50;
   background: rgb(4 27 20 / 0.48);
 }
+/* Radix appends the next overlay before its panel. At the same layer
+   as its parent panel, it can dim that entire panel as well. */
+.k-panel ~ .k-shade {
+  z-index: 51;
+}
 .k-shade.subtle {
   background: rgb(4 27 20 / 0.32);
 }
@@ -376,9 +381,17 @@
   font-size: 0.923em;
   text-shadow: 0 1px 4px #092622;
 }
+.k-panel .k-choice,
+.k-panel .k-button {
+  min-height: max(36px, var(--control));
+}
+.k-panel .k-icon {
+  min-width: 36px;
+  min-height: 36px;
+}
 .k-panel > header .k-icon {
-  width: 31px;
-  height: 31px;
+  width: 38px;
+  height: 38px;
   color: var(--sheet);
   background: #092f22db;
   border: 1px solid #fffeee57;
@@ -598,6 +611,16 @@
 
 .k-panel.associate-modal {
   width: min(94vw, 736px);
+}
+.association-scope {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.association-scope .k-button[aria-pressed='true'] {
+  background: var(--soft);
+  border-color: var(--green);
+  color: var(--green);
 }
 .k-panel.review-modal {
   width: min(94vw, 798px);

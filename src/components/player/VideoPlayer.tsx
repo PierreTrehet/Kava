@@ -1,3 +1,25 @@
+import { canPlay, isRemote } from '@/lib/hybrid';
+import { setOutput } from '@/lib/htmlLevels';
+import { useVideoLevel } from './useAudioLevel';
+import { finished, isDiscreet, useDesk } from '@/store/deskStore';
+import {
+  useListening,
+  useCurrentTrack,
+  useProfile,
+  categoryFor,
+  languageScope,
+  chooseTrack,
+  rememberInfo
+} from '@/store/listeningStore';
+import { captionLibrary } from '@/lib/captionLibrary';
+import { makeVtt } from '@/lib/captions';
+import { langKey } from '@/lib/playbackTools';
+import { QuickLoop, SeekPreview } from './SeekPreview';
+import { embedded, selectedStreams, subtitlesFor } from './captionPlayback';
+import { atEnd } from './listeningControl';
+import { ListeningButton } from './ListeningPanel';
+import { KeepOfflineButton } from './KeepOfflineButton';
+import { attachNetwork, useNetworkTracks } from '@/lib/networkPlayback';
 import { Select } from '@/components/ui/Select';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -11,6 +33,7 @@ import {
 } from 'react';
 import { useMediaSession } from '@/hooks/useMediaSession';
 import { useTranslation } from 'react-i18next';
+import { i18n } from '@/lib/i18n';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import {
   ArrowLeft,
@@ -39,8 +62,10 @@ import { openPath } from '@/lib/ipc';
 import { formatTime } from '@/lib/mediaFormat';
 import { cn } from '@/lib/cn';
 import { startMedia, useVideoStore } from '@/store/videoStore';
+import { decoderEntry } from '@/store/streamPreview';
 import { usePlaybackPositions } from '@/store/playbackPositions';
-import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import type { LibraryEntry } from '@/store/libraryStore';
+import { useQueueItems } from '@/components/conversion/dropPlayback';
 import { usePlayerStore } from '@/store/playerStore';
 import { attachStream, shouldAdapt, type VideoInfo } from './videoStream';
 
@@ -51,22 +76,16 @@ import { MediaArtwork } from '@/components/media/MediaArtwork';
 import './video.css';
 
 const control = 'video-control';
-const speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
-const supportedText = new Set([
-  'subrip',
-  'ass',
-  'ssa',
-  'mov_text',
-  'webvtt',
-  'text'
-]);
+const videoSpeeds = [0.5, 0.75, 1, 1.25, 1.4, 1.5, 1.75, 2];
 
 function VideoSurface({
   entry,
-  queue
+  queue,
+  sourceRevision
 }: {
   entry: LibraryEntry;
   queue: LibraryEntry[];
+  sourceRevision?: string;
 }) {
   const { t } = useTranslation();
   const close = useVideoStore((s) => s.close);
@@ -76,7 +95,7 @@ function VideoSurface({
   const floating = mode === 'pip';
   const repeat = usePlayerStore((s) => s.repeat);
   const open = (item: LibraryEntry) =>
-    startMedia(item, usePlayerStore.getState().queue, 0, true);
+    startMedia(item, usePlayerStore.getState().queue, undefined, true);
 
   const [fill, setFill] = useState(false);
   const fingers = useRef(new Map<number, [number, number]>());
@@ -87,6 +106,7 @@ function VideoSurface({
     return Math.hypot(b[0] - a[0], b[1] - a[1]);
   };
   const player = useRef<HTMLVideoElement>(null);
+  const correction = useVideoLevel(entry, player);
   const root = useRef<HTMLDivElement>(null);
   const [portal, setPortal] = useState<HTMLDivElement | null>(null);
   const attachRoot = useCallback((element: HTMLDivElement | null) => {
@@ -96,14 +116,32 @@ function VideoSurface({
   const lastSave = useRef(0);
   const [resume] = useState(
     () =>
+      useVideoStore.getState().initialPosition ??
       usePlaybackPositions.getState().records.find((r) => r.id === entry.id)
-        ?.position ?? 0
+        ?.position ??
+      0
   );
   const [info, setInfo] = useState<VideoInfo>();
+  const network = useNetworkTracks(entry.id);
+  const opened = decoderEntry(entry);
+  const remote = isRemote(opened);
+  // Saving a preview changes the visible card and its bookmarks. Keep
+  // decoding that stream until an actual source edit asks for a new one.
+  const request = sourceRevision ? entry : opened;
   const [prepareAttempt, setPrepareAttempt] = useState(0);
   const [position, setPosition] = useState(resume);
   const [duration, setDuration] = useState(entry.durationSec ?? 0);
-  const [speed, setSpeed] = useState(1);
+  const { speed, back, forward } = useProfile(entry);
+  const setSpeed = (speed: number) =>
+    useListening.getState().profile(categoryFor(entry), { speed });
+  const speeds = videoSpeeds.includes(speed)
+    ? videoSpeeds
+    : [...videoSpeeds, speed].sort((a, b) => a - b);
+  const prefs = useCurrentTrack(entry.id);
+  const delay = prefs?.delay ?? 0;
+  const revision = useListening((s) => s.revision);
+  const captionScale = useListening((s) => s.size);
+  const contrast = useListening((s) => s.highContrast);
   const volume = usePlayerStore((s) => s.volume);
   const setVolume = usePlayerStore((s) => s.setVolume);
   const lastVolume = useRef(0.7);
@@ -117,7 +155,10 @@ function VideoSurface({
   const [fullscreen, setFullscreen] = useState(false);
   const [awake, setAwake] = useState(true);
   const [audio, setAudio] = useState(0);
-  const [caption, setCaption] = useState(-1);
+  const [source, setSource] = useState('off');
+  const [missingPreference, setMissingPreference] = useState('');
+  const caption = source.startsWith('embedded.') ? Number(source.slice(9)) : -1;
+  const external = source !== 'off' && caption < 0;
   const [captionsReady, setCaptionsReady] = useState(0);
   const [drag, setDrag] = useState<number>();
   const [adapted, setAdapted] = useState(false);
@@ -134,17 +175,31 @@ function VideoSurface({
     queue[index - 1] ?? (repeat === 'all' ? queue.at(-1) : undefined);
   const next = queue[index + 1] ?? (repeat === 'all' ? queue[0] : undefined);
   const audioTracks = info?.streams.filter((s) => s.kind === 'audio') ?? [];
-  const subtitles = (info?.streams.filter((s) => s.kind === 'subtitle') ?? [])
-    .map((s, track) => ({ ...s, track }))
-    .filter((s) => supportedText.has(s.codec ?? ''));
+  const subtitles = subtitlesFor(info?.streams ?? []);
   const videoTrack = info?.streams.find((s) => s.kind === 'video');
 
   const [tools, setTools] = useState<'settings' | 'keys'>();
-  const lastCaption = useRef(0);
+  const [lastCaption, rememberCaption] = useState('');
+  const selectText = (next: string) => {
+    setSource(next);
+    if (next !== 'off') rememberCaption(next);
+    chooseTrack(entry.id, { source: next });
+    setMissingPreference('');
+  };
+  useEffect(() => {
+    if (prefs?.source !== undefined) {
+      setSource(prefs.source);
+      if (prefs.source !== 'off') rememberCaption(prefs.source);
+    }
+  }, [prefs?.source]);
   const show = !fullscreen || awake || !playing || loading || error || !!tools;
   const toggleCaptions = () => {
-    if (!subtitles.length) return;
-    setCaption(caption < 0 ? lastCaption.current : -1);
+    if (source !== 'off') {
+      selectText('off');
+      return;
+    }
+    if (subtitles.length || lastCaption)
+      selectText(lastCaption || embedded(subtitles[0].track));
   };
   const upcoming = queue.slice(index + 1, index + 4);
   useEffect(() => {
@@ -198,13 +253,22 @@ function VideoSurface({
     setAwake(true);
     idle.current = window.setTimeout(() => setAwake(false), 3200);
   };
+  const privatePlayback = useDesk(
+    (s) => s.discreet || s.privateId === entry.id
+  );
+  const masked = useRef(privatePlayback);
+  useLayoutEffect(() => {
+    if (privatePlayback) masked.current = true;
+  }, [privatePlayback]);
   const savePosition = useCallback(() => {
-    if (time.current.duration > 0)
+    if (time.current.duration > 0 && !masked.current && !isDiscreet(entry.id))
       usePlaybackPositions
         .getState()
         .save(entry.id, time.current.position, time.current.duration);
   }, [entry.id]);
   const fail = () => {
+    wantPlay.current = false;
+    setPlaying(false);
     setLoading(false);
     setError(true);
   };
@@ -222,8 +286,18 @@ function VideoSurface({
       }
     });
   }, []);
+  const retry = () => {
+    wantPlay.current = true;
+    if (info && !remote) restartStream(position);
+    else {
+      setError(false);
+      setLoading(true);
+      setPrepareAttempt((attempt) => attempt + 1);
+    }
+  };
   const toggle = () => {
-    if (!player.current || error) return;
+    if (error) return retry();
+    if (!player.current) return;
     if (player.current.paused) {
       if (player.current.ended && adapted) restartStream(0);
       play();
@@ -272,7 +346,7 @@ function VideoSurface({
       toast.error(t('manager.actionFailed'));
     }
   };
-  const external = async () => {
+  const openExternal = async () => {
     try {
       const result = await openPath(entry.path);
       if (!result.ok) throw new Error();
@@ -283,18 +357,44 @@ function VideoSurface({
   };
 
   useEffect(() => {
-    let alive = true;
     const onFull = () => setFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener('fullscreenchange', onFull);
     window.addEventListener('pagehide', savePosition);
-    void invoke<VideoInfo>('video_prepare', { path: entry.path })
+    return () => {
+      document.removeEventListener('fullscreenchange', onFull);
+      window.removeEventListener('pagehide', savePosition);
+      clearTimeout(idle.current);
+      savePosition();
+    };
+  }, [savePosition]);
+
+  useEffect(() => {
+    let alive = true;
+    const preparation = remote
+      ? Promise.resolve<VideoInfo>({
+          path: '',
+          durationSec: opened.durationSec,
+          streams: []
+        })
+      : invoke<VideoInfo>('video_prepare', { path: opened.path });
+    void preparation
       .then((value) => {
         if (!alive) return;
         if (value.durationSec) {
           setDuration(value.durationSec);
           time.current.duration = value.durationSec;
         }
-        const adapt = shouldAdapt(value);
+        rememberInfo(opened, value);
+        const selection = selectedStreams(opened, value);
+        setAudio(selection.audio);
+        setSource(selection.source);
+        if (selection.source !== 'off') rememberCaption(selection.source);
+        setMissingPreference(selection.missing);
+        if (selection.missing)
+          toast.info(
+            i18n.t('listening.trackFallback', { name: selection.missing })
+          );
+        const adapt = shouldAdapt(value) || selection.audio !== 0;
         if (adapt) {
           setAdapted(true);
           setOffset(resume);
@@ -306,12 +406,8 @@ function VideoSurface({
       });
     return () => {
       alive = false;
-      document.removeEventListener('fullscreenchange', onFull);
-      window.removeEventListener('pagehide', savePosition);
-      clearTimeout(idle.current);
-      savePosition();
     };
-  }, [entry.path, resume, savePosition, prepareAttempt]);
+  }, [opened, remote, resume, prepareAttempt]);
 
   useEffect(() => {
     const el = player.current;
@@ -320,16 +416,22 @@ function VideoSurface({
     const { signal } = controller;
     setLoading(true);
     setError(false);
+    const initial = remote ? time.current.position : resume;
     const loaded = () => {
-      if (!adapted && resume && resume < el.duration - 1)
-        el.currentTime = resume;
+      if (
+        !adapted &&
+        initial &&
+        Number.isFinite(el.duration) &&
+        initial < el.duration - 1
+      )
+        el.currentTime = initial;
       if (wantPlay.current) play();
       else setLoading(false);
     };
     const onFail = () => {
       if (signal.aborted) return;
       controller.abort();
-      if (!adapted) restartStream(time.current.position);
+      if (!adapted && !remote) restartStream(time.current.position);
       else fail();
     };
     el.addEventListener('loadedmetadata', loaded, { once: true, signal });
@@ -345,7 +447,13 @@ function VideoSurface({
       );
     }
     el.addEventListener('error', onFail, { once: true, signal });
-    if (adapted)
+    if (remote) {
+      void attachNetwork(el, request, initial, signal).catch((error) => {
+        if (signal.aborted) return;
+        if (error instanceof Error) toast.error(error.message);
+        onFail();
+      });
+    } else if (adapted)
       void attachStream(el, info, offset, audio, signal).catch(onFail);
     else el.src = convertFileSrc(info.path);
     return () => {
@@ -354,24 +462,41 @@ function VideoSurface({
       el.removeAttribute('src');
       el.load();
     };
-  }, [info, offset, audio, adapted, reload, resume, play, restartStream]);
+  }, [
+    info,
+    request,
+    remote,
+    offset,
+    audio,
+    adapted,
+    reload,
+    resume,
+    play,
+    restartStream,
+    sourceRevision
+  ]);
 
   useEffect(() => {
     const el = player.current;
     if (!el) return;
     el.playbackRate = speed;
     el.defaultPlaybackRate = speed;
-    el.volume = volume;
+    setOutput(el, volume, correction);
     el.muted = volume === 0;
-  }, [speed, volume, reload, info]);
+  }, [speed, volume, reload, info, correction]);
 
   useEffect(() => {
     const el = player.current;
-    if (!el || !info || caption < 0) return;
+    if (!el || !info || source === 'off') return;
     const track = document.createElement('track');
     let active = true;
     let url = '';
-    void invoke<string>('video_captions', { path: entry.path, track: caption })
+    const read = external
+      ? captionLibrary
+          .get(entry.id, source)
+          .then((track) => makeVtt(track.cues))
+      : invoke<string>('video_captions', { path: entry.path, track: caption });
+    void read
       .then((text) => {
         if (!active) return;
         url = URL.createObjectURL(new Blob([text], { type: 'text/vtt' }));
@@ -380,13 +505,14 @@ function VideoSurface({
         track.src = url;
         track.onload = () => {
           if (!active) return;
-          if (offset && track.track.cues) {
+          const shift = offset - delay;
+          if (shift && track.track.cues) {
             const cues = Array.from(track.track.cues);
             for (const cue of cues) {
-              if (cue.endTime <= offset) track.track.removeCue(cue);
+              if (cue.endTime <= shift) track.track.removeCue(cue);
               else {
-                cue.startTime = Math.max(0, cue.startTime - offset);
-                cue.endTime -= offset;
+                cue.startTime = Math.max(0, cue.startTime - shift);
+                cue.endTime -= shift;
               }
             }
           }
@@ -398,7 +524,7 @@ function VideoSurface({
       })
       .catch(() => {
         if (active) {
-          setCaption(-1);
+          setSource('off');
           toast.error(t('manager.actionFailed'));
         }
       });
@@ -407,7 +533,19 @@ function VideoSurface({
       track.remove();
       if (url) URL.revokeObjectURL(url);
     };
-  }, [info, caption, entry.path, offset, reload, t]);
+  }, [
+    info,
+    caption,
+    entry.path,
+    entry.id,
+    source,
+    external,
+    delay,
+    revision,
+    offset,
+    reload,
+    t
+  ]);
 
   useEffect(() => {
     const cues = player.current?.textTracks[0]?.cues;
@@ -425,7 +563,16 @@ function VideoSurface({
 
   // The same video element owns the stream in the viewer and in the bar.
   useLayoutEffect(() => {
-    useVideoStore.setState({ controls: { toggle, seek } });
+    useVideoStore.setState({
+      controls: {
+        toggle,
+        seek,
+        time: () =>
+          player.current
+            ? offset + player.current.currentTime
+            : time.current.position
+      }
+    });
   });
   useEffect(() => {
     if (
@@ -458,7 +605,14 @@ function VideoSurface({
 
   const keyboard = (event: ReactKeyboardEvent) => {
     wake();
-    if (tools || docked || floating || event.defaultPrevented) return;
+    if (
+      tools ||
+      docked ||
+      floating ||
+      event.defaultPrevented ||
+      !event.currentTarget.contains(event.target as Node)
+    )
+      return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -485,11 +639,11 @@ function VideoSurface({
         break;
       case 'arrowright':
       case 'l':
-        seek(position + 10);
+        seek(position + forward);
         break;
       case 'arrowleft':
       case 'j':
-        seek(position - 10);
+        seek(position - back);
         break;
       case 'home':
         seek(0);
@@ -559,19 +713,35 @@ function VideoSurface({
       <div className="video-stage">
         <video
           ref={player}
+          crossOrigin={remote ? undefined : 'anonymous'}
+          style={
+            {
+              '--caption-scale': captionScale / 100,
+              '--caption-background': contrast ? '#000' : 'rgba(7,22,17,.72)'
+            } as React.CSSProperties
+          }
           aria-label={entry.title}
           playsInline
           preload="auto"
-          className={cn('kava-video', fill && mode === 'viewer' && 'video-fill')}
+          className={cn(
+            'kava-video',
+            fill && mode === 'viewer' && 'video-fill'
+          )}
           onPointerDown={(event) => {
             if (event.pointerType !== 'touch') return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            fingers.current.set(event.pointerId, [event.clientX, event.clientY]);
+            fingers.current.set(event.pointerId, [
+              event.clientX,
+              event.clientY
+            ]);
             if (fingers.current.size === 2) pinch.current = distance();
           }}
           onPointerMove={(event) => {
             if (!fingers.current.has(event.pointerId)) return;
-            fingers.current.set(event.pointerId, [event.clientX, event.clientY]);
+            fingers.current.set(event.pointerId, [
+              event.clientX,
+              event.clientY
+            ]);
             if (fingers.current.size !== 2 || !pinch.current) return;
             const delta = distance() - pinch.current;
             if (Math.abs(delta) > 24) {
@@ -580,7 +750,8 @@ function VideoSurface({
             }
           }}
           onLostPointerCapture={(event) => {
-            if (fingers.current.size >= 2) ignoreTapUntil.current = performance.now() + 400;
+            if (fingers.current.size >= 2)
+              ignoreTapUntil.current = performance.now() + 400;
             fingers.current.delete(event.pointerId);
           }}
           onClick={(event) => {
@@ -624,10 +795,22 @@ function VideoSurface({
             }
           }}
           onEnded={() => {
+            const end = atEnd(entry.id);
+            if (typeof end === 'number') {
+              seek(end);
+              play();
+              return;
+            }
+            finished(entry.id);
             time.current.position = 0;
             savePosition();
             wantPlay.current = false;
             setPlaying(false);
+            if (end === 'stop') {
+              seek(0);
+              setPosition(0);
+              return;
+            }
             if (repeat === 'one' || next?.id === entry.id) {
               seek(0);
               play();
@@ -657,15 +840,7 @@ function VideoSurface({
             </p>
             <button
               className={control + ' gap-2 bg-white/15 px-4'}
-              onClick={() => {
-                wantPlay.current = true;
-                if (info) restartStream(position);
-                else {
-                  setError(false);
-                  setLoading(true);
-                  setPrepareAttempt((attempt) => attempt + 1);
-                }
-              }}
+              onClick={retry}
             >
               <RotateCw size={17} />
               {t('common.actions.retry')}
@@ -709,7 +884,9 @@ function VideoSurface({
               entry.sourceLabel === UNKNOWN_SOURCE_LABEL
                 ? null
                 : sourceText(entry.sourceLabel, t),
-              entry.path.split('.').pop()?.toUpperCase(),
+              remote
+                ? network?.label
+                : entry.path.split('.').pop()?.toUpperCase(),
               videoTrack?.width && videoTrack?.height
                 ? videoTrack.width + ' × ' + videoTrack.height
                 : null,
@@ -720,15 +897,20 @@ function VideoSurface({
               .join(' · ')}
           </p>
         </div>
-        <button
-          className="video-external"
-          aria-label={t('manager.external')}
-          title={t('manager.external')}
-          onClick={() => void external()}
-        >
-          <ExternalLink size={17} />
-          <span>{t('manager.external')}</span>
-        </button>
+        <ListeningButton entry={entry} video />
+        {remote ? (
+          <KeepOfflineButton entry={entry} />
+        ) : (
+          <button
+            className="video-external"
+            aria-label={t('manager.external')}
+            title={t('manager.external')}
+            onClick={() => void openExternal()}
+          >
+            <ExternalLink size={17} />
+            <span>{t('manager.external')}</span>
+          </button>
+        )}
         <button
           className={control}
           aria-label={t('common.actions.close')}
@@ -741,24 +923,27 @@ function VideoSurface({
       <footer className="video-footer">
         <div className="video-timeline" dir="ltr">
           <span>{formatTime(drag ?? position)}</span>
-          <input
-            type="range"
-            className="video-position"
-            aria-label={t('manager.seek')}
-            aria-valuetext={formatTime(drag ?? position)}
-            disabled={error || !info || !duration}
-            min={0}
-            max={duration || 1}
-            step={0.1}
-            value={drag ?? Math.min(duration, position)}
-            onChange={(event) => setDrag(Number(event.target.value))}
-            onPointerUp={(event) => seek(Number(event.currentTarget.value))}
-            onPointerCancel={() => setDrag(undefined)}
-            onKeyUp={(event) => seek(Number(event.currentTarget.value))}
-            onBlur={() => {
-              if (drag !== undefined) seek(drag);
-            }}
-          />
+          <QuickLoop entry={entry} />
+          <SeekPreview entry={entry} duration={duration}>
+            <input
+              type="range"
+              className="video-position"
+              aria-label={t('manager.seek')}
+              aria-valuetext={formatTime(drag ?? position)}
+              disabled={error || !info || !duration}
+              min={0}
+              max={duration || 1}
+              step={0.1}
+              value={drag ?? Math.min(duration, position)}
+              onChange={(event) => setDrag(Number(event.target.value))}
+              onPointerUp={(event) => seek(Number(event.currentTarget.value))}
+              onPointerCancel={() => setDrag(undefined)}
+              onKeyUp={(event) => seek(Number(event.currentTarget.value))}
+              onBlur={() => {
+                if (drag !== undefined) seek(drag);
+              }}
+            />
+          </SeekPreview>
           <span>{formatTime(duration)}</span>
         </div>
         <div className="video-controls">
@@ -775,9 +960,9 @@ function VideoSurface({
             )}
             <button
               className={control}
-              aria-label={t('manager.back10')}
-              title={t('manager.back10')}
-              onClick={() => seek(position - 10)}
+              aria-label={t('manager.back10').replace('10', String(back))}
+              title={t('manager.back10').replace('10', String(back))}
+              onClick={() => seek(position - back)}
             >
               <RotateCcw size={18} />
             </button>
@@ -797,9 +982,9 @@ function VideoSurface({
             </button>
             <button
               className={control}
-              aria-label={t('manager.skip10')}
-              title={t('manager.skip10')}
-              onClick={() => seek(position + 10)}
+              aria-label={t('manager.skip10').replace('10', String(forward))}
+              title={t('manager.skip10').replace('10', String(forward))}
+              onClick={() => seek(position + forward)}
             >
               <RotateCw size={18} />
             </button>
@@ -850,12 +1035,12 @@ function VideoSurface({
                 </option>
               ))}
             </Select>
-            {subtitles.length > 0 && (
+            {(subtitles.length > 0 || external || !!lastCaption) && (
               <button
                 className={control}
                 title={t('manager.captions')}
                 aria-label={t('manager.captions')}
-                aria-pressed={caption >= 0}
+                aria-pressed={source !== 'off'}
                 onClick={toggleCaptions}
               >
                 <Captions />
@@ -977,6 +1162,33 @@ function VideoSurface({
                     {fill ? <ZoomOut /> : <ZoomIn />}
                     {t(fill ? 'framing.fit' : 'framing.fill')}
                   </button>
+                  {!!network?.choices.length && (
+                    <label>
+                      {t('listening.qualityLanguage')}
+                      <span className="k-field">
+                        <SlidersHorizontal />
+                        <Select
+                          aria-label={t('listening.qualityLanguage')}
+                          value={network.selected}
+                          onChange={(e) =>
+                            network.select(Number(e.target.value))
+                          }
+                        >
+                          <option value={-1}>{t('listening.auto')}</option>
+                          {network.choices.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </span>
+                    </label>
+                  )}
+                  {missingPreference && (
+                    <p role="status" className="k-muted">
+                      {t('listening.missingTrack')} · {missingPreference}
+                    </p>
+                  )}
                   {audioTracks.length > 0 && (
                     <label>
                       {t('manager.audioTrack')}
@@ -987,7 +1199,19 @@ function VideoSurface({
                           disabled={audioTracks.length === 1}
                           aria-label={t('manager.audioTrack')}
                           onChange={(e) => {
-                            setAudio(Number(e.target.value));
+                            const selected = Number(e.target.value);
+                            setAudio(selected);
+                            setMissingPreference('');
+                            chooseTrack(entry.id, { audio: selected });
+                            const lang = langKey(
+                              audioTracks[selected]?.language
+                            );
+                            if (lang && !isDiscreet(entry.id))
+                              useListening
+                                .getState()
+                                .language(languageScope(entry).key, {
+                                  audio: lang
+                                });
                             restartStream(position);
                           }}
                         >
@@ -1001,21 +1225,35 @@ function VideoSurface({
                       </span>
                     </label>
                   )}
-                  {subtitles.length > 0 && (
+                  {(subtitles.length > 0 || external) && (
                     <label>
                       {t('manager.captions')}
                       <span className="k-field">
                         <Captions />
                         <Select
-                          value={caption}
+                          value={external ? -2 : caption}
                           aria-label={t('manager.captions')}
                           onChange={(e) => {
                             const n = Number(e.target.value);
-                            if (n >= 0) lastCaption.current = n;
-                            setCaption(n);
+                            if (n === -2) return;
+                            selectText(n >= 0 ? embedded(n) : 'off');
+                            const lang = langKey(
+                              subtitles.find((s) => s.track === n)?.language
+                            );
+                            if (lang && !isDiscreet(entry.id))
+                              useListening
+                                .getState()
+                                .language(languageScope(entry).key, {
+                                  subtitle: lang
+                                });
                           }}
                         >
                           <option value={-1}>{t('manager.disable')}</option>
+                          {external && (
+                            <option value={-2}>
+                              {t('listening.attachedTrack')}
+                            </option>
+                          )}
                           {subtitles.map((track) => (
                             <option key={track.track} value={track.track}>
                               {track.label ||
@@ -1081,15 +1319,38 @@ function VideoSurface({
 export default function VideoPlayer() {
   const current = useVideoStore((s) => s.current);
   const ids = usePlayerStore((s) => s.queue);
-  const items = useLibraryStore((s) => s.items);
-  const queue = useMemo(() => {
+  const items = useQueueItems();
+  const { queue, sourceRevision } = useMemo(() => {
     const byId = new Map(items.map((item) => [item.id, item]));
+    // A saved item is reopened by id. Only an explicit change to the
+    // reference should reconnect its decoder. Metadata edits, moving it in
+    // a playlist and adding a local copy must not interrupt a stream.
+    const saved =
+      current && isRemote(current) && !current.preview
+        ? (byId.get(current.id) ?? current)
+        : null;
+    const sourceRevision =
+      saved &&
+      current &&
+      (saved.webpageUrl !== current.webpageUrl ||
+        saved.part !== current.part ||
+        saved.videoId !== current.videoId)
+        ? JSON.stringify([saved.webpageUrl, saved.part, saved.videoId])
+        : undefined;
     if (current) byId.set(current.id, current);
-    return ids
-      .map((id) => byId.get(id))
-      .filter((item): item is LibraryEntry => !!item?.path);
+    return {
+      sourceRevision,
+      queue: ids
+        .map((id) => byId.get(id))
+        .filter((item): item is LibraryEntry => canPlay(item))
+    };
   }, [ids, items, current]);
   return current ? (
-    <VideoSurface key={current.id} entry={current} queue={queue} />
+    <VideoSurface
+      key={decoderEntry(current).id}
+      entry={current}
+      queue={queue}
+      sourceRevision={sourceRevision}
+    />
   ) : null;
 }

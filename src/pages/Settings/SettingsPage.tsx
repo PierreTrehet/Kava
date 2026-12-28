@@ -1,3 +1,8 @@
+import { Smartphone } from 'lucide-react';
+import { openNearby } from '@/components/nearby/open';
+import { DeskPreferences } from '../Library/DeskPreferences';
+import { DesktopCommands } from './DesktopCommands';
+import { ChromeConnection } from '@/components/ChromeConnection';
 import { InstagramAccount } from '@/components/InstagramAccount';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -955,6 +960,26 @@ export function SettingsPage({
             <div className="pref-divider" />
             <h2 className="k-subtitle">{t('instagram.accounts')}</h2>
             <InstagramAccount />
+            <ChromeConnection />
+            <div className="pref-divider" />
+            <DesktopCommands />
+            <div className="pref-divider" />
+            <div className="k-line flex-wrap">
+              <div>
+                <h2 className="k-subtitle">{t('desk.devices')}</h2>
+                <p className="k-muted">{t('desk.pair')}</p>
+              </div>
+              <button
+                type="button"
+                className="k-button"
+                onClick={() => openNearby()}
+              >
+                <Smartphone />
+                {t('desk.devices')}
+              </button>
+            </div>
+            <div className="pref-divider" />
+            <DeskPreferences />
             <div className="pref-divider" />
             <h2 className="k-subtitle">{t('preferences.paths')}</h2>
             {paths.map(({ field, kind, path, Icon }) => (

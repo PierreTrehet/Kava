@@ -36,6 +36,8 @@ internal fun PlaylistBrowser(
     update: (PlaylistBrowse) -> Unit,
     create: () -> Unit,
     backup: () -> Unit,
+    studio: () -> Unit,
+    groups: @Composable () -> Unit,
     open: (PlaylistHit) -> Unit,
     menu: (Playlist) -> Unit,
     play: (PlaylistSummary) -> Unit,
@@ -97,6 +99,7 @@ internal fun PlaylistBrowser(
     Column(Modifier.fillMaxSize()) {
         if (compact && !typing)
             CompactPlaylistBar("Playlists", toTop = toTop) {
+                ActionIcon(Icons.Outlined.Tune, "Outils des playlists", Cream, onClick = studio)
                 ActionIcon(Icons.Outlined.Restore, "Playlists et dossiers", Cream, onClick = backup)
                 ActionIcon(Icons.Outlined.Add, "Nouvelle playlist", Cream, onClick = create)
             }
@@ -107,6 +110,7 @@ internal fun PlaylistBrowser(
                         Header(
                             "Playlists",
                             actions = {
+                                HeaderAction(Icons.Outlined.Tune, "Outils des playlists", studio)
                                 HeaderAction(
                                     Icons.Outlined.Restore,
                                     "Playlists et dossiers",
@@ -118,12 +122,14 @@ internal fun PlaylistBrowser(
                 }
                 if (index.isEmpty()) {
                     item {
+                        Column(Modifier.padding(horizontal = 17.dp)) { groups() }
                         Hint(
                             "Tes playlists",
                             "Rassemble des morceaux et des vidéos, puis choisis leur ordre de lecture.",
                             Icons.AutoMirrored.Outlined.QueueMusic,
                         ) {
                             MainButton("Créer une playlist", Icons.Outlined.Add, onClick = create)
+                            TextAction("Outils et importation", Icons.Outlined.Tune, onClick = studio)
                             TextAction(
                                 "Retrouver mes playlists",
                                 Icons.Outlined.Restore,
@@ -134,6 +140,7 @@ internal fun PlaylistBrowser(
                 } else {
                     item(key = "playlists.tools") {
                         Column(Modifier.padding(start = 17.dp, end = 17.dp, top = 14.dp)) {
+                            groups()
                             PlaylistSearchAndChoices(
                                 browse.query,
                                 "Playlist, titre ou artiste…",

@@ -1,0 +1,9 @@
+// Only the bench build opts into the embedded car host. Normal builds use Android Auto.
+beforeProject { p ->
+    if (p.path != ':app' || !p.rootProject.file('qa/automotive/AndroidManifest.xml').isFile()) return
+    p.plugins.withId('com.android.application') {
+        p.android.sourceSets.debug.manifest.srcFile(p.rootProject.file('qa/automotive/AndroidManifest.xml'))
+        p.android.sourceSets.androidTest.java.srcDir(p.rootProject.file('qa/automotive/java'))
+        p.layout.buildDirectory.set(p.rootProject.file('../target/qa-automotive/build'))
+    }
+}

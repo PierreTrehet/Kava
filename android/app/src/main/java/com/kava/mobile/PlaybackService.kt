@@ -14,7 +14,8 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,13 +26,16 @@ import kotlinx.coroutines.launch
 const val SHOW_PLAYER = "com.kava.mobile.OPEN_PLAYER"
 
 @OptIn(UnstableApi::class)
-class PlaybackService : MediaSessionService(), Player.Listener {
+class PlaybackService : MediaLibraryService(), Player.Listener {
     private val app
         get() = application as Kava
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private lateinit var session: MediaSession
-    private lateinit var player: ExoPlayer
+    private lateinit var session: MediaLibrarySession
+    private val carLibrary by lazy { CarSession(app, scope) }
+    private lateinit var decoder: ExoPlayer
+    private lateinit var player: CastPlayer
+    private lateinit var automation: PlaybackAutomation
     private var playingStreams = emptySet<String>()
     private val network by lazy { getSystemService(ConnectivityManager::class.java) }
     private val monitor =
@@ -47,7 +51,7 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onCreate() {
         super.onCreate()
-        player =
+        decoder =
             ExoPlayer.Builder(this)
                 .setMediaSourceFactory(StreamSources(app))
                 .setAudioAttributes(AudioAttributes.DEFAULT, true)
@@ -56,14 +60,23 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                 .setSeekBackIncrementMs(10_000)
                 .setSeekForwardIncrementMs(10_000)
                 .build()
+        player = CastPlayer(app, decoder, scope)
         player.addListener(this)
+        automation = PlaybackAutomation(app, player, decoder, scope)
+        val sessionPlayer = PrivateSessionPlayer(player, app.memory.pausedPosition) { !app.cast.active.value }
+        scope.launch {
+            app.discreet.collect { active ->
+                if (active) app.memory.protect(player)
+                sessionPlayer.discreet = active
+            }
+        }
         network.registerDefaultNetworkCallback(monitor)
         val open =
             Intent(this, MainActivity::class.java)
                 .setAction(SHOW_PLAYER)
                 .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         session =
-            MediaSession.Builder(this, player)
+            MediaLibrarySession.Builder(this, sessionPlayer, carLibrary)
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -73,25 +86,41 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                     )
                 )
                 .build()
+        carLibrary.observe(session)
         scope.launch {
             while (true) {
                 delay(5000)
-                if (player.isPlaying) saveCurrent()
+                if (player.isPlaying) {
+                    saveCurrent()
+                    app.nearby.checkPlayback(player)
+                }
             }
         }
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
-        if (controllerInfo.packageName == packageName || controllerInfo.isTrusted) session else null
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {
+        // Media3 binds a platform MediaBrowser with a synthetic, unidentified controller.
+        // Only select the binder here. CarSession.onConnect checks the actual caller, and
+        // the catalog additionally requires a trusted car host or our own process.
+        val legacyBinding =
+            controllerInfo.uid == -1 &&
+                controllerInfo.packageName == MediaSession.ControllerInfo.LEGACY_CONTROLLER_PACKAGE_NAME &&
+                controllerInfo.controllerVersion == MediaSession.ControllerInfo.LEGACY_CONTROLLER_VERSION
+        return if (legacyBinding || carLibrary.accepts(controllerInfo)) session else null
+    }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         // The foreground session owns playback even when the Activity loses its video surface.
         // Media3 acquires the locks only while playing/buffering and releases them on pause.
-        val streaming = mediaItem?.localConfiguration?.uri?.scheme == STREAM_SCHEME
-        player.setWakeMode(if (streaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
+        val streaming = mediaItem?.localConfiguration?.uri?.scheme in setOf(STREAM_SCHEME, NEARBY_SCHEME)
+        if (player.isPlaying && mediaItem?.localConfiguration?.uri?.scheme == NEARBY_SCHEME)
+            app.nearby.checkPlayback(player)
+        if (player.isPlaying && mediaItem != null) app.memory.heard(player, mediaItem.mediaId)
+        decoder.setWakeMode(if (streaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)
     }
 
     override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+        app.memory.save(player, timelineChanged = true, edited = reason == Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED)
         if (playingStreams.isEmpty() && app.streams.sessions.isEmpty()) return
         val next =
             (0 until player.mediaItemCount)
@@ -105,10 +134,12 @@ class PlaybackService : MediaSessionService(), Player.Listener {
     }
 
     private fun save(id: String?, position: Long, ended: Boolean) {
-        if (id.isNullOrEmpty()) return
+        if (id.isNullOrEmpty() || !app.memory.visible(id) || app.nearby.remember(id, position, ended)) return
+        val saveArchive = ended || !player.isPlaying
         val time = System.currentTimeMillis()
         app.scope.launch {
             val media = app.catalog.get(id) ?: return@launch
+            if (!app.memory.visible(id)) return@launch
             val resume =
                 if (
                     !ended &&
@@ -119,18 +150,31 @@ class PlaybackService : MediaSessionService(), Player.Listener {
                     position
                 else 0L
             app.catalog.remember(id, resume, time)
+            if (ended) app.catalog.finished(id, true)
+            if (saveArchive) app.backups.changed()
         }
     }
 
-    private fun saveCurrent() =
+    private fun saveCurrent() {
+        app.memory.save(player)
         save(
             player.currentMediaItem?.mediaId,
-            player.currentPosition,
+            app.memory.position(player),
             player.playbackState == Player.STATE_ENDED,
         )
 
+    }
+
+    override fun onRepeatModeChanged(repeatMode: Int) = app.memory.save(player)
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = app.memory.save(player)
+
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (!isPlaying) saveCurrent()
+        else player.currentMediaItem?.mediaId?.let { id ->
+            // Revalidate a buffered PC stream immediately on resume.
+            if (id.startsWith("pc-")) app.nearby.checkPlayback(player)
+            app.memory.heard(player, id)
+        }
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -142,10 +186,15 @@ class PlaybackService : MediaSessionService(), Player.Listener {
         newPosition: Player.PositionInfo,
         reason: Int,
     ) {
+        val previous = app.memory.pausedPosition.sample(oldPosition.mediaItem?.mediaId, oldPosition.positionMs,
+            !app.cast.active.value && !player.playWhenReady && player.playbackState == Player.STATE_READY)
+        if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT)
+            app.memory.position(player, seek = true)
+        app.memory.save(player)
         if (oldPosition.mediaItem?.mediaId != newPosition.mediaItem?.mediaId) {
             save(
                 oldPosition.mediaItem?.mediaId,
-                oldPosition.positionMs,
+                previous,
                 reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION,
             )
         } else if (!player.isPlaying) saveCurrent()
@@ -153,11 +202,13 @@ class PlaybackService : MediaSessionService(), Player.Listener {
 
     override fun onDestroy() {
         saveCurrent()
+        player.detachCast()
         scope.cancel()
+        automation.release()
         runCatching { network.unregisterNetworkCallback(monitor) }
         player.removeListener(this)
         session.release()
-        player.release()
+        decoder.release()
         playingStreams.forEach(app.streams::detached)
         super.onDestroy()
     }

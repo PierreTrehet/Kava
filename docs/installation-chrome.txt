@@ -1,0 +1,17 @@
+Kava pour Chrome sur PC Windows
+
+Il faut Kava 0.5.0 pour Windows x64 et Chrome 116 ou plus récent.
+
+1. Dans Kava, ouvrez Réglages → Chrome et cliquez sur Relier.
+2. Cliquez sur Dossier de l’extension. Vous pouvez aussi extraire tout ce ZIP dans un dossier permanent et utiliser le sous-dossier chrome.
+3. Dans Chrome, ouvrez chrome://extensions et activez le mode développeur.
+4. Cliquez sur Charger l’extension non empaquetée. Sélectionnez un seul dossier, celui qui contient manifest.json.
+5. Épinglez Kava, ouvrez une page et cliquez sur la feuille. Dans Réglages → Chrome sur le PC, cliquez sur Tester.
+
+Si l’extension est déjà installée, gardez le même dossier et actualisez-la dans chrome://extensions après la mise à jour des fichiers.
+
+Pour garder une référence sans télécharger, choisissez Ajouter à la bibliothèque.
+Pour récupérer une copie locale, choisissez Télécharger.
+Pour préparer une sélection pour Android, associez le téléphone dans Réglages → Mes appareils, puis choisissez Ajouter à ma liste mobile dans Chrome.
+
+Le guide docs/chrome.md explique les autorisations par site, les limites et l’installation manuelle en PowerShell. La commande Relier suffit dans la plupart des cas.

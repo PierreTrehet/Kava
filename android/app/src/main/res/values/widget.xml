@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Dernière lecture, playlist épinglée et collage d’un lien sur demande.</string>
+    <string name="widget_title">Reprendre dans Kava</string>
+    <string name="widget_play">Reprendre la lecture</string>
+    <string name="widget_playlist">Choisir une playlist</string>
+    <string name="widget_paste">Coller un lien dans Kava</string>
+    <string name="widget_caption">Kava</string>
+</resources>

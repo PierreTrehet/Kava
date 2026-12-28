@@ -212,6 +212,48 @@ const media = [
 ];
 const rows = indexMedia(media, sourceOf);
 
+test('picker indexes every membership and counts one file once across filters', () => {
+  const all = indexMedia(media, sourceOf, [
+    { id: 'p', itemIds: ['1', '2', '3'] },
+    { id: 't', itemIds: ['4', '2'] },
+    { id: 'second', itemIds: ['2', '2', '5'] }
+  ]);
+  const groups = pickerGroups(all, 'playlist', (row) => row.playlist, 'fr');
+  assert.deepEqual(
+    groups.map(([key]) => key),
+    [NO_COLLECTION, 'p', 'second', 't']
+  );
+  const select = (playlist) =>
+    filterMedia(all, 'all', { ...clearFacets, playlist }, () => true);
+  const subset = select('second');
+  assert.deepEqual(
+    subset.results.map((row) => row.item.id),
+    ['2', '5']
+  );
+  assert.deepEqual(subset.counts.kind, { all: 2, audio: 0, video: 2 });
+  assert.deepEqual(
+    [...select(NO_COLLECTION).results.map((row) => row.item.id)],
+    ['6']
+  );
+  assert.equal(select('').counts.kind.all, media.length);
+  const narrowed = filterMedia(
+    all,
+    'video',
+    { playlist: 't', folder: 'v', source: 'youtube' },
+    () => true
+  );
+  assert.deepEqual(
+    narrowed.results.map((row) => row.item.id),
+    ['2', '4']
+  );
+  assert.deepEqual(Object.fromEntries(narrowed.counts.playlist), {
+    p: 1,
+    t: 2,
+    second: 1
+  });
+  assert.deepEqual(Object.fromEntries(narrowed.counts.source), { youtube: 2 });
+});
+
 test('picker shows only the intersection but keeps the other choices discoverable', () => {
   const { results, counts } = filterMedia(
     rows,

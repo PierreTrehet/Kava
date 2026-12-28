@@ -1,0 +1,140 @@
+.transfer-dialog .retry-summary {
+  display: grid;
+  gap: 6px;
+}
+
+.delivery-options,
+.delivery-profile {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.delivery-options {
+  padding-block: 14px;
+  border-block: 1px solid var(--rule);
+  font-size: 0.96em;
+  overflow-wrap: anywhere;
+}
+.delivery-options .k-button,
+.delivery-destinations .k-field,
+.delivery-profile .k-field {
+  min-height: 36px;
+}
+.delivery-destinations,
+.delivery-editor {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  align-items: end;
+}
+.delivery-destinations > label,
+.delivery-editor > label {
+  font-weight: 650;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.delivery-destinations .k-field,
+.delivery-editor .k-field {
+  width: 100%;
+  min-width: 0;
+  font-weight: 500;
+}
+.delivery-editor {
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--soft);
+}
+.delivery-existing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--green);
+  background: var(--soft);
+  padding: 12px;
+  border-radius: 12px;
+}
+.delivery-existing > span {
+  flex: 1 1 170px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.delivery-existing details {
+  width: 100%;
+}
+.transfer-dialog
+  :is(
+    .delivery-existing summary,
+    .tools-body summary,
+    .tools-body label:has(> input[type='checkbox']),
+    .expert-row label,
+    .panel-text-action,
+    .batch-lines button
+  ) {
+  min-height: 34px;
+  cursor: pointer;
+}
+.transfer-dialog
+  :is(.delivery-options, .tools-body, .expert-row, footer)
+  .k-button,
+.transfer-detail .tools-box .k-button {
+  white-space: normal;
+  height: auto;
+  line-height: 1.35;
+  padding-block: 7px;
+  overflow-wrap: anywhere;
+}
+.transfer-detail .tools-box pre {
+  font-size: 0.93em;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.transfer-dialog .tools-list .k-line > div:first-child {
+  flex-basis: min(160px, 100%);
+}
+.transfer-dialog .tools-body .k-wrap select {
+  max-width: 100%;
+}
+.transfer-dialog [dir='auto'] {
+  unicode-bidi: isolate;
+}
+.transfer-dialog:dir(rtl) .lucide-chevron-first {
+  transform: scaleX(-1);
+}
+.transfer-dialog
+  .delivery-editor:has(input[aria-invalid='true'])
+  [role='alert'] {
+  grid-column: 1/-1;
+}
+.transfer-dialog .batch-lines button:is(:focus-visible, :hover) {
+  outline-color: currentColor;
+}
+.delivery-options [role='alert'] {
+  color: var(--danger);
+}
+.delivery-profile .k-field {
+  flex: 1;
+  min-width: 128px;
+}
+.delivery-options button[aria-pressed='true'] {
+  background: var(--green);
+  color: var(--paper, #fff);
+}
+.k-panel.transfer-dialog:has(.delivery-options) {
+  gap: 12px;
+}
+.k-panel.transfer-dialog:has(.delivery-options) .standard-preview {
+  padding-bottom: 10px;
+}
+.transfer-receipt {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--soft);
+  color: var(--green);
+  border-radius: 14px;
+}

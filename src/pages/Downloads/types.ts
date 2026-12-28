@@ -1,8 +1,10 @@
 import type { MediaFormat } from '@/lib/ipc';
+import type { RetryInfo } from '@/lib/intakeRetry';
 
 export type LicenseLabel = 'Creative Commons' | 'Standard' | 'Unknown';
 
 export interface PlaylistEntrySummary {
+  formats?: MediaFormat[];
   videoId: string;
   audioIssue?: 'music' | 'missing';
   url: string;
@@ -25,6 +27,7 @@ export interface PlaylistSummary {
 }
 
 export interface AnalyzeMeta {
+  retry?: RetryInfo;
   kind: 'single' | 'playlist';
   videoId: string;
   source: string;
@@ -66,6 +69,8 @@ export type DownloadState =
 export interface QueueItem {
   id: string;
   url: string;
+  requestUrl?: string;
+  partSelection?: string;
   meta?: AnalyzeMeta;
   format: DownloadFormat;
   kind: 'audio' | 'video';

@@ -1,3 +1,4 @@
+import { canPlay } from './hybrid.ts';
 import type { LibraryPlaylistDTO as Playlist } from '@/pages/Library/ipc';
 import type { LibraryEntry } from '@/store/libraryStore';
 
@@ -21,6 +22,7 @@ const key = (value: string) =>
 export function indexPlaylists(playlists: Playlist[], items: LibraryEntry[]) {
   // Use the same resolved membership as the collection view, including legacy assignments.
   const groups = new Map<string, LibraryEntry[]>();
+  const byId = new Map(items.map((item) => [item.id, item]));
   for (const item of items) {
     if (!item.playlistId) continue;
     const group = groups.get(item.playlistId);
@@ -28,7 +30,13 @@ export function indexPlaylists(playlists: Playlist[], items: LibraryEntry[]) {
     else groups.set(item.playlistId, [item]);
   }
   return playlists.map((entry) => {
-    const tracks = groups.get(entry.id) ?? [];
+    const members = new Set(entry.itemIds ?? []);
+    const tracks = [
+      ...Array.from(members, (id) => byId.get(id)).filter(
+        (t): t is LibraryEntry => !!t
+      ),
+      ...(groups.get(entry.id) ?? []).filter((t) => !members.has(t.id))
+    ];
     const audio = tracks.filter((t) => t.kind === 'audio').length;
     const video = tracks.length - audio;
     const name = key(entry.name);
@@ -120,5 +128,5 @@ export function playlistLetters(rows: PlaylistResult[]) {
 }
 
 export function playlistQueue(visible: LibraryEntry[]) {
-  return visible.filter((t) => t.path).map((t) => t.id);
+  return visible.filter(canPlay).map((t) => t.id);
 }

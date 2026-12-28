@@ -1,3 +1,5 @@
+import { showDesk } from '@/store/deskStore';
+import { Search as GlobalSearch } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -334,6 +336,13 @@ export function SidebarNav({
       </div>
       <nav id="main-navigation" aria-label={t('workspace.navigation')}>
         <div className="rail-scroll">
+          <NavLink
+            icon={GlobalSearch}
+            collapsed={collapsed}
+            current={false}
+            label={t('manager.searchShort') + ' · Ctrl + K'}
+            onClick={() => showDesk('Rechercher')}
+          />
           <NavLink
             collapsed={collapsed}
             icon={Download}

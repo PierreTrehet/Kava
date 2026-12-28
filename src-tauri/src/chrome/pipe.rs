@@ -1,7 +1,7 @@
 //! Chrome launches the registered Kava executable with redirected stdio.
 // Handle that invocation before opening the database or creating any windows.
 use super::{desktop, Catalog, Request};
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     fs,
     io::{self, Read, Write},
@@ -15,7 +15,7 @@ use tokio::{
     sync::Semaphore,
 };
 
-const ORIGIN: &str = "chrome-extension://lggmppheocpgaofkknaoaaioiegmpgcn/";
+pub(super) const ORIGIN: &str = "chrome-extension://lggmppheocpgaofkknaoaaioiegmpgcn/";
 const LIMIT: usize = 128 * 1024;
 // Allow one bounded base64 image in a response. Chrome requests stay small.
 const REPLY_LIMIT: usize = 768 * 1024;
@@ -25,8 +25,8 @@ const PING: &[u8] = br#"{"action":"ping"}"#;
 static SESSION: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().to_string());
 
 fn pipe_name() -> Option<String> {
-    let dir = dirs::data_local_dir()?.join("Kava/Chrome");
-    let manifest: Value = serde_json::from_slice(&fs::read(dir.join("host.json")).ok()?).ok()?;
+    let dir = super::setup::directory().ok()?;
+    let manifest = super::setup::manifest(&dir.join("host.json"))?;
     if fs::canonicalize(manifest["path"].as_str()?).ok()?
         != std::env::current_exe().ok()?.canonicalize().ok()?
     {
@@ -175,25 +175,49 @@ async fn handle(
     let mut data = vec![0; size];
     pipe.read_exact(&mut data).await?;
     let reply = match serde_json::from_slice::<Request>(&data) {
-        Ok(Request::Ping) => json!({
-            "ok":true, "session":SESSION.as_str(), "mp3Bitrates":crate::media::MP3_BITRATES,
-            "canShow":true, "tray":app.tray_by_id(desktop::TRAY).is_some(),
-            "instagramCollections":true
-        }),
+        Ok(Request::Ping) => {
+            super::setup::ping();
+            json!({
+              "protocol":2,"version":env!("CARGO_PKG_VERSION"),"panel":super::setup::PANEL,
+              "ok":true, "session":SESSION.as_str(), "mp3Bitrates":crate::media::MP3_BITRATES,
+              "canShow":true, "tray":app.tray_by_id(desktop::TRAY).is_some(),
+              "instagramCollections":true, "qualityDetails":true
+            })
+        }
+        Ok(Request::Hello { version }) => super::setup::hello(&version),
+        Ok(Request::Versions {}) => match slots.try_acquire() {
+            Ok(_permit) => super::setup::versions(&app).await,
+            Err(_) => json!({"error":"busy"}),
+        },
         Ok(Request::Show {}) => {
             let shown = tauri::async_runtime::spawn_blocking(move || desktop::show(&app)).await;
             json!({"ok":matches!(shown, Ok(Ok(())))})
         }
-        Ok(Request::Analyze { url }) => match slots.try_acquire() {
-            Ok(_permit) => catalog.analyze(app, &url).await,
+        Ok(Request::Analyze {
+            url,
+            player,
+            players,
+        }) => match slots.try_acquire() {
+            Ok(_permit) => catalog.analyze(app, &url, player, players).await,
             Err(_) => json!({"error":"busy"}),
         },
         Ok(Request::Preview { ticket }) => match slots.try_acquire() {
             Ok(_permit) => json!({"image":catalog.preview(&ticket).await}),
             Err(_) => json!({"error":"busy"}),
         },
-        Ok(Request::Queue { items }) => catalog.submit(app, items).await,
-        Ok(Request::Wake {}) | Err(_) => json!({"error":"invalid"}),
+        Ok(Request::Audition { ticket }) => match slots.try_acquire() {
+            Ok(_permit) => {
+                if let Some(track) = catalog.track(&ticket).await {
+                    json!({"clip":super::motion::audition(&app,&track).await})
+                } else {
+                    json!({"error":"expired"})
+                }
+            }
+            Err(_) => json!({"error":"busy"}),
+        },
+        Ok(Request::Queue { items, destination }) => catalog.submit(app, items, destination).await,
+        Ok(request) => catalog.action(app, request).await,
+        Err(_) => json!({"error":"invalid"}),
     };
     let data = serde_json::to_vec(&reply)?;
     pipe.write_u32_le(data.len() as u32).await?;
@@ -256,13 +280,49 @@ impl Launch {
     }
 }
 
+type Listener = (String, tokio::sync::oneshot::Sender<()>);
+static BOUND: parking_lot::Mutex<Option<Listener>> = parking_lot::Mutex::new(None);
+
+pub(super) fn connected() -> bool {
+    let Some(name) = pipe_name() else {
+        return false;
+    };
+    BOUND
+        .lock()
+        .as_ref()
+        .is_some_and(|(active, stop)| *active == name && !stop.is_closed())
+}
+
+pub(super) fn attach(app: &AppHandle) -> io::Result<()> {
+    if connected() {
+        return Ok(());
+    }
+    let name = pipe_name().ok_or(io::ErrorKind::NotFound)?;
+    let pending = ServerOptions::new()
+        .reject_remote_clients(true)
+        .first_pipe_instance(true)
+        .create(&name)?;
+    listen(app.clone(), name, pending);
+    Ok(())
+}
+
+pub(super) fn disconnect() {
+    BOUND.lock().take();
+}
+
 fn listen(app: AppHandle, name: String, mut pending: NamedPipeServer) {
+    let (stop, mut removed) = tokio::sync::oneshot::channel();
+    *BOUND.lock() = Some((name.clone(), stop));
     tauri::async_runtime::spawn(async move {
         let catalog = Arc::new(Catalog::default());
         let slots = Arc::new(Semaphore::new(3));
         let mut options = ServerOptions::new();
         options.reject_remote_clients(true);
-        while pending.connect().await.is_ok() {
+        loop {
+            tokio::select! {
+                _=&mut removed=>break,
+                result=pending.connect()=>if result.is_err(){break}
+            }
             let Ok(next) = options.first_pipe_instance(false).create(&name) else {
                 break;
             };

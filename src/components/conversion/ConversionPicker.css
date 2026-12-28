@@ -324,3 +324,6 @@
     margin-inline-start: 0;
   }
 }
+.k-panel.conversion-picker footer {
+  flex-wrap: wrap;
+}

@@ -72,24 +72,29 @@ internal fun BackupSheet(model: KavaModel, relink: () -> Unit, dismiss: () -> Un
             val archive = selected
             SectionTitle(if (archive == null) "Playlists et dossiers" else "Vérifier la sauvegarde")
             if (archive == null) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.optionToggle(status.enabled, !busy) { enabled ->
+                        model.action { copies.enable(enabled) }
+                    },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Sauvegarde automatique", style = type(16, 800))
                         Text(
-                            "Enregistre les noms, les chemins des fichiers et l’ordre des titres dans $backupPath sur ce téléphone.",
+                            "Conserve les listes et leur ordre, règles, univers, favoris, reprises, étiquettes et repères dans $backupPath sur ce téléphone.",
                             style = type(14),
                             color = Muted,
                         )
                     }
                     Switch(
                         checked = status.enabled,
-                        onCheckedChange = { enabled -> model.action { copies.enable(enabled) } },
+                        onCheckedChange = null,
                         enabled = !busy,
                         colors = SwitchDefaults.colors(checkedTrackColor = Green),
                     )
                 }
                 Text(
-                    "Kava garde deux copies automatiques. Les fichiers audio et vidéo restent dans leurs dossiers.",
+                    "Deux copies automatiques. Les noms, notes de repères et chemins relatifs sont lisibles dans le JSON. Les médias, accès aux comptes, adresses de liens et images en sont exclus. Si un chemin contient un identifiant sensible, Kava garde une empreinte du chemin et omet le dossier. Relie-le à nouveau après restauration.",
                     Modifier.padding(vertical = 9.dp),
                     style = type(13),
                     color = Muted,
@@ -133,6 +138,7 @@ internal fun BackupSheet(model: KavaModel, relink: () -> Unit, dismiss: () -> Un
                 val folderCount = archive.folders.size
                 Text(
                     listOf(
+                            if (archive.states.isNotEmpty()) countLabel(archive.states.size, "fiche personnelle", "fiches personnelles") else "Sans données de lecture",
                             if (count == 1) "1 playlist" else "$count playlists",
                             if (folderCount == 1) "1 dossier lié" else "$folderCount dossiers liés",
                         )
@@ -160,7 +166,7 @@ internal fun BackupSheet(model: KavaModel, relink: () -> Unit, dismiss: () -> Un
                         color = Muted,
                     )
                 Text(
-                    "Les playlists identiques sont ignorées. En cas de conflit, Kava ajoute une copie et garde ta version. Les titres manquants attendent l’accès à leurs fichiers.",
+                    "Les playlists identiques sont ignorées. Une copie est créée en cas de conflit. Les favoris et repères s’ajoutent, la reprise la plus récente est conservée. Les titres manquants attendent leur dossier ou l’ajout du même lien.",
                     Modifier.padding(vertical = 16.dp),
                     style = type(14),
                     color = Muted,

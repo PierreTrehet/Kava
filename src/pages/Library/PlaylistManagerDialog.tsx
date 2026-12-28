@@ -1,3 +1,5 @@
+import { usePlaylistStore } from '@/store/playlistStore';
+import { PlaylistScope } from '@/components/associations/PlaylistScope';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import * as Dialog from '@radix-ui/react-dialog';
 import { MediaArtwork } from '@/components/media/MediaArtwork';
@@ -9,7 +11,6 @@ import {
   Check,
   ListMusic,
   ListPlus,
-  AlertCircle,
   ChevronDown,
   Search,
   Pencil,
@@ -54,10 +55,18 @@ export function PlaylistManagerDialog({
         )
       : items;
   }, [items, query]);
-  const moves =
-    ids.size > 0 && items.some((item) => ids.has(item.id) && item.playlistId);
+  const [move, setMove] = useState(false);
+  const playlists = usePlaylistStore((s) => s.playlists);
+  const others = useMemo(
+    () =>
+      !ids.size
+        ? []
+        : playlists.filter((list) => list.itemIds.some((id) => ids.has(id))),
+    [playlists, ids]
+  );
   const include = selection.length > 0 && selection.every((id) => ids.has(id));
-  const setChosen = (keys: string[], value: boolean) =>
+  const setChosen = (keys: string[], value: boolean) => {
+    setMove(false);
     setIds((prev) => {
       const next = new Set(prev);
       for (const id of keys)
@@ -65,6 +74,7 @@ export function PlaylistManagerDialog({
         else next.delete(id);
       return next;
     });
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const remove = Boolean(editor?.remove);
@@ -88,7 +98,7 @@ export function PlaylistManagerDialog({
             ? { action: 'delete', id: editor.entry.id }
             : { action: 'rename', id: editor.entry.id, name: name.trim() }
           : {
-              action: 'create',
+              action: others.length && move ? 'create' : 'collect',
               name: name.trim(),
               ids: [...ids]
             }
@@ -175,7 +185,7 @@ export function PlaylistManagerDialog({
                   onChange={(e) => setChosen(selection, e.target.checked)}
                   disabled={busy}
                 />
-                {t('manager.moveIntoList', { count: selection.length })}
+                {t('desk.includeSelection', { count: selection.length })}
               </label>
             )}
             {!editor && items.length > 0 && (
@@ -290,20 +300,21 @@ export function PlaylistManagerDialog({
                 )}
               </section>
             )}
-            {!editor && (
-              <div className="playlist-feedback" role="status">
-                {moves ? (
-                  <span>
-                    <AlertCircle aria-hidden />
-                    {t('panels.reassign')}
-                  </span>
-                ) : !ids.size ? (
-                  t('panels.emptyPlaylist')
-                ) : (
-                  t('workspace.playlistHelp')
-                )}
-              </div>
-            )}
+            {!editor &&
+              (others.length ? (
+                <PlaylistScope
+                  others={others}
+                  busy={busy}
+                  moving={move}
+                  onMove={setMove}
+                />
+              ) : (
+                <div className="playlist-feedback" role="status">
+                  {!ids.size
+                    ? t('panels.emptyPlaylist')
+                    : t('workspace.playlistHelp')}
+                </div>
+              ))}
             {error && (
               <p role="alert" className="text-coral">
                 {t('manager.saveFailed')}

@@ -25,56 +25,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.core.content.edit
-
-@Composable
-fun BatchDialog(model: KavaModel, initial: String) {
-    var input by rememberSaveable(initial) { mutableStateOf(initial) }
-    val rows =
-        remember(input) {
-            input.lineSequence().map(String::trim).filter(String::isNotBlank).toList()
-        }
-    val links = remember(rows) { rows.mapNotNull(Links::normalize).distinctBy(Links::key) }
-    val skipped = rows.size - links.size
-    val tooMany = links.size > Links.MAX_BATCH
-    KavaSheet({ model.batch = null }) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            SectionTitle("Plusieurs liens") {
-                ActionIcon(Icons.Outlined.Close, "Fermer") { model.batch = null }
-            }
-            Text(
-                "Un lien par ligne, jusqu’à ${Links.MAX_BATCH} titres. Pour sélectionner une playlist, ouvre son lien seul.",
-                style = type(14),
-                color = Muted,
-            )
-            Spacer(Modifier.height(14.dp))
-            OutlinedTextField(
-                input,
-                { input = it.take(512 * 1024) },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 4,
-                maxLines = 8,
-                placeholder = { Text("https://…") },
-                shape = Round,
-                textStyle = type(14),
-            )
-            Text(
-                "${links.size} sur ${Links.MAX_BATCH}" +
-                    if (skipped > 0) " · $skipped doublon(s) ou lien(s) invalide(s)" else "",
-                style = type(13, 650),
-                color = if (tooMany || skipped > 0) Danger else Muted,
-                modifier = Modifier.padding(vertical = 10.dp),
-            )
-            MainButton(
-                "Choisir le format",
-                enabled = links.isNotEmpty() && !tooMany,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                model.confirmBatch(input)
-            }
-        }
-    }
-}
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun KindSelector(
@@ -211,9 +168,10 @@ fun PreviewSheet(
     val single = !preview.playlist && preview.items.size == 1
     val first = preview.items.firstOrNull()
     val story = Links.instagramStory(model.link) || Links.instagramCollection(model.link)
-    var kind by rememberSaveable(model.link) { mutableStateOf(preview.defaultKind(model.link, options.kind)) }
-    var quality by rememberSaveable { mutableStateOf(options.quality) }
-    var ext by rememberSaveable { mutableStateOf(options.audioExt) }
+    val retry = model.retryItem
+    var kind by rememberSaveable(model.link) { mutableStateOf(retry?.kind ?: preview.defaultKind(model.link, options.kind)) }
+    var quality by rememberSaveable { mutableStateOf(retry?.quality ?: options.quality) }
+    var ext by rememberSaveable { mutableStateOf(retry?.audioExt ?: options.audioExt) }
     var expert by rememberSaveable { mutableStateOf(false) }
     val audio = remember(preview) { preview.tracks.filter { it.audio && !it.video } }
     val video = remember(preview, story) {
@@ -224,7 +182,7 @@ fun PreviewSheet(
     var audioId by rememberSaveable { mutableStateOf(audioChoices.firstOrNull()?.id.orEmpty()) }
     val selectedVideo = video.find { it.id == videoId }
     val pair = selectedVideo?.audio == false && audio.isNotEmpty()
-    var folder by rememberSaveable { mutableStateOf(options.folder) }
+    var folder by rememberSaveable { mutableStateOf(retry?.folder ?: options.folder) }
     var classify by rememberSaveable { mutableStateOf(false) }
     val suggested = remember(preview.sourceKey, lists) { preview.defaultPlaylist(lists) }
     var automatic by rememberSaveable(preview.sourceKey) { mutableStateOf(suggested != null) }
@@ -244,9 +202,22 @@ fun PreviewSheet(
     }
     val picked = remember(selected, available) { selected.toSet().intersect(available) }
     val count = picked.size
-    val duplicate =
-        single &&
-            all.any { it.ready && it.kind == kind && Links.key(it.url) == Links.key(first!!.url) }
+    val members by model.members.collectAsStateWithLifecycle()
+    val collection = remember(preview, suggested, automatic, kind, all, members, lists) {
+        if (automatic && suggested != null && lists.any { it.id == suggested.id })
+            preview.collectionReview(suggested, kind, all, members) else null
+    }
+    var compare by rememberSaveable { mutableStateOf(false) }
+    val existing = remember(all, kind, preview.items) {
+        reusableCopies(all.filter { it.kind == kind }).apply { matchReorderedParts(preview.items, kind) }
+    }
+    val duplicates = remember(preview.items, existing, kind) {
+        preview.items.mapNotNull { item ->
+            item.identity(kind)?.let(existing::get)?.let { item.index to it }
+        }.toMap()
+    }
+    val duplicate = if (retry == null) duplicates.selectedCopy(picked) else null
+    var newEdition by rememberSaveable(model.link, kind, duplicate?.id) { mutableStateOf(false) }
     val notify = rememberNotificationRequest()
     val choice =
         DownloadChoice(
@@ -257,17 +228,39 @@ fun PreviewSheet(
             if (expert && (kind == Kind.AUDIO || pair)) audioId else "",
         )
     val plan = remember(preview, choice) { preview.streamPlan(choice) }
-    val canSave = count > 0 && !model.saving && (!newList || name.isNotBlank())
+    val downloadPlan = remember(preview, choice) { preview.downloadPlan(choice) }
+    val chosen = remember(picked, preview, choice, downloadPlan) {
+        preview.items.filter { it.index in picked }.map { it.withPlan(downloadPlan, choice) }
+    }
+    val canLink = remember(chosen, kind) { chosen.all { it.identity(kind) != null } }
+    val estimate = remember(chosen, duplicates, newEdition, plan, choice) {
+        val pending = chosen.filter { newEdition || duplicates[it.index]?.availableLocally != true }
+        estimateTransfer(if (plan == null) pending else pending.map { item ->
+            val streamed = item.withPlan(plan, choice)
+            streamed.copy(estimatedBytes = maxOf(streamed.estimatedBytes, item.estimatedBytes))
+        })
+    }
+    val free by produceState(-1L) {
+        value = withContext(Dispatchers.IO) { model.app.filesDir.freeForWork.takeIf { it > 0 } ?: -1L }
+    }
+    val fits = !estimate.insufficient(free)
+    val confirmed = count > 0 && !model.saving && (!newList || name.isNotBlank())
+    val durablePlayers = remember(chosen) { chosen.none { it.sourcePart.isHtml5Key && Links.stable(it.url) == null } }
+    val canSave = confirmed && fits && durablePlayers && (duplicate == null || newEdition)
     val watch = if (kind == Kind.VIDEO) "Regarder" else "Écouter"
     val storyVideo = story && kind == Kind.VIDEO
-    fun start(play: Boolean, keep: Boolean) {
-        if (keep) notify()
+    fun start(play: Boolean, keep: Boolean, linkOnly: Boolean = false) {
+        if (keep && !linkOnly) notify()
         val list =
             if (automatic) suggested
             else if (newList && name.isNotBlank()) Playlist(name = name.playlistName())
             else lists.find { it.id == selectedList }
+        if (linkOnly) {
+            model.saveOnline(chosen, choice, folder, list, newList, automatic)
+            return
+        }
         model.enqueue(
-            preview.items.filter { it.index in picked },
+            if (play && plan != null) chosen.map { it.withPlan(plan, choice) } else chosen,
             choice,
             folder,
             list,
@@ -275,6 +268,7 @@ fun PreviewSheet(
             if (play) plan else null,
             keep,
             automatic = automatic,
+            newEdition = newEdition,
         )
     }
     val focus = androidx.compose.ui.platform.LocalFocusManager.current
@@ -296,7 +290,7 @@ fun PreviewSheet(
                         )
                         .joinToString(" · ")
                 else "$count sur ${preview.items.size} sélectionnés",
-                Modifier.weight(1f),
+                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             )
             ActionIcon(
                 Icons.Outlined.Close,
@@ -312,6 +306,23 @@ fun PreviewSheet(
         ) {
             item {
                 if (Links.instagramStory(model.link) && !model.saving) StoryScope(model)
+                if (retry == null && !story)
+                    ProfileChoices(model, preview, lists,
+                        TransferProfile("", kind, quality, ext, folder, selectedList.orEmpty(), true)) { profile ->
+                        kind = profile.kind
+                        quality = profile.quality
+                        ext = profile.ext
+                        folder = profile.folder
+                        automatic = false
+                        newList = false
+                        selectedList = profile.playlistId.takeIf { it.isNotBlank() }
+                        val pinned = profile.pinned(preview)
+                        expert = pinned != null
+                        if (pinned != null) {
+                            if (pinned.videoTrack.isNotBlank()) videoId = pinned.videoTrack
+                            if (pinned.audioTrack.isNotBlank()) audioId = pinned.audioTrack
+                        }
+                    }
                 SectionTitle("Format") {
                     if (single && preview.tracks.isNotEmpty())
                         TextAction(
@@ -323,8 +334,8 @@ fun PreviewSheet(
                 }
                 KindSelector(
                     kind,
-                    preview.allowsVideo,
-                    preview.allowsAudio && available.isNotEmpty(),
+                    preview.allowsVideo && retry?.kind != Kind.AUDIO,
+                    preview.allowsAudio && available.isNotEmpty() && retry?.kind != Kind.VIDEO,
                     if (story && available.isNotEmpty()) "MP4 avec son" else Kind.VIDEO.label,
                 ) { kind = it }
                 if (excluded > 0)
@@ -354,13 +365,44 @@ fun PreviewSheet(
                     SectionTitle(if (kind == Kind.AUDIO) "Débit audio" else "Qualité")
                     QualitySelector(kind, quality) { quality = it }
                 }
-                if (duplicate)
-                    Text(
-                        "Ce titre est déjà dans ta bibliothèque. Un téléchargement créera une nouvelle copie.",
-                        Modifier.padding(top = 10.dp),
-                        style = type(13, 650),
-                        color = Danger,
-                    )
+                if (single && first != null) {
+                    val protocol = plan?.primary?.stream?.type?.label
+                    val transferable = first.withPlan(downloadPlan, choice)
+                    val playback = first.withPlan(plan, choice)
+                    val different = plan != null && plan.tracks.map { it.id } != downloadPlan?.tracks?.map { it.id }
+                    val qualityText = qualityDescription(choice, transferable)
+                    Text(if (different) "Téléchargement · $qualityText" else listOfNotNull(protocol, qualityText).joinToString(" · "),
+                        Modifier.padding(top = 10.dp), style = type(13, 650), color = Green)
+                    if (different) Text("Lecture · " + qualityDescription(choice, playback),
+                        style = type(13), color = Muted)
+                    if (!expert && kind == Kind.VIDEO && quality.height > 0 && transferable.sourceHeight > quality.height)
+                        Text("La plus petite vidéo disponible dépasse ta cible.", style = type(13, 650), color = Danger)
+                    if (plan?.adaptive == true)
+                        Text("La conservation hors ligne utilise un transfert distinct.", style = type(13), color = Muted)
+                }
+                if (duplicate != null) {
+                    SectionTitle("Déjà sur ce téléphone")
+                    SheetAction(Icons.Outlined.PlayCircle, "Lire ma copie", duplicate.detail) {
+                        model.dismissPreview()
+                        model.playFromLibrary(duplicate)
+                    }
+                    SheetAction(Icons.AutoMirrored.Outlined.PlaylistAdd, "Classer la copie", duplicate.title) {
+                        model.dismissPreview()
+                        model.showPlaylistChoices = true
+                        model.menu = duplicate
+                    }
+                    Row(Modifier.fillMaxWidth().clickable { newEdition = !newEdition },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(newEdition, { newEdition = it })
+                        Text("Autre version · créer un nouveau fichier", style = type(14, 700))
+                    }
+                } else if (picked.singleOrNull()?.let(duplicates::containsKey) == true && retry == null) {
+                    Text("Le téléchargement complétera la fiche en ligne.", style = type(13, 650), color = Green)
+                }
+                if (retry != null)
+                    Text("Seul ce titre sera relancé. Les playlists actuelles restent associées.", style = type(13), color = Green)
+                Text(estimate.summary(free), Modifier.padding(top = 8.dp), style = type(13), color = if (fits) Muted else Danger)
+                if (!fits) Text("Espace insuffisant. Réduis la qualité ou la sélection.", style = type(13, 650), color = Danger)
                 if (!preview.allowsAudio && !expert)
                     Text(
                         "La source ne propose pas de piste audio.",
@@ -432,7 +474,7 @@ fun PreviewSheet(
                             newList = true
                             selectedList = null
                         }
-                        lists.forEach { list ->
+                        lists.filter { it.rule.isBlank() }.forEach { list ->
                             PillChoice(list.name, !newList && list.id == selectedList) {
                                 automatic = false
                                 newList = false
@@ -450,6 +492,12 @@ fun PreviewSheet(
                             singleLine = true,
                         )
                 }
+                if (retry == null && duplicate == null && confirmed) {
+                    if (canLink) SheetAction(Icons.Outlined.BookmarkAdd, "Ajouter à la bibliothèque",
+                        "Conserver le lien et le classement, sans télécharger") {
+                        start(play = false, keep = false, linkOnly = true)
+                    } else Text(TEMPORARY_LINK, style = type(13), color = Muted)
+                }
                 if (preview.skipped > 0)
                     Text(
                         "Éléments ignorés ou indisponibles · ${preview.skipped}",
@@ -458,6 +506,31 @@ fun PreviewSheet(
                     )
                 if (!single) {
                     HorizontalDivider(color = Rule)
+                    if (collection != null) {
+                        Text("Dans la playlist · " + collection.present.size +
+                            "    Nouveautés · " + collection.additions.size, style = type(14, 700), color = Green)
+                        if (!collection.complete)
+                            Text("Charge la suite pour comparer toute la collection.", style = type(13), color = Muted)
+                        if (collection.absent.isNotEmpty()) {
+                            TextAction((if (compare) "Masquer" else "Voir") + " les anciens titres · " +
+                                collection.absent.size) { compare = !compare }
+                            if (compare) Text(
+                                "Ces titres restent dans Kava. La source ne les propose plus dans les résultats accessibles.\n" +
+                                    collection.absent.take(20).joinToString("\n") { "• " + it.title } +
+                                    if (collection.absent.size > 20) "\n… et " + (collection.absent.size - 20) + " autres" else "",
+                                style = type(13), color = Muted)
+                        }
+                        if (collection.additions.isNotEmpty())
+                            TextAction("Sélectionner les nouveautés") {
+                                selected = collection.additions.toIntArray()
+                            }
+                    } else if (duplicates.isNotEmpty()) {
+                        Text(countLabel(duplicates.size, "titre déjà connu", "titres déjà connus") +
+                            " · les copies existantes seront réutilisées.", style = type(13), color = Green)
+                        TextAction("Sélectionner les nouveautés") {
+                            selected = (available - duplicates.keys).toIntArray()
+                        }
+                    }
                     SectionTitle("Titres") {
                         val checked = picked.size == available.size
                         if (available.isNotEmpty()) {
@@ -490,7 +563,12 @@ fun PreviewSheet(
                         }
                         ItemText(
                             candidate.title,
-                            candidate.audioIssue?.label ?: candidate.creator.ifBlank { Links.source(candidate.url) },
+                            candidate.audioIssue?.label ?: when {
+                                collection?.present?.contains(candidate.index) == true -> "Déjà dans la playlist"
+                                duplicates[candidate.index]?.availableLocally == true -> "Sur ce téléphone"
+                                duplicates[candidate.index] != null -> "Déjà en ligne"
+                                else -> candidate.creator.ifBlank { Links.source(candidate.url) }
+                            },
                             Modifier.weight(1f),
                         )
                     }
@@ -519,6 +597,14 @@ fun PreviewSheet(
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 Text("Préparation…", Modifier.padding(start = 12.dp), style = type(14, 700))
             }
+        } else if (duplicate != null && !newEdition) {
+            MainButton("Lire ma copie", Icons.Outlined.PlayCircle, modifier = Modifier.fillMaxWidth()) {
+                model.dismissPreview()
+                model.playFromLibrary(duplicate)
+            }
+        } else if (retry != null) {
+            MainButton("Réessayer avec ces réglages", Icons.Outlined.Refresh, enabled = canSave,
+                modifier = Modifier.fillMaxWidth()) { start(false, true) }
         } else if (plan != null) {
             HorizontalDivider(color = Rule)
             Row(

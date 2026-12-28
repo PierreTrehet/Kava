@@ -106,6 +106,29 @@ class EngineDeviceTest {
     }
 
     @Test
+    fun movedEpisodeCannotReplaceTheRequestedOneAtItsOldIndex() = runBlocking {
+        withPodcast { host ->
+            val folder = File(context.cacheDir, "post-edition-" + UUID.randomUUID())
+            val source = Candidate("$host/episodes.xml", "Second", playlistIndex = 1, sourcePart = "b")
+            val choice = DownloadChoice(Kind.AUDIO, Quality.LOW, "m4a")
+            try {
+                // The old position now holds 'a'. The extractor must neither play it nor accept a
+                // completed file for the saved 'b' card, even when both waveforms are identical.
+                assertTrue(runCatching { engine.analyzeItem(source) }.isFailure)
+                assertTrue(runCatching { engine.download(source, choice, folder) {} }.isFailure)
+                assertTrue(folder.listFiles().orEmpty().none { it.extension == "m4a" })
+                val corrected = source.copy(playlistIndex = 2)
+                val selected = engine.analyzeItem(corrected).items.single()
+                assertEquals("b", selected.sourcePart)
+                val (copy, _) = engine.download(selected, choice, folder) {}
+                assertTrue(copy.isFile && copy.length() > 0L)
+            } finally {
+                folder.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
     fun selectSecondEpisodeAndPublishToMusic() = runBlocking {
         withPodcast { host ->
             val app = context.applicationContext as Kava

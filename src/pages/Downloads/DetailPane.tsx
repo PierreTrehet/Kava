@@ -1,3 +1,4 @@
+import { TransferReport } from './TransferReport';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
@@ -133,6 +134,7 @@ export default function DetailPane({ item, onClose, actions }: Props) {
                 )}
               </div>
             </section>
+            <TransferReport item={item} onClose={onClose} />
             <dl className="transfer-facts">
               {facts.map(([label, value]) =>
                 value ? (

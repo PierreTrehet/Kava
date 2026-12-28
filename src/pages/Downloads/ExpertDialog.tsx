@@ -18,6 +18,8 @@ import { hasUnconfirmedAudio } from './videoPlan';
 
 type Props = {
   scope?: React.ReactNode;
+  options?: React.ReactNode;
+  blocked?: boolean;
   meta: AnalyzeMeta;
   progressive: MediaFormat[];
   adaptive: MediaFormat[];
@@ -37,6 +39,8 @@ type Props = {
 };
 export default function ExpertDialog({
   scope,
+  options,
+  blocked,
   meta,
   progressive,
   adaptive,
@@ -77,9 +81,10 @@ export default function ExpertDialog({
       ].join('  ·  ')}
     >
       {scope}
+      {options}
       <PlatformSignal url={meta.url} brief />
       <div className="k-wrap">
-        <strong>
+        <strong role="status" aria-atomic="true">
           {t('downloads.playlist.modal.selectionCount', {
             selected: count,
             total
@@ -102,7 +107,10 @@ export default function ExpertDialog({
         <button
           className="k-button primary ms-auto"
           disabled={
-            busy || !count || Object.keys(selected).some((id) => !plans[id])
+            busy ||
+            blocked ||
+            !count ||
+            Object.keys(selected).some((id) => !plans[id])
           }
           onClick={onDownloadAll}
         >
@@ -204,9 +212,9 @@ export default function ExpertDialog({
                       <button
                         type="button"
                         className="k-button"
-                        disabled={busy || !plan}
+                        disabled={busy || !plan || blocked}
                         onClick={() => {
-                          if (plan) onDownload(plan);
+                          if (plan && !blocked) onDownload(plan);
                         }}
                       >
                         <Download />

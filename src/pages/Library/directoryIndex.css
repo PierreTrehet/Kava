@@ -1,0 +1,80 @@
+.catalog-index {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.catalog-summary {
+  display: flex;
+  gap: 8px 24px;
+  align-items: center;
+  flex-wrap: wrap;
+  background: var(--soft);
+  border-radius: 14px;
+  padding: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.catalog-summary span:last-child {
+  margin-inline-start: auto;
+}
+.catalog-folder {
+  display: grid;
+  gap: 5px;
+  border-bottom: 1px solid var(--rule);
+  padding: 15px 0;
+}
+.catalog-folder .k-line > div {
+  flex: 1 1 min(100%, 216px);
+}
+.catalog-folder h4 {
+  font-weight: 670;
+  min-width: 0;
+}
+.catalog-folder .k-muted {
+  font-size: 0.92em;
+}
+.catalog-folder .catalog-path {
+  margin-block-end: 5px;
+  overflow-wrap: anywhere;
+}
+.catalog-state {
+  align-items: center;
+  display: inline-flex;
+  gap: 6px;
+  font-size: 0.93em;
+  font-weight: 630;
+}
+.catalog-folder[data-state='ready'] .catalog-state {
+  color: var(--ink);
+}
+.catalog-issue {
+  background: #fff3e1;
+  color: #6d3216;
+  padding: 8px 10px;
+  border-radius: 9px;
+  margin-block-end: 6px;
+}
+.catalog-notice:empty {
+  display: none;
+}
+@media (max-width: 550px) {
+  .catalog-summary span:last-child {
+    margin-inline-start: 0;
+  }
+}
+
+.catalog-folder .k-line {
+  flex-wrap: wrap;
+}
+.catalog-folder :is(bdi, .catalog-state, .k-button) {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.catalog-folder .k-button {
+  min-height: 36px;
+  white-space: normal;
+}
+.catalog-folder :is(button, input):focus-visible,
+.catalog-index input:focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}

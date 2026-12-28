@@ -46,12 +46,7 @@ export const initialFilters: Filters = {
   format: 'all'
 };
 
-function formatOf(entry: LibraryEntry) {
-  return (
-    entry.path.split('.').pop()?.toLowerCase() ||
-    (entry.kind === 'audio' ? 'mp3' : 'mp4')
-  );
-}
+import { formatOf } from '@/lib/curation';
 export function byCollection(items: LibraryEntry[], filters: Filters) {
   const {
     activeFolderId: folder,
@@ -61,9 +56,17 @@ export function byCollection(items: LibraryEntry[], filters: Filters) {
   } = filters;
   if (!playlist && folder === 'all' && format === 'all' && source === 'all')
     return items;
+  const memberIds = playlist
+    ? new Set(
+        usePlaylistStore.getState().playlists.find((p) => p.id === playlist)
+          ?.itemIds
+      )
+    : null;
   return items.filter(
     (entry) =>
-      (!playlist || entry.playlistId === playlist) &&
+      (!playlist ||
+        entry.playlistId === playlist ||
+        memberIds?.has(entry.id)) &&
       (folder === 'all' ||
         (folder === '__none' ? !entry.folderId : entry.folderId === folder)) &&
       (format === 'all' || formatOf(entry) === format) &&
@@ -109,6 +112,7 @@ export function LibraryFilters({
   started,
   favorites,
   onClose,
+  onSave,
   onApply
 }: {
   value: Filters;
@@ -118,6 +122,7 @@ export function LibraryFilters({
   started: Map<string, number>;
   favorites: Set<string>;
   onClose: () => void;
+  onSave: (filters: Filters) => void;
   onApply: (filters: Filters) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -280,6 +285,13 @@ export function LibraryFilters({
             </div>
           </div>
           <footer>
+            <button
+              className="k-button"
+              type="button"
+              onClick={() => onSave(draft)}
+            >
+              {t('desk.saveView')}
+            </button>
             <button
               className="k-button soft"
               onClick={() => setDraft(initialFilters)}

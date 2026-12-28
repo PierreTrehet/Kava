@@ -15,6 +15,8 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,15 +24,18 @@ import kotlinx.coroutines.flow.collectLatest
 
 @Composable
 fun MobileApp(model: KavaModel) {
-    val media by model.media.collectAsStateWithLifecycle()
+    val shelf by model.shelf.collectAsStateWithLifecycle()
+    val media = shelf.all
     val playlists by model.playlists.collectAsStateWithLifecycle()
     val members by model.members.collectAsStateWithLifecycle()
     val options by model.app.options.collectAsStateWithLifecycle()
-    val library = remember(media) { media.filter { it.ready }.sortedByDescending { it.completed } }
+    val nearby by model.app.nearby.media.collectAsStateWithLifecycle()
+    val library = shelf.library
     val currentId =
         remember(model.player, model.playerVersion) { model.player?.currentMediaItem?.mediaId }
     val stream = currentId?.let { model.app.streams.sessions[it] }
-    val current = media.find { it.id == currentId && (it.ready || it.progressive) } ?: stream?.media
+    val current = currentId?.let(shelf.byId::get)?.takeIf { it.inLibrary || it.progressive } ?: stream?.media
+        ?: nearby.firstOrNull { it.id == currentId }
     val notices = remember { SnackbarHostState() }
     LaunchedEffect(model) {
         model.messages.collectLatest {
@@ -40,7 +45,7 @@ fun MobileApp(model: KavaModel) {
     }
 
     val state = rememberSaveableStateHolder()
-    val full = model.expanded && current != null
+    val full = (model.expanded || model.inPicture) && current != null
     BackHandler(model.page != Page.DOWNLOADS || full) {
         when {
             full -> model.expanded = false
@@ -51,7 +56,7 @@ fun MobileApp(model: KavaModel) {
     }
     Box(Modifier.fillMaxSize().background(Paper)) {
         if (full) {
-            PlayerScreen(model, current, library)
+            PlayerScreen(model, current, remember(library, nearby) { if (nearby.isEmpty()) library else library + nearby })
         } else {
             Column(
                 Modifier.fillMaxSize()
@@ -67,8 +72,9 @@ fun MobileApp(model: KavaModel) {
                 Box(Modifier.weight(1f)) {
                     state.SaveableStateProvider(model.page.name) {
                         when (model.page) {
-                            Page.DOWNLOADS -> Downloads(model, media.filterNot { it.hidden })
-                            Page.LIBRARY -> Library(model, library, options, playlists, members)
+                            Page.DOWNLOADS -> Downloads(model, shelf.transfers)
+                            Page.LIBRARY -> if (model.resumeHome) ResumeHome(model, library)
+                                else Library(model, shelf, options, playlists, members)
                             Page.PLAYLISTS -> Playlists(model, media)
                             Page.SETTINGS -> Settings(model, options, library)
                         }
@@ -79,7 +85,7 @@ fun MobileApp(model: KavaModel) {
                     if (current != null) MiniPlayer(model, current)
                     if (model.selecting)
                         Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
-                    else Navigation(model, media.count { it.active || it.phase == Phase.SAVING })
+                    else Navigation(model, shelf.active)
                 }
             }
         }
@@ -93,8 +99,11 @@ fun MobileApp(model: KavaModel) {
             Snackbar(it, containerColor = Ink, contentColor = Cream, actionColor = Gold)
         }
     }
+    if (model.inPicture) return
+    NearbyHost(model, model.app.nearby)
+    if (model.globalSearch) GlobalSearch(model, media) { model.globalSearch = false }
     model.menu?.let { item ->
-        val latest = media.firstOrNull { it.id == item.id } ?: item
+        val latest = shelf.byId[item.id] ?: item
         MediaMenu(model, latest, playlists, members)
     }
     model.batch?.let { BatchDialog(model, it) }
@@ -117,13 +126,14 @@ private fun Navigation(model: KavaModel, active: Int) {
             val selected = page == model.page
             val label =
                 when {
-                    width < 250.dp -> listOf("File", "Médias", "Listes", "Options")[index]
+                    width < 250.dp -> listOf("Transferts", "Médias", "Listes", "Options")[index]
                     width < 319.dp && page == Page.LIBRARY -> "Médias"
                     else -> page.label
                 }
             NavigationBarItem(
                 selected,
                 onClick = {
+                    if (page == Page.LIBRARY) model.resumeHome = false
                     if (page == Page.PLAYLISTS && selected) model.selectedPlaylist = null
                     model.page = page
                 },
@@ -144,7 +154,8 @@ private fun Navigation(model: KavaModel, active: Int) {
                         label,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        style = type(11, if (selected) 800 else 650),
+                        modifier = Modifier.clearAndSetSemantics { contentDescription = page.label },
+                        style = type(if (width < 250.dp) 10 else 11, if (selected) 800 else 650),
                     )
                 },
                 colors =

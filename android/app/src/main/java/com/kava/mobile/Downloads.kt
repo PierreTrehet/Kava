@@ -16,7 +16,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAdd
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -48,6 +50,7 @@ fun Downloads(model: KavaModel, all: List<Media>) {
     var filter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var inbox by rememberSaveable { mutableStateOf(false) }
     var controls by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val running by model.transfers.progress.collectAsStateWithLifecycle()
@@ -73,9 +76,13 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                                 else -> 2
                             }
                         }
-                        .thenBy { if (it.active) it.created else -it.created }
+                        .thenBy { if (it.active || it.scheduled) it.queueRank.takeIf { rank -> rank != 0L } ?: it.created else -it.created }
                 )
         }
+    val latestBatch = remember(sorted) {
+        sorted.groupBy(Media::created).filterValues { it.size > 1 }.maxByOrNull { it.key }
+            ?.value?.let(::qualityExceptions)?.takeIf { it.files > 0 && it.summary.isNotEmpty() }
+    }
     BackHandler(searching || model.analyzing || model.link.isNotBlank()) {
         if (searching) {
             searching = false
@@ -98,7 +105,7 @@ fun Downloads(model: KavaModel, all: List<Media>) {
     ) {
         item(key = "header") {
             Header(
-                "Téléchargements",
+                "Transferts",
                 actions = {
                     TextButton(
                         onClick = {
@@ -127,6 +134,12 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                 LinkField(model)
             }
         }
+        if (model.batchRemainder != null && model.preview == null)
+            item {
+                Box(Modifier.padding(horizontal = 18.dp)) {
+                    TextAction("Vérifier le groupe suivant", Icons.AutoMirrored.Outlined.PlaylistPlay, onClick = model::showFollowingBatch)
+                }
+            }
         if (Links.instagramStory(model.link) && model.preview == null)
             item {
                 Box(Modifier.padding(horizontal = 12.dp)) { StoryScope(model) }
@@ -158,6 +171,7 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                         .padding(start = 14.dp, end = 12.dp, top = 12.dp)
                 ) {
                     Text(model.analysisError, color = Danger, style = type(14, 650))
+                    ErrorActions(model, "Analyse", model.analysisError)
                     val link = Links.normalize(model.link)
                     if (link != null && Links.instagramMedia(link) &&
                         model.analysisError !in listOf(STORY_NO_SOUND, STORY_MUSIC))
@@ -186,17 +200,22 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                     )
                     .padding(start = 18.dp, end = 14.dp, top = 12.dp)
             ) {
-                SectionTitle("File d’attente") {
+                SectionTitle("Transferts") {
+                    ActionIcon(Icons.Outlined.RssFeed, "Podcasts et chaînes") { inbox = true }
                     if (all.isNotEmpty()) {
-                        ActionIcon(Icons.Outlined.Search, "Rechercher dans la file") {
+                        ActionIcon(Icons.Outlined.Search, "Rechercher dans les transferts") {
                             searching = !searching
                             query = ""
                         }
-                        ActionIcon(Icons.Outlined.MoreHoriz, "Gérer la file") { controls = true }
+                        ActionIcon(Icons.Outlined.MoreHoriz, "Gérer les transferts") { controls = true }
                     }
                 }
+                if (searching) TextAction("Chercher partout", Icons.AutoMirrored.Outlined.ManageSearch) {
+                    model.searchEverywhere = query
+                    model.globalSearch = true
+                }
                 if (searching)
-                    SearchField(query, "Rechercher dans la file", { query = it }) {
+                    SearchField(query, "Rechercher dans les transferts", { query = it }) {
                         query = ""
                         searching = false
                     }
@@ -209,12 +228,16 @@ fun Downloads(model: KavaModel, all: List<Media>) {
                         }
                     }
                 else HorizontalDivider(color = Rule)
+                if (latestBatch != null) Text(
+                    "Dernier lot · " + countLabel(latestBatch.files, "fichier vérifié", "fichiers vérifiés") +
+                        "\n" + latestBatch.summary, style = type(13, 650), color = Muted,
+                    modifier = Modifier.padding(vertical = 8.dp))
             }
         }
         if (all.isEmpty() && !model.analyzing && model.analysisError.isBlank())
             item {
                 Hint(
-                    "Ta file est vide",
+                    "Aucun transfert",
                     "Colle un lien ci-dessus ou utilise « Partager » depuis une autre application et choisis Kava.",
                     Icons.Outlined.FileDownload,
                 )
@@ -223,7 +246,7 @@ fun Downloads(model: KavaModel, all: List<Media>) {
             item {
                 Hint(
                     "Aucun transfert",
-                    "Essaie une autre recherche ou affiche toute la file.",
+                    "Essaie une autre recherche ou affiche tous les transferts.",
                     Icons.Outlined.SearchOff,
                 ) {
                     TextAction("Afficher tout") {
@@ -236,12 +259,13 @@ fun Downloads(model: KavaModel, all: List<Media>) {
             TransferRow(media, running?.takeIf { it.id == media.id }?.progress, model)
         }
     }
+    if (inbox) FeedInbox(model) { inbox = false }
     if (controls) {
         KavaSheet({ controls = false }) {
-            SectionTitle("Gérer la file")
+            SectionTitle("Gérer les transferts")
             val paused = all.filter { it.phase == Phase.PAUSED }.map { it.id }
             val failed = all.filter { it.phase == Phase.ERROR }.map { it.id }
-            if (all.any { it.active })
+            if (all.any { it.active || it.scheduled })
                 SheetAction(Icons.Outlined.Pause, "Tout mettre en pause") {
                     controls = false
                     model.action { model.transfers.pauseAll() }
@@ -431,6 +455,8 @@ private fun TransferRow(media: Media, progress: Progress?, model: KavaModel) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (media.ready || media.sourceHeight > 0 || media.sourceBitrate > 0)
+                    Text(qualityDescription(media.choice(), media.candidate(), media), style = type(12), color = Muted)
                 val detail =
                     when {
                         media.ready -> "Terminé  ·  ${fileSize(media.size)}"

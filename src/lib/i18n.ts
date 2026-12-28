@@ -9,7 +9,31 @@ import {
 import type { SupportedLanguage } from '@/data/languages';
 import fr from '@/locales/fr.json';
 
-const resources: Resource = { fr: { translation: fr } };
+// Each feature owns a directory. Load only the requested language, with the
+// French fallback embedded so a cold launch never displays raw keys.
+type Catalogue = Record<string, unknown>;
+const featureName = (path: string) => path.split('/').at(-2)!;
+const defaultFeatures = import.meta.glob<Catalogue>('../locales/*/fr.json', {
+  import: 'default',
+  eager: true
+});
+const features = import.meta.glob<Catalogue>(
+  ['../locales/*/*.json', '!../locales/*/fr.json'],
+  { import: 'default' }
+);
+const resources: Resource = {
+  fr: {
+    translation: {
+      ...fr,
+      ...Object.fromEntries(
+        Object.entries(defaultFeatures).map(([path, data]) => [
+          featureName(path),
+          data
+        ])
+      )
+    }
+  }
+};
 const translations = import.meta.glob<{ default: Record<string, unknown> }>([
   '../locales/*.json',
   '!../locales/fr.json'
@@ -21,8 +45,17 @@ export async function setAppLanguage(language: SupportedLanguage) {
   if (!i18n.hasResourceBundle(language, 'translation')) {
     const load = translations['../locales/' + language + '.json'];
     if (!load) return;
-    const result = await load();
-    i18n.addResourceBundle(language, 'translation', result.default);
+    const modules = Object.entries(features)
+      .filter(([path]) => path.endsWith('/' + language + '.json'))
+      .map(async ([path, read]) => [featureName(path), await read()] as const);
+    const [result, additional] = await Promise.all([
+      load(),
+      Promise.all(modules)
+    ]);
+    i18n.addResourceBundle(language, 'translation', {
+      ...result.default,
+      ...Object.fromEntries(additional)
+    });
   }
   if (requestedLanguage === language && i18n.language !== language) {
     await i18n.changeLanguage(language);
@@ -59,7 +92,9 @@ i18n.on('languageChanged', (language) => {
 
 if (typeof window !== 'undefined') {
   ensureDocumentLanguage(
-    i18n.language && isSupportedLanguage(i18n.language) ? i18n.language : DEFAULT_LANGUAGE
+    i18n.language && isSupportedLanguage(i18n.language)
+      ? i18n.language
+      : DEFAULT_LANGUAGE
   );
 }
 

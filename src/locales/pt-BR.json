@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "Arquivos soltos",
+    "hover": "Solte os arquivos aqui",
+    "play": "Reproduzir sem importar",
+    "copy": "Adicionar à biblioteca",
+    "copyHint": "Os arquivos novos são copiados para as pastas do Kava. Os originais ficam onde estão.",
+    "copied": "Cópias adicionadas",
+    "known": "Já está na biblioteca",
+    "many": "Solte até 200 arquivos por vez.",
+    "truncated": "Só foi possível verificar parte da pasta. Solte os arquivos restantes separadamente.",
+    "skipped": "Arquivos ignorados",
+    "unavailable": "Operação indisponível ou expirada. Solte os arquivos locais de novo.",
+    "changed": "A seleção ou o destino mudou. Solte os arquivos de novo.",
+    "unknown": "Espaço disponível desconhecido. Verifique as pastas de destino."
+  },
+  "chrome": {
+    "link": "Vincular",
+    "test": "Testar",
+    "folder": "Pasta da extensão",
+    "unlink": "Desconectar",
+    "cancel": "Cancelar",
+    "package": "Pacote incluído",
+    "busy": "Verificando…",
+    "help": "Vincule esta instalação ao painel do Chrome. Somente a guia escolhida será analisada.",
+    "host": "Conector não encontrado. Selecione Vincular neste PC.",
+    "other": "Há outra instalação registrada. Feche-a antes de vincular esta.",
+    "absent": "Painel não detectado. Carregue a extensão e clique em Kava em uma guia da Web.",
+    "legacy": "As versões são diferentes. Recarregue o painel incluído nesta instalação.",
+    "engine": "O mecanismo de transferência está incompleto. Verifique as ferramentas em Manutenção.",
+    "ready": "O Chrome está vinculado a esta instalação do Kava.",
+    "offline": "O conector não responde. Feche a cópia anterior do Kava e tente novamente.",
+    "error": "A operação falhou. Confira a pasta e a instalação registrada.",
+    "confirm": "Desconectar esta cópia e restaurar a anterior, se disponível?",
+    "install": "Em chrome://extensions, ative o modo do desenvolvedor e carregue a pasta da extensão sem compactação. Fixe o Kava e teste a conexão.",
+    "update": "Após atualizar o Kava, selecione Vincular e recarregue a extensão. Os mecanismos são atualizados separadamente."
+  },
   "instagram": {
     "accounts": "Contas conectadas",
     "login": "Entrar no Instagram",
@@ -36,19 +72,19 @@
     "paused": "Em pausa"
   },
   "manager": {
-    "parallel": "Downloads simultâneos",
+    "parallel": "Transferências simultâneas",
     "preferred": "Formato preferido",
     "original": "Áudio original",
     "batch": "Adicionar vários links",
     "batchHint": "Um link por linha, até 50 mídias individuais. Para playlists, use o campo principal.",
     "links": "Links a adicionar",
     "skipped": "Linhas ignoradas",
-    "add": "Adicionar à fila",
+    "add": "Adicionar às transferências",
     "pauseAll": "Pausar tudo",
     "resumeAll": "Retomar tudo",
     "retryAll": "Repetir falhas",
     "openFolder": "Abrir pasta",
-    "queueSearch": "Pesquisar na fila",
+    "queueSearch": "Pesquisar transferências",
     "noResult": "Nenhum resultado com estes filtros",
     "clear": "Redefinir",
     "sort": "Ordenar por",
@@ -69,7 +105,7 @@
     "chooseFiles": "Mostrar arquivos",
     "waiting": "Aguardando",
     "active": "Em andamento",
-    "removeQueue": "Remover da fila",
+    "removeQueue": "Remover das transferências",
     "paste": "Colar",
     "trashTitle": "Mover para a lixeira?",
     "trashInfo": "Estes arquivos serão removidos da biblioteca e movidos para a lixeira.",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "Downloads",
-        "description": "Análise e fila"
+        "label": "Transferências",
+        "description": "Analisar um link e acompanhar transferências"
       },
       "library": {
         "label": "Biblioteca",
@@ -237,7 +273,7 @@
     "loading": "Carregando preferências…",
     "sections": {
       "navigation": "Seções das configurações",
-      "downloads": "Downloads",
+      "downloads": "Transferências",
       "license": "Conta e licença",
       "language": "Idioma",
       "system": "Sistema e diagnósticos"
@@ -251,7 +287,7 @@
       "loadFailed": "Não foi possível carregar as preferências"
     },
     "downloads": {
-      "title": "Downloads",
+      "title": "Transferências",
       "description": "Escolha a qualidade padrão e as pastas para seus downloads.",
       "defaultQualityLabel": "Qualidade padrão",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "A fonte recusou o fluxo (403). Tente mais tarde ou atualize o yt-dlp.",
+      "SOURCE_CHANGED": "O Kava não consegue identificar esta mídia com segurança. Confira a página e escolha o título de novo.",
       "FORMAT_UNAVAILABLE": "Formato indisponível. Analise o link novamente.",
       "AUDIO_UNAVAILABLE": "Áudio indisponível.",
       "FFMPEG_BLOCKED": "Falha ao iniciar o FFmpeg. Confira FFmpeg e FFprobe nas configurações.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "Downloads",
+      "title": "Transferências",
       "empty": "Nenhum download no momento.",
       "loading": "Atualizando…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "Em pausa"
       },
       "noActions": "—",
-      "heading": "Fila",
+      "heading": "Atividade de transferências",
       "filters": {
         "all": "Todos",
         "active": "Ativos",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Não é possível criar a pasta",
       "folderAssociationSuccess": "Associado à pasta {{name}}",
       "folderDissociated": "Pasta desvinculada",
-      "alreadyQueued": "Download já está na fila ou em andamento.",
+      "alreadyQueued": "Esta transferência está ativa ou aguardando.",
       "recentlyAdded": "Download já adicionado recentemente.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Playlist adicionada ({{count}} itens)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Gerenciar",
-      "title": "Downloads",
+      "title": "Transferências",
       "supportButton": "Plataformas compatíveis",
       "mode": {
         "badge": "Modo de download",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "Na fila",
+        "queued": "Aguardando",
         "analyzing": "Analisando",
         "ready": "Pronto",
         "downloading": "Baixando",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "A seguir",
+      "upNextTitle": "Fila de reprodução",
       "upNextEmpty": "As próximas faixas da fila aparecerão aqui."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Perfis e tamanho desejado",
+      "convert": "Converter em lote",
+      "phone": "Para celular",
+      "audio": "Só áudio",
+      "saved": "Perfis salvos",
+      "phoneHint": "MP4 ou M4A",
+      "track": "Faixa de áudio padrão, até dois canais.",
+      "limit": "Tamanho máximo por arquivo",
+      "size": "Tamanho em MB",
+      "invalid": "Escolha entre 0,1 e 100.000 MB.",
+      "margin": "Reserva de 6% e 64 KiB. Um tamanho menor reduz a taxa de bits ou a resolução. A codificação do vídeo usa duas passagens. O tamanho final pode ultrapassar o limite.",
+      "custom": "Personalizar perfil",
+      "name": "Nome do perfil",
+      "local": "É necessária uma cópia local.",
+      "noVideo": "Este perfil exige uma faixa de vídeo.",
+      "unreadable": "Falha ao ler. Verifique o arquivo e tente novamente.",
+      "duration": "Duração desconhecida. Remova o limite de tamanho.",
+      "tooSmall": "Tamanho insuficiente para esta duração. Aumente o limite ou escolha só áudio.",
+      "duplicate": "Já está neste lote.",
+      "exceeded": "Tamanho excedido. Confira antes de compartilhar.",
+      "remove": "Remover do lote",
+      "expired": "Solte o arquivo novamente para tentar de novo."
+    },
     "dialog": {
       "title": "Converter mídia",
       "subtitle": "Escolha o formato de saída para {{title}}.",
@@ -1233,7 +1294,7 @@
     "canResume": "É possível retomar",
     "folder": "Pasta",
     "details": "Detalhes da transferência",
-    "active": "Downloads ativos",
+    "active": "Transferências ativas",
     "choose": "Escolha um formato",
     "downloadAs": "Baixar em {{format}}",
     "playlistLink": "Link da playlist",

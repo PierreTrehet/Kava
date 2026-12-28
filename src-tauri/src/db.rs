@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
@@ -15,6 +15,67 @@ use crate::{
     },
 };
 
+pub(crate) enum DownloadInsert {
+    Queued,
+    Existing,
+    SourceChanged,
+}
+
+// A transfer can have an intended destination before it has a local copy.
+// Keep that intent separate from the library's actual ordered memberships.
+pub(crate) struct PendingDestinations(HashMap<String, (String, Option<String>)>);
+
+impl PendingDestinations {
+    pub(crate) fn for_download<'a>(
+        &'a self,
+        id: &str,
+        published: Option<(&'a str, &'a str)>,
+    ) -> (Option<&'a str>, Option<&'a str>) {
+        match self.0.get(id) {
+            Some((target, name)) => (Some(target.as_str()), name.as_deref()),
+            None => published.unzip(),
+        }
+    }
+}
+
+/// A cheap guard against acting on a replacement at the same path between
+/// index refreshes. Legacy databases can lack size or valid timestamps.
+/// This is not a content digest. Keep the full hash checks on copies.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FileSnapshot {
+    bytes: Option<u64>,
+    indexed: Option<String>,
+}
+
+impl FileSnapshot {
+    pub fn new(bytes: Option<u64>, indexed: Option<String>) -> Self {
+        Self { bytes, indexed }
+    }
+
+    pub fn matches(&self, meta: &std::fs::Metadata) -> bool {
+        if self.bytes.is_some_and(|bytes| bytes != meta.len()) {
+            return false;
+        }
+        let Some(at) = self
+            .indexed
+            .as_deref()
+            .and_then(|raw| OffsetDateTime::parse(raw, &Rfc3339).ok())
+        else {
+            return true;
+        };
+        [meta.modified(), meta.created()]
+            .into_iter()
+            .flatten()
+            .all(|stamp| OffsetDateTime::from(stamp) <= at)
+    }
+}
+
+pub(crate) struct IndexedFile {
+    pub id: String,
+    pub path: Option<String>,
+    pub snapshot: FileSnapshot,
+}
+
 #[derive(Debug, Clone)]
 pub struct LibraryRecord {
     pub meta: Option<DownloadMetaRecord>,
@@ -30,6 +91,7 @@ pub struct LibraryRecord {
     pub path: Option<String>,
     pub duration_sec: Option<u64>,
     pub size_bytes: Option<u64>,
+    pub updated_at: Option<String>,
     pub created_at: String,
     pub playlist_id: Option<String>,
     pub playlist_name: Option<String>,
@@ -231,6 +293,19 @@ impl DownloadMetaRecord {
     }
 }
 
+// Increment when the schema gains required tables, including additive changes.
+// Version 1 shipped in 0.4.11 and does not contain saved links.
+const SCHEMA_VERSION: u32 = 2;
+
+#[derive(Debug)]
+pub(crate) struct NewerLibrary;
+impl std::fmt::Display for NewerLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This library requires a newer version of Kava")
+    }
+}
+impl std::error::Error for NewerLibrary {}
+
 impl Database {
     pub fn new() -> Result<Self> {
         let base_dir = resolve_data_dir()?;
@@ -238,13 +313,17 @@ impl Database {
         Self::open_in(&base_dir)
     }
 
-    fn open_in(base_dir: &std::path::Path) -> Result<Self> {
+    pub(crate) fn connection(&self) -> parking_lot::MutexGuard<'_, Connection> {
+        self.conn.lock()
+    }
+
+    pub(crate) fn open_in(base_dir: &std::path::Path) -> Result<Self> {
         let path = base_dir.join("kava.db");
         let conn = Connection::open(path).context("failed to open sqlite connection")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "trusted_schema", false)?;
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version == 0 && conn.query_row(
+        if version < SCHEMA_VERSION && conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='downloads')",[],|row|row.get::<_,bool>(0))? {
             // Only back up an existing library. VACUUM INTO includes committed
             // changes even when an older installation used a WAL.
@@ -258,7 +337,7 @@ impl Database {
             let check = Connection::open_with_flags(backup.path(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             anyhow::ensure!(check.query_row("PRAGMA quick_check",[],|r|r.get::<_,String>(0))? == "ok", "Backup verification failed");
             drop(check);
-            backup.persist_noclobber(backups.join(format!("kava-before-v1-{}.db", uuid::Uuid::new_v4())))?;
+            backup.persist_noclobber(backups.join(format!("kava-before-v{SCHEMA_VERSION}-{}.db", uuid::Uuid::new_v4())))?;
         }
         let db = Self {
             conn: Mutex::new(conn),
@@ -386,6 +465,38 @@ impl Database {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );"#,
+            r#"CREATE TABLE IF NOT EXISTS saved_links (
+                id TEXT PRIMARY KEY NOT NULL,
+                url TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK(kind IN ('audio','video')),
+                part INTEGER NOT NULL DEFAULT 0,
+                identity TEXT NOT NULL,
+                data TEXT NOT NULL,
+                UNIQUE(identity,kind)
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS collection_sources (
+                source_id TEXT PRIMARY KEY, url TEXT NOT NULL, playlist_id TEXT NOT NULL, source_order TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS collection_entries (
+                job_id TEXT NOT NULL, seq INTEGER NOT NULL, media_id TEXT, page TEXT, source_video TEXT, part INTEGER,
+                PRIMARY KEY(job_id,seq)
+            );"#,
+            r#"CREATE INDEX IF NOT EXISTS collection_media ON collection_entries(media_id);"#,
+            r#"CREATE TABLE IF NOT EXISTS media_tags (
+                id TEXT PRIMARY KEY, path TEXT NOT NULL, size_bytes INTEGER, data TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_details (
+                id TEXT PRIMARY KEY NOT NULL,
+                data TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS missing_media (id TEXT PRIMARY KEY NOT NULL);"#,
+            r#"CREATE TABLE IF NOT EXISTS transfer_destinations (
+                id TEXT PRIMARY KEY NOT NULL, playlist_id TEXT NOT NULL
+            );"#,
+            r#"CREATE TABLE IF NOT EXISTS library_options (
+                key TEXT PRIMARY KEY NOT NULL,
+                value TEXT NOT NULL
+            );"#,
             r#"CREATE TABLE IF NOT EXISTS library_favorites (
                 id TEXT PRIMARY KEY NOT NULL
             );"#,
@@ -437,11 +548,8 @@ impl Database {
 
         let mut conn = self.conn.lock();
         let version: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        anyhow::ensure!(
-            version <= 1,
-            "This library requires a newer version of Kava"
-        );
-        if version == 1 {
+        anyhow::ensure!(version <= SCHEMA_VERSION, NewerLibrary);
+        if version == SCHEMA_VERSION {
             return Ok(());
         }
         let tx = conn.transaction()?;
@@ -524,7 +632,16 @@ impl Database {
             CREATE INDEX IF NOT EXISTS downloads_path ON downloads(path);
             CREATE INDEX IF NOT EXISTS library_cache_path_nocase ON library_cache(path COLLATE NOCASE);
             CREATE INDEX IF NOT EXISTS active_queue_time ON downloads(datetime(created_at), datetime(updated_at)) WHERE queue_hidden=0;")?;
-        tx.pragma_update(None, "user_version", 1)?;
+        // Previously a queued transfer stored its intended playlist directly
+        // on the download. Preserve this intent on subsequent library edits,
+        // without adding an unfinished title to any published playlist.
+        tx.execute(
+            "INSERT OR IGNORE INTO transfer_destinations(id, playlist_id)
+             SELECT id, playlist_id FROM downloads
+             WHERE status!='done' AND length(playlist_id)>0",
+            [],
+        )?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
         Ok(())
     }
@@ -567,8 +684,65 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn insert_download(
+        &self,
+        job: &DownloadJob,
+        tracks: &[crate::intake::CollectionTrack],
+        required: Option<&crate::online::SavedLink>,
+    ) -> Result<DownloadInsert> {
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        // The manifest check ran outside this transaction. A repair or a
+        // removal can win that race, even when the URL or ID stays the same.
+        // Validate before deleting an earlier error or destination.
+        if let Some(card) = required {
+            let current = crate::online::read_link(&tx, &job.id).map_err(anyhow::Error::msg)?;
+            if current.as_ref() != Some(card)
+                || job.id != card.id
+                || job.url != card.url
+                || job.target.as_str() != card.kind
+                || job.video_id != card.video_id
+            {
+                return Ok(DownloadInsert::SourceChanged);
+            }
+        }
+        // A phone can finish a local copy after the download was prepared.
+        // Arbitrate both ways under the same write transaction.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM downloads WHERE id=?1 AND status!='error')
+             OR EXISTS(SELECT 1 FROM library_cache WHERE id=?1)",
+            [&job.id],
+            |r| r.get(0),
+        )?;
+        if present {
+            return Ok(DownloadInsert::Existing);
+        }
+        tx.execute(
+            "DELETE FROM downloads WHERE id=?1 AND status='error'",
+            [&job.id],
+        )?;
+        tx.execute("DELETE FROM transfer_destinations WHERE id=?1", [&job.id])?;
+        Self::write_download(&tx, job)?;
+        if !tracks.is_empty() {
+            // Never expose the job to a worker before the selected IDs exist,
+            // including after a crash and restart.
+            crate::intake::write_collection(&tx, &job.id, &job.url, tracks)?;
+        }
+        if let Some(id) = &job.playlist_id {
+            tx.execute(
+                "INSERT INTO transfer_destinations(id,playlist_id) VALUES(?1,?2)",
+                params![job.id, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(DownloadInsert::Queued)
+    }
+
     pub fn upsert_download(&self, job: &DownloadJob) -> Result<()> {
-        let conn = self.conn.lock();
+        Self::write_download(&self.conn.lock(), job)
+    }
+
+    fn write_download(conn: &Connection, job: &DownloadJob) -> Result<()> {
         conn.execute(
             r#"INSERT INTO downloads (
                 id, video_id, source, kind, url, title, uploader, license_label, thumb_url, webpage_url,
@@ -704,8 +878,16 @@ impl Database {
     pub fn delete_download(&self, id: &str) -> Result<()> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM library_options WHERE key='relinked_import:' || ?1",
+            [id],
+        )?;
         tx.execute("DELETE FROM download_meta WHERE id = ?1", params![id])?;
         tx.execute("DELETE FROM downloads WHERE id = ?1", params![id])?;
+        tx.execute(
+            "DELETE FROM transfer_destinations WHERE id = ?1",
+            params![id],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -755,7 +937,9 @@ impl Database {
         let rows = stmt
             .query_map([], |row| {
                 let id: String = row.get(0)?;
-                let source: String = row.get(2)?;
+                // The 0.4.11 schema accepts a missing provider. One such row
+                // must not prevent restoring the rest of the transfer queue.
+                let source: String = row.get::<_, Option<String>>(2)?.unwrap_or_default();
                 let kind: String = row.get(3)?;
 
                 let url: Option<String> = row.get(4)?;
@@ -862,6 +1046,30 @@ impl Database {
         )?)
     }
 
+    /// Relinking a missing download keeps its library identity and history,
+    /// but the chosen import never becomes a replaceable offline cache file.
+    pub(crate) fn relinked_import(conn: &Connection, id: &str) -> Result<bool> {
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_options WHERE key='relinked_import:' || ?1)",
+            [id],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn removable_download(&self, id: &str) -> Result<Option<String>> {
+        let conn = self.conn.lock();
+        if Self::relinked_import(&conn, id)? {
+            return Ok(None);
+        }
+        Ok(conn
+            .query_row(
+                "SELECT path FROM downloads WHERE id=?1 AND status='done' AND length(path)>0",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     pub fn download_path_and_kind(&self, id: &str) -> Result<Option<(Option<String>, String)>> {
         let conn = self.conn.lock();
         let mut stmt = conn
@@ -880,16 +1088,6 @@ impl Database {
         } else {
             Ok(None)
         }
-    }
-
-    pub fn update_download_path(&self, id: &str, path: Option<&str>) -> Result<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE downloads SET path = ?2, updated_at = ?3 WHERE id = ?1",
-            params![id, path, utc_now_string()],
-        )
-        .context("failed to update download path")?;
-        Ok(())
     }
 
     pub fn upsert_conversion(&self, job: &ConversionJob) -> Result<()> {
@@ -1017,7 +1215,7 @@ impl Database {
                 d.thumb_url, d.webpage_url, d.path, d.duration_sec, d.size_bytes, d.created_at,
                 d.status, d.playlist_id, d.playlist_name, d.folder_id, d.folder_name, d.folder_path, d.folder_kind,
                 m.id, m.video_id, m.source, m.webpage_url, m.thumb_url, m.license_label, m.title,
-                m.uploader, m.duration_sec, m.size_bytes, m.created_at, m.updated_at
+                m.uploader, m.duration_sec, m.size_bytes, m.created_at, m.updated_at, d.updated_at
             FROM downloads d LEFT JOIN download_meta m ON m.id = d.id
             -- A playlist transfer has no file of its own. Never match its
             -- title to a missing path and claim one of its individual tracks.
@@ -1050,7 +1248,11 @@ impl Database {
                 meta,
                 id: row.get(0)?,
                 video_id: row.get(1)?,
-                source: Source::from_str(row.get::<_, String>(2)?.as_str()),
+                source: Source::from_str(
+                    row.get::<_, Option<String>>(2)?
+                        .as_deref()
+                        .unwrap_or_default(),
+                ),
                 target: TargetKind::from_str(row.get::<_, String>(3)?.as_str()),
                 title: row.get(4)?,
                 uploader: row.get(5)?,
@@ -1060,6 +1262,7 @@ impl Database {
                 path: row.get(9)?,
                 duration_sec: duration_opt.map(|value| value.max(0) as u64),
                 size_bytes: size_opt.map(|value| value.max(0) as u64),
+                updated_at: row.get(32)?,
                 created_at: row.get(12)?,
                 playlist_id: row.get(14)?,
                 playlist_name: row.get(15)?,
@@ -1143,7 +1346,18 @@ impl Database {
         items: &[LibraryCacheRecord],
         removed: &[String],
     ) -> Result<()> {
-        if items.is_empty() && removed.is_empty() {
+        self.sync_library_index(items, removed, None)
+    }
+
+    // Missing markers describe this exact revision of the local cache.
+    // If e.g. the volume is full, publish neither half of the refresh.
+    pub(crate) fn sync_library_index(
+        &self,
+        items: &[LibraryCacheRecord],
+        removed: &[String],
+        missing: Option<&[String]>,
+    ) -> Result<()> {
+        if items.is_empty() && removed.is_empty() && missing.is_none() {
             return Ok(());
         }
         let mut conn = self.conn.lock();
@@ -1151,6 +1365,13 @@ impl Database {
             .transaction()
             .context("failed to open library cache transaction")?;
 
+        if let Some(ids) = missing {
+            tx.execute("DELETE FROM missing_media", [])?;
+            tx.execute(
+                "INSERT OR IGNORE INTO missing_media(id) SELECT value FROM json_each(?1)",
+                [serde_json::to_string(ids)?],
+            )?;
+        }
         // Only the delta is written. A failed upsert also rolls back removals.
         if !removed.is_empty() {
             let mut stmt = tx.prepare_cached("DELETE FROM library_cache WHERE id=?1")?;
@@ -1159,10 +1380,26 @@ impl Database {
             }
         }
 
-        {
+        Self::store_cache_records(&tx, items, true)?;
+        tx.commit()
+            .context("failed to commit library cache transaction")?;
+        Ok(())
+    }
+
+    pub(crate) fn store_cache_records(
+        tx: &rusqlite::Transaction<'_>,
+        items: &[LibraryCacheRecord],
+        replace: bool,
+    ) -> Result<()> {
+        if !items.is_empty() {
+            let insert = if replace {
+                "INSERT OR REPLACE"
+            } else {
+                "INSERT"
+            };
             let mut stmt = tx
-                .prepare_cached(
-                    r#"INSERT OR REPLACE INTO library_cache (
+                .prepare_cached(&format!(
+                    r#"{insert} INTO library_cache (
                         id,
                         video_id,
                         source,
@@ -1188,7 +1425,7 @@ impl Database {
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
                         ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21
                     )"#,
-                )
+                ))
                 .context("failed to prepare library cache insert")?;
 
             for item in items {
@@ -1219,8 +1456,6 @@ impl Database {
             }
         }
 
-        tx.commit()
-            .context("failed to commit library cache transaction")?;
         Ok(())
     }
 
@@ -1230,17 +1465,36 @@ impl Database {
         &self,
         ids: &HashSet<String>,
     ) -> Result<Vec<(String, Option<String>)>> {
+        Ok(self
+            .selected_media_files(ids)?
+            .into_iter()
+            .map(|f| (f.id, f.path))
+            .collect())
+    }
+
+    pub(crate) fn selected_media_files(&self, ids: &HashSet<String>) -> Result<Vec<IndexedFile>> {
         let conn = self.conn.lock();
         let mut stmt = conn.prepare(
-            "SELECT selected.value,COALESCE(d.path,c.path)
+            "SELECT selected.value,COALESCE(d.path,c.path),
+             CASE WHEN d.path IS NOT NULL THEN d.size_bytes ELSE c.size_bytes END,
+             CASE WHEN d.path IS NOT NULL THEN d.updated_at ELSE c.updated_at END
              FROM json_each(?1) AS selected
              LEFT JOIN downloads d ON d.id=selected.value
              LEFT JOIN library_cache c ON c.id=selected.value
-             WHERE d.status='done' OR (d.id IS NULL AND c.id IS NOT NULL)",
+             LEFT JOIN saved_links l ON l.id=selected.value
+             WHERE d.status='done' OR (d.id IS NULL AND c.id IS NOT NULL) OR l.id IS NOT NULL",
         )?;
         let rows = stmt
             .query_map([serde_json::to_string(ids)?], |row| {
-                Ok((row.get(0)?, row.get(1)?))
+                Ok(IndexedFile {
+                    id: row.get(0)?,
+                    path: row.get(1)?,
+                    snapshot: FileSnapshot::new(
+                        row.get::<_, Option<i64>>(2)?
+                            .and_then(|value| u64::try_from(value).ok()),
+                        row.get(3)?,
+                    ),
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         anyhow::ensure!(rows.len() == ids.len(), "Media selection changed");
@@ -1263,7 +1517,15 @@ impl Database {
             "SELECT EXISTS(SELECT 1 FROM downloads WHERE id IN (SELECT value FROM json_each(?1)) AND status!='done')",
             [&requested],|row|row.get(0))?;
         anyhow::ensure!(!active, "Media selection changed");
+        crate::captions::delete_media(&tx, &requested)?;
         for query in [
+            "DELETE FROM collection_entries WHERE media_id IN (SELECT value FROM json_each(?1)) OR job_id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM media_tags WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM library_options WHERE key IN (SELECT 'relinked_import:' || value FROM json_each(?1))",
+            "DELETE FROM library_details WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM missing_media WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM transfer_destinations WHERE id IN (SELECT value FROM json_each(?1))",
+            "DELETE FROM saved_links WHERE id IN (SELECT value FROM json_each(?1))",
             "DELETE FROM library_favorites WHERE id IN (SELECT value FROM json_each(?1))",
             "DELETE FROM download_meta WHERE id IN (SELECT value FROM json_each(?1))",
             "DELETE FROM downloads WHERE id IN (SELECT value FROM json_each(?1))",
@@ -1289,6 +1551,18 @@ impl Database {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub(crate) fn missing_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let conn = self.connection();
+        let mut stmt = conn.prepare("SELECT id FROM missing_media")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_missing(&self, ids: &[String]) -> Result<()> {
+        self.sync_library_index(&[], &[], Some(ids))
     }
 
     pub fn list_favorites(&self) -> Result<Vec<String>> {
@@ -1350,9 +1624,25 @@ impl Database {
         &self,
         playlists: &[PlaylistRecord],
         assignments: &std::collections::HashMap<&str, (&str, &str)>,
-    ) -> Result<()> {
+        favorites: &[String],
+        corrections: &[(String, String)],
+    ) -> Result<PendingDestinations> {
+        self.replace_playlists_with_files(playlists, assignments, favorites, corrections, &[])
+    }
+
+    pub(crate) fn replace_playlists_with_files(
+        &self,
+        playlists: &[PlaylistRecord],
+        assignments: &std::collections::HashMap<&str, (&str, &str)>,
+        favorites: &[String],
+        corrections: &[(String, String)],
+        imported: &[LibraryCacheRecord],
+    ) -> Result<PendingDestinations> {
         let mut conn = self.conn.lock();
         let tx = conn.transaction()?;
+        // Imported files must be new. Even a late path collision rolls the
+        // entire operation back, including the ordered playlist memberships.
+        Self::store_cache_records(&tx, imported, false)?;
         {
             let mut old = tx
                 .prepare("SELECT id FROM library_playlists")?
@@ -1384,15 +1674,45 @@ impl Database {
                 tx.execute("DELETE FROM library_playlists WHERE id=?1", params![id])?;
             }
         }
+        // An archive restore is additive. Existing local corrections and new
+        // favorites always survive. A failure here must roll back list changes.
+        if !favorites.is_empty() {
+            let mut add = tx.prepare("INSERT OR IGNORE INTO library_favorites (id) VALUES(?1)")?;
+            for id in favorites {
+                add.execute([id])?;
+            }
+        }
+        if !corrections.is_empty() {
+            let mut add =
+                tx.prepare("INSERT OR IGNORE INTO library_details (id,data) VALUES(?1,?2)")?;
+            for (id, json) in corrections {
+                add.execute(params![id, json])?;
+            }
+        }
+        // Rename in the same transaction, without claiming a file already
+        // exists in that playlist. If removed, retain the ID with no name so
+        // a retry can warn that its target disappeared, even after restart.
+        let pending = {
+            let mut stmt = tx.prepare(
+                "SELECT t.id,t.playlist_id,p.name FROM transfer_destinations t
+                 JOIN downloads d ON d.id=t.id
+                 LEFT JOIN library_playlists p ON p.id=t.playlist_id
+                 WHERE d.status!='done'",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+            PendingDestinations(rows.collect::<rusqlite::Result<_>>()?)
+        };
         // Read only the columns used in the comparison, never the artwork or URL.
-        for (query, update) in [
+        for (query, update, transfers) in [
             (
                 "SELECT id, playlist_id, playlist_name FROM downloads",
                 "UPDATE downloads SET playlist_id=?2, playlist_name=?3 WHERE id=?1",
+                true,
             ),
             (
                 "SELECT id, playlist_id, playlist_name FROM library_cache",
                 "UPDATE library_cache SET playlist_id=?2, playlist_name=?3 WHERE id=?1",
+                false,
             ),
         ] {
             let mut changed = Vec::new();
@@ -1401,7 +1721,12 @@ impl Database {
                 let mut rows = stmt.query([])?;
                 while let Some(row) = rows.next()? {
                     let id = row.get_ref(0)?.as_str()?;
-                    let (playlist, name) = assignments.get(id).copied().unzip();
+                    let published = assignments.get(id).copied();
+                    let (playlist, name) = if transfers {
+                        pending.for_download(id, published)
+                    } else {
+                        published.unzip()
+                    };
                     if row.get_ref(1)?.as_str_or_null()? != playlist
                         || row.get_ref(2)?.as_str_or_null()? != name
                     {
@@ -1415,7 +1740,7 @@ impl Database {
             }
         }
         tx.commit()?;
-        Ok(())
+        Ok(pending)
     }
 
     pub fn list_folders(&self) -> Result<Vec<FolderRecord>> {
@@ -1783,6 +2108,112 @@ pub fn utc_now_string() -> String {
 #[cfg(test)]
 mod migration_tests {
     use super::*;
+
+    const RELEASE_0411: &str = include_str!("../tests/fixtures/kava-0.4.11.sql");
+
+    #[test]
+    fn release_0411_upgrades_once_and_keeps_pending_destinations() -> Result<()> {
+        use crate::state::{AppState, PlaylistEdit};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("kava.db");
+        {
+            let old = Connection::open(&path)?;
+            old.execute_batch(RELEASE_0411)?;
+            old.execute_batch(r#"
+                PRAGMA journal_mode=WAL;
+                INSERT INTO downloads (id,kind,status,playlist_id,playlist_name,created_at,updated_at)
+                VALUES ('pending','audio','paused','trip','Voyage','2026-02-01','2026-02-01'),
+                       ('saved','audio','done','trip','Voyage','2026-02-01','2026-02-01');
+                INSERT INTO library_playlists VALUES ('trip','Voyage','["saved"]','2026-02-01','2026-02-01');
+                INSERT INTO library_favorites VALUES ('saved');
+            "#)?;
+        }
+        for name in ["Voyage été", "Voyage hiver"] {
+            let db = Database::open_in(dir.path())?;
+            {
+                let conn = db.connection();
+                assert_eq!(
+                    conn.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?,
+                    2
+                );
+                for table in [
+                    "saved_links",
+                    "collection_sources",
+                    "collection_entries",
+                    "media_tags",
+                    "library_details",
+                    "missing_media",
+                    "transfer_destinations",
+                    "library_options",
+                ] {
+                    assert!(conn.table_exists(None, table)?, "Missing {table}");
+                }
+                assert_eq!(
+                    conn.query_row("SELECT count(*) FROM transfer_destinations", [], |r| r
+                        .get::<_, u32>(0))?,
+                    1
+                );
+            }
+            assert_eq!(db.list_downloads()?.len(), 2);
+            let state = AppState::from_database(db);
+            state.edit_playlist(PlaylistEdit::Rename {
+                id: "trip".to_owned(),
+                name: name.to_owned(),
+            })?;
+            assert_eq!(state.playlists()?[0].item_ids, vec!["saved"]);
+            assert_eq!(state.db().list_favorites()?, vec!["saved"]);
+            let pending = state.get_job("pending").unwrap();
+            assert_eq!(pending.playlist_id.as_deref(), Some("trip"));
+            assert_eq!(pending.playlist_name.as_deref(), Some(name));
+            let backups = std::fs::read_dir(dir.path().join("backups"))?
+                .collect::<std::io::Result<Vec<_>>>()?;
+            assert_eq!(backups.len(), 1);
+            let previous = Connection::open_with_flags(
+                backups[0].path(),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            assert_eq!(
+                previous.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?,
+                1
+            );
+            assert_eq!(
+                previous.query_row("SELECT name FROM library_playlists", [], |r| r
+                    .get::<_, String>(0))?,
+                "Voyage"
+            );
+            assert!(!previous.table_exists(None, "saved_links")?);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_schema_rolls_back_and_future_libraries_are_not_changed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("kava.db");
+        {
+            let db = Connection::open(&path)?;
+            db.execute_batch(RELEASE_0411)?;
+            db.execute_batch("CREATE TABLE collection_entries(job_id TEXT);")?;
+        }
+        assert!(Database::open_in(dir.path()).is_err());
+        {
+            let db = Connection::open(&path)?;
+            assert_eq!(
+                db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?,
+                1
+            );
+            assert!(!db.table_exists(None, "saved_links")?);
+            db.pragma_update(None, "user_version", 99)?;
+        }
+        assert!(Database::open_in(dir.path()).is_err());
+        let db = Connection::open(&path)?;
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))?,
+            99
+        );
+        assert!(!db.table_exists(None, "saved_links")?);
+        Ok(())
+    }
 
     #[test]
     fn migration_keeps_data_and_a_verified_copy_and_runs_only_once() -> Result<()> {

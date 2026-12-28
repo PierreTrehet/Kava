@@ -173,6 +173,11 @@ try {
                 };
           case 'system_probe_platforms':
             return window.probeResult ?? ['youtube', 'twitter'];
+          case 'intake_space':
+            return {
+              available: window.freeSpace ?? 80 * 1024 ** 3,
+              required: Math.ceil(args.bytes * (args.merging ? 2.1 : 1.05)) + 8 * 1024 ** 2
+            };
           case 'enqueue_download':
             window.sent.push(args.payload);
             return {

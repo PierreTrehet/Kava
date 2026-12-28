@@ -48,12 +48,16 @@ use crate::{
     player::{MediaKind, PlayerSnapshot},
 };
 
+pub(crate) mod index;
+#[cfg(test)]
+mod index_tests;
+
 #[cfg(target_os = "windows")]
 static WINDOW_STYLE_CACHE: Lazy<Mutex<HashMap<isize, (isize, isize)>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));
 
 const LIBRARY_RESCAN_EVENT: &str = "library://rescan";
-static LIBRARY_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static LIBRARY_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static LIBRARY_RESCAN_RUNNING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Serialize, Clone)]
@@ -114,7 +118,7 @@ pub(crate) fn download_url(raw: &str, single: bool) -> Result<String, String> {
     Ok(url.into())
 }
 
-fn safe_local_path(raw: &str) -> Result<PathBuf, String> {
+pub(crate) fn safe_local_path(raw: &str) -> Result<PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
         return Err("Chemin invalide".into());
@@ -386,7 +390,7 @@ pub struct PlaylistInfo {
 #[derive(Debug, Serialize)]
 pub struct PlaylistEntryInfo {
     pub id: String,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub formats: Vec<MediaFormat>,
     #[serde(rename = "audioIssue", skip_serializing_if = "Option::is_none")]
     pub audio_issue: Option<&'static str>,
@@ -438,6 +442,14 @@ pub async fn analyze_url(app: AppHandle, mut payload: AnalyzeUrlPayload) -> Anal
             };
         }
         Ok(media::Inspection::Single(value)) => Ok(value),
+        Ok(media::Inspection::Ambiguous) => {
+            return AnalyzeUrlResponse {
+                ok: false,
+                meta: None,
+                playlist: None,
+                reason: Some("SOURCE_CHANGED".into()),
+            };
+        }
         Err(error) if instagram == Some(crate::instagram::Media::Collection) => Err(error),
         _ if instagram == Some(crate::instagram::Media::Collection) => {
             // A successful extraction can yield no videos (a photo-only highlight).
@@ -542,6 +554,10 @@ pub struct EnqueueDownloadPayload {
     pub format_id: Option<String>,
     pub meta: Option<EnqueueDownloadMeta>,
     pub playlist: Option<EnqueueDownloadPlaylist>,
+    #[serde(rename = "playlistId")]
+    pub playlist_id: Option<String>,
+    #[serde(rename = "folderId")]
+    pub folder_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -570,6 +586,7 @@ pub struct EnqueueDownloadPlaylist {
 
 #[derive(Debug, Deserialize)]
 pub struct EnqueueDownloadPlaylistEntry {
+    pub url: Option<String>,
     #[serde(rename = "videoId")]
     pub video_id: Option<String>,
     pub uploader: Option<String>,
@@ -651,6 +668,16 @@ pub(crate) async fn enqueue_part(
     payload: EnqueueDownloadPayload,
     part: Option<u32>,
 ) -> Result<EnqueueDownloadResponse, String> {
+    let job = queue_download(&state, payload, part, None)?;
+    Ok(announce_download(&app, job))
+}
+
+pub(crate) fn queue_download(
+    state: &AppState,
+    payload: EnqueueDownloadPayload,
+    part: Option<u32>,
+    required: Option<&crate::online::SavedLink>,
+) -> Result<DownloadJob, String> {
     let EnqueueDownloadPayload {
         url,
         source: payload_source,
@@ -660,6 +687,8 @@ pub(crate) async fn enqueue_part(
         format_id,
         meta,
         playlist,
+        playlist_id,
+        folder_id,
     } = payload;
 
     let url = download_url(&url, playlist.is_none())?;
@@ -711,8 +740,48 @@ pub(crate) async fn enqueue_part(
         }
     }
 
-    let id = Uuid::new_v4().to_string();
+    // A request from an existing card must either fill that card or stop.
+    // An ordinary download can still request another edition deliberately.
+    let card = if let Some(link) = required {
+        if playlist.is_some() || link.part != part {
+            return Err("SOURCE_CHANGED".into());
+        }
+        Some(link.id.clone())
+    } else if playlist.is_none() {
+        crate::online::available_link_id(
+            state,
+            &url,
+            target.as_str(),
+            part,
+            meta.as_ref().and_then(|m| m.video_id.as_deref()),
+        )?
+    } else {
+        None
+    };
+    let id = card.unwrap_or_else(|| Uuid::new_v4().to_string());
     let mut job = DownloadJob::new(id.clone(), url.clone(), source, target.clone());
+    if let Some(folder_id) = folder_id {
+        let folder = state
+            .folders()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|f| f.id == folder_id && (f.kind == "mixed" || f.kind == target.as_str()))
+            .ok_or("Choisissez un dossier adapté au type de média.")?;
+        job.folder_id = Some(folder.id);
+        job.folder_name = Some(folder.name);
+        job.folder_kind = Some(folder.kind);
+        job.folder_path = Some(folder.path);
+    }
+    if let Some(playlist_id) = playlist_id {
+        let list = state
+            .playlists()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|p| p.id == playlist_id)
+            .ok_or("La playlist a été retirée. Choisissez une autre destination.")?;
+        job.playlist_id = Some(list.id);
+        job.playlist_name = Some(list.name);
+    }
     job.audio_fmt = audio_fmt.clone();
     job.video_fmt = if matches!(target, TargetKind::Video)
         && matches!(
@@ -787,8 +856,14 @@ pub(crate) async fn enqueue_part(
     });
     let job_clone = job.clone();
 
-    state.enqueue_job(job).map_err(|err| err.to_string())?;
-
+    let tracks: Vec<_> = playlist
+        .iter()
+        .flat_map(|list| &list.entries)
+        .map(|e| (e.video_id.clone(), e.url.clone(), e.index))
+        .collect();
+    state
+        .enqueue_with_collection(job, &tracks, required)
+        .map_err(|err| err.to_string())?;
     if let Err(err) = state.sync_download_meta_from_job(&job_clone) {
         warn!(
             target = "kava",
@@ -806,14 +881,16 @@ pub(crate) async fn enqueue_part(
         "job enqueued"
     );
 
-    emit_job_event(&app, &job_clone);
+    Ok(job_clone)
+}
 
-    start_available(&app);
-
-    Ok(EnqueueDownloadResponse {
-        id: id.clone(),
-        ids: vec![id],
-    })
+pub(crate) fn announce_download(app: &AppHandle, job: DownloadJob) -> EnqueueDownloadResponse {
+    emit_job_event(app, &job);
+    start_available(app);
+    EnqueueDownloadResponse {
+        id: job.id.clone(),
+        ids: vec![job.id],
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -839,6 +916,8 @@ pub struct PlayerLoadPayload {
     pub kind: String,
     #[serde(default, rename = "startMs")]
     pub start_ms: u64,
+    #[serde(default, rename = "gainDb")]
+    pub gain_db: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -855,6 +934,10 @@ pub struct PlayerVolumePayload {
 #[derive(Debug, Serialize, Clone, Hash)]
 pub struct LibraryItem {
     pub id: String,
+    #[serde(rename = "savedLink")]
+    pub saved_link: bool,
+    pub part: Option<u32>,
+    pub missing: bool,
     #[serde(rename = "videoId")]
     pub video_id: Option<String>,
     pub source: String,
@@ -991,6 +1074,9 @@ fn allow_library_item_assets(app: &AppHandle, item: &LibraryItem) {
 
 fn cache_record_to_library_item(record: LibraryCacheRecord) -> LibraryItem {
     LibraryItem {
+        saved_link: false,
+        part: None,
+        missing: false,
         id: record.id,
         video_id: record.video_id,
         source: record.source,
@@ -1040,10 +1126,7 @@ fn library_item_to_cache_record(item: &LibraryItem, updated_at: String) -> Libra
     }
 }
 
-fn build_download_library_item(
-    app: &AppHandle,
-    record: LibraryRecord,
-) -> Result<Option<LibraryItem>, String> {
+fn build_download_library_item(record: LibraryRecord) -> Result<Option<LibraryItem>, String> {
     let path = record
         .path
         .as_ref()
@@ -1122,6 +1205,9 @@ fn build_download_library_item(
         });
 
     let item = LibraryItem {
+        saved_link: false,
+        part: None,
+        missing: false,
         id: record.id,
         video_id: record
             .video_id
@@ -1156,7 +1242,6 @@ fn build_download_library_item(
         folder_kind: record.folder_kind,
     };
 
-    allow_library_item_assets(app, &item);
     Ok(Some(item))
 }
 
@@ -1204,73 +1289,12 @@ fn metadata_created_at(metadata: &walkdir::Metadata) -> String {
         .unwrap_or_else(|_| utc_now_string())
 }
 
-fn normalize_match_text(value: &str) -> String {
-    value
-        .split_whitespace()
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .trim()
-        .to_ascii_lowercase()
-}
-
-fn normalize_optional_match_text(value: Option<&str>) -> Option<String> {
-    value
-        .map(normalize_match_text)
-        .filter(|normalized| !normalized.is_empty() && normalized != "inconnu")
-}
-
-fn score_scanned_match(
-    record_kind: &str,
-    record_title: &str,
-    record_uploader: Option<&str>,
-    record_webpage_url: Option<&str>,
-    record_folder_id: Option<&str>,
-    candidate: &LibraryItem,
-) -> Option<u8> {
-    if candidate.kind != record_kind {
-        return None;
-    }
-
-    let candidate_title = normalize_match_text(&candidate.title);
-    if candidate_title.is_empty() {
-        return None;
-    }
-
-    let wanted_title = normalize_match_text(record_title);
-    if wanted_title.is_empty() || wanted_title != candidate_title {
-        return None;
-    }
-
-    let wanted_url = normalize_optional_match_text(record_webpage_url);
-    let candidate_url = normalize_optional_match_text(candidate.webpage_url.as_deref());
-    if wanted_url.is_some() && wanted_url == candidate_url {
-        return Some(100);
-    }
-
-    let wanted_uploader = normalize_optional_match_text(record_uploader);
-    let candidate_uploader = normalize_optional_match_text(Some(candidate.uploader.as_str()));
-    if wanted_uploader.is_some() && wanted_uploader == candidate_uploader {
-        let mut score = 80;
-        if record_folder_id.is_some() && record_folder_id == candidate.folder_id.as_deref() {
-            score += 5;
-        }
-        return Some(score);
-    }
-
-    if wanted_uploader.is_none() || candidate_uploader.is_none() {
-        let mut score = 60;
-        if record_folder_id.is_some() && record_folder_id == candidate.folder_id.as_deref() {
-            score += 5;
-        }
-        return Some(score);
-    }
-
-    None
-}
-
 fn configured_scan_dirs(state: &AppState) -> Vec<(PathBuf, &'static str)> {
     let prefs = state.preferences().ok().flatten().unwrap_or_default();
+    scan_dirs_for(&prefs)
+}
+
+fn scan_dirs_for(prefs: &PreferencesRecord) -> Vec<(PathBuf, &'static str)> {
     let audio_fallback = media::default_output_dir("audio")
         .to_string_lossy()
         .to_string();
@@ -1323,6 +1347,26 @@ fn discover_files(
     playlist_assignments: &HashMap<String, (String, String)>,
     cached_by_token: &HashMap<String, LibraryCacheRecord>,
 ) -> Vec<ScannedLibraryItem> {
+    walk_files(
+        known_paths,
+        pending_tokens,
+        targets,
+        folders,
+        playlist_assignments,
+        cached_by_token,
+        &mut index::WalkReport::default(),
+    )
+}
+
+fn walk_files(
+    known_paths: &mut HashSet<String>,
+    pending_tokens: &HashSet<String>,
+    targets: &[(PathBuf, &'static str)],
+    folders: &[FolderMeta],
+    playlist_assignments: &HashMap<String, (String, String)>,
+    cached_by_token: &HashMap<String, LibraryCacheRecord>,
+    report: &mut index::WalkReport,
+) -> Vec<ScannedLibraryItem> {
     let mut results = Vec::new();
     let mut covers = CoverIndex::default();
     let existing_ids: HashSet<_> = cached_by_token
@@ -1330,17 +1374,38 @@ fn discover_files(
         .map(|item| item.id.as_str())
         .collect();
 
+    let boundaries = std::mem::take(&mut report.boundaries);
     for (dir, fallback_kind) in targets {
-        if !dir.exists() {
-            continue;
-        }
-
         for entry in WalkDir::new(dir)
             .follow_links(false)
             .follow_root_links(false)
             .into_iter()
-            .filter_map(Result::ok)
+            .filter_entry(|entry| {
+                if entry.depth() == 0 || !entry.file_type().is_dir() {
+                    return true;
+                }
+                let name = entry.file_name().to_string_lossy();
+                !name.starts_with(".kava-export-")
+                    && !name.starts_with(".kava-portable-")
+                    && !boundaries.contains(&normalize_path(entry.path()).to_ascii_lowercase())
+            })
         {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    report.failed(
+                        dir,
+                        error
+                            .io_error()
+                            .map_or(std::io::ErrorKind::Other, |e| e.kind()),
+                    );
+                    continue;
+                }
+            };
+            if entry.file_type().is_dir() {
+                report.entered(dir, entry.path());
+                continue;
+            }
             if !entry.file_type().is_file() {
                 continue;
             }
@@ -1348,6 +1413,8 @@ fn discover_files(
             let file_name = entry.file_name().to_string_lossy();
             if file_name.starts_with(".kava-convert-")
                 || file_name.starts_with(".kava-move-")
+                || file_name.starts_with(".kava-export-")
+                || file_name.starts_with(".kava-portable-")
                 || file_name
                     .split_once("__")
                     .is_some_and(|(prefix, _)| pending_tokens.contains(prefix))
@@ -1381,7 +1448,15 @@ fn discover_files(
 
             let metadata = match entry.metadata() {
                 Ok(meta) => meta,
-                Err(_) => continue,
+                Err(error) => {
+                    report.failed(
+                        dir,
+                        error
+                            .io_error()
+                            .map_or(std::io::ErrorKind::Other, |e| e.kind()),
+                    );
+                    continue;
+                }
             };
             let size_bytes = Some(metadata.len());
             let created_at = metadata_created_at(&metadata);
@@ -1395,7 +1470,9 @@ fn discover_files(
             // reusing the old path must have its own independent identifier.
             let library_id = cached_by_token
                 .get(&token)
-                .filter(|entry| entry.id.starts_with("fs-"))
+                // A saved page can acquire a verified local copy on receipt.
+                // Keep its original UUID, including any playlist memberships.
+                .filter(|entry| !entry.id.is_empty())
                 .map(|entry| entry.id.clone())
                 .unwrap_or_else(|| {
                     let id = Uuid::new_v5(&Uuid::NAMESPACE_URL, format!("fs:{token}").as_bytes());
@@ -1409,7 +1486,8 @@ fn discover_files(
             let playlist_assignment = playlist_assignments.get(&library_id);
 
             if let Some(cached) = cached_by_token.get(&token) {
-                let cache_still_valid = cached.kind == kind
+                let cache_still_valid = !report.needs_probe(dir, &token)
+                    && cached.kind == kind
                     && cached.artwork_path.as_deref().is_none_or(|path| {
                         !crate::artwork::is_cached(path) || Path::new(path).is_file()
                     })
@@ -1424,6 +1502,9 @@ fn discover_files(
                     results.push(ScannedLibraryItem {
                         cache_hit: true,
                         item: LibraryItem {
+                            saved_link: false,
+                            part: None,
+                            missing: false,
                             id: library_id,
                             video_id: cached.video_id.clone(),
                             source: cached.source.clone(),
@@ -1479,6 +1560,9 @@ fn discover_files(
             results.push(ScannedLibraryItem {
                 cache_hit: false,
                 item: LibraryItem {
+                    saved_link: false,
+                    part: None,
+                    missing: false,
                     id: library_id,
                     video_id: None,
                     source: "unknown".into(),
@@ -1523,7 +1607,7 @@ fn cached_files_by_path(state: &AppState) -> anyhow::Result<HashMap<String, Libr
         .collect())
 }
 
-fn downloaded_playlist_id(raw: &str) -> anyhow::Result<String> {
+pub(crate) fn downloaded_playlist_id(raw: &str) -> anyhow::Result<String> {
     let mut url = url::Url::parse(raw)?;
     url.set_fragment(None);
     let mut key = url.to_string();
@@ -1554,7 +1638,12 @@ fn index_downloaded_playlist(
         return Ok(Vec::new());
     }
     anyhow::ensure!(files.len() == total, "Incomplete playlist");
-    let id = downloaded_playlist_id(&job.url)?;
+    let explicit = crate::intake::chosen_playlist(state, &job.id)?;
+    let linked = crate::intake::collection_for(state, &job.url)?;
+    let id = explicit
+        .clone()
+        .or_else(|| linked.map(|c| c.playlist_id))
+        .unwrap_or(downloaded_playlist_id(&job.url)?);
     let mut targets = Vec::with_capacity(total);
     for file in files {
         anyhow::ensure!(file.symlink_metadata()?.is_file(), "Invalid playlist file");
@@ -1570,9 +1659,22 @@ fn index_downloaded_playlist(
         &cached,
     );
     anyhow::ensure!(scanned.len() == total, "Incomplete playlist index");
+    let _guard = state.lock_playlists();
     let mut lists = state.playlists()?;
+    // A destination deleted during a long download must never be recreated.
+    if explicit.is_some() && !lists.iter().any(|p| p.id == id) {
+        return Ok(Vec::new());
+    }
     // Respect existing manual assignments and keep repeated completion events idempotent.
-    let assigned: HashSet<_> = lists.iter().flat_map(|list| &list.item_ids).collect();
+    let all_ids = scanned
+        .iter()
+        .map(|r| r.item.id.clone())
+        .collect::<Vec<_>>();
+    let assigned: HashSet<_> = lists
+        .iter()
+        .filter(|p| explicit.is_none() || p.id == id)
+        .flat_map(|list| &list.item_ids)
+        .collect();
     let now = utc_now_string();
     let mut rows = Vec::new();
     let mut ids = Vec::new();
@@ -1589,6 +1691,14 @@ fn index_downloaded_playlist(
         ids.push(scan.item.id);
     }
     if ids.is_empty() {
+        crate::intake::associate_collection(
+            state,
+            &id,
+            &job.url,
+            &all_ids,
+            Some(&job.id),
+            explicit.is_none(),
+        )?;
         return Ok(Vec::new());
     }
     if let Some(list) = lists.iter_mut().find(|list| list.id == id) {
@@ -1613,7 +1723,7 @@ fn index_downloaded_playlist(
             number += 1;
         }
         lists.push(crate::db::PlaylistRecord {
-            id,
+            id: id.clone(),
             name,
             item_ids: ids,
             created_at: now.clone(),
@@ -1621,7 +1731,16 @@ fn index_downloaded_playlist(
         });
     }
     state.sync_library_cache(&rows, &[])?;
-    state.save_playlists(&lists)
+    let saved = state.save_playlists(&lists)?;
+    crate::intake::associate_collection(
+        state,
+        &id,
+        &job.url,
+        &all_ids,
+        Some(&job.id),
+        explicit.is_none(),
+    )?;
+    Ok(saved)
 }
 
 pub(crate) async fn save_downloaded_playlist(
@@ -1747,13 +1866,26 @@ pub async fn library_get_items(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<LibraryItem>, String> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        let items = local_snapshot(&state)?;
+        for item in &items {
+            allow_library_item_assets(&app, item);
+        }
+        Ok(items)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn local_snapshot(state: &AppState) -> Result<Vec<LibraryItem>, String> {
     let records = state.library_items().map_err(|err| err.to_string())?;
     let mut items = Vec::new();
     let mut known_ids = HashSet::new();
     let mut known_paths = HashSet::new();
 
     for record in records {
-        let Some(item) = build_download_library_item(&app, record)? else {
+        let Some(item) = build_download_library_item(record)? else {
             continue;
         };
 
@@ -1781,13 +1913,13 @@ pub async fn library_get_items(
         }
 
         let item = cache_record_to_library_item(cached);
-        allow_library_item_assets(&app, &item);
         if let Some(token) = token {
             known_paths.insert(token);
         }
         items.push(item);
     }
 
+    crate::online::overlay(state, &mut items)?;
     items.sort_by(|left, right| {
         right
             .created_at
@@ -1833,11 +1965,60 @@ pub async fn library_sync(
 }
 
 async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<LibraryItem>, String> {
-    let _scan_guard = LIBRARY_WRITE.lock().await;
-    let folder_records = state.folders().map_err(|err| err.to_string())?;
+    let ffprobe = crate::media::binary_path(&app, crate::media::BinaryKind::Ffprobe);
+    let items = scan_index(&state, None, ffprobe.as_deref()).await?;
+    for item in &items {
+        allow_library_item_assets(&app, item);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub async fn library_index_status(
+    state: State<'_, AppState>,
+) -> Result<Vec<index::IndexFolder>, String> {
+    index::status(&state)
+}
+
+#[tauri::command]
+pub async fn library_retry_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<index::IndexFolder>, String> {
+    let ffprobe = crate::media::binary_path(&app, crate::media::BinaryKind::Ffprobe);
+    scan_index(&state, Some(&id), ffprobe.as_deref()).await?;
+    index::status(&state)
+}
+
+async fn scan_index(
+    state: &AppState,
+    selected: Option<&str>,
+    ffprobe: Option<&Path>,
+) -> Result<Vec<LibraryItem>, String> {
+    // Path checks and SQLite deserialization can block on removable drives.
+    // Keep this work off the threads serving playback and queue controls.
+    let scan_guard = LIBRARY_WRITE.lock().await;
+    let state = state.clone();
+    let selected = selected.map(str::to_owned);
+    let ffprobe = ffprobe.map(Path::to_owned);
+    tokio::task::spawn_blocking(move || {
+        // Keep the write lock until this worker exits, even if its UI closed.
+        let _guard = scan_guard;
+        scan_directories(&state, selected.as_deref(), ffprobe.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn scan_directories(
+    state: &AppState,
+    selected: Option<&str>,
+    ffprobe: Option<&Path>,
+) -> Result<Vec<LibraryItem>, String> {
+    use index::Scope;
+    let mut plan = index::prepare(state, selected)?;
     let playlist_records = state.playlists().map_err(|err| err.to_string())?;
-    let mut folder_meta: Vec<FolderMeta> = Vec::new();
-    let mut custom_targets: Vec<(PathBuf, &'static str)> = Vec::new();
     let mut playlist_assignments: HashMap<String, (String, String)> = HashMap::new();
 
     for playlist in playlist_records {
@@ -1846,27 +2027,6 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
                 .entry(item_id)
                 .or_insert((playlist.id.clone(), playlist.name.clone()));
         }
-    }
-
-    for record in folder_records {
-        let raw_path = PathBuf::from(&record.path);
-        let canonical = raw_path.canonicalize().unwrap_or(raw_path.clone());
-        let normalized_kind = match record.kind.to_ascii_lowercase().as_str() {
-            "audio" => "audio",
-            "video" => "video",
-            _ => "mixed",
-        };
-
-        let display_path = normalize_path(&canonical);
-
-        folder_meta.push(FolderMeta {
-            id: record.id,
-            name: record.name,
-            canonical_path: canonical.clone(),
-            path_string: display_path,
-            kind: normalized_kind.to_string(),
-        });
-        custom_targets.push((canonical, normalized_kind));
     }
 
     let queue_jobs = state.queue_snapshot();
@@ -1890,38 +2050,49 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
 
     // Conversions are written to hidden staging files. The requested output may
     // already be a different, finished track and must stay visible until commit.
-    let cached_by_token = cached_files_by_path(&state).map_err(|err| err.to_string())?;
+    let cached_by_token = cached_files_by_path(state).map_err(|err| err.to_string())?;
+    let previous_missing = state.db().missing_ids().map_err(|err| err.to_string())?;
+    let mut missing_ids = Vec::new();
 
     let records = state.library_items().map_err(|err| err.to_string())?;
 
     let mut items = Vec::new();
     let mut known_paths = HashSet::new();
-    let mut deferred_records = Vec::new();
+
     for record in records {
         let path = record
             .path
             .as_ref()
             .map(|path| normalize_path_str(path).into_owned());
 
-        let Some(path) = path else {
-            deferred_records.push(record);
-            continue;
-        };
+        let Some(path) = path else { continue };
 
         let path_ref = Path::new(&path);
 
-        if !path_ref.is_file() {
-            deferred_records.push(record);
+        let token = path.to_ascii_lowercase();
+        let keep = plan.scope(&token) == Scope::Keep;
+        if keep || plan.unavailable(&token) || !path_ref.is_file() {
+            if let Some(mut item) = build_download_library_item(record)? {
+                if !keep || previous_missing.contains(&item.id) {
+                    item.missing = true;
+                    missing_ids.push(item.id.clone());
+                }
+                known_paths.insert(token);
+                items.push(item);
+            }
             continue;
         }
-
         let token_candidate = canonical_token(path_ref);
         if token_candidate
             .as_ref()
             .map(|token| pending_tokens.contains(token))
             .unwrap_or(false)
         {
-            deferred_records.push(record);
+            if let Some(mut item) = build_download_library_item(record)? {
+                item.missing = true;
+                missing_ids.push(item.id.clone());
+                items.push(item);
+            }
             continue;
         }
 
@@ -2100,6 +2271,9 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
             });
 
         items.push(LibraryItem {
+            saved_link: false,
+            part: None,
+            missing: false,
             id: record.id.clone(),
             video_id,
             source,
@@ -2126,269 +2300,60 @@ async fn run_library_rescan(app: AppHandle, state: AppState) -> Result<Vec<Libra
         }
     }
 
-    // Keep synchronous folder enumeration, image checks and slow disk access
-    // off the async workers serving queue controls and video reads.
-    let scan_state = state.clone();
-    let (mut filesystem_items, cached_by_token) = tokio::task::spawn_blocking(move || {
-        let scan_targets = directories_to_scan(&scan_state, &custom_targets);
-        let items = discover_files(
-            &mut known_paths,
-            &pending_tokens,
-            &scan_targets,
-            &folder_meta,
-            &playlist_assignments,
-            &cached_by_token,
-        );
-        (items, cached_by_token)
-    })
-    .await
-    .map_err(|err| err.to_string())?;
-    let ffprobe = crate::media::binary_path(&app, crate::media::BinaryKind::Ffprobe);
-    enrich_files(&mut filesystem_items, ffprobe.as_deref()).await;
-
-    let mut claimed_scan_indexes = HashSet::new();
-    // A library moved to a different drive can have thousands of unresolved
-    // paths. Compare candidates with matching titles only.
-    let mut by_title: HashMap<String, Vec<usize>> = HashMap::new();
-    if !deferred_records.is_empty() {
-        for (index, file) in filesystem_items.iter().enumerate() {
-            by_title
-                .entry(normalize_match_text(&file.item.title))
-                .or_default()
-                .push(index);
-        }
-    }
-    for record in deferred_records {
-        let queue_job = jobs_by_id.get(record.id.as_str()).copied();
-        let meta = &record.meta;
-
-        let fallback_title = record
-            .path
-            .as_ref()
-            .and_then(|raw_path| Path::new(raw_path).file_stem())
-            .and_then(|os| os.to_str())
-            .unwrap_or("Sans titre")
-            .to_string();
-
-        let title = record
-            .title
-            .clone()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                meta.as_ref()
-                    .and_then(|m| m.title.clone())
-                    .filter(|value| !value.trim().is_empty())
-            })
-            .or_else(|| {
-                queue_job
-                    .and_then(|job| job.title.clone())
-                    .filter(|value| !value.trim().is_empty())
-            })
-            .unwrap_or(fallback_title);
-
-        let uploader = record
-            .uploader
-            .clone()
-            .filter(|value| !value.trim().is_empty())
-            .or_else(|| {
-                meta.as_ref()
-                    .and_then(|m| m.uploader.clone())
-                    .filter(|value| !value.trim().is_empty())
-            })
-            .or_else(|| {
-                queue_job
-                    .and_then(|job| job.uploader.clone())
-                    .filter(|value| !value.trim().is_empty())
-            })
-            .unwrap_or_else(|| "Inconnu".to_string());
-
-        let webpage_url = meta
-            .as_ref()
-            .and_then(|m| m.webpage_url.clone())
-            .or_else(|| record.webpage_url.clone())
-            .or_else(|| queue_job.and_then(|job| job.webpage_url.clone()))
-            .or_else(|| {
-                queue_job.and_then(|job| {
-                    if job.url.trim().is_empty() {
-                        None
-                    } else {
-                        Some(job.url.clone())
-                    }
-                })
-            });
-
-        let mut best_match: Option<(usize, u8)> = None;
-        let mut ambiguous = false;
-        for &index in by_title
-            .get(&normalize_match_text(&title))
-            .into_iter()
-            .flatten()
-        {
-            let scanned = &filesystem_items[index];
-            if claimed_scan_indexes.contains(&index) {
+    let mut report = plan.report();
+    let mut filesystem_items = walk_files(
+        &mut known_paths,
+        &pending_tokens,
+        &plan.targets(),
+        &plan.folders,
+        &playlist_assignments,
+        &cached_by_token,
+        &mut report,
+    );
+    tokio::runtime::Handle::current().block_on(enrich_files(&mut filesystem_items, ffprobe));
+    // Titles, sizes, durations and source URLs can all match a different recording.
+    // Keep missing downloads and their possible replacements independent. Only an
+    // explicit relink may transfer metadata and mark the file as an imported original.
+    // Only the visited trees participate in the delta. An unobserved file
+    // on a disconnected or inaccessible volume keeps its ID and metadata.
+    let mut visited = HashMap::new();
+    let download_ids: HashSet<_> = items.iter().map(|item| item.id.clone()).collect();
+    known_paths.extend(items.iter().map(|item| item.path.to_ascii_lowercase()));
+    for (token, row) in cached_by_token {
+        let scope = plan.scope(&token);
+        if !known_paths.contains(&token) && !download_ids.contains(&row.id) {
+            let keep = scope == Scope::Keep;
+            if keep
+                || (scope == Scope::Check
+                    && (plan.unavailable(&token) || !Path::new(&row.path).is_file()))
+            {
+                let mut item = cache_record_to_library_item(row);
+                item.missing = !keep || previous_missing.contains(&item.id);
+                if item.missing {
+                    missing_ids.push(item.id.clone());
+                }
+                items.push(item);
                 continue;
             }
-            let Some(score) = score_scanned_match(
-                record.target.as_str(),
-                &title,
-                Some(&uploader),
-                webpage_url.as_deref(),
-                record.folder_id.as_deref(),
-                &scanned.item,
-            ) else {
-                continue;
-            };
-
-            match best_match {
-                Some((_, current_score)) if current_score > score => {}
-                Some((_, current_score)) if current_score == score => {
-                    ambiguous = true;
-                }
-                _ => {
-                    best_match = Some((index, score));
-                    ambiguous = false;
-                }
-            }
         }
-        // Never silently associate a record with the wrong copy.
-        if ambiguous {
-            continue;
-        }
-        let Some((match_index, _)) = best_match else {
-            continue;
-        };
-
-        let scanned = &filesystem_items[match_index].item;
-        claimed_scan_indexes.insert(match_index);
-
-        let mut source = meta
-            .as_ref()
-            .and_then(|m| {
-                let trimmed = m.source.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                }
-            })
-            .unwrap_or_else(|| record.source.as_str().to_string());
-
-        if source == "unknown" {
-            if let Some(job) = queue_job {
-                let job_source = job.source.as_str();
-                if job_source != "unknown" {
-                    source = job_source.to_string();
-                }
-            }
-        }
-
-        if source == "unknown" {
-            if let Some(ref url) = webpage_url {
-                if let Some(detected) = infer_source_from_url(url) {
-                    source = detected.to_string();
-                }
-            }
-        }
-
-        let source_label = source_display_label(&source)
-            .map(|label| label.to_string())
-            .or_else(|| {
-                webpage_url
-                    .as_ref()
-                    .and_then(|url| infer_source_from_url(url))
-                    .and_then(source_display_label)
-                    .map(|label| label.to_string())
-            })
-            .or_else(|| scanned.source_label.clone());
-
-        let video_id = record
-            .video_id
-            .clone()
-            .or_else(|| meta.as_ref().and_then(|m| m.video_id.clone()))
-            .or_else(|| queue_job.and_then(|job| job.video_id.clone()));
-
-        let repaired_item = LibraryItem {
-            id: record.id.clone(),
-            video_id,
-            source,
-            source_label,
-            kind: record.target.as_str().to_string(),
-            title,
-            uploader,
-            license_label: record
-                .license_label
-                .clone()
-                .or_else(|| meta.as_ref().and_then(|m| m.license_label.clone()))
-                .or_else(|| queue_job.and_then(|job| job.license_label.clone())),
-            path: scanned.path.clone(),
-            artwork_path: record
-                .thumb_url
-                .clone()
-                .or_else(|| meta.as_ref().and_then(|m| m.thumb_url.clone()))
-                .or_else(|| queue_job.and_then(|job| job.thumb_url.clone()))
-                .or_else(|| scanned.artwork_path.clone()),
-            webpage_url: webpage_url.or_else(|| scanned.webpage_url.clone()),
-            duration_sec: record
-                .duration_sec
-                .or_else(|| meta.as_ref().and_then(|m| m.duration_sec))
-                .or_else(|| queue_job.and_then(|job| job.duration_sec))
-                .or(scanned.duration_sec),
-            size_bytes: record
-                .size_bytes
-                .or_else(|| meta.as_ref().and_then(|m| m.size_bytes))
-                .or_else(|| queue_job.and_then(|job| job.size_bytes))
-                .or(scanned.size_bytes),
-            created_at: record.created_at.clone(),
-            playlist_id: record.playlist_id.clone(),
-            playlist_name: record.playlist_name.clone(),
-            folder_id: record
-                .folder_id
-                .clone()
-                .or_else(|| scanned.folder_id.clone()),
-            folder_name: record
-                .folder_name
-                .clone()
-                .or_else(|| scanned.folder_name.clone()),
-            folder_path: record
-                .folder_path
-                .clone()
-                .or_else(|| scanned.folder_path.clone()),
-            folder_kind: record
-                .folder_kind
-                .clone()
-                .or_else(|| scanned.folder_kind.clone()),
-        };
-
-        if record.path.as_deref() != Some(repaired_item.path.as_str()) {
-            if let Err(error) = state.update_download_path(&record.id, Some(&repaired_item.path)) {
-                warn!(
-                    target = "kava",
-                    item_id = %record.id,
-                    path = %repaired_item.path,
-                    %error,
-                    "library_get_items: failed to repair missing download path"
-                );
-            }
-        }
-
-        items.push(repaired_item);
+        visited.insert(token, row);
     }
-
-    let delta = cache_delta(&filesystem_items, &claimed_scan_indexes, cached_by_token);
+    let delta = cache_delta(&filesystem_items, visited);
+    let changed = missing_ids.len() != previous_missing.len()
+        || missing_ids.iter().any(|id| !previous_missing.contains(id));
     state
-        .sync_library_cache(&delta.upserts, &delta.removed)
-        .map_err(|err| err.to_string())?;
+        .db()
+        .sync_library_index(
+            &delta.upserts,
+            &delta.removed,
+            changed.then_some(missing_ids.as_slice()),
+        )
+        .map_err(|e| e.to_string())?;
 
-    for (index, scanned) in filesystem_items.into_iter().enumerate() {
-        if claimed_scan_indexes.contains(&index) {
-            continue;
-        }
-        items.push(scanned.item);
-    }
+    items.extend(filesystem_items.into_iter().map(|scan| scan.item));
 
-    for item in &items {
-        allow_library_item_assets(&app, item);
-    }
+    plan.finish(&items, report);
+    crate::online::overlay(state, &mut items)?;
     items.sort_by(|left, right| {
         right
             .created_at
@@ -2406,15 +2371,12 @@ struct CacheDelta {
 
 fn cache_delta(
     scanned: &[ScannedLibraryItem],
-    claimed: &HashSet<usize>,
+
     mut previous: HashMap<String, LibraryCacheRecord>,
 ) -> CacheDelta {
     let indexed_at = utc_now_string();
     let mut upserts = Vec::new();
-    for (index, scan) in scanned.iter().enumerate() {
-        if claimed.contains(&index) {
-            continue;
-        }
+    for scan in scanned {
         let old = previous.remove(&scan.item.path.to_ascii_lowercase());
         let mut row = library_item_to_cache_record(&scan.item, String::new());
         if let Some(old) = old.filter(|_| scan.cache_hit) {
@@ -2488,7 +2450,7 @@ pub async fn library_request_rescan(
 
 #[cfg(test)]
 mod tests {
-    use super::{download_url, safe_local_path, score_scanned_match, LibraryItem};
+    use super::{download_url, safe_local_path, LibraryItem};
 
     #[test]
     fn x_mp4_unknown_codecs_are_not_absent_tracks() {
@@ -2572,6 +2534,9 @@ mod tests {
         std::fs::create_dir_all(&album)?;
         let track = album.join("Track 1.flac");
         std::fs::write(&track, b"track")?;
+        let staging = album.join(".kava-export-ab/media");
+        std::fs::create_dir_all(&staging)?;
+        std::fs::write(staging.join("001.flac"), b"incomplete archive")?;
         for file in [
             ".kava-convert-ab.flac",
             ".kava-move-ab.mp3",
@@ -2624,7 +2589,7 @@ mod tests {
                 &cached,
             );
             super::enrich_files(&mut files, None).await;
-            super::cache_delta(&files, &Default::default(), cached)
+            super::cache_delta(&files, cached)
         };
         let delta = scan().await;
         assert_eq!(delta.upserts.len(), 2);
@@ -2657,10 +2622,14 @@ mod tests {
             .ok()
             .and_then(|n| n.parse::<usize>().ok())
             .unwrap_or(500);
-        let template = tmp.path().join("template.tmp");
-        std::fs::copy(&audio, &template).unwrap();
-        for i in 0..count {
-            std::fs::hard_link(&template, tmp.path().join(format!("Track {i}.wav"))).unwrap();
+        // Limit links to each disposable file as in the index benchmark.
+        // A single template cannot support a 5,000-track fixture on NTFS.
+        for start in (0..count).step_by(500) {
+            let template = tmp.path().join(format!("template-{start}.tmp"));
+            std::fs::copy(&audio, &template).unwrap();
+            for i in start..(start + 500).min(count) {
+                std::fs::hard_link(&template, tmp.path().join(format!("Track {i}.wav"))).unwrap();
+            }
         }
         let targets = [(tmp.path().canonicalize().unwrap(), "audio")];
         for pass in 0..4 {
@@ -2683,7 +2652,7 @@ mod tests {
             super::enrich_files(&mut files, None).await;
             let elapsed = start.elapsed();
             assert_eq!(files.len(), count);
-            let delta = super::cache_delta(&files, &Default::default(), cached);
+            let delta = super::cache_delta(&files, cached);
             assert_eq!(delta.upserts.len(), if pass == 0 { count } else { 0 });
             db.sync_library_cache(&delta.upserts, &delta.removed)
                 .unwrap();
@@ -2734,6 +2703,23 @@ mod tests {
         super::index_downloaded_playlist(&state, &job, &files)?;
         assert!(state.playlists()?.is_empty(), "independent links");
         job.playlist_total = Some(2);
+        crate::intake::remember_collection(
+            &state,
+            &job.id,
+            &job.url,
+            &[
+                (
+                    Some("first".into()),
+                    Some("https://example.org/watch/1".into()),
+                    Some(1),
+                ),
+                (
+                    Some("second".into()),
+                    Some("https://example.org/watch/2?token=secret".into()),
+                    Some(3),
+                ),
+            ],
+        )?;
         assert!(super::index_downloaded_playlist(&state, &job, &files[..1]).is_err());
         assert!(state.playlists()?.is_empty(), "incomplete download");
         state.edit_playlist(PlaylistEdit::Create {
@@ -2768,6 +2754,15 @@ mod tests {
         assert_eq!(after.len(), 2);
         let updated = after.iter().find(|p| p.name == "Renamed").unwrap();
         assert_eq!(updated.item_ids, list.item_ids);
+        let source = crate::intake::collection_for(&state, &job.url)?.unwrap();
+        assert_eq!(source.playlist_id, updated.id);
+        assert_eq!(source.order, updated.item_ids);
+        let rows = crate::intake::collection_members(&state, &job.id)?;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].id, updated.item_ids[0]);
+        assert_eq!(rows[1].id, updated.item_ids[1]);
+        assert_eq!(rows[1].part, Some(3));
+        assert!(rows[1].url.as_deref().is_none_or(|u| !u.contains("secret")));
         Ok(())
     }
 
@@ -2905,6 +2900,9 @@ mod tests {
         webpage_url: Option<&str>,
     ) -> LibraryItem {
         LibraryItem {
+            saved_link: false,
+            part: None,
+            missing: false,
             id: "fs-test".into(),
             video_id: None,
             source: "unknown".into(),
@@ -2926,32 +2924,6 @@ mod tests {
             folder_path: None,
             folder_kind: None,
         }
-    }
-
-    #[test]
-    fn scanned_match_prefers_exact_webpage_url() {
-        let item = sample_item(
-            "IIIXL",
-            "Moments",
-            "audio",
-            Some("https://soundcloud.com/playlist/sets/iiixl"),
-        );
-        let score = score_scanned_match(
-            "audio",
-            "IIIXL",
-            Some("Moments"),
-            Some("https://soundcloud.com/playlist/sets/iiixl"),
-            None,
-            &item,
-        );
-        assert_eq!(score, Some(100));
-    }
-
-    #[test]
-    fn scanned_match_accepts_title_and_uploader_without_url() {
-        let item = sample_item("IIIXL", "Moments", "audio", None);
-        let score = score_scanned_match("audio", "IIIXL", Some("Moments"), None, None, &item);
-        assert_eq!(score, Some(80));
     }
 }
 
@@ -3087,6 +3059,10 @@ pub struct PreferencesUpdatePayload {
 
 #[tauri::command]
 pub async fn prefs_get(state: State<'_, AppState>) -> Result<PreferencesInfo, String> {
+    read_preferences(&state)
+}
+
+pub(crate) fn read_preferences(state: &AppState) -> Result<PreferencesInfo, String> {
     let record = state.preferences().map_err(|err| err.to_string())?;
     let system_language = sys_locale::get_locale();
     Ok(map_preferences(record, system_language.as_deref()))
@@ -3222,7 +3198,10 @@ pub async fn prefs_set(
         start_available(&app);
     }
 
-    Ok(map_preferences(Some(record), system_language.as_deref()))
+    let saved = map_preferences(Some(record), system_language.as_deref());
+    #[cfg(windows)]
+    crate::desktop::set_language(&app, &saved.language);
+    Ok(saved)
 }
 
 fn map_preferences(
@@ -3301,7 +3280,7 @@ fn normalize_quality(value: Option<&str>) -> String {
         .unwrap_or_else(|| "high".to_string())
 }
 
-fn normalize_language_code(input: Option<&str>) -> String {
+pub(crate) fn normalize_language_code(input: Option<&str>) -> String {
     if let Some(value) = input {
         let trimmed = value.trim().to_ascii_lowercase();
         if trimmed.is_empty() {
@@ -4167,7 +4146,7 @@ pub async fn convert_prepare(
     state: State<'_, AppState>,
     payload: ConvertPreparePayload,
 ) -> Result<media::ConversionPreparation, String> {
-    let path = checked_media_path(&state, Path::new(&payload.path))?;
+    let (path, _lease) = crate::dropped::conversion_source(&app, &state, Path::new(&payload.path))?;
     if !path.is_file() {
         return Err("Fichier introuvable".into());
     }
@@ -4188,7 +4167,11 @@ pub async fn convert_enqueue(
     state: State<'_, AppState>,
     plan: ConversionPlan,
 ) -> Result<ConvertEnqueueResponse, String> {
-    let source_path = checked_media_path(&state, Path::new(&plan.source_path))?;
+    let (source_path, dropped) =
+        crate::dropped::conversion_source(&app, &state, Path::new(&plan.source_path))?;
+    if dropped.is_some() {
+        crate::dropped::check_destination(&state, &plan)?;
+    }
     if !source_path.is_file() {
         return Err("Fichier source introuvable".into());
     }
@@ -4197,7 +4180,8 @@ pub async fn convert_enqueue(
         .await
         .map_err(|err| err.to_string())?;
 
-    let selection = crate::conversion::validate_plan(&plan, &preparation)?;
+    let mut selection = crate::conversion::validate_plan(&plan, &preparation)?;
+    selection.dropped = dropped;
     let job_id = Uuid::new_v4().to_string();
     let desired_path =
         render_conversion_output(&plan, &preparation.meta, &job_id, source_path.as_path())
@@ -4411,6 +4395,85 @@ pub struct LibraryRemovePayload {
     pub delete_files: Option<bool>,
 }
 
+/// Only a finished, Kava-created file may be detached. Imported media retain
+/// their original and use the normal, explicitly confirmed library actions.
+pub(crate) fn removable_copy_path(state: &AppState, id: &str) -> Result<String, String> {
+    let _link = crate::online::by_id(state, id)?;
+    let Some(path) = state
+        .db()
+        .removable_download(id)
+        .map_err(|e| e.to_string())?
+    else {
+        return Err("Cette copie est un import. Utilisez le menu du fichier d’origine.".into());
+    };
+    Ok(path)
+}
+
+/// Check the entire selection again just before handing it to the shell.
+/// A file replaced since indexing must not be recycled under the old title.
+fn recycle_unchanged(files: Vec<(PathBuf, crate::db::FileSnapshot)>) -> Result<(), String> {
+    let mut paths = HashSet::with_capacity(files.len());
+    for (file, snapshot) in files {
+        let valid = file
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_file() && snapshot.matches(&meta));
+        if !valid {
+            return Err("Le fichier a changé. Vérifiez la sélection dans la bibliothèque.".into());
+        }
+        paths.insert(file);
+    }
+    crate::recycle::move_to_trash(paths.into_iter().collect())
+        .map_err(|e| format!("DELETE_FAILED: {e}"))
+}
+
+#[tauri::command]
+pub async fn online_drop_copy(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    expected_path: String,
+) -> Result<(), String> {
+    let _guard = LIBRARY_WRITE.lock().await;
+    let path = removable_copy_path(&state, &id)?;
+    let registered = safe_local_path(&path)?;
+    if registered != safe_local_path(&expected_path)?
+        || infer_kind_from_path(&registered).is_none()
+        || !state
+            .library_items()
+            .map_err(|e| e.to_string())?
+            .iter()
+            .any(|m| m.id == id && m.path.as_deref() == Some(path.as_str()))
+    {
+        return Err("La copie a changé. Actualisez la bibliothèque.".into());
+    }
+    if registered.try_exists().map_err(|e| e.to_string())? {
+        let verified = checked_media_path(&state, &registered)?;
+        let resolved = verified.canonicalize().map_err(|e| e.to_string())?;
+        if !normalize_path(&resolved).eq_ignore_ascii_case(&normalize_path(&registered)) {
+            return Err("Fichier non reconnu.".into());
+        }
+        let snapshot = state
+            .db()
+            .selected_media_files(&HashSet::from([id.clone()]))
+            .map_err(|e| e.to_string())?
+            .pop()
+            .filter(|row| row.path.as_deref() == Some(path.as_str()))
+            .ok_or("La copie a changé. Actualisez la bibliothèque.")?
+            .snapshot;
+        tokio::task::spawn_blocking(move || recycle_unchanged(vec![(registered, snapshot)]))
+            .await
+            .map_err(|e| e.to_string())??;
+    }
+    if let Some(job) = state
+        .detach_offline_copy(&id, &path)
+        .map_err(|e| e.to_string())?
+    {
+        crate::worker::emit_job_removed(&app, &job);
+    }
+    let _ = app.emit("kava-library-changed", ());
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn library_remove_items(
     app: AppHandle,
@@ -4423,18 +4486,18 @@ pub async fn library_remove_items(
     }
 
     let delete_files = payload.delete_files.unwrap_or(false);
-    let mut playlists = state.playlists().map_err(|err| err.to_string())?;
     let ids: HashSet<_> = payload.ids.into_iter().collect();
     let mut paths = Vec::new();
-    let mut files = HashSet::new();
+    let mut files = Vec::new();
     // Use the current database path, and require it to match the confirmation.
     // Normalized registered paths avoid re-reading every folder for each item.
-    for (id, path) in state
-        .selected_media_paths(&ids)
+    for crate::db::IndexedFile { id, path, snapshot } in state
+        .db()
+        .selected_media_files(&ids)
         .map_err(|e| e.to_string())?
     {
         let Some(path) = path else {
-            if delete_files {
+            if delete_files && crate::online::by_id(&state, &id).is_err() {
                 return Err("Media path changed".into());
             }
             continue;
@@ -4460,20 +4523,19 @@ pub async fn library_remove_items(
                 if !normalize_path(&absolute).eq_ignore_ascii_case(&normalize_path(&media_path)) {
                     checked_media_path(&state, &media_path)?;
                 }
-                files.insert(media_path.clone());
+                files.push((media_path.clone(), snapshot));
             }
         }
         paths.push(normalize_path(&media_path));
     }
 
     if !files.is_empty() {
-        tauri::async_runtime::spawn_blocking(move || {
-            crate::recycle::move_to_trash(files.into_iter().collect())
-        })
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("DELETE_FAILED: {e}"))?;
+        tauri::async_runtime::spawn_blocking(move || recycle_unchanged(files))
+            .await
+            .map_err(|e| e.to_string())??;
     }
+    let _lists = state.lock_playlists();
+    let mut playlists = state.playlists().map_err(|err| err.to_string())?;
     let now = utc_now_string();
     playlists.retain_mut(|playlist| {
         let before = playlist.item_ids.len();
@@ -4531,14 +4593,18 @@ pub async fn player_load(
     payload: PlayerLoadPayload,
 ) -> Result<PlayerSnapshot, String> {
     player_call(state, move |state| {
-        let path = normalize_path(&checked_media_path(state, Path::new(&payload.path))?);
+        let path = normalize_path(&crate::dropped::playback_path(
+            &app,
+            state,
+            Path::new(&payload.path),
+        )?);
         let kind = MediaKind::from(payload.kind.as_str());
         if payload.start_ms > 31_536_000_000 {
             return Err("Position invalide".into());
         }
         state
             .player()
-            .load(&app, &path, kind, payload.start_ms)
+            .load(&app, &path, kind, payload.start_ms, payload.gain_db)
             .map_err(|err| err.to_string())
     })
     .await
@@ -4676,7 +4742,7 @@ pub fn get_queue_snapshot(state: State<'_, AppState>) -> QueueSnapshot {
 }
 
 fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
-    let id = value.get("id")?.as_str()?.to_string();
+    let id = media::html5::single_id(value)?;
     let title = value.get("title")?.as_str()?.to_string();
     let uploader = value
         .get("uploader")
@@ -4700,7 +4766,11 @@ fn map_meta(url: &str, value: &Value) -> Option<MediaMeta> {
         .get("duration")
         .and_then(Value::as_f64)
         .map(|d| d as u64);
-    let formats = parse_formats(value);
+    let formats = if media::html5::is_key(&id) {
+        media::html5::formats(value)
+    } else {
+        parse_formats(value)
+    };
     let webpage_url = value
         .get("webpage_url")
         .and_then(Value::as_str)

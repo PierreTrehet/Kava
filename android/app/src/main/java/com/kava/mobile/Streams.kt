@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateMapOf
 import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -22,6 +24,7 @@ import kotlinx.coroutines.withContext
 class Streams(private val app: Kava) {
     internal val cache = StreamCache(app)
     internal val sessions = mutableStateMapOf<String, StreamSession>()
+    private val retiring = ConcurrentHashMap<String, Job>()
 
     internal suspend fun prepare(
         media: Media,
@@ -30,15 +33,32 @@ class Streams(private val app: Kava) {
         create: Boolean,
     ): StreamSession {
         app.recovered.await()
+        retiring[media.id]?.join()
         val session = StreamSession(app, media, plan, playlist, create)
         try {
-            session.prime()
+            if (!plan.adaptive) session.prime()
         } catch (e: Exception) {
-            session.release()
+            retire(media.id, session.release())
             throw e
         }
         sessions[media.id] = session
         return session
+    }
+
+    internal suspend fun open(id: String): StreamSession {
+        sessions[id]?.let { it.attached = true; return it }
+        val media = app.catalog.get(id) ?: throw KavaError("Ce lien ne figure plus dans la bibliothèque.")
+        if (!media.savedLink) throw KavaError("Le lien n’est plus disponible.")
+        val plan = resolve(app, media)
+        val latest = app.catalog.get(id)
+        if (latest == null || !latest.savedLink || latest.url != media.url || latest.identity != media.identity)
+            throw KavaError("Le lien a changé.")
+        retiring[id]?.join()
+        return sessions.getOrPut(id) {
+            StreamSession(app, media, plan, null, false).apply {
+                if (!latest.ready) retain()
+            }
+        }.also { it.attached = true }
     }
 
     internal suspend fun restore(media: Media): StreamSession {
@@ -48,6 +68,7 @@ class Streams(private val app: Kava) {
         val plan = resolve(app, media)
         val current = app.catalog.get(media.id) ?: throw KavaError("Transfert annulé.")
         if (current.ready) throw KavaError("Le fichier est disponible dans ta bibliothèque.")
+        retiring[media.id]?.join()
         return sessions.getOrPut(media.id) {
             StreamSession(app, media, plan, null, false).apply { retain() }
         }
@@ -65,10 +86,17 @@ class Streams(private val app: Kava) {
         if (!session.attached) discard(id)
     }
 
+    // Cache keys survive transfer interruption. When the same card receives a new source,
+    // wait for the old writer to stop and its bytes to be removed before reusing those keys.
+    private fun retire(id: String, job: Job) {
+        retiring[id] = job
+        job.invokeOnCompletion { retiring.remove(id, job) }
+    }
+
     internal fun discard(id: String) {
         val session = sessions.remove(id)
-        if (session != null) session.release()
-        else app.scope.launch(Dispatchers.IO) { cache.remove(id) }
+        if (session != null) retire(id, session.release())
+        else if (retiring[id] == null) retire(id, app.scope.launch(Dispatchers.IO) { cache.remove(id) })
     }
 
     internal fun checkNetwork() {
@@ -79,7 +107,7 @@ class Streams(private val app: Kava) {
 
 private suspend fun resolve(app: Kava, media: Media): StreamPlan {
     if (!app.transfers.permittedNetwork()) throw KavaError(Transfers.NETWORK_PAUSE)
-    return app.engine.analyze(media.url).streamPlan(media.choice())
+    return app.engine.analyzeItem(media.candidate()).streamPlan(media.choice())
         ?: throw KavaError("Ces pistes ne sont plus disponibles. Analyse le lien à nouveau.")
 }
 
@@ -99,6 +127,7 @@ internal class StreamSession(
                 app.transfers::permittedNetwork,
             )
         }
+    var newEdition = false
     var attached = false
     var published = false
     val retained
@@ -109,11 +138,13 @@ internal class StreamSession(
 
     fun retain() = tracks.forEach { it.retained = true }
 
+    fun unretain() = tracks.forEach { it.retained = false }
+
     fun stopNetwork() = tracks.forEach { it.stopNetwork() }
 
-    fun release() {
+    fun release(): Job {
         stopNetwork()
-        app.scope.launch(Dispatchers.IO) { tracks.forEach { it.close() } }
+        return app.scope.launch(Dispatchers.IO) { tracks.forEach { it.close() } }
     }
 
     // Runs on I/O threads. Never block Main or put a signed URL in MediaItem.

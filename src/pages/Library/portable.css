@@ -1,0 +1,113 @@
+.portable-desk .k-button[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--sheet, #fffdf7);
+}
+.portable-desk .tools-list {
+  max-height: min(34vh, 308px);
+}
+.portable-switches {
+  align-items: center;
+}
+.portable-switches .tools-tabs {
+  align-self: auto;
+}
+.portable-actions,
+.portable-progress {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  border-top: 1px solid var(--rule);
+  padding: 10px 0 8px;
+  background: var(--soft);
+}
+.portable-actions {
+  justify-content: flex-end;
+}
+.portable-desk fieldset:disabled .portable-actions {
+  visibility: hidden;
+}
+.portable-options label > span,
+.portable-review .k-line > span {
+  flex: 1;
+  min-width: min(9em, 100%);
+  overflow-wrap: anywhere;
+}
+.portable-options label > small {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.portable-review small[data-state] {
+  font-weight: 650;
+}
+.portable-review :is([data-state='missing'], [data-state='unsupported']) {
+  color: #984915;
+}
+.portable-desk .portable-volume {
+  font-size: 1.15em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.portable-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.portable-parts .k-muted {
+  flex-basis: 100%;
+}
+.portable-desk :is(p, strong) > svg {
+  display: inline-block;
+  vertical-align: -0.15em;
+  margin-inline-end: 4px;
+}
+.portable-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  gap: 8px 14px;
+  align-items: center;
+}
+.portable-progress > button {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+.portable-progress progress {
+  width: 100%;
+  height: 8px;
+  accent-color: var(--ink);
+}
+
+.portable-desk :is(.k-line, .tools-tabs, .tools-list label) {
+  flex-wrap: wrap;
+}
+.portable-desk :is(.k-button, .k-choice, summary, .tools-list label) {
+  min-height: 36px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.portable-desk :is(button, summary, input):focus-visible {
+  outline: 3px solid var(--green);
+  outline-offset: 2px;
+}
+.portable-desk :is(input, button, summary) {
+  scroll-margin-block: 8px 72px;
+}
+.portable-desk summary {
+  cursor: pointer;
+  padding-block: 6px;
+}
+.portable-desk .k-line > bdi {
+  overflow-wrap: anywhere;
+}
+.portable-desk .tools-body {
+  min-inline-size: 0;
+}

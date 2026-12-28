@@ -1,3 +1,6 @@
+import { useDesk, showDesk, trackListening } from '@/store/deskStore';
+import { NearbyHost } from '@/components/nearby/NearbyHost';
+import { useLibraryEvents } from '@/hooks/useLibraryEvents';
 import {
   lazy,
   Suspense,
@@ -17,6 +20,8 @@ import type { AppView } from '@/types/app';
 import { DownloadsPage } from '@/pages/Downloads/DownloadsPage';
 import type { DownloadJob } from '@/lib/ipc';
 import { useConversionStore } from '@/store/conversionStore';
+import { useBatch, useBatchAlerts } from '@/components/conversion/batch';
+import { FileDrop } from '@/components/conversion/FileDrop';
 import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { usePlayerStore } from '@/store/playerStore';
@@ -33,12 +38,16 @@ import { i18n, setAppLanguage } from '@/lib/i18n';
 import { librarySource } from '@/lib/sourceLabels';
 import { isTauriApp, setWindowTransitionsDisabled } from '@/lib/tauri';
 
+const LibraryDesk = lazy(() => import('@/pages/Library/LibraryDesk'));
 const QueueDrawer = lazy(() =>
   import('@/components/player/NowPlayingPanel').then((m) => ({
     default: m.QueueDrawer
   }))
 );
 const VideoPlayer = lazy(() => import('@/components/player/VideoPlayer'));
+const ConversionBatch = lazy(
+  () => import('@/components/conversion/ConversionBatch')
+);
 const LibraryPage = lazy(() =>
   import('@/pages/Library/LibraryPage').then((m) => ({
     default: m.LibraryPage
@@ -102,14 +111,27 @@ const createLibraryEntryFromDownloadJob = (
 };
 
 function App() {
-  const [activeView, setActiveView] = useState<AppView>(() =>
-    isTauriApp() ? 'downloads' : resolveBrowserView(window.location.hash)
+  const [landing] = useState(() =>
+    !isTauriApp() && window.location.hash ? null : useDesk.getState().landing
   );
+  const [activeView, setActiveView] = useState<AppView>(() =>
+    !landing
+      ? resolveBrowserView(window.location.hash)
+      : landing === 'downloads'
+        ? 'downloads'
+        : 'library'
+  );
+  const desk = useDesk((s) => s.request);
+  useEffect(trackListening, []);
+  useEffect(() => {
+    if (landing === 'resume') showDesk('Reprendre');
+  }, [landing]);
   const navigate = useCallback((view: AppView) => {
     const video = useVideoStore.getState();
     if (video.current && video.mode === 'viewer') video.setMode('bar');
     setActiveView(view);
   }, []);
+  useLibraryEvents(navigate);
   const videoOpen = useVideoStore((state) => Boolean(state.current));
   const videoForeground = useVideoStore(
     (state) => Boolean(state.current) && state.mode === 'viewer'
@@ -174,7 +196,13 @@ function App() {
   const preferencesHydrated = usePreferencesStore((state) => state.hydrated);
   const queueJobs = useQueueStore((state) => state.completed);
   const conversionJobs = useConversionStore((state) => state.completed);
+  const batch = useBatch((state) => state.request);
+  useBatchAlerts();
   const maintain = useRuntimeHealthStore((state) => state.maintain);
+  useShortcut('ctrl+k', () => {
+    setQueueOpen(false);
+    showDesk('Rechercher');
+  });
   useShortcut('ctrl+j', () => navigate('downloads'));
   useShortcut('ctrl+l', () => {
     useLibraryNavigation.getState().go({ type: 'media' });
@@ -328,17 +356,38 @@ function App() {
     );
     completedDownloadIdsRef.current = completedIds;
     if (newCompletedJobs.length > 0) {
-      if (newCompletedJobs.some((job) => job.playlist_total)) {
-        void usePlaylistStore.getState().refresh().catch((error) => {
-          console.error('app: failed to refresh downloaded playlists', error);
-        });
+      if (
+        newCompletedJobs.some((job) => job.playlist_total || job.playlist_id)
+      ) {
+        void usePlaylistStore
+          .getState()
+          .refresh()
+          .catch((error) => {
+            console.error('app: failed to refresh downloaded playlists', error);
+          });
       }
       for (const job of newCompletedJobs) {
         const entry = createLibraryEntryFromDownloadJob(job);
         // A single completed download already carries every display field.
         // Playlist jobs have multiple files and need one coalesced disk scan.
-        if (entry && libraryReady) upsertLibraryEntry(entry);
-        else markLibraryRescanNeeded();
+        if (entry && libraryReady) {
+          const original = useLibraryStore
+            .getState()
+            .items.find((i) => i.id === entry.id);
+          upsertLibraryEntry(
+            original?.savedLink
+              ? {
+                  ...entry,
+                  savedLink: true,
+                  part: original.part,
+                  createdAt: original.createdAt,
+                  title: original.title,
+                  uploader: original.uploader || entry.uploader,
+                  webpageUrl: original.webpageUrl
+                }
+              : entry
+          );
+        } else markLibraryRescanNeeded();
         if (job.playlist_total) markLibraryRescanNeeded();
       }
     }
@@ -439,6 +488,26 @@ function App() {
           />
         }
       />
+      <NearbyHost />
+      <FileDrop compact={mini.useNativeFrame} />
+      {batch && (
+        <Suspense fallback={null}>
+          <ConversionBatch
+            key={batch.id}
+            request={batch}
+            onHistory={() => {
+              setQueueOpen(false);
+              useLibraryNavigation.getState().go({ type: 'conversions' });
+              navigate('library');
+            }}
+          />
+        </Suspense>
+      )}
+      {desk && !mini.useNativeFrame && (
+        <Suspense fallback={fallback}>
+          <LibraryDesk request={desk} navigate={navigate} />
+        </Suspense>
+      )}
       {queueOpen && !videoForeground && !mini.useNativeFrame && (
         <Suspense fallback={null}>
           <QueueDrawer

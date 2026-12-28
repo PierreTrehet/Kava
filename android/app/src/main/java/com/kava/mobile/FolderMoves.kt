@@ -91,6 +91,7 @@ private class DocumentMoves(private val app: Kava, private val folder: String) {
         val parent = DocumentsContract.buildDocumentUriUsingTree(sourceTree, sourceFolder)
         val targetId = "primary:" + mediaPath(row.kind, folder) + row.fileName
         if (id == targetId) return
+        app.requireOriginal(row, source)
         resolver
             .query(source, arrayOf(Document.COLUMN_FLAGS, Document.COLUMN_SIZE), null, null, null)
             ?.use {

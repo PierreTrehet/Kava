@@ -27,13 +27,22 @@ internal class StreamSources(
     private val local: MediaSource.Factory = DefaultMediaSourceFactory(app),
 ) : MediaSource.Factory by local {
     override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        if (mediaItem.localConfiguration?.uri?.scheme == NEARBY_SCHEME)
+            return app.nearby.source(mediaItem)
         if (mediaItem.localConfiguration?.uri?.scheme != STREAM_SCHEME)
             return local.createMediaSource(mediaItem)
-        val session =
-            app.streams.sessions[mediaItem.mediaId] ?: return local.createMediaSource(mediaItem)
-        fun source(index: Int) =
-            ProgressiveMediaSource.Factory { StreamDataSource(session, index) }
+        val session = app.streams.sessions[mediaItem.mediaId]
+        return if (session != null) fromSession(session, mediaItem)
+        else OnlineSource(app, mediaItem) { fromSession(it, mediaItem) }
+    }
+
+    private fun fromSession(session: StreamSession, mediaItem: MediaItem): MediaSource {
+        fun source(index: Int): MediaSource {
+            val track = session.plan.tracks[index]
+            return if (track.stream?.type != StreamType.DIRECT) adaptiveSource(app, mediaItem, track)
+            else ProgressiveMediaSource.Factory { StreamDataSource(session, index) }
                 .createMediaSource(mediaItem)
+        }
         val main = source(0)
         return when {
             session.plan.sound != null -> MergingMediaSource(true, true, main, source(1))

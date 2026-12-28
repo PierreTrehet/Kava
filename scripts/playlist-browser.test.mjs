@@ -35,6 +35,19 @@ const records = [
   list('empty', '1970', 3),
   list('videos', 'Films', 2)
 ];
+test('ordered rows and legacy assignments coexist without duplicating a shared recording', () => {
+  const playlists = [
+    { ...records[0], itemIds: ['e', 'a', 'b', 'a', 'missing'] },
+    { ...records[1], itemIds: ['a'] },
+    records[3]
+  ];
+  const result = indexPlaylists(playlists, items);
+  assert.deepEqual(
+    result.map((row) => row.tracks.map((item) => item.id)),
+    [['e', 'a', 'b', 'd'], ['a'], ['c']]
+  );
+  assert.equal(result[0].seconds, 130);
+});
 const rows = () => indexPlaylists(records, items);
 const search = (criteria, pins = []) =>
   browsePlaylists(

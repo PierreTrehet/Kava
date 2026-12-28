@@ -390,7 +390,7 @@ export const getBrowserAnalyzeUrlResponse = (
     const items = libraryItems.slice(0, 4);
     const title = 'Kava Sessions';
     const entries = items.map((item, index) => ({
-      id: item.id,
+      id: item.videoId || item.id,
       index: index + 1,
       title: item.title,
       uploader: item.uploader ?? undefined,
@@ -509,6 +509,8 @@ export function enqueueBrowserJob(payload: EnqueueDownloadPayload) {
     audio_fmt: payload.audioFmt,
     video_fmt: payload.videoFmt,
     fmt: payload.formatId,
+    playlist_id: payload.playlistId,
+    folder_id: payload.folderId,
     playlist_total: payload.playlist?.entries.length,
     playlist_completed: payload.playlist ? 0 : undefined,
     created_at: created,
@@ -573,6 +575,48 @@ export const updateBrowserPreferences = (
   return clone(preferencesState);
 };
 
+export function updateBrowserLink(id: string, patch: Partial<LibraryItemDTO>) {
+  const entry = libraryItems.find((i) => i.id === id);
+  if (!entry) throw new Error('Média introuvable.');
+  Object.assign(entry, patch);
+}
+export function saveBrowserLink(
+  link: import('./onlineMedia').Link,
+  playlistId?: string,
+  attachId?: string
+) {
+  const previous = libraryItems.find((i) =>
+    attachId
+      ? i.id === attachId
+      : i.webpageUrl === link.url &&
+        i.kind === link.kind &&
+        i.part === link.part
+  );
+  const saved = {
+    ...link,
+    id: previous?.id ?? crypto.randomUUID(),
+    createdAt: previous?.createdAt ?? nowIso()
+  };
+  if (previous) {
+    previous.webpageUrl = link.url;
+    previous.savedLink = true;
+  } else
+    libraryItems.unshift({
+      ...saved,
+      source: 'unknown',
+      path: '',
+      webpageUrl: link.url,
+      savedLink: true
+    });
+  if (playlistId)
+    applyBrowserChange({
+      action: 'add',
+      id: playlistId,
+      ids: [saved.id],
+      updatedAt: nowIso()
+    });
+  return saved;
+}
 export const getBrowserLibraryItems = (): LibraryItemDTO[] =>
   clone(libraryItems);
 
@@ -595,21 +639,49 @@ function applyBrowserChange(change: Parameters<typeof applyPlaylistChange>[2]) {
   }
 }
 
+export function mergeBrowserLibrary(
+  data: Pick<import('./desktopBackup').LibraryBackup, 'favorites' | 'playlists'>
+) {
+  const updatedAt = nowIso();
+  for (const list of data.playlists) {
+    const prior = playlistState.find((row) => row.id === list.id);
+    if (prior) {
+      const ids = [...new Set([...list.itemIds, ...prior.itemIds])];
+      applyBrowserChange({ action: 'add', id: list.id, ids, updatedAt });
+      applyBrowserChange({ action: 'order', id: list.id, ids, updatedAt });
+    } else
+      applyBrowserChange({
+        action: 'collect',
+        id: list.id,
+        ids: list.itemIds,
+        name: list.name,
+        updatedAt
+      });
+  }
+  for (const id of data.favorites) browserFavorites.add(id);
+}
 export function editBrowserPlaylist(edit: PlaylistEdit): PlaylistReceipt {
   const prior =
-    edit.action !== 'create'
+    'id' in edit
       ? playlistState.find((item) => item.id === edit.id)
-      : null;
-  if (edit.action !== 'create' && !prior) throw new Error('Unknown playlist');
-  const name = edit.action === 'delete' ? prior?.name : edit.name.trim();
+      : edit.action === 'classify' && !edit.create
+        ? playlistState.find((item) => Object.hasOwn(edit.targets, item.id))
+        : null;
+  if ('id' in edit && !prior) throw new Error('Unknown playlist');
+  const name =
+    'name' in edit
+      ? edit.name.trim()
+      : (edit.action === 'classify' ? edit.create?.trim() : null) ||
+        prior?.name;
   if (!name) throw new Error('Invalid name');
   const receipt = {
     id: prior?.id ?? crypto.randomUUID(),
     name,
     updatedAt: nowIso()
   };
-  if (edit.action === 'create')
-    applyBrowserChange({ ...receipt, action: 'create', ids: edit.ids });
+  if (edit.action === 'classify') applyBrowserChange({ ...edit, ...receipt });
+  else if ('ids' in edit)
+    applyBrowserChange({ ...receipt, action: edit.action, ids: edit.ids });
   else applyBrowserChange({ ...receipt, action: edit.action });
   return receipt;
 }
@@ -677,6 +749,14 @@ export function deleteBrowserFolder(id: string) {
 }
 export function removeBrowserItems(ids: string[]) {
   const removed = new Set(ids);
+  const key = 'kava.preview.text-tracks';
+  const tracks = JSON.parse(localStorage.getItem(key) ?? '[]') as {
+    mediaId: string;
+  }[];
+  localStorage.setItem(
+    key,
+    JSON.stringify(tracks.filter((row) => !removed.has(row.mediaId)))
+  );
   for (let i = libraryItems.length - 1; i >= 0; i--)
     if (removed.has(libraryItems[i].id)) libraryItems.splice(i, 1);
   for (const id of ids) browserFavorites.delete(id);
@@ -847,7 +927,7 @@ export const prepareBrowserConversion = (
 };
 export function enqueueBrowserConversion(plan: ConversionPlanPayload) {
   const item = libraryItems.find((i) => i.path === plan.sourcePath);
-  const jobId = 'conversion-browser-' + Date.now();
+  const jobId = 'conversion-browser-' + crypto.randomUUID();
   conversions.push({
     id: jobId,
     status: 'queued',

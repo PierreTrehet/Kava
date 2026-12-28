@@ -314,6 +314,14 @@ async fn run_worker(app: AppHandle, job_id: String) {
                     job.updated_at = crate::db::utc_now_string();
                 }) {
                     Ok(Some(job)) => {
+                        if job.playlist_total.is_none() {
+                            match crate::intake::finalize_playlist(&app_state, &job.id) {
+                                Ok(updates) => emit_job_batch(&app, updates, false),
+                                Err(_) => {
+                                    tracing::warn!(target="kava",job_id=%job.id,"Playlist association failed")
+                                }
+                            }
+                        }
                         emit_job_event(&app, &job);
                         if let Err(error) = app_state.sync_download_meta_from_job(&job) {
                             tracing::warn!(
@@ -814,6 +822,131 @@ async fn mp3_replacement(
     Ok(Some(temp))
 }
 
+// Keep a strong reference while saving. Closing the player may release its
+// session without interrupting this independently requested transfer.
+async fn reuse_playback(
+    app: &AppHandle,
+    state: &AppState,
+    job: &DownloadJob,
+    dir: &Path,
+    copy: crate::online::streams::CachedCopy,
+) -> Result<DownloadOutcome, DownloadFlowError> {
+    use tokio::io::AsyncWriteExt;
+    let io = |e: std::io::Error| DownloadFlowError::Failed(e.into());
+    let temp = tempfile::Builder::new()
+        .prefix(".kava-keep-")
+        .suffix(".part")
+        .tempfile_in(dir)
+        .map_err(io)?;
+    let (file, mut staged) = temp.into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+    let mut start = 0;
+    let mut control = tokio::time::interval(Duration::from_millis(200));
+    while start < copy.length {
+        check_control(state, &job.id)?;
+        let pending = copy.next(start);
+        tokio::pin!(pending);
+        let bytes = loop {
+            tokio::select! {
+                result = &mut pending => break result.map_err(|_|DownloadFlowError::Classified(JobError::NetworkError))?,
+                _ = control.tick() => check_control(state,&job.id)?,
+            }
+        };
+        if bytes.is_empty() {
+            return Err(DownloadFlowError::Classified(JobError::NetworkError));
+        }
+        file.write_all(&bytes).await.map_err(io)?;
+        start += bytes.len() as u64;
+        if let Some(updated) = state
+            .update_job_progress(
+                &job.id,
+                (start as f64 / copy.length as f64 * 100.) as f32,
+                None,
+                None,
+            )
+            .map_err(DownloadFlowError::Failed)?
+        {
+            emit_job_event(app, &updated);
+        }
+    }
+    file.flush().await.map_err(io)?;
+    file.sync_all().await.map_err(io)?;
+    drop(file);
+    let meta = media::prepare_conversion(app, &staged)
+        .await
+        .map_err(DownloadFlowError::Failed)?
+        .meta;
+    if start != copy.length || !meta.streams.iter().any(|s| s.kind == job.target.as_str()) {
+        return Err(DownloadFlowError::Classified(
+            JobError::PostprocessingFailed,
+        ));
+    }
+    let title = sanitize_filename_component(job.title.as_deref().unwrap_or("Kava"))
+        .unwrap_or_else(|| "Kava".into());
+    let title = sanitize_filename::sanitize(title.chars().take(128).collect::<String>());
+    let mut n = 0;
+    let final_path = loop {
+        check_control(state, &job.id)?;
+        let to = dir.join(compose_candidate_name(&title, Some(copy.extension), n));
+        match staged.persist_noclobber(&to) {
+            Ok(()) => break to,
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists && n < 9999 => {
+                staged = e.path;
+                n += 1;
+            }
+            Err(e) => return Err(io(e.error)),
+        }
+    };
+    Ok(DownloadOutcome {
+        output_path: Some(normalize_path(&final_path)),
+        duration_sec: meta.duration_sec.or(job.duration_sec),
+        size_bytes: Some(start),
+        inferred_title: None,
+        inferred_artist: None,
+        artwork_path: job.thumb_url.clone(),
+    })
+}
+
+// A post can be reordered between analysis and download. Constrain the
+// extractor itself, before it reads any media bytes. Encode every character
+// as a Unicode literal so an extractor ID cannot introduce filter syntax.
+fn selected_video_filter(id: &str) -> Option<String> {
+    if id.trim().is_empty() || id.chars().count() > 256 || id.chars().any(char::is_control) {
+        return None;
+    }
+    let mut filter = String::from(r"id~=\A");
+    for c in id.chars() {
+        use std::fmt::Write;
+        write!(&mut filter, r"\U{:08x}", c as u32).ok()?;
+    }
+    filter.push_str(r"\Z");
+    Some(filter)
+}
+
+// One card keeps the same ID after a source repair. Distinguish its working
+// files by source, track and format, even if two videos have the same title.
+// Numeric prefixes already disappear during final file naming.
+fn partial_edition(job: &DownloadJob) -> u128 {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for field in [
+        Some(job.url.as_str()),
+        job.video_id.as_deref(),
+        job.playlist_items.as_deref(),
+        Some(job.target.as_str()),
+        job.fmt.as_deref(),
+        job.audio_fmt.as_ref().map(|e| e.as_str()),
+        job.video_fmt.as_ref().map(|e| e.as_str()),
+    ] {
+        let value = field.unwrap_or_default();
+        hash.update((value.len() as u64).to_le_bytes());
+        hash.update(value.as_bytes());
+    }
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&hash.finalize()[..16]);
+    u128::from_le_bytes(bytes)
+}
+
 async fn run_download(
     app: &AppHandle,
     app_state: &AppState,
@@ -821,6 +954,13 @@ async fn run_download(
     job: &DownloadJob,
     request: DownloadRequest,
 ) -> Result<DownloadOutcome, DownloadFlowError> {
+    let linked = crate::online::current_source(app_state, job)
+        .map_err(|_| DownloadFlowError::Classified(JobError::SourceChanged))?;
+    // Recheck direct manifests when a scheduled transfer actually starts.
+    crate::online::check_offline_manifest(&request.url)
+        .await
+        .map_err(|_| DownloadFlowError::Classified(JobError::FormatUnavailable))?;
+    check_control(app_state, job_id)?;
     let yt_dlp_path = media::binary_path(app, BinaryKind::YtDlp)
         .ok_or_else(|| DownloadFlowError::Failed(anyhow!("yt-dlp introuvable")))?;
 
@@ -848,6 +988,17 @@ async fn run_download(
         .await
         .map_err(|err| DownloadFlowError::Failed(err.into()))?;
 
+    let ceiling = app_state.download_ceiling();
+    if let Some(copy) = crate::online::streams::retained(job).filter(|_| ceiling.is_none()) {
+        if copy.verify().await {
+            if crate::intake::free_space(&output_dir)
+                .is_some_and(|space| space < crate::intake::space_required(copy.length, false))
+            {
+                return Err(DownloadFlowError::Classified(JobError::DiskFull));
+            }
+            return reuse_playback(app, app_state, job, &output_dir, copy).await;
+        }
+    }
     let playlist_total = job.playlist_total.unwrap_or(0);
     let mut files = Vec::new();
     let mut reported = std::collections::HashSet::new();
@@ -859,6 +1010,8 @@ async fn run_download(
         format!("{}__%(id)s__%(title)s", job_id)
     } else if is_playlist {
         format!("{}__%(playlist_index)s__%(title)s", job_id)
+    } else if linked {
+        format!("{}__{}__%(title)s", job_id, partial_edition(job))
     } else {
         format!("{}__%(title)s", job_id)
     };
@@ -874,6 +1027,9 @@ async fn run_download(
         .await
         .map_err(DownloadFlowError::Failed)?;
     let mut command = TokioCommand::new(&yt_dlp_path);
+    if let Some(limit) = ceiling {
+        command.arg("--limit-rate").arg(limit.to_string());
+    }
     let extractor = crate::instagram::configure(command.as_std_mut(), &url, cookies.as_deref())
         .map_err(DownloadFlowError::Failed)?;
     configure_background_tokio_command(&mut command);
@@ -993,6 +1149,47 @@ async fn run_download(
         }
     }
 
+    let expected_video = job.video_id.as_deref().filter(|_| {
+        !stories
+            && !is_playlist
+            && request
+                .playlist_items
+                .as_deref()
+                .is_some_and(|s| !s.is_empty())
+    });
+    let bound = media::html5::download_input(app, app_state, job, &url)
+        .await
+        .map_err(|reason| {
+            DownloadFlowError::Classified(if reason == media::html5::CHANGED {
+                JobError::SourceChanged
+            } else if reason == media::html5::UNAVAILABLE {
+                JobError::ServiceUnavailable
+            } else {
+                JobError::FormatUnavailable
+            })
+        })?;
+    check_control(app_state, job_id)?;
+    let expected: Vec<&str> = if let Some(source) = &bound {
+        source.expected.iter().map(String::as_str).collect()
+    } else {
+        expected_video.into_iter().collect()
+    };
+    if !expected.is_empty() {
+        command.args(["--print", "after_move:KAVA_ID:%(id)j"]);
+    }
+    let mut verified = 0usize;
+    if bound.is_some() {
+        command
+            .args(["--load-info-json", "-", "--abort-on-error"])
+            .stdin(std::process::Stdio::piped());
+    } else if let Some(id) = expected_video {
+        let filter = selected_video_filter(id)
+            .ok_or(DownloadFlowError::Classified(JobError::FormatUnavailable))?;
+        // A legacy positional HTML5 ID is not sufficient evidence of identity.
+        command
+            .arg("--match-filters")
+            .arg(format!("{filter} & extractor!=html5"));
+    }
     if stories {
         let selection = request.playlist_items.as_deref().unwrap_or_default();
         let filter =
@@ -1005,13 +1202,15 @@ async fn run_download(
                 .arg(format!("KavaInstagramStory:selected={ids}"));
         }
         command.arg("--match-filters").arg(filter);
-    } else if let Some(items) = request.playlist_items.as_deref() {
-        if !items.is_empty() {
+    } else if bound.is_none() {
+        if let Some(items) = request.playlist_items.as_deref().filter(|s| !s.is_empty()) {
             command.arg("--playlist-items").arg(items);
         }
     }
 
-    command.arg("--").arg(&url);
+    if bound.is_none() {
+        command.arg("--").arg(&url);
+    }
     command.stdout(std::process::Stdio::piped());
     command.stderr(std::process::Stdio::piped());
 
@@ -1056,6 +1255,17 @@ async fn run_download(
         tail
     });
 
+    if let Some(input) = &bound {
+        use tokio::io::AsyncWriteExt;
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| DownloadFlowError::Failed(anyhow!("Sélection indisponible")))?;
+        tokio::time::timeout(Duration::from_secs(20), stdin.write_all(&input.bytes))
+            .await
+            .map_err(|_| DownloadFlowError::Failed(anyhow!("Lecture de la sélection trop lente")))?
+            .map_err(|error| DownloadFlowError::Failed(error.into()))?;
+    }
     let mut control = tokio::time::interval(Duration::from_millis(200));
     control.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -1084,6 +1294,15 @@ async fn run_download(
             continue;
         }
 
+        if let Some(json) = line.strip_prefix("KAVA_ID:") {
+            let same = serde_json::from_str::<String>(json)
+                .ok()
+                .is_some_and(|id| expected.get(verified).copied() == Some(id.as_str()));
+            if !same {
+                return Err(DownloadFlowError::Classified(JobError::SourceChanged));
+            }
+            verified += 1;
+        }
         if let Some(json) = line.strip_prefix("KAVA_FILE:") {
             if let Some(path) =
                 media::completed_output(&output_dir, job_id, request.audio_format.as_deref(), json)
@@ -1134,8 +1353,8 @@ async fn run_download(
     if !status.success() {
         let buffer = stderr_task.await.unwrap_or_default();
         let stderr_message = String::from_utf8_lossy(&buffer);
-        if cookies.is_some() {
-            // Keep the failure class without forwarding diagnostics from a signed-in request.
+        if cookies.is_some() || bound.is_some() {
+            // The diagnostic could contain a session or the resolved media URL.
             return Err(DownloadFlowError::Classified(classify_failure(
                 &stderr_message,
             )));
@@ -1147,6 +1366,9 @@ async fn run_download(
         )));
     }
 
+    if !expected.is_empty() && (verified != expected.len() || files.len() != expected.len()) {
+        return Err(DownloadFlowError::Classified(JobError::SourceChanged));
+    }
     if let Some(rate) = request
         .format_selector
         .as_deref()
@@ -1443,6 +1665,47 @@ fn set_state_and_emit(app: &AppHandle, state: &AppState, job_id: &str, target_st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacing_a_link_never_appends_to_a_different_version() {
+        let mut job = DownloadJob::new(
+            "card".into(),
+            "https://example.org/page".into(),
+            crate::state::Source::Unknown,
+            TargetKind::Video,
+        );
+        job.video_id = Some("part-a".into());
+        job.playlist_items = Some("2".into());
+        job.fmt = Some("22".into());
+        let original = partial_edition(&job);
+        job.title = Some("Titre corrigé".into());
+        assert_eq!(original, partial_edition(&job));
+        assert_eq!(
+            strip_playlist_index_prefix(&format!("{original}__Titre")),
+            "Titre"
+        );
+        for field in ["url", "id", "position", "format"] {
+            let mut edited = job.clone();
+            match field {
+                "url" => edited.url.push_str("/new"),
+                "id" => edited.video_id = Some("part-b".into()),
+                "position" => edited.playlist_items = Some("3".into()),
+                _ => edited.fmt = Some("18".into()),
+            }
+            assert_ne!(partial_edition(&edited), original, "{field}");
+        }
+    }
+
+    #[test]
+    fn selection_compares_literal_ids_only() {
+        assert_eq!(
+            selected_video_filter("A&😀").unwrap(),
+            r"id~=\A\U00000041\U00000026\U0001f600\Z"
+        );
+        assert!(selected_video_filter(" ").is_none());
+        assert!(selected_video_filter("a\nb").is_none());
+        assert!(selected_video_filter(&"a".repeat(257)).is_none());
+    }
 
     #[test]
     fn mp3_encoding_rate_survives_the_queue_without_becoming_a_stream_selector() -> Result<()> {

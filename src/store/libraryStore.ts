@@ -21,6 +21,10 @@ export type LibraryEntry = {
   uploader: string;
   licenseLabel?: string;
   path: string;
+  part?: number;
+  savedLink?: boolean;
+  missing?: boolean;
+  preview?: boolean;
   artworkPath?: string;
   webpageUrl?: string;
   durationSec?: number;
@@ -61,6 +65,9 @@ export const mapLibraryItemDtoToEntry = (
   uploader: item.uploader,
   licenseLabel: item.licenseLabel ?? undefined,
   path: item.path,
+  part: item.part ?? undefined,
+  savedLink: item.savedLink || undefined,
+  missing: item.missing || undefined,
   artworkPath: item.artworkPath ?? undefined,
   webpageUrl: item.webpageUrl ?? undefined,
   durationSec: item.durationSec ?? undefined,
@@ -146,6 +153,9 @@ const areEntriesEqual = (left: LibraryEntry, right: LibraryEntry) =>
   left.uploader === right.uploader &&
   left.licenseLabel === right.licenseLabel &&
   left.path === right.path &&
+  left.part === right.part &&
+  left.savedLink === right.savedLink &&
+  left.missing === right.missing &&
   left.artworkPath === right.artworkPath &&
   left.webpageUrl === right.webpageUrl &&
   left.durationSec === right.durationSec &&

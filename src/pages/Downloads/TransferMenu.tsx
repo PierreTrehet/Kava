@@ -1,8 +1,11 @@
+import { moveTransfer } from './TransferPlanner';
+import { ChevronFirst } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Copy,
   Ellipsis,
+  SlidersHorizontal,
   FolderPlus,
   ListMusic,
   ListX,
@@ -102,6 +105,12 @@ export function TransferMenu({ item, actions }: Props) {
     const list: Command[] = [];
     const primary = transferAction(item, actions, t);
     if (primary && item.state !== 'postprocessing') list.push(primary);
+    if (item.state === 'queued')
+      list.push({
+        Icon: ChevronFirst,
+        label: t('intake.priority'),
+        run: () => void moveTransfer(item.id)
+      });
     if (item.state === 'completed') {
       list.push({
         Icon: ListMusic,
@@ -114,6 +123,14 @@ export function TransferMenu({ item, actions }: Props) {
         run: () => actions.onFolder(item)
       });
     }
+    if (item.state === 'error' || item.state === 'canceled')
+      list.push({
+        Icon: SlidersHorizontal,
+        label: t('intake.retryQuality'),
+        run: () => {
+          window.dispatchEvent(new CustomEvent('kava:retry', { detail: item }));
+        }
+      });
     if (item.state === 'error')
       list.push({
         Icon: Wrench,

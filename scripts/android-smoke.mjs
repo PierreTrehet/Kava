@@ -311,7 +311,7 @@ async function checkStream(data) {
   if (screenOffSeconds) await checkScreenOff();
   if (scenario === 'temporary') {
     await tap('Fermer le lecteur');
-    await find('File d’attente');
+    await find('Transferts');
     assert.equal(await exists(), false);
     assert.ok(!(await screen()).some((n) => n.label === title));
     console.log('PASS no file or transfer created');
@@ -465,7 +465,14 @@ async function libraryChecks() {
     await jump('Titres A–Z', 12.5 / 27);
     await find('Marée haute · 001', 5);
     await tap('Réglages');
-    await tap('Bibliothèque');
+    await find('À l’ouverture');
+    // "Bibliothèque" is also the new startup preference on this screen.
+    // Select the destination in the bottom navigation, not the preference.
+    const libraryTab = (await screen())
+      .filter((n) => n.label === 'Bibliothèque')
+      .sort((a, b) => b.y - a.y)[0];
+    assert.ok(libraryTab);
+    await shell('input', 'tap', String(libraryTab.x), String(libraryTab.y));
     await find('Marée haute · 001', 5);
     await jump('Titres A–Z', 26.5 / 27, 3.5 / 27);
     await find('42 degrés · 001', 5);
@@ -525,7 +532,7 @@ async function libraryChecks() {
     );
   }
   await tap('Options de Ciel ouvert · 001');
-  await tap('Ajouter à la file', 7);
+  await tap('Ajouter à la file de lecture', 7);
   await delay(2500);
   await tap('Suivant');
   await shell('input', 'keyevent', 'KEYCODE_MEDIA_PLAY');
@@ -557,7 +564,8 @@ async function libraryChecks() {
   await find('File de lecture · 3');
   const controls = await screen();
   assert.equal(
-    controls.filter((row) => row.label === 'Retirer de la file').length,
+    controls.filter((row) => row.label === 'Retirer de la file de lecture')
+      .length,
     3
   );
   assert(!controls.some((row) => ['Monter', 'Descendre'].includes(row.label)));
@@ -602,6 +610,7 @@ async function libraryChecks() {
       6
     );
     const afterDrag = await playbackState();
+    console.log('Queue move', { source, destination, beforeDrag, afterDrag });
     assert.equal(afterDrag.state, beforeDrag.state);
     // MediaSession can round the paused frame timestamp after a timeline edit.
     assert.ok(
@@ -651,6 +660,13 @@ try {
   else if (libraryTest && libraryTest !== 'seed') await libraryChecks();
   else {
     const file = join(temp, title + '.' + sourceExt);
+    // A slow UIAutomator pass can outlast a 36 s clip after the seek test.
+    // Leave room to verify the actual paused position before the media ends.
+    const videoDuration = screenOffSeconds
+      ? 220
+      : scenario && scenario !== 'split'
+        ? 120
+        : 36;
     await run(
       ffmpeg,
       audio
@@ -675,16 +691,17 @@ try {
             '-f',
             'lavfi',
             '-i',
-            'testsrc2=size=640x360:rate=24:duration=' +
-              (screenOffSeconds ? 220 : 36),
+            'testsrc2=size=640x360:rate=24:duration=' + videoDuration,
             '-f',
             'lavfi',
             '-i',
-            'sine=frequency=330:duration=' + (screenOffSeconds ? 220 : 36),
+            'sine=frequency=330:duration=' + videoDuration,
             '-c:v',
             'libx264',
             '-preset',
             'veryfast',
+            '-threads',
+            '2',
             '-b:v',
             '900k',
             '-pix_fmt',
@@ -1003,8 +1020,20 @@ async function exerciseApp(data) {
     assert.equal(pkg, 'com.kava.mobile');
     const upgrade = resolve(process.env.KAVA_UPGRADE_APK);
     assert.equal(dirname(upgrade), join(repo, 'output', 'android'));
-    assert.match(upgrade, /Kava-\d+\.\d+\.\d+-universal\.apk$/);
+    const arm64 = upgrade.endsWith('-arm64-v8a.apk');
+    assert.match(
+      upgrade,
+      /[\\/]Kava-\d+\.\d+\.\d+-(?:universal|arm64-v8a)\.apk$/
+    );
+    if (arm64) {
+      const abis = await shell('getprop', 'ro.product.cpu.abilist');
+      assert.ok(abis.trim().split(',').includes('arm64-v8a'), 'ARM64 required');
+    }
     assert.match(await adb('install', '-r', upgrade), /Success/);
+    if (arm64) {
+      const installed = await shell('dumpsys', 'package', pkg);
+      assert.match(installed, /primaryCpuAbi=arm64-v8a\b/);
+    }
     await shell('am', 'start', '-W', '-n', component);
     await tap('Bibliothèque');
     await find('Reprendre la lecture');
@@ -1038,6 +1067,25 @@ async function exerciseApp(data) {
   );
   console.log('PASS cancel and confirm deletion of the generated sample only');
   if (process.env.KAVA_EXTENDED_TEST === '1') {
+    // A previous upgrade run can legitimately leave entries in the library.
+    // Check the delta against this run, without clearing the test profile.
+    let existing;
+    await waitFor(async () => {
+      const nodes = await screen();
+      if (nodes.some((n) => n.label === 'Options de ' + title)) return false;
+      const count = (name) => {
+        const chip = nodes.find((n) => n.label.startsWith(name + ' '));
+        return chip && Number(chip.label.slice(name.length).trim());
+      };
+      const total = count('Tous');
+      if (
+        total === undefined &&
+        !nodes.some((n) => n.label === 'Aucun transfert')
+      )
+        return false;
+      existing = { total: total ?? 0, failed: count('Échecs') ?? 0 };
+      return true;
+    }, 'Transfer list did not settle after deleting the sample');
     const retry = url.replace('.mp4', '-retry.mp4');
     const cancel = url.replace('.mp4', '-cancel.mp4');
     await shell(
@@ -1054,21 +1102,32 @@ async function exerciseApp(data) {
       '-n',
       component
     );
-    await find('2 sur 50');
+    await find(/^2 liens valides\b/);
+    await find('2 titres sélectionnés');
     await tap('Choisir le format');
     await tap('Vidéo');
     await tap('Télécharger (2)');
     // The active transfer is pinned above failed entries on compact screens.
-    await tap(/^Échecs\s+1$/);
+    await tap(new RegExp('^Échecs\\s+' + (existing.failed + 1) + '$'));
+    await find('Options de ' + title + '-retry.mp4');
     await find(/Le site ne trouve plus ce média/);
-    await tap(/^Tous\s+2$/);
+    await tap(new RegExp('^Tous\\s+' + (existing.total + 2) + '$'));
     await find(/^Téléchargement\s+\d+ %/);
     await tap('Options de ' + title + '-cancel.mp4');
     await tap('Annuler le transfert');
     await tap('Arrêter et effacer');
-    await find('Réessayer');
+    const failed = await find('Options de ' + title + '-retry.mp4');
+    const actions = (await screen()).filter(
+      (n) =>
+        n.label === 'Réessayer' && n.top <= failed.y && n.bottom >= failed.y
+    );
+    assert.equal(
+      actions.length,
+      1,
+      'Retry must target only the current sample'
+    );
     retryEnabled = true;
-    await tap('Réessayer');
+    await shell('input', 'tap', String(actions[0].x), String(actions[0].y));
     const retried = destination.replace('.mp4', '-retry.mp4');
     const cancelled = destination.replace('.mp4', '-cancel.mp4');
     await waitFor(

@@ -1,12 +1,38 @@
 import { create } from 'zustand';
-import { editLibraryPlaylist, fetchLibraryPlaylists, type LibraryPlaylistDTO } from '@/pages/Library/ipc';
+import {
+  editLibraryPlaylist,
+  fetchLibraryPlaylists,
+  type LibraryPlaylistDTO
+} from '@/pages/Library/ipc';
 import { setDownloadPlaylist } from '@/lib/ipc';
-import { applyPlaylistChange, type PlaylistEdit, type PlaylistReceipt } from '@/lib/playlistChanges';
+import {
+  applyPlaylistChange,
+  type PlaylistEdit,
+  type PlaylistReceipt
+} from '@/lib/playlistChanges';
 import { isTauriApp } from '@/lib/tauri';
 import { useQueueStore } from './queueStore';
 import { useLibraryStore } from './libraryStore';
 
 export type Playlist = LibraryPlaylistDTO;
+
+// Each item keeps one primary playlist for older API clients. Display all
+// memberships in the library, transfers and their search results.
+const namesBySnapshot = new WeakMap<Playlist[], ReadonlyMap<string, string>>();
+export function usePlaylistNames() {
+  return usePlaylistStore((s) => {
+    const cached = namesBySnapshot.get(s.playlists);
+    if (cached) return cached;
+    const names = new Map<string, string>();
+    for (const list of s.playlists)
+      for (const id of list.itemIds) {
+        const name = names.get(id);
+        names.set(id, name ? name + ' · ' + list.name : list.name);
+      }
+    namesBySnapshot.set(s.playlists, names);
+    return names;
+  });
+}
 
 type PlaylistStore = {
   playlists: Playlist[];
@@ -64,7 +90,9 @@ export const usePlaylistStore = create<PlaylistStore>((set, get) => {
       serialize(async () => {
         await hydrate();
         const receipt = await editLibraryPlaylist(edit);
-        if (edit.action === 'create') apply({ ...receipt, action: 'create', ids: edit.ids });
+        if (edit.action === 'classify') apply({ ...edit, ...receipt });
+        else if ('ids' in edit)
+          apply({ ...receipt, action: edit.action, ids: edit.ids });
         else apply({ ...receipt, action: edit.action });
         return receipt;
       }),

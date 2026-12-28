@@ -1,3 +1,4 @@
+import { PlaylistScope } from './PlaylistScope';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -19,10 +20,11 @@ type PlaylistAssociationDialogProps = {
   open: boolean;
   onOpenChange: (value: boolean) => void;
   playlists: Playlist[];
+  mediaIds: string[];
   currentPlaylistId: string | null | undefined;
   itemTitle?: string;
   itemCount?: number;
-  onConfirm: (playlistId: string | null) => Promise<void>;
+  onConfirm: (playlistId: string | null, keepOthers: boolean) => Promise<void>;
   onCreate: (name: string) => Promise<{ id: string; name: string }>;
 };
 
@@ -30,6 +32,7 @@ export function PlaylistAssociationDialog({
   open,
   onOpenChange,
   playlists,
+  mediaIds,
   currentPlaylistId,
   itemTitle,
   itemCount,
@@ -42,6 +45,19 @@ export function PlaylistAssociationDialog({
   const [selectedId, setSelectedId] = useState<string | null | undefined>(
     currentPlaylistId
   );
+  const [moveTo, setMoveTo] = useState<string>();
+  const others = useMemo(() => {
+    if (!open) return [];
+    const ids = new Set(mediaIds);
+    return playlists.filter(
+      (p) =>
+        p.id !== selectedId &&
+        (p.id === currentPlaylistId || p.itemIds.some((id) => ids.has(id)))
+    );
+  }, [open, playlists, mediaIds, currentPlaylistId, selectedId]);
+  const hasOthers = !!others.length;
+  // Choosing a different target must not silently reuse a destructive choice.
+  const moving = !!selectedId && moveTo === selectedId;
   const [creatingName, setCreatingName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +74,7 @@ export function PlaylistAssociationDialog({
     setCreatingName('');
     setError(null);
     setBusy(false);
+    setMoveTo(undefined);
     setSelectedId(currentPlaylistId);
   }, [open, currentPlaylistId]);
 
@@ -92,7 +109,7 @@ export function PlaylistAssociationDialog({
     setBusy(true);
     setError(null);
     try {
-      await onConfirm(selectedId);
+      await onConfirm(selectedId, !!selectedId && !moving);
       onOpenChange(false);
     } catch (err) {
       const message =
@@ -118,6 +135,7 @@ export function PlaylistAssociationDialog({
     setError(null);
     try {
       const result = await onCreate(value);
+      setMoveTo(undefined);
       setSelectedId(result.id);
       setMode('select');
       setSearch('');
@@ -134,7 +152,10 @@ export function PlaylistAssociationDialog({
   };
 
   const hasChanges =
-    selectedId !== undefined && selectedId !== currentPlaylistId;
+    selectedId !== undefined &&
+    (selectedId !== currentPlaylistId ||
+      (moving && hasOthers) ||
+      (selectedId === null && hasOthers));
 
   return (
     <Dialog.Root
@@ -199,7 +220,10 @@ export function PlaylistAssociationDialog({
                     type="button"
                     key={playlist.id}
                     aria-pressed={playlist.id === selectedId}
-                    onClick={() => setSelectedId(playlist.id)}
+                    onClick={() => {
+                      setMoveTo(undefined);
+                      setSelectedId(playlist.id);
+                    }}
                     disabled={busy}
                   >
                     <ListMusic />
@@ -223,7 +247,10 @@ export function PlaylistAssociationDialog({
                   aria-label={t('library.playlistAssociation.noneOption')}
                   aria-pressed={selectedId === null}
                   disabled={busy}
-                  onClick={() => setSelectedId(null)}
+                  onClick={() => {
+                    setMoveTo(undefined);
+                    setSelectedId(null);
+                  }}
                 >
                   <ListMinus />
                   <span>
@@ -235,6 +262,17 @@ export function PlaylistAssociationDialog({
                   {selectedId === null ? <Check /> : <ChevronRight />}
                 </button>
               </div>
+              {hasOthers && selectedId !== undefined && (
+                <PlaylistScope
+                  busy={busy}
+                  others={others}
+                  moving={moving}
+                  clearing={!selectedId}
+                  onMove={(move) =>
+                    setMoveTo((move && selectedId) || undefined)
+                  }
+                />
+              )}
               <div>
                 <button
                   type="button"

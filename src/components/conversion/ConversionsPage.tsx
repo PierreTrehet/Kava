@@ -1,4 +1,6 @@
 import { PickFile } from './ConversionPicker';
+import { openBatch } from './batch';
+import { resultFor } from '@/lib/conversionBatch';
 import type { PickerContext } from '@/lib/conversionPicker';
 import { useMemo, useState } from 'react';
 import {
@@ -6,6 +8,7 @@ import {
   Film,
   FolderOpen,
   History,
+  Layers,
   Music,
   Play,
   Plus,
@@ -54,6 +57,7 @@ function JobRow({
   const title = entry?.title || job.source_path.split(/[/\\]/).pop() || label;
   const percent = Math.min(99, Math.max(0, Math.round(job.progress ?? 0)));
   const active = isActive(job);
+  const { batch, exceeded } = useMemo(() => resultFor(job), [job]);
   const copying = useMemo(() => {
     try {
       return JSON.parse(job.params_json || '{}').options?.remux === true;
@@ -103,6 +107,28 @@ function JobRow({
         )}
         {job.status === 'error' && (
           <p className="k-text text-coral">{reason}</p>
+        )}
+        {job.status === 'error' && batch && !entry && (
+          <p className="k-text">{t('conversion.batch.expired')}</p>
+        )}
+        {batch && (
+          <p className="convert-path k-muted">
+            {batch.profile.name ||
+              t(
+                batch.profile.format === 'phone'
+                  ? 'conversion.batch.phone'
+                  : batch.profile.format === 'mp3'
+                    ? 'conversion.batch.audio'
+                    : 'conversion.batch.custom'
+              )}
+            {batch.profile.maxBytes &&
+              ' · ≤ ' + formatBytes(batch.profile.maxBytes, i18n.language)}
+          </p>
+        )}
+        {exceeded && (
+          <p role="alert" className="k-text text-coral">
+            {t('conversion.batch.exceeded')}
+          </p>
         )}
       </div>
       <div className="k-job-status">
@@ -165,7 +191,15 @@ function JobRow({
                 <span className="wide-label">{t('manager.openFolder')}</span>
               </button>
             )}
-            {job.status === 'error' && entry && (
+            {job.status === 'error' && batch && entry && (
+              <button
+                className="k-button"
+                onClick={() => openBatch([entry], { profile: batch.profile })}
+              >
+                {t('common.actions.retry')}
+              </button>
+            )}
+            {job.status === 'error' && entry && !batch && (
               <button className="k-button" onClick={() => onConvert(entry)}>
                 {t('common.actions.retry')}
               </button>
@@ -190,6 +224,7 @@ export function ConversionsPage({ items, onConvert, onPlay }: Props) {
   const jobs = useConversionStore((s) => s.jobs);
   const [limit, setLimit] = useState(20);
   const [picker, setPicker] = useState<PickerContext>();
+  const [multiple, setMultiple] = useState(false);
   const index = useMemo(
     () => new Map(items.map((entry) => [conversionPathKey(entry.path), entry])),
     [items]
@@ -217,6 +252,17 @@ export function ConversionsPage({ items, onConvert, onPlay }: Props) {
       <header className="k-separator">
         <div className="k-line">
           <h1 className="k-heading">{t('manager.conversions')}</h1>
+          <button
+            className="k-button"
+            disabled={!items.length}
+            onClick={() => {
+              setMultiple(true);
+              setPicker({ kind: 'all' });
+            }}
+          >
+            <Layers />
+            {t('conversion.batch.convert')}
+          </button>
           <button
             className="k-button primary"
             disabled={!items.length}
@@ -292,8 +338,12 @@ export function ConversionsPage({ items, onConvert, onPlay }: Props) {
         <PickFile
           context={picker}
           items={items}
-          onClose={() => setPicker(undefined)}
+          onClose={() => {
+            setPicker(undefined);
+            setMultiple(false);
+          }}
           onConvert={onConvert}
+          onMultiple={multiple ? (entries) => openBatch(entries) : undefined}
         />
       )}
     </section>

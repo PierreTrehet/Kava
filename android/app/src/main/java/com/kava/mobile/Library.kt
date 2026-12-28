@@ -24,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -36,13 +37,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun Library(
+internal fun Library(
     model: KavaModel,
-    media: List<Media>,
+    shelf: MediaShelf,
     options: Options,
     playlists: List<Playlist>,
     members: List<Member>,
 ) {
+    val media = shelf.library
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
@@ -59,6 +61,16 @@ fun Library(
             }
         }
     var filters by remember { mutableStateOf(false) }
+    var selectedLabels by rememberSaveable { mutableStateOf(emptyArray<String>()) }
+    val labels = shelf.labels
+    var availability by rememberSaveable { mutableStateOf(Availability.ANY) }
+    var minimum by rememberSaveable { mutableStateOf("") }
+    var started by rememberSaveable { mutableStateOf(false) }
+    var unclassified by rememberSaveable { mutableStateOf(false) }
+    var saveView by remember { mutableStateOf(false) }
+    val classified = remember(members, unclassified) {
+        if (unclassified) members.mapTo(hashSetOf()) { it.mediaId } else emptySet()
+    }
     var add by remember { mutableStateOf(false) }
     var restore by rememberSaveable { mutableStateOf(false) }
     var detach by remember { mutableStateOf<LinkedFolder?>(null) }
@@ -71,12 +83,10 @@ fun Library(
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
             if (it != null) model.import(listOf(it), true)
         }
-    val filter = LibraryFilter(order, kind, favorites, query, folder, source, format, playlistMedia)
+    val filter = LibraryFilter(order, kind, favorites, query, folder, source, format, playlistMedia,
+        selectedLabels.toSet(), availability, (minimum.toLongOrNull() ?: 0) * 60, started, unclassified, classified)
     val filtered = filter.filtered
-    val resume =
-        remember(media) {
-            media.filter { it.position > 0 }.sortedByDescending { it.lastPlayed }.take(12)
-        }
+    val resume = shelf.resume
     // Keep the common recent view immediate. Sorting and searching several thousand
     // rows must not block touch events, including while playback updates a bookmark.
     val index =
@@ -98,10 +108,23 @@ fun Library(
         folder = ""
         format = ""
         playlistId = null
+        selectedLabels = emptyArray()
+        availability = Availability.ANY
+        minimum = ""
+        started = false
+        unclassified = false
         query = ""
         searching = false
     }
-    val play: (Media) -> Unit = { m -> model.playFromLibrary(m, results) }
+    LaunchedEffect(model.libraryFolder) {
+        val chosen = model.libraryFolder ?: return@LaunchedEffect
+        reset()
+        folder = chosen
+        model.libraryFolder = null
+    }
+    val play: (Media) -> Unit = { m ->
+        if (m.playable) model.playFromLibrary(m, results) else model.menu = m
+    }
     val closeSearch = {
         query = ""
         searching = false
@@ -126,6 +149,7 @@ fun Library(
     val cellWidth = if (LocalDensity.current.fontScale > 1.4f) 202.dp else 158.dp
     val columns = if (mosaic) (width / cellWidth).toInt().coerceAtLeast(1) else 1
     val actions: @Composable RowScope.() -> Unit = {
+        ActionIcon(Icons.Outlined.Explore, "Explorer la bibliothèque") { model.browsing = true }
         ActionIcon(Icons.Outlined.Tune, "Trier et filtrer") { filters = true }
         ActionIcon(
             if (options.grid) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
@@ -176,6 +200,17 @@ fun Library(
         }
     }
     val activeFilters: @Composable () -> Unit = {
+        if (availability != Availability.ANY || selectedLabels.isNotEmpty() || started || unclassified || minimum.isNotBlank())
+            Chips {
+                if (availability != Availability.ANY)
+                    PillChoice(availability.label, true, Icons.Outlined.Close) { availability = Availability.ANY }
+                selectedLabels.forEach { label ->
+                    PillChoice(label, true, Icons.Outlined.Close) { selectedLabels = selectedLabels.filterNot { it == label }.toTypedArray() }
+                }
+                if (started) PillChoice("En cours", true, Icons.Outlined.Close) { started = false }
+                if (unclassified) PillChoice("Sans playlist", true, Icons.Outlined.Close) { unclassified = false }
+                if (minimum.isNotBlank()) PillChoice("+ $minimum min", true, Icons.Outlined.Close) { minimum = "" }
+            }
         if (source.isNotEmpty() || folder.isNotEmpty() || format.isNotEmpty() || playlist != null) {
             Chips {
                 if (playlist != null)
@@ -338,6 +373,18 @@ fun Library(
         }
         SelectionBar(model, selection, media)
     }
+    if (model.browsing) LibraryExplore(model, media, onRename = { old, new ->
+        selectedLabels = selectedLabels.toSet().renameLabel(old, new).toTypedArray()
+    }) { model.browsing = false }
+    if (saveView) NameDialog("Enregistrer cette vue", "", "Nom de la playlist dynamique", { saveView = false }) { name ->
+        model.action {
+            val list = Playlist(name = name.playlistName(), rule = filter.encodeRule(playlistId))
+            model.app.catalog.create(list)
+            saveView = false
+            filters = false
+            model.message("Vue enregistrée. Elle suivra les changements de la bibliothèque.")
+        }
+    }
     if (restore) RestoreFolders(model) { restore = false }
     if (add)
         KavaSheet({ add = false }) {
@@ -429,17 +476,43 @@ fun Library(
                             }
                         }
                     }
-                    if (order.alphabetical) quickFilters()
+                    quickFilters()
+                    Chips {
+                        Availability.entries.forEach { mode ->
+                            PillChoice(mode.label, mode == availability) { availability = mode }
+                        }
+                    }
+                    OptionSwitch("Lecture commencée", started) { started = it }
+                    OptionSwitch("Sans playlist", unclassified) {
+                        unclassified = it
+                        if (it) playlistId = null
+                    }
+                    OutlinedTextField(minimum, { minimum = it.filter(Char::isDigit).take(5) },
+                        singleLine = true, label = { Text("Durée supérieure à… (minutes)") },
+                        modifier = Modifier.fillMaxWidth(), shape = Round)
+                    if (labels.isNotEmpty()) {
+                        SectionTitle("Étiquettes à combiner")
+                        Chips { labels.forEach { label ->
+                            PillChoice(label, label in selectedLabels) {
+                                selectedLabels = if (label in selectedLabels)
+                                    selectedLabels.filterNot { it == label }.toTypedArray() else selectedLabels + label
+                            }
+                        } }
+                    }
                     FilterSection("Sources", media.map { it.source }, source) { source = it }
                     FilterSection(
                         "Playlists",
-                        playlists.map { it.name },
+                        playlists.filter { it.rule.isEmpty() }.map { it.name },
                         playlist?.name.orEmpty(),
                     ) { selected ->
                         playlistId = playlists.find { it.name == selected }?.id
+                        if (playlistId != null) unclassified = false
                     }
                     FilterSection("Dossiers", media.map { it.folder }, folder) { folder = it }
                     FilterSection("Formats", media.map { it.format }, format) { format = it }
+                    SheetAction(Icons.Outlined.BookmarkAdd, "Enregistrer cette vue", "Créer une playlist dynamique") {
+                        saveView = true
+                    }
                     MainButton(
                         "Afficher les résultats (${results.size})",
                         modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
@@ -604,9 +677,14 @@ private fun LibraryItem(
     menu: () -> Unit,
 ) {
     val artist = order == Order.ARTIST
-    val name = media.creator.ifBlank { if (artist) "Artiste inconnu" else media.source }
+    val name = media.performer.ifBlank { if (artist) "Artiste inconnu" else media.source }
     val title = if (artist) name else media.title
-    val detail = if (artist) media.title else name
+    val detail = when {
+        media.missing -> "À relier"
+        media.onlineOnly -> "En ligne · " + if (artist) media.title else name
+        artist -> media.title
+        else -> name
+    }
     if (!mosaic) {
         MediaRow(media, play, menu, artistFirst = artist, selection = selection)
         return
@@ -614,7 +692,7 @@ private fun LibraryItem(
     val left = if (order.alphabetical) 0.dp else if (i % columns == 0) 16.dp else 6.dp
     val right = if (order.alphabetical) 0.dp else if (i % columns == columns - 1) 16.dp else 6.dp
     Column(
-        Modifier.padding(start = left, end = right, bottom = 12.dp)
+        Modifier.padding(start = left, end = right, bottom = 12.dp).alpha(if (media.missing) .55f else 1f)
             .clip(RoundedCornerShape(12.dp))
             .trackAction(media, selection, play)
     ) {
@@ -752,6 +830,7 @@ internal fun MediaRow(
                     else -> Color.Transparent
                 }
             )
+            .alpha(if (media.missing) .55f else 1f)
             .trackAction(media, selection, play, drag)
             .padding(
                 start = if (selection?.active == true) 10.dp else 18.dp,
@@ -769,7 +848,7 @@ internal fun MediaRow(
         Spacer(Modifier.width(12.dp))
         if (playlist) PlaylistTrackText(media, playback, Modifier.weight(1f))
         else if (artistFirst)
-            ItemText(media.creator.ifBlank { "Artiste inconnu" }, media.title, Modifier.weight(1f))
+            ItemText(media.performer.ifBlank { "Artiste inconnu" }, media.title, Modifier.weight(1f))
         else ItemText(media.title, media.detail, Modifier.weight(1f))
         extra()
         if (selection?.active != true)

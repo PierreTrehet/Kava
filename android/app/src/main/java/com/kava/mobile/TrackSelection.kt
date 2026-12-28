@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Stable
 internal class TrackSelection(initial: List<String> = emptyList()) {
@@ -105,36 +106,71 @@ internal fun SelectionBar(model: KavaModel, selection: TrackSelection, media: Li
         model.selecting = true
         onDispose { model.selecting = false }
     }
-    val selected =
-        remember(media, selection.ids) {
-            val byId = media.associateBy { it.id }
-            selection.ids.mapNotNull { byId[it] }
-        }
+    val byId = remember(media) { media.associateBy { it.id } }
+    val selected = remember(byId, selection.ids) { selection.ids.mapNotNull { byId[it] } }
     var playlist by rememberSaveable { mutableStateOf(false) }
     var folder by rememberSaveable { mutableStateOf(false) }
     var issue by remember { mutableStateOf("") }
     var restore by rememberSaveable { mutableStateOf(false) }
-    val pending = selected.any { !it.ready }
+    val pending = selected.any { !it.availableLocally }
+    var extra by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf(false) }
     BackHandler { selection.clear() }
+    val width = labelWidth()
+    val compact = width < 370.dp
+    val count = selected.size
+    val summary = if (count == 1) "Un titre sélectionné" else "$count titres sélectionnés"
+    val actions: @Composable RowScope.() -> Unit = {
+        val button = if (compact) Modifier.weight(1f) else Modifier
+        TextButton(
+            onClick = {
+                if (pending) model.message("Seules les copies locales accessibles peuvent changer de dossier.")
+                else folder = true
+            },
+            enabled = !model.importing && selected.isNotEmpty(),
+            modifier = button.heightIn(min = 48.dp).semantics { contentDescription = "Créer un dossier" },
+            contentPadding = PaddingValues(horizontal = 9.dp),
+        ) {
+            if (width >= 228.dp) {
+                Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(20.dp), Green)
+                Spacer(Modifier.width(6.dp))
+            }
+            Text("Dossier", style = type(14, 750), color = Green)
+        }
+        if (!compact) {
+            ActionIcon(Icons.Outlined.MoreVert, "Autres actions de sélection") { extra = true }
+        }
+        Button(
+            onClick = { playlist = true },
+            enabled = selected.isNotEmpty(),
+            colors = ButtonDefaults.buttonColors(containerColor = Green, contentColor = Cream),
+            modifier = button.heightIn(min = 48.dp).semantics { contentDescription = "Créer une playlist" },
+            contentPadding = PaddingValues(horizontal = 12.dp),
+        ) {
+            if (width >= 228.dp) {
+                Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, null, Modifier.size(21.dp))
+                Spacer(Modifier.width(5.dp))
+            }
+            Text("Playlist", style = type(14, 750))
+        }
+    }
     Column(Modifier.fillMaxWidth().background(Soft)) {
         HorizontalDivider(color = Rule)
         Row(
-            Modifier.fillMaxWidth().padding(end = 10.dp).heightIn(min = 60.dp),
+            Modifier.fillMaxWidth().padding(end = 10.dp).heightIn(min = if (compact) 48.dp else 60.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ActionIcon(Icons.Outlined.Close, "Annuler la sélection", enabled = !model.moving) {
                 selection.clear()
             }
             Text(
-                selected.size.toString(),
-                modifier =
-                    Modifier.weight(1f).semantics {
-                        contentDescription =
-                            if (selected.size == 1) "Un titre sélectionné"
-                            else "${selected.size} titres sélectionnés"
-                    },
+                if (compact && !model.moving) summary else count.toString(),
+                modifier = Modifier.weight(1f).clearAndSetSemantics {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = summary
+                },
                 color = Green,
-                style = type(17, 850),
+                style = if (compact) type(14, 750) else type(17, 850),
             )
             if (model.moving) {
                 Text("Déplacement…", style = type(14, 700), color = Green)
@@ -143,35 +179,40 @@ internal fun SelectionBar(model: KavaModel, selection: TrackSelection, media: Li
                     color = Green,
                     strokeWidth = 2.dp,
                 )
-            } else {
-                TextButton(
-                    onClick = {
-                        if (pending)
-                            model.message(
-                                "Attends la fin des transferts pour déplacer ces fichiers."
-                            )
-                        else folder = true
-                    },
-                    enabled = !model.importing && selected.isNotEmpty(),
-                    modifier = Modifier.semantics { contentDescription = "Créer un dossier" },
-                    contentPadding = PaddingValues(horizontal = 9.dp),
-                ) {
-                    Icon(Icons.Outlined.CreateNewFolder, null, Modifier.size(20.dp), Green)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Dossier", style = type(14, 750), color = Green)
-                }
-                Spacer(Modifier.width(6.dp))
-                Button(
-                    onClick = { playlist = true },
-                    enabled = selected.isNotEmpty(),
-                    colors =
-                        ButtonDefaults.buttonColors(containerColor = Green, contentColor = Cream),
-                    modifier = Modifier.semantics { contentDescription = "Créer une playlist" },
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.PlaylistAdd, null, Modifier.size(21.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Playlist", style = type(14, 750))
+            } else if (compact) {
+                ActionIcon(Icons.Outlined.MoreVert, "Autres actions de sélection") { extra = true }
+            } else actions()
+        }
+        if (compact && !model.moving) {
+            Row(
+                Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                content = actions,
+            )
+        }
+    }
+    if (edit) MetadataEditor(model, selected) { edit = false }
+    if (extra) KavaSheet({ extra = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            SectionTitle(countLabel(selected.size, "titre sélectionné", "titres sélectionnés"))
+            SheetAction(Icons.Outlined.Devices, "Envoyer au PC") {
+                extra = false
+                model.app.nearby.open(selected)
+            }
+            SheetAction(Icons.Outlined.EditNote, "Modifier les fiches", "Artiste, titre, couverture et étiquettes") {
+                extra = false
+                edit = true
+            }
+            val lists by model.playlists.collectAsStateWithLifecycle()
+            lists.filter { it.rule.isEmpty() }.forEach { list ->
+                SheetAction(Icons.AutoMirrored.Outlined.PlaylistAdd, list.name, "Ajouter aussi à cette playlist") {
+                    extra = false
+                    model.action {
+                        val count = model.addItems(list, selected)
+                        model.message(countLabel(count, "titre ajouté", "titres ajoutés"))
+                        selection.clear()
+                    }
                 }
             }
         }
@@ -232,12 +273,13 @@ private fun FolderDialog(items: List<Media>, dismiss: () -> Unit, confirm: (Stri
                     modifier = Modifier.fillMaxWidth(),
                     isError = changed,
                 )
-                if (changed)
+                if (changed) {
                     Text(
                         "Utilise un nom court sans barre oblique ni caractère spécial.",
                         style = type(13),
                         color = Danger,
                     )
+                }
                 Text(
                     if (items.size == 1) "Ce fichier sera déplacé sur le téléphone."
                     else "Ces ${items.size} fichiers seront déplacés sur le téléphone.",

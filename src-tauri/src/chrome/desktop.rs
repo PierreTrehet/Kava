@@ -5,11 +5,55 @@ use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, WebviewWindowBuilder,
 };
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 pub(super) const TRAY: &str = "kava-chrome";
+
+use serde_json::{json, Value};
+// A cold start creates the window before the React listener is mounted.
+// Retain only the last explicit navigation intent, never an autoplay queue.
+struct Navigation {
+    ready: bool,
+    pending: Option<(&'static str, Value)>,
+}
+static VIEW: Mutex<Navigation> = Mutex::new(Navigation {
+    ready: false,
+    pending: None,
+});
+
+pub(super) fn ready(app: &AppHandle) {
+    let pending = {
+        let mut view = VIEW.lock().unwrap_or_else(|e| e.into_inner());
+        view.ready = true;
+        view.pending.take()
+    };
+    if let Some((name, value)) = pending {
+        let _ = app.emit(name, value);
+    }
+}
+
+pub(super) async fn open_main(app: &AppHandle) -> bool {
+    let handle = app.clone();
+    matches!(
+        tauri::async_runtime::spawn_blocking(move || show(&handle)).await,
+        Ok(Ok(()))
+    )
+}
+
+pub(super) async fn reveal(app: &AppHandle, name: &'static str, value: Value) -> Value {
+    if !open_main(app).await {
+        return json!({"error":"startup"});
+    }
+    let mut view = VIEW.lock().unwrap_or_else(|e| e.into_inner());
+    if !view.ready {
+        view.pending = Some((name, value));
+        return json!({"ok":true});
+    }
+    drop(view);
+    json!({"ok":app.emit(name,value).is_ok()})
+}
 
 pub(super) fn show(app: &AppHandle) -> tauri::Result<()> {
     // Create WebView2 off the event loop. Serialise a double click or a
@@ -56,12 +100,13 @@ fn quit(app: &AppHandle) {
         return;
     }
     let handle = app.clone();
+    let words = crate::desktop::tray_labels(app);
     app.dialog()
-        .message("Quitter Kava interrompra les transferts et conversions en cours.")
-        .title("Quitter Kava ?")
+        .message(&words.quit_detail)
+        .title(&words.quit_question)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quitter".into(),
-            "Continuer en arrière-plan".into(),
+            words.quit.clone(),
+            words.continue_running.clone(),
         ))
         .show(move |confirmed| {
             if confirmed {
@@ -71,8 +116,12 @@ fn quit(app: &AppHandle) {
 }
 
 pub(super) fn install_tray(app: &AppHandle) -> tauri::Result<()> {
-    let reveal = MenuItem::with_id(app, "kava-open", "Ouvrir Kava", true, None::<&str>)?;
-    let exit = MenuItem::with_id(app, "kava-quit", "Quitter Kava", true, None::<&str>)?;
+    if let Ok(prefs) = crate::commands::read_preferences(&app.state::<AppState>()) {
+        crate::desktop::set_language(app, &prefs.language);
+    }
+    let words = crate::desktop::tray_labels(app);
+    let reveal = MenuItem::with_id(app, "kava-open", &words.open, true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, "kava-quit", &words.exit, true, None::<&str>)?;
     let divider = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&reveal, &divider, &exit])?;
     let icon = app
@@ -80,7 +129,7 @@ pub(super) fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .ok_or_else(|| std::io::Error::other("Missing Kava icon"))?;
     TrayIconBuilder::with_id(TRAY)
         .icon(icon.clone())
-        .tooltip("Kava · En arrière-plan")
+        .tooltip(format!("Kava · {}", words.background))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
@@ -98,7 +147,7 @@ pub(super) fn install_tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "kava-open" => open(app),
             "kava-quit" => quit(app),
-            _ => (),
+            id => crate::desktop::tray_action(app, id),
         })
         .build(app)?;
     Ok(())

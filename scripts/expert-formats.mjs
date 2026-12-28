@@ -37,7 +37,15 @@ export async function exerciseExpertDownloads({
   assert.equal(await dialog.getByRole('alert').count(), 0);
   const primary = first('progressive'),
     adaptive = first('adaptive');
+  await page.evaluate(() => { window.freeSpace = 100; });
   await primary.locator('strong').click();
+  await dialog.getByText(/Espace insuffisant/).first().waitFor();
+  assert.ok(await button('Télécharger la sélection').isDisabled());
+  assert.deepEqual(await sent(), []);
+  await page.evaluate(() => { delete window.freeSpace; });
+  await primary.locator('strong').click();
+  await primary.locator('strong').click();
+  await dialog.getByText(/Espace insuffisant/).first().waitFor({state:'hidden'});
   assert.equal(await primary.getByRole('checkbox').isChecked(), true);
   await snap('expert-direct');
   assert.equal(

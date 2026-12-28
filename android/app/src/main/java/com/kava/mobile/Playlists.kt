@@ -2,6 +2,8 @@ package com.kava.mobile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,18 +34,29 @@ fun Playlists(model: KavaModel, media: List<Media>) {
     var menu by remember { mutableStateOf<Playlist?>(null) }
     var rename by remember { mutableStateOf<Playlist?>(null) }
     var delete by remember { mutableStateOf<Playlist?>(null) }
+    val universes by remember(model) { model.app.database.extras().observeGroups() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    var groupId by rememberSaveable { mutableStateOf("") }
+    val selectedGroup = universes.firstOrNull { it.id == groupId }
+    val filteredIndex = remember(index, selectedGroup) { if (selectedGroup == null) index
+        else index.filter { it.list.groupId == selectedGroup.id } }
+    var studio by rememberSaveable { mutableStateOf<PlaylistTool?>(null) }
+    var sourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var backup by rememberSaveable { mutableStateOf(false) }
     var folders by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var scope by rememberSaveable { mutableStateOf(PlaylistScope.ALL) }
     var sort by rememberSaveable { mutableStateOf(PlaylistSort.RECENT) }
     var match by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(model.playlistMatch) {
+        model.playlistMatch?.let { match = it; model.playlistMatch = null }
+    }
     val state = rememberLazyListState()
     val back = { model.selectedPlaylist = null }
     var allowSort by remember { mutableStateOf(true) }
     if (selected == null) {
         PlaylistBrowser(
-            index,
+            filteredIndex,
             state,
             PlaylistBrowse(query, scope, sort),
             update = {
@@ -54,6 +67,25 @@ fun Playlists(model: KavaModel, media: List<Media>) {
             },
             create = { create = true },
             backup = { backup = true },
+            studio = { sourceId = null; studio = PlaylistTool.MENU },
+            groups = {
+                if (universes.isNotEmpty()) {
+                    Chips {
+                        PillChoice("Tous les univers", selectedGroup == null, Icons.Outlined.Workspaces) {
+                            groupId = ""
+                            state.requestScrollToItem(0)
+                        }
+                        universes.forEach { group ->
+                            PillChoice(group.name, group.id == selectedGroup?.id) {
+                                groupId = group.id
+                                state.requestScrollToItem(0)
+                            }
+                        }
+                    }
+                    if (selectedGroup != null && selectedGroup.description.isNotBlank())
+                        StudioHelp(selectedGroup.description)
+                }
+            },
             open = { hit ->
                 match = hit.match?.id
                 model.selectedPlaylist = hit.summary.list.id
@@ -70,7 +102,7 @@ fun Playlists(model: KavaModel, media: List<Media>) {
                 model,
                 selected,
                 media,
-                match,
+                model.playlistMatch ?: match,
                 back,
                 { folders = true },
                 {
@@ -79,9 +111,20 @@ fun Playlists(model: KavaModel, media: List<Media>) {
                 },
             )
         }
+    studio?.let { tool ->
+        PlaylistStudio(model, index, media, index.firstOrNull { it.list.id == sourceId }?.list, tool) {
+            studio = null
+        }
+    }
     menu?.let { list ->
+        fun show(tool: PlaylistTool) {
+            menu = null
+            sourceId = list.id
+            studio = tool
+        }
         KavaSheet({ menu = null }) {
             SectionTitle(list.name)
+            Column(Modifier.weight(1f, false).verticalScroll(rememberScrollState())) {
             SheetAction(
                 Icons.Outlined.PushPin,
                 if (list.pinned) "Désépingler" else "Épingler en haut",
@@ -90,6 +133,26 @@ fun Playlists(model: KavaModel, media: List<Media>) {
                 menu = null
                 if (selected == null) state.requestScrollToItem(0)
             }
+            SheetAction(Icons.Outlined.Workspaces, "Ranger dans un univers",
+                universes.firstOrNull { it.id == list.groupId }?.name.orEmpty()) { show(PlaylistTool.GROUPS) }
+            SheetAction(Icons.Outlined.OfflinePin, "Prête hors ligne ?") { show(PlaylistTool.READY) }
+            SheetAction(Icons.Outlined.Tune, "Outils des playlists", "Comparer, composer, exporter ou importer") {
+                show(PlaylistTool.MENU)
+            }
+            if (list.rule.isNotBlank()) {
+                StudioHelp("Cette playlist suit les filtres de la bibliothèque. Crée une copie pour modifier l’ordre à la main.")
+                SaveStaticPlaylist(model, index.firstOrNull { it.list.id == list.id }?.entries.orEmpty(),
+                    "Copie indépendante", "Créer une copie") { menu = null }
+            }
+            SheetAction(Icons.Outlined.Devices, "Envoyer au PC") {
+                menu = null
+                model.app.nearby.open(index.firstOrNull { it.list.id == list.id }?.entries.orEmpty(), list)
+            }
+            if (list.sourceUrl.isNotBlank())
+                SheetAction(Icons.Outlined.Refresh, "Actualiser la collection", "Comparer les nouveautés sans retirer les anciens titres") {
+                    menu = null
+                    model.shared(list.sourceUrl, refresh = true)
+                }
             if (allowSort && list.manualOrder)
                 SheetAction(
                     Icons.Outlined.FormatListNumbered,
@@ -106,6 +169,7 @@ fun Playlists(model: KavaModel, media: List<Media>) {
             SheetAction(Icons.Outlined.DeleteOutline, "Supprimer la playlist", color = Danger) {
                 menu = null
                 delete = list
+            }
             }
         }
     }
@@ -124,6 +188,7 @@ fun Playlists(model: KavaModel, media: List<Media>) {
         NameDialog("Nouvelle playlist", "", "Nom de la playlist", { create = false }) {
             model.playlist(it) {
                 query = ""
+                groupId = ""
                 scope = PlaylistScope.ALL
                 state.requestScrollToItem(0)
             }
@@ -175,7 +240,7 @@ private fun PlaylistDetail(
     }
     val visible = result?.visible.orEmpty()
     val ready = result?.playable.orEmpty()
-    val canReorder = result?.canReorder == true
+    val canReorder = result?.canReorder == true && selected.rule.isEmpty()
     val menu = { options(canReorder) }
     val update: (TrackFilter) -> Unit = {
         edit = false
@@ -185,7 +250,10 @@ private fun PlaylistDetail(
     }
     val clear = { update(TrackFilter()) }
     val top = { state.requestScrollToItem(0) }
-    val openAdd = { add = true }
+    val openAdd = {
+        if (selected.rule.isNotEmpty()) options(false)
+        else add = true
+    }
     BackHandler(edit || filter.active) { if (edit) edit = false else clear() }
     val onBack = { if (edit) edit = false else back() }
     val compact by remember(state) { derivedStateOf { state.firstVisibleItemIndex > 0 } }
@@ -232,7 +300,7 @@ private fun PlaylistDetail(
     Column(Modifier.fillMaxSize()) {
         if (compact && !typing)
             CompactPlaylistBar(selected.name, onBack, top) {
-                ActionIcon(Icons.Outlined.Add, "Ajouter des titres", Cream, onClick = openAdd)
+                if (selected.rule.isBlank()) ActionIcon(Icons.Outlined.Add, "Ajouter des titres", Cream, onClick = openAdd)
                 ActionIcon(Icons.Outlined.MoreVert, "Options de la playlist", Cream, onClick = menu)
             }
         PlaylistTracks(
@@ -251,7 +319,7 @@ private fun PlaylistDetail(
                         selected.name,
                         back = onBack,
                         actions = {
-                            HeaderAction(Icons.Outlined.Add, "Ajouter des titres", openAdd)
+                            if (selected.rule.isBlank()) HeaderAction(Icons.Outlined.Add, "Ajouter des titres", openAdd)
                             HeaderAction(Icons.Outlined.MoreVert, "Options de la playlist", menu)
                         },
                     )
@@ -269,10 +337,10 @@ private fun PlaylistDetail(
                 if (entries.isEmpty() && summary.missing == 0)
                     Hint(
                         "Aucun titre",
-                        "Choisis les médias à ajouter depuis ta bibliothèque.",
+                        if (selected.rule.isEmpty()) "Choisis les médias à ajouter depuis ta bibliothèque." else "Aucun média ne correspond aux filtres de cette playlist pour l’instant.",
                         Icons.AutoMirrored.Outlined.PlaylistAdd,
                     ) {
-                        MainButton("Ajouter des titres", Icons.Outlined.Add, onClick = openAdd)
+                        if (selected.rule.isBlank()) MainButton("Ajouter des titres", Icons.Outlined.Add, onClick = openAdd)
                     }
                 if (entries.isNotEmpty()) {
                     Column(
@@ -374,7 +442,7 @@ private fun PlaylistDetail(
                         MediaRow(
                             item,
                             {
-                                if (!item.ready) model.menu = item
+                                if (!item.playable) model.menu = item
                                 else model.playFromPlaylist(item, ready, selected.id)
                             },
                             { model.menu = item },
@@ -427,7 +495,12 @@ internal fun PlaylistTrackText(media: Media, playback: String?, modifier: Modifi
                 media.kind.label,
                 media.creator.ifBlank { media.source },
                 if (media.seconds > 0) duration(media.seconds) else null,
-                if (!media.ready) media.phase.label else null,
+                when {
+                    media.missing -> "À relier"
+                    !media.ready -> media.phase.label
+                    media.onlineOnly -> "En ligne"
+                    else -> null
+                },
             )
         Text(
             detail.joinToString(" · "),

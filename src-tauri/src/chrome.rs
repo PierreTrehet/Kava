@@ -3,10 +3,18 @@
 // On other systems the test build exercises the protocol without a Windows pipe.
 #![cfg_attr(not(windows), allow(dead_code))]
 #[cfg(windows)]
+mod actions;
+mod batch;
+#[cfg(windows)]
 mod desktop;
+mod formats;
+mod inventory;
+mod motion;
 #[cfg(windows)]
 mod pipe;
 mod preview;
+#[cfg(windows)]
+mod setup;
 #[cfg(windows)]
 pub use pipe::{native_host, prepare};
 
@@ -14,7 +22,7 @@ use crate::{
     commands::{
         self, AnalyzeUrlPayload, EnqueueDownloadMeta, EnqueueDownloadPayload, MediaFormatKind,
     },
-    state::{AppState, AudioFormat, DownloadJob, JobState, TargetKind, VideoFormat},
+    state::{AppState, DownloadJob, JobState, TargetKind},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -25,15 +33,102 @@ use std::{
 use tauri::{AppHandle, Manager};
 use tokio::sync::Mutex;
 
+#[cfg(windows)]
+#[tauri::command]
+pub fn chrome_ready(app: AppHandle) {
+    desktop::ready(&app)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub fn chrome_quality(state: tauri::State<'_, AppState>, job: String) -> Option<Value> {
+    batch::quality(&state, &job)
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn chrome_test(app: AppHandle) -> Result<Value, String> {
+    setup::test(&app).await
+}
+
+#[cfg(windows)]
+#[tauri::command]
+pub async fn chrome_connect(app: AppHandle, operation: String) -> Result<Value, String> {
+    setup::configure(&app, &operation)?;
+    setup::test(&app).await
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
     Ping,
+    Hello {
+        version: String,
+    },
     Wake {},
     Show {},
-    Analyze { url: String },
-    Preview { ticket: String },
-    Queue { items: Vec<Choice> },
+    Settings {},
+    Instagram {},
+    Analyze {
+        url: String,
+        player: Option<u32>,
+        players: Option<u32>,
+    },
+    Preview {
+        ticket: String,
+    },
+    Audition {
+        ticket: String,
+    },
+    Play {
+        ticket: String,
+        target: TargetKind,
+    },
+    Classify {
+        ticket: String,
+        target: TargetKind,
+        playlist: String,
+    },
+    Queue {
+        items: Vec<Choice>,
+        destination: Option<Destination>,
+    },
+    Save {
+        items: Vec<Choice>,
+        playlist: Option<String>,
+    },
+    SavePage {
+        url: String,
+        title: String,
+        kind: TargetKind,
+        playlist: Option<String>,
+        #[serde(default)]
+        mobile: bool,
+    },
+    Receipt {
+        id: String,
+    },
+    Transfers {
+        id: String,
+    },
+    Mobile {
+        items: Vec<Choice>,
+    },
+    MobileStatus {
+        id: String,
+    },
+    Revoke {
+        id: String,
+    },
+    Versions {},
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Destination {
+    playlist: Option<String>,
+    audio: Option<String>,
+    video: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -44,8 +139,17 @@ struct Choice {
     // Only a resolution listed on this ticket or a supported MP3 encoding rate.
     // The extension never supplies a yt-dlp selector.
     quality: Option<u16>,
+    // For the transfer summary only. Never used as a selector.
+    preference: Option<u16>,
+    #[serde(default)]
+    manual: bool,
+    format: Option<String>,
+    language: Option<String>,
+    #[serde(default)]
+    another: bool,
 }
 
+#[derive(Clone)]
 struct Track {
     url: String,
     part: Option<u32>,
@@ -60,13 +164,15 @@ struct Track {
     heights: Vec<u16>,
     thumbnail: Option<String>,
     preview: Option<url::Url>,
+    hints: formats::Hints,
 }
 
 // Return public artwork only. Never hand the extension a signed media URL
 // or a query from the user's logged-in session. Keep 50-item replies bounded.
 fn public_thumbnail(raw: &str) -> Option<String> {
     let mut url = url::Url::parse(raw).ok()?;
-    if url.scheme() != "https"
+    if crate::online::sensitive_url(&url)
+        || url.scheme() != "https"
         || url.port().is_some()
         || !url.username().is_empty()
         || url.password().is_some()
@@ -105,6 +211,16 @@ fn video_heights(
 }
 
 impl Track {
+    fn same_entry(&self, video_id: Option<&str>, selection: Option<&str>) -> bool {
+        if crate::media::html5::is_key(&self.id)
+            || video_id.is_some_and(crate::media::html5::is_key)
+        {
+            video_id == Some(self.id.as_str())
+        } else {
+            self.selection.as_deref() == selection
+        }
+    }
+
     fn selector(&self, target: &TargetKind, quality: Option<u16>) -> Option<String> {
         match target {
             TargetKind::Audio if self.audio => match quality {
@@ -139,30 +255,10 @@ impl Track {
     }
 }
 
-fn public_address(address: std::net::IpAddr) -> bool {
-    match address {
-        std::net::IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !ip.is_private()
-                && !ip.is_loopback()
-                && !ip.is_link_local()
-                && !ip.is_documentation()
-                && a != 0
-                && a < 224
-                && !(a == 100 && (64..128).contains(&b))
-                && !(a == 198 && (18..=19).contains(&b))
-                && !(a == 192 && b == 0 && c == 0)
-        }
-        std::net::IpAddr::V6(ip) => {
-            (ip.segments()[0] & 0xe000) == 0x2000
-                && ip.segments()[..2] != [0x2001, 0xdb8]
-                && ip.segments()[0] != 0x2002
-        }
-    }
-}
+use crate::online::public_ip as public_address;
 
 async fn check_url(raw: &str) -> Option<String> {
-    let normalized = commands::download_url(raw, true).ok()?;
+    let normalized = crate::online::stable_url(raw).ok()?;
     let url = url::Url::parse(&normalized).ok()?;
     let host = url.host_str()?.trim_end_matches('.');
     #[cfg(debug_assertions)]
@@ -210,7 +306,43 @@ fn stream_choices(formats: &[commands::MediaFormat]) -> Option<(bool, bool, Vec<
     Some((audio, video, heights))
 }
 
-fn candidates(url: String, response: commands::AnalyzeUrlResponse) -> Vec<Track> {
+fn report_issue(response: &commands::AnalyzeUrlResponse) -> &'static str {
+    let text = response
+        .reason
+        .as_deref()
+        .unwrap_or_default()
+        .to_lowercase();
+    if text == "source_changed" {
+        return "ambiguous";
+    }
+    if text.contains("drm")
+        || response
+            .meta
+            .as_ref()
+            .is_some_and(|m| !m.formats.is_empty() && m.formats.iter().all(|f| f.is_drm))
+    {
+        "protected"
+    } else if text.contains("http error 410") {
+        "removed"
+    } else if text.contains("timed out")
+        || text.contains("network")
+        || text.contains("connection refused")
+    {
+        "network"
+    } else if text.contains("yt-dlp introuvable") || text.contains("ffmpeg not found") {
+        "engine"
+    } else if text.contains("unsupported url") || text.contains("metadata incomplete") {
+        "unavailable"
+    } else {
+        "unknown"
+    }
+}
+
+fn candidates(
+    url: String,
+    response: commands::AnalyzeUrlResponse,
+    page_chosen: bool,
+) -> Vec<Track> {
     if !response.ok {
         return vec![];
     }
@@ -225,9 +357,10 @@ fn candidates(url: String, response: commands::AnalyzeUrlResponse) -> Vec<Track>
         if !matches!(
             crate::media::infer_source_from_url(&url),
             Some("twitter" | "instagram")
-        ) && !(cfg!(debug_assertions)
-            && url.starts_with("http://127.0.0.1:")
-            && std::env::var_os("KAVA_TEST_DATA_DIR").is_some())
+        ) && !(page_chosen && list.count <= 50 && list.entries.len() <= 50)
+            && !(cfg!(debug_assertions)
+                && url.starts_with("http://127.0.0.1:")
+                && std::env::var_os("KAVA_TEST_DATA_DIR").is_some())
         {
             return vec![];
         }
@@ -269,6 +402,7 @@ fn candidates(url: String, response: commands::AnalyzeUrlResponse) -> Vec<Track>
                     heights,
                     thumbnail: item.thumb_url.as_deref().and_then(public_thumbnail),
                     preview: item.thumb_url.as_deref().and_then(preview),
+                    hints: formats::Hints::read(&item.formats, item.duration_sec),
                 })
             })
             .take(if stories {
@@ -300,6 +434,7 @@ fn candidates(url: String, response: commands::AnalyzeUrlResponse) -> Vec<Track>
         heights,
         thumbnail: media.thumb_url.as_deref().and_then(public_thumbnail),
         preview: media.thumb_url.as_deref().and_then(preview),
+        hints: formats::Hints::read(&media.formats, media.duration_sec),
     }]
 }
 
@@ -310,13 +445,14 @@ fn duplicate(
     explicit_format: Option<&str>,
 ) -> bool {
     if matches!(job.state, JobState::Error)
+        || (matches!(job.state, JobState::Done) && !inventory::playable(job.path.as_deref()))
         || job.target.as_str() != target.as_str()
         || job.playlist_total.is_some()
         || explicit_format.is_some_and(|fmt| job.fmt.as_deref() != Some(fmt))
     {
         return false;
     }
-    let same_part = job.playlist_items == track.selection;
+    let same_part = track.same_entry(job.video_id.as_deref(), job.playlist_items.as_deref());
     (job.url == track.url && same_part)
         || (!track.id.is_empty()
             && same_part
@@ -349,28 +485,92 @@ impl Catalog {
         preview::fetch(url).await
     }
 
-    async fn analyze(&self, app: AppHandle, raw: &str) -> Value {
+    async fn track(&self, ticket: &str) -> Option<Track> {
+        Self::lookup(&*self.0.lock().await, ticket).cloned()
+    }
+
+    async fn analyze(
+        &self,
+        app: AppHandle,
+        raw: &str,
+        player: Option<u32>,
+        players: Option<u32>,
+    ) -> Value {
+        // JavaScript can reorder the players without changing their count.
+        // An ordinal alone never identifies a member of a multi-player page.
+        // An explicit whole-page request (players = 0) returns the choices.
+        if !matches!(
+            (player, players),
+            (None, None) | (None, Some(0)) | (Some(1), Some(1))
+        ) {
+            return json!({"error":"ambiguous"});
+        }
         let Some(url) = check_url(raw).await else {
             return json!({"error":"address"});
         };
-        let result = commands::analyze_url(app, AnalyzeUrlPayload { url: url.clone() }).await;
+        let mut stream = None;
+        if url::Url::parse(&url).ok().is_some_and(|u| {
+            let path = u.path().to_ascii_lowercase();
+            path.ends_with(".mpd") || path.ends_with(".m3u8")
+        }) {
+            let Ok(info) = crate::online::inspect_manifest(&url).await else {
+                return json!({"error":"unavailable"});
+            };
+            if info.protected {
+                return json!({"error":"protected"});
+            }
+            if info.live {
+                return json!({"error":"live"});
+            }
+            if info.kind == "direct" {
+                return json!({"error":"unavailable"});
+            }
+            stream = Some(info.kind);
+        }
+        let result =
+            commands::analyze_url(app.clone(), AnalyzeUrlPayload { url: url.clone() }).await;
+        let issue = report_issue(&result);
         let instagram = crate::instagram::media(&url);
         let unavailable = !result.ok
             && !matches!(
                 result.reason.as_deref(),
                 Some("INSTAGRAM_EMPTY" | "AUDIO_UNAVAILABLE" | "INSTAGRAM_MUSIC")
             );
-        let tracks = candidates(url, result);
+        let count = result.playlist.as_ref().map(|list| list.count);
+        let tracks = candidates(url, result, players.is_some());
+        if player.is_some()
+            && (count.is_some_and(|count| count != 1)
+                || tracks.len() > 1
+                || tracks
+                    .first()
+                    .is_some_and(|t| t.part.is_some_and(|part| part != 1)))
+        {
+            return json!({"error":"ambiguous"});
+        }
         if tracks.is_empty() && instagram.is_some() {
             // Never send raw extractor errors or private session details to Chrome.
             return json!({"error": if unavailable { "instagram" } else { "instagram-empty" }});
         }
-        let mut cache = self.0.lock().await;
+        if tracks.is_empty() {
+            return json!({"error":issue});
+        }
+        let state = app.state::<AppState>();
         let mut items = Vec::new();
-        for track in tracks {
+        let mut issued = Vec::new();
+        for mut track in tracks {
+            track.title = inventory::metadata(&track.title, "Média");
+            track.artist = track
+                .artist
+                .map(|raw| inventory::metadata(&raw, ""))
+                .filter(|value| !value.is_empty());
             let ticket = uuid::Uuid::new_v4().to_string();
+            let copy_audio =
+                track.audio && inventory::local_copy(&state, &track, &TargetKind::Audio).is_some();
+            let copy_video =
+                track.video && inventory::local_copy(&state, &track, &TargetKind::Video).is_some();
             items.push(json!({
                 "ticket":ticket,
+                "identity":inventory::identity(&track),
                 "title":track.title.chars().take(180).collect::<String>(),
                 "artist":track.artist.as_deref().unwrap_or_default().chars().take(80).collect::<String>(),
                 "duration":track.duration,
@@ -379,42 +579,71 @@ impl Catalog {
                 "video":track.video,
                 "heights":track.heights,
                 "thumbnail":track.thumbnail,
-                "preview":track.preview.is_some()
+                "preview":track.preview.is_some(),
+                "copies":{"audio":copy_audio,"video":copy_video},
+                "stream":stream.as_deref().or(track.hints.stream).unwrap_or("direct"),
+                "sourceBytes":track.hints.source_bytes,
+                "sizes":track.hints.sizes,
+                "languages":track.hints.languages,
+                "unknownAudio":track.hints.unknown_audio,
+                "originalAudio":track.hints.original_audio
             }));
+            issued.push((ticket, Instant::now(), track));
+        }
+        let mut cache = self.0.lock().await;
+        for entry in issued {
             if cache.len() >= 1000 {
                 cache.pop_front();
             }
-            cache.push_back((ticket, Instant::now(), track));
+            cache.push_back(entry);
         }
-        json!({"items":items})
+        json!({"items":items,"count":count})
     }
 
-    async fn submit(&self, app: AppHandle, items: Vec<Choice>) -> Value {
+    async fn submit(
+        &self,
+        app: AppHandle,
+        items: Vec<Choice>,
+        destination: Option<Destination>,
+    ) -> Value {
         if items.is_empty() || items.len() > 50 {
             return json!({"error":"limit"});
         }
         let cache = self.0.lock().await;
         let state = app.state::<AppState>();
+        let Ok(dest) = destination.unwrap_or_default().resolve(&state) else {
+            return json!({"error":"destination"});
+        };
+        let sizes = items.iter().filter_map(|choice| {
+            let track = Self::lookup(&cache, &choice.ticket)?;
+            track.output(choice)?;
+            Some((track, choice))
+        });
+        if let Err(error) = dest.check_space(&state, sizes) {
+            return json!({"error":error});
+        }
         let mut results = Vec::new();
         let jobs = state.queue_snapshot();
+        let mut ids = Vec::new();
         let mut added: Vec<(&Track, &Choice)> = vec![];
         for choice in &items {
             let Some(track) = Self::lookup(&cache, &choice.ticket) else {
                 results.push("expired");
                 continue;
             };
-            let mp3 = matches!(choice.target, TargetKind::Audio);
-            let Some(selector) = track.selector(&choice.target, choice.quality) else {
+            let Some(output) = track.output(choice) else {
                 results.push("format");
                 continue;
             };
-            let explicit = choice.quality.map(|_| selector.as_str());
-            if jobs
-                .iter()
-                .any(|job| duplicate(job, track, &choice.target, explicit))
+            let explicit = choice.quality.map(|_| output.selector.as_str());
+            if (!choice.another && inventory::local_copy(&state, track, &choice.target).is_some())
+                || jobs.iter().any(|job| {
+                    !matches!(job.state, JobState::Done)
+                        && duplicate(job, track, &choice.target, explicit)
+                })
                 || added.iter().any(|(item, previous)| {
                     item.url == track.url
-                        && item.selection == track.selection
+                        && track.same_entry(Some(&item.id), item.selection.as_deref())
                         && previous.target.as_str() == choice.target.as_str()
                         && (choice.quality.is_none() || previous.quality == choice.quality)
                 })
@@ -426,30 +655,39 @@ impl Catalog {
                 url: track.url.clone(),
                 source: crate::media::infer_source_from_url(&track.url).map(str::to_owned),
                 target: choice.target.clone(),
-                audio_fmt: mp3.then_some(AudioFormat::Mp3),
-                video_fmt: (!mp3).then_some(VideoFormat::Mp4),
-                format_id: Some(selector),
+                audio_fmt: output.audio,
+                video_fmt: output.video,
+                format_id: Some(output.selector),
                 meta: Some(EnqueueDownloadMeta {
                     video_id: Some(track.id.clone()),
                     title: Some(track.title.clone()),
                     duration_sec: track.duration,
                     uploader: track.artist.clone(),
-                    thumb_url: None,
+                    thumb_url: track.thumbnail.clone(),
                     license_label: None,
                 }),
                 playlist: None,
+                playlist_id: dest.playlist.clone(),
+                folder_id: dest.folder(&choice.target).map(str::to_owned),
             };
-            if commands::enqueue_part(app.clone(), state.clone(), payload, track.part)
-                .await
-                .is_ok()
+            if let Ok(receipt) =
+                commands::enqueue_part(app.clone(), state.clone(), payload, track.part).await
             {
+                ids.push(receipt.id);
                 added.push((track, choice));
                 results.push("queued");
             } else {
                 results.push("failed");
             }
         }
-        json!({"results":results})
+        let duplicates = results.iter().filter(|r| **r == "duplicate").count();
+        let failed = results.len() - ids.len() - duplicates;
+        let choices = added
+            .into_iter()
+            .map(|(track, choice)| batch::Quality::new(track, choice))
+            .collect();
+        let receipt = batch::Batch::store(&state, ids, duplicates, failed, choices);
+        json!({"results":results,"receipt":receipt})
     }
 }
 
@@ -457,7 +695,7 @@ impl Catalog {
 mod tests {
     use super::*;
 
-    fn sample_track() -> Track {
+    pub(super) fn sample_track() -> Track {
         Track {
             url: "https://x.com/a/status/12".into(),
             part: Some(1),
@@ -471,6 +709,7 @@ mod tests {
             heights: vec![1080, 720],
             thumbnail: None,
             preview: None,
+            hints: Default::default(),
         }
     }
 
@@ -499,6 +738,11 @@ mod tests {
             "http://i.ytimg.com/vi/abc/0.jpg",
             "https://i.ytimg.com.example.org/img.jpg",
             "https://user:pass@pbs.twimg.com/media/id",
+            "https://pbs.twimg.com/%74oken/session-secret/clip.jpg",
+            "https://pbs.twimg.com/photo?AWSAccessKeyId=secret",
+            "https://pbs.twimg.com/photo?apiKey=secret",
+            "https://pbs.twimg.com/photo?hdntl=secret",
+            "https://pbs.twimg.com/photo?access-token=secret",
             "https://127.0.0.1/cover.jpg",
             "file:///local/path",
             "https://private.example.com/?token=token",
@@ -587,9 +831,12 @@ mod tests {
                 item(4, json!([])),
             ],
         };
-        assert!(serde_json::to_value(&list).unwrap()["entries"][0]
-            .get("formats")
-            .is_none());
+        // The desktop needs per-entry quality metadata. The native panel
+        // response is separately checked by scripts/chrome-native.mjs.
+        let desktop = serde_json::to_value(&list).unwrap();
+        assert_eq!(desktop["entries"][0]["formats"][0]["height"], 360);
+        assert_eq!(desktop["entries"][1]["formats"][0]["height"], 720);
+        assert!(desktop["entries"][3].get("formats").is_none());
         let tracks = candidates(
             "https://x.com/a/status/12".into(),
             commands::AnalyzeUrlResponse {
@@ -598,6 +845,7 @@ mod tests {
                 meta: None,
                 reason: None,
             },
+            false,
         );
         assert_eq!(tracks.len(), 3);
         assert_eq!(tracks[0].heights, vec![360]);
@@ -700,6 +948,7 @@ mod tests {
                 meta: None,
                 reason: None,
             },
+            false,
         );
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].part, Some(3));
@@ -774,6 +1023,76 @@ mod tests {
             r#"{"action":"queue","items":[{"url":"anything","target":"video"}]}"#
         )
         .is_err());
+    }
+
+    #[test]
+    fn accept_only_scoped_panel_actions_and_ticket_options() {
+        for request in [
+            json!({"action":"hello","version":"1.2.0"}),
+            json!({"action":"settings"}),
+            json!({"action":"analyze","url":"https://example.org/post","player":2,"players":2}),
+            json!({"action":"receipt","id":"batch"}),
+            json!({"action":"transfers","id":"batch"}),
+            json!({"action":"instagram"}),
+            json!({"action":"audition","ticket":"ticket"}),
+            json!({"action":"play","ticket":"ticket","target":"video"}),
+            json!({"action":"classify","ticket":"ticket","target":"audio","playlist":"abc"}),
+            json!({"action":"save","items":[{"ticket":"ticket","target":"audio"}],"playlist":"abc"}),
+            json!({"action":"savepage","url":"https://example.org/post","title":"Titre","kind":"audio"}),
+            json!({"action":"savepage","url":"https://example.org/post","title":"Titre","kind":"video","mobile":true}),
+            json!({"action":"mobile","items":[{"ticket":"ticket","target":"audio"}]}),
+            json!({"action":"mobilestatus","id":"batch"}),
+            json!({"action":"revoke","id":"batch"}),
+            json!({"action":"queue","items":[{"ticket":"ticket","target":"video","quality":360,
+                "format":"mp4","language":"fr","another":true}],"destination":{"playlist":"abc","video":"video-id"}}),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(request.clone()).is_ok(),
+                "{request}"
+            );
+        }
+        for request in [
+            json!({"action":"play","id":"secret"}),
+            json!({"action":"settings","files":true}),
+            json!({"action":"audition","ticket":"ok","url":"https://other.example/"}),
+            json!({"action":"save","items":[{"ticket":"a","target":"audio","title":"wrong"}]}),
+            json!({"action":"savepage","url":"https://example.org","kind":"video","title":"Titre","cookies":"no"}),
+            json!({"action":"queue","items":[],"destination":{"path":"C:/private"}}),
+            json!({"action":"queue","items":[{"ticket":"ok","target":"video","selector":"best"}]}),
+            json!({"action":"mobile","items":[],"device":"arbitrary"}),
+            json!({"action":"savepage","url":"https://example.org/post","title":"Titre","kind":"video","mobile":"phoneID"}),
+            json!({"action":"savepage","url":"https://example.org/post","title":"Titre","kind":"video","mobile":true,"device":"phoneID"}),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(request.clone()).is_err(),
+                "{request}"
+            );
+        }
+    }
+
+    #[test]
+    fn downloaded_copies_require_both_a_live_file_and_the_right_post_part() {
+        let track = sample_track();
+        let mut job = DownloadJob::new(
+            "x".into(),
+            track.url.clone(),
+            crate::state::Source::Twitter,
+            TargetKind::Video,
+        );
+        job.state = JobState::Done;
+        job.playlist_items = Some("1".to_owned());
+        assert!(
+            !duplicate(&job, &track, &TargetKind::Video, None),
+            "A deleted file cannot block a replacement"
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("export.mp4");
+        job.path = Some(path.to_string_lossy().into_owned());
+        std::fs::write(path, b"content").unwrap();
+        assert!(duplicate(&job, &track, &TargetKind::Video, None));
+        assert!(!duplicate(&job, &track, &TargetKind::Audio, None));
+        job.playlist_items = Some("2".to_owned());
+        assert!(!duplicate(&job, &track, &TargetKind::Video, None));
     }
     #[test]
     fn separate_parts_and_ignore_failed_transfers() {

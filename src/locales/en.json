@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "Dropped files",
+    "hover": "Drop files here",
+    "play": "Play without importing",
+    "copy": "Add to library",
+    "copyHint": "Adding copies new files into Kava folders. The originals stay in place.",
+    "copied": "Copies added",
+    "known": "Already in library",
+    "many": "Drop up to 200 files at a time.",
+    "truncated": "Only part of the folder could be checked. Drop the missing files separately.",
+    "skipped": "Files skipped",
+    "unavailable": "Drop unavailable or expired. Drop the local files again.",
+    "changed": "The selection or destination changed. Drop the files again.",
+    "unknown": "Free space unknown. Check your destination folders."
+  },
+  "chrome": {
+    "link": "Connect",
+    "test": "Test",
+    "folder": "Extension folder",
+    "unlink": "Disconnect",
+    "cancel": "Cancel",
+    "package": "Included package",
+    "busy": "Checking…",
+    "help": "Connect this installation to the Chrome panel. Kava checks only the tab you choose.",
+    "host": "Connector not found. Select Connect on this PC.",
+    "other": "A different installation is registered. Quit it before connecting this one.",
+    "absent": "Panel not detected. Load the extension, then click Kava in a web tab.",
+    "legacy": "Versions differ. Reload the panel bundled with this installation.",
+    "engine": "The transfer engine is incomplete. Check the tools in Maintenance.",
+    "ready": "Chrome is connected to this copy of Kava.",
+    "offline": "The connector is not responding. Close the previous copy of Kava and try again.",
+    "error": "This action failed. Check the folder and the registered installation.",
+    "confirm": "Disconnect this copy and restore the previous one if available?",
+    "install": "In chrome://extensions, turn on Developer mode and load the unpacked extension folder. Pin Kava and test the connection.",
+    "update": "After a Kava update, select Connect and reload the extension. Engine updates are separate."
+  },
   "instagram": {
     "accounts": "Connected accounts",
     "login": "Sign in to Instagram",
@@ -36,19 +72,19 @@
     "paused": "Paused"
   },
   "manager": {
-    "parallel": "Simultaneous downloads",
+    "parallel": "Concurrent transfers",
     "preferred": "Preferred format",
     "original": "Original audio",
     "batch": "Add multiple links",
     "batchHint": "One link per line, up to 50 individual items. Use the main field for playlists.",
     "links": "Links to add",
     "skipped": "Skipped lines",
-    "add": "Add to queue",
+    "add": "Add to transfers",
     "pauseAll": "Pause all",
     "resumeAll": "Resume all",
     "retryAll": "Retry failed",
     "openFolder": "Open folder",
-    "queueSearch": "Search queue",
+    "queueSearch": "Search transfers",
     "noResult": "No matches with these filters",
     "clear": "Reset",
     "sort": "Sort by",
@@ -69,7 +105,7 @@
     "chooseFiles": "Show files",
     "waiting": "Waiting",
     "active": "Active",
-    "removeQueue": "Remove from queue",
+    "removeQueue": "Remove from transfers",
     "paste": "Paste",
     "trashTitle": "Move to the Recycle Bin?",
     "trashInfo": "These files will be removed from the library and moved to the Recycle Bin.",
@@ -113,15 +149,15 @@
     "continueWatching": "Continue watching",
     "libraryAll": "All media",
     "listenNext": "Play next",
-    "addQueue": "Add to play queue",
+    "addQueue": "Add to playback queue",
     "inQueue": "Added to play queue",
     "source": "Source",
     "allSources": "All sources",
     "moveUp": "Move up",
     "moveDown": "Move down",
-    "removeUpcoming": "Remove from play queue",
+    "removeUpcoming": "Remove from playback queue",
     "emptyNext": "Nothing up next",
-    "playQueue": "Play queue",
+    "playQueue": "Playback queue",
     "showPanel": "Show player panel",
     "hidePanel": "Hide player panel",
     "moveFile": "Move",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "Downloads",
-        "description": "Analysis & queue"
+        "label": "Transfers",
+        "description": "Analyze a link and track transfers"
       },
       "library": {
         "label": "Library",
@@ -237,7 +273,7 @@
     "loading": "Loading preferences…",
     "sections": {
       "navigation": "Settings sections",
-      "downloads": "Downloads",
+      "downloads": "Transfers",
       "license": "Account & License",
       "language": "Language",
       "system": "System & Diagnostics"
@@ -251,7 +287,7 @@
       "loadFailed": "Unable to load preferences"
     },
     "downloads": {
-      "title": "Downloads",
+      "title": "Transfers",
       "description": "Choose default quality and folders for your downloads.",
       "defaultQualityLabel": "Default quality",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "The source refused this stream (403). Try later or check for yt-dlp updates.",
+      "SOURCE_CHANGED": "Kava can’t identify this item reliably. Check the page and select the item again.",
       "FORMAT_UNAVAILABLE": "Format unavailable. Analyze the link again and choose another format.",
       "AUDIO_UNAVAILABLE": "Audio unavailable.",
       "FFMPEG_BLOCKED": "Could not start FFmpeg. Check FFmpeg and FFprobe in Settings.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "Downloads",
+      "title": "Transfers",
       "empty": "No downloads yet.",
       "loading": "Refreshing…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "Paused"
       },
       "noActions": "—",
-      "heading": "Queue",
+      "heading": "Transfer activity",
       "filters": {
         "all": "All",
         "active": "Active",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Cannot create folder",
       "folderAssociationSuccess": "Linked to folder {{name}}",
       "folderDissociated": "Folder unlinked",
-      "alreadyQueued": "Download already queued or running.",
+      "alreadyQueued": "This transfer is already active or waiting.",
       "recentlyAdded": "Download already added recently.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Playlist enqueued ({{count}} items)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Manage",
-      "title": "Downloads",
+      "title": "Transfers",
       "supportButton": "Supported platforms",
       "mode": {
         "badge": "Download mode",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "Queued",
+        "queued": "Waiting",
         "analyzing": "Analyzing",
         "ready": "Ready",
         "downloading": "Downloading",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "Up next",
+      "upNextTitle": "Playback queue",
       "upNextEmpty": "Upcoming tracks in the queue will appear here."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Profiles and target size",
+      "convert": "Convert a batch",
+      "phone": "For phone",
+      "audio": "Audio only",
+      "saved": "Saved profiles",
+      "phoneHint": "MP4 or M4A",
+      "track": "Default audio track, up to two channels.",
+      "limit": "Maximum size per file",
+      "size": "Size in MB",
+      "invalid": "Choose a value from 0.1 to 100,000 MB.",
+      "margin": "Allow 6% and 64 KiB for overhead. A smaller target reduces bitrate or resolution. Video uses two passes. The final file may exceed the target.",
+      "custom": "Customize profile",
+      "name": "Profile name",
+      "local": "A local copy is required.",
+      "noVideo": "This profile requires a video track.",
+      "unreadable": "Cannot read this file. Check it and retry.",
+      "duration": "Unknown duration. Remove the size limit.",
+      "tooSmall": "Target too small for this duration. Increase it or choose audio only.",
+      "duplicate": "Already in this batch.",
+      "exceeded": "Target size exceeded. Check the size before sharing.",
+      "remove": "Remove from batch",
+      "expired": "To retry, drop the file again."
+    },
     "dialog": {
       "title": "Convert media",
       "subtitle": "Choose the output format for {{title}}.",
@@ -1233,7 +1294,7 @@
     "canResume": "Ready to resume",
     "folder": "Folder",
     "details": "Transfer details",
-    "active": "Active downloads",
+    "active": "Active transfers",
     "choose": "Choose a format",
     "downloadAs": "Download as {{format}}",
     "playlistLink": "Playlist link",

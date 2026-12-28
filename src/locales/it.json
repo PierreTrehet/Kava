@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "File trascinati",
+    "hover": "Trascina i file qui",
+    "play": "Riproduci senza importare",
+    "copy": "Aggiungi alla raccolta",
+    "copyHint": "I nuovi file vengono copiati nelle cartelle di Kava. Gli originali restano al loro posto.",
+    "copied": "Copie aggiunte",
+    "known": "Già nella raccolta",
+    "many": "Trascina fino a 200 file alla volta.",
+    "truncated": "È stata verificata solo parte della cartella. Trascina separatamente i file mancanti.",
+    "skipped": "File ignorati",
+    "unavailable": "Operazione non disponibile o scaduta. Trascina di nuovo i file locali.",
+    "changed": "La selezione o la destinazione è cambiata. Trascina di nuovo i file.",
+    "unknown": "Spazio disponibile sconosciuto. Controlla le cartelle di destinazione."
+  },
+  "chrome": {
+    "link": "Collega",
+    "test": "Verifica",
+    "folder": "Cartella dell’estensione",
+    "unlink": "Disconnetti",
+    "cancel": "Annulla",
+    "package": "Pacchetto incluso",
+    "busy": "Verifica in corso…",
+    "help": "Collega questa installazione al pannello di Chrome. Kava analizza solo la scheda scelta.",
+    "host": "Connettore non trovato. Seleziona Collega su questo PC.",
+    "other": "È registrata un’altra installazione. Chiudila prima di collegare questa.",
+    "absent": "Pannello non rilevato. Carica l’estensione e fai clic su Kava in una scheda web.",
+    "legacy": "Le versioni non corrispondono. Ricarica il pannello incluso in questa installazione.",
+    "engine": "Il motore di trasferimento è incompleto. Verifica gli strumenti in Manutenzione.",
+    "ready": "Chrome è collegato a questa installazione di Kava.",
+    "offline": "Il connettore non risponde. Chiudi la copia precedente di Kava e riprova.",
+    "error": "Operazione non riuscita. Controlla la cartella e l’installazione registrata.",
+    "confirm": "Disconnettere questa copia e ripristinare la precedente se disponibile?",
+    "install": "In chrome://extensions attiva la modalità sviluppatore e carica la cartella dell’estensione non pacchettizzata. Fissa Kava e verifica la connessione.",
+    "update": "Dopo un aggiornamento di Kava, seleziona Collega e ricarica l’estensione. I motori si aggiornano separatamente."
+  },
   "instagram": {
     "accounts": "Account collegati",
     "login": "Accedi a Instagram",
@@ -36,19 +72,19 @@
     "paused": "In pausa"
   },
   "manager": {
-    "parallel": "Download simultanei",
+    "parallel": "Trasferimenti simultanei",
     "preferred": "Formato preferito",
     "original": "Audio originale",
     "batch": "Aggiungi più link",
     "batchHint": "Un link per riga, fino a 50 elementi singoli. Per le playlist usa il campo principale.",
     "links": "Link da aggiungere",
     "skipped": "Righe ignorate",
-    "add": "Aggiungi alla coda",
+    "add": "Aggiungi ai trasferimenti",
     "pauseAll": "Sospendi tutto",
     "resumeAll": "Riprendi tutto",
     "retryAll": "Riprova i non riusciti",
     "openFolder": "Apri cartella",
-    "queueSearch": "Cerca nella coda",
+    "queueSearch": "Cerca nei trasferimenti",
     "noResult": "Nessun risultato con questi filtri",
     "clear": "Reimposta",
     "sort": "Ordina per",
@@ -69,7 +105,7 @@
     "chooseFiles": "Mostra file",
     "waiting": "In attesa",
     "active": "In corso",
-    "removeQueue": "Rimuovi dalla coda",
+    "removeQueue": "Rimuovi dai trasferimenti",
     "paste": "Incolla",
     "trashTitle": "Spostare nel cestino?",
     "trashInfo": "Questi file saranno rimossi dalla libreria e spostati nel cestino.",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "Download",
-        "description": "Analisi e coda"
+        "label": "Trasferimenti",
+        "description": "Analizza un link e segui i trasferimenti"
       },
       "library": {
         "label": "Libreria",
@@ -237,7 +273,7 @@
     "loading": "Caricamento preferenze…",
     "sections": {
       "navigation": "Sezioni delle impostazioni",
-      "downloads": "Download",
+      "downloads": "Trasferimenti",
       "license": "Account e licenza",
       "language": "Lingua",
       "system": "Sistema e diagnostica"
@@ -251,7 +287,7 @@
       "loadFailed": "Impossibile caricare le preferenze"
     },
     "downloads": {
-      "title": "Download",
+      "title": "Trasferimenti",
       "description": "Scegli la qualità predefinita e le cartelle per i tuoi download.",
       "defaultQualityLabel": "Qualità predefinita",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "La sorgente ha rifiutato il flusso (403). Riprova più tardi o aggiorna yt-dlp.",
+      "SOURCE_CHANGED": "Kava non riesce a identificare questo contenuto con certezza. Controlla la pagina e scegli di nuovo il titolo.",
       "FORMAT_UNAVAILABLE": "Formato non disponibile. Analizza di nuovo il link.",
       "AUDIO_UNAVAILABLE": "Audio non disponibile.",
       "FFMPEG_BLOCKED": "Avvio di FFmpeg non riuscito. Verifica FFmpeg e FFprobe nelle impostazioni.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "Download",
+      "title": "Trasferimenti",
       "empty": "Nessun download al momento.",
       "loading": "Aggiornamento…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "In pausa"
       },
       "noActions": "—",
-      "heading": "Coda",
+      "heading": "Stato dei trasferimenti",
       "filters": {
         "all": "Tutti",
         "active": "In corso",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Impossibile creare la cartella",
       "folderAssociationSuccess": "Associato alla cartella {{name}}",
       "folderDissociated": "Cartella scollegata",
-      "alreadyQueued": "Il download è già in coda o in corso.",
+      "alreadyQueued": "Trasferimento già in corso o in attesa.",
       "recentlyAdded": "Il download è stato aggiunto di recente.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Playlist aggiunta ({{count}} elementi)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Gestisci",
-      "title": "Download",
+      "title": "Trasferimenti",
       "supportButton": "Piattaforme supportate",
       "mode": {
         "badge": "Modalità di download",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "In coda",
+        "queued": "In attesa",
         "analyzing": "Analisi",
         "ready": "Pronto",
         "downloading": "Download in corso",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "In coda",
+      "upNextTitle": "Coda di riproduzione",
       "upNextEmpty": "I prossimi brani in coda appariranno qui."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Profili e dimensioni previste",
+      "convert": "Converti in gruppo",
+      "phone": "Per telefono",
+      "audio": "Solo audio",
+      "saved": "Profili salvati",
+      "phoneHint": "MP4 o M4A",
+      "track": "Traccia audio predefinita, fino a due canali.",
+      "limit": "Dimensioni massime per file",
+      "size": "Dimensioni in MB",
+      "invalid": "Scegli un valore tra 0,1 e 100.000 MB.",
+      "margin": "Margine del 6 % e 64 KiB. Un limite inferiore riduce il bitrate o la risoluzione. Il video richiede due passaggi. Il file può superare il limite.",
+      "custom": "Personalizza profilo",
+      "name": "Nome del profilo",
+      "local": "Serve una copia locale.",
+      "noVideo": "Questo profilo richiede una traccia video.",
+      "unreadable": "Lettura impossibile. Controlla il file e riprova.",
+      "duration": "Durata sconosciuta. Rimuovi il limite di dimensioni.",
+      "tooSmall": "Limite troppo basso per questa durata. Aumentalo o scegli solo audio.",
+      "duplicate": "Già nel gruppo.",
+      "exceeded": "Limite superato. Verifica le dimensioni prima di condividere.",
+      "remove": "Rimuovi dal gruppo",
+      "expired": "Trascina nuovamente il file per riprovare."
+    },
     "dialog": {
       "title": "Converti il media",
       "subtitle": "Scegli il formato di destinazione per {{title}}.",
@@ -1233,7 +1294,7 @@
     "canResume": "Ripresa disponibile",
     "folder": "Cartella",
     "details": "Dettagli del trasferimento",
-    "active": "Download attivi",
+    "active": "Trasferimenti attivi",
     "choose": "Scegli un formato",
     "downloadAs": "Scarica in {{format}}",
     "playlistLink": "Link della playlist",

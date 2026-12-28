@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "拖入的文件",
+    "hover": "将文件拖放到此处",
+    "play": "直接播放，不导入",
+    "copy": "添加到媒体库",
+    "copyHint": "添加时会将新文件复制到 Kava 文件夹，原文件保留在原处。",
+    "copied": "已添加副本",
+    "known": "已在媒体库中",
+    "many": "一次最多可拖入 200 个文件。",
+    "truncated": "仅检查了部分文件夹，请单独拖入遗漏的文件。",
+    "skipped": "已跳过的文件",
+    "unavailable": "拖放不可用或已过期，请重新拖入本地文件。",
+    "changed": "所选文件或目标已更改，请重新拖入。",
+    "unknown": "可用空间未知，请检查目标文件夹。"
+  },
+  "chrome": {
+    "link": "连接",
+    "test": "测试",
+    "folder": "扩展程序文件夹",
+    "unlink": "断开连接",
+    "cancel": "取消",
+    "package": "内含版本",
+    "busy": "正在检查…",
+    "help": "将当前安装的 Kava 连接到 Chrome 侧边栏。只分析你选择的标签页。",
+    "host": "未找到连接器。请在这台电脑上选择“连接”。",
+    "other": "已注册其他安装版本。请先将其退出，再连接当前版本。",
+    "absent": "未检测到侧边栏。请加载扩展程序，然后在网页标签页中点击 Kava。",
+    "legacy": "版本不一致。请重新加载当前安装随附的扩展程序。",
+    "engine": "传输引擎不完整。请在“维护”中检查工具。",
+    "ready": "Chrome 已连接到当前安装的 Kava。",
+    "offline": "连接器没有响应。请关闭先前的 Kava 实例并重试。",
+    "error": "操作失败。请检查文件夹和已注册的安装版本。",
+    "confirm": "断开当前版本的连接并在可用时恢复之前的版本？",
+    "install": "在 chrome://extensions 中开启开发者模式，加载已解压的扩展程序文件夹。固定 Kava 后测试连接。",
+    "update": "更新 Kava 后，请选择“连接”并重新加载扩展程序。引擎需要单独更新。"
+  },
   "instagram": {
     "accounts": "已关联的账号",
     "login": "登录 Instagram",
@@ -36,19 +72,19 @@
     "paused": "已暂停"
   },
   "manager": {
-    "parallel": "同时下载数量",
+    "parallel": "同时传输数",
     "preferred": "首选格式",
     "original": "原始音频",
     "batch": "添加多个链接",
     "batchHint": "每行一个链接，最多 50 个单独的媒体文件。播放列表请使用主输入框。",
     "links": "待添加的链接",
     "skipped": "已跳过的行",
-    "add": "添加到队列",
+    "add": "添加到传输",
     "pauseAll": "全部暂停",
     "resumeAll": "全部继续",
     "retryAll": "重试失败项",
     "openFolder": "打开文件夹",
-    "queueSearch": "搜索队列",
+    "queueSearch": "搜索传输",
     "noResult": "没有符合筛选条件的结果",
     "clear": "重置",
     "sort": "排序方式",
@@ -69,7 +105,7 @@
     "chooseFiles": "显示文件",
     "waiting": "等待中",
     "active": "进行中",
-    "removeQueue": "从队列移除",
+    "removeQueue": "从传输中移除",
     "paste": "粘贴",
     "trashTitle": "移至回收站？",
     "trashInfo": "以下文件将从媒体库中移除并移至回收站。",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "下载",
-        "description": "分析与队列"
+        "label": "传输",
+        "description": "分析链接并查看传输进度"
       },
       "library": {
         "label": "媒体库",
@@ -237,7 +273,7 @@
     "loading": "正在加载偏好设置…",
     "sections": {
       "navigation": "设置分区",
-      "downloads": "下载",
+      "downloads": "传输",
       "license": "账户与许可证",
       "language": "语言",
       "system": "系统与诊断"
@@ -251,7 +287,7 @@
       "loadFailed": "无法加载偏好设置"
     },
     "downloads": {
-      "title": "下载",
+      "title": "传输",
       "description": "选择下载时使用的默认质量和文件夹。",
       "defaultQualityLabel": "默认质量",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "来源拒绝了此串流 (403)。请稍后重试或更新 yt-dlp。",
+      "SOURCE_CHANGED": "Kava 无法准确识别此媒体。请检查页面并重新选择内容。",
       "FORMAT_UNAVAILABLE": "此格式不可用，请重新分析链接。",
       "AUDIO_UNAVAILABLE": "音轨不可用.",
       "FFMPEG_BLOCKED": "FFmpeg 无法启动。请在设置中检查 FFmpeg 和 FFprobe。",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "下载",
+      "title": "传输",
       "empty": "暂无下载。",
       "loading": "正在刷新…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "已暂停"
       },
       "noActions": "—",
-      "heading": "队列",
+      "heading": "传输进度",
       "filters": {
         "all": "全部",
         "active": "进行中",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "无法创建文件夹",
       "folderAssociationSuccess": "已关联到文件夹 {{name}}",
       "folderDissociated": "文件夹已取消关联",
-      "alreadyQueued": "下载已在队列或正在进行。",
+      "alreadyQueued": "此传输已开始或正在等待。",
       "recentlyAdded": "下载刚刚添加过。",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "播放列表已加入队列（{{count}} 个项目）",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "管理",
-      "title": "下载",
+      "title": "传输",
       "supportButton": "支持的平台",
       "mode": {
         "badge": "下载模式",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "排队中",
+        "queued": "等待中",
         "analyzing": "分析中",
         "ready": "就绪",
         "downloading": "下载中",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "接下来",
+      "upNextTitle": "播放队列",
       "upNextEmpty": "队列中的下一首曲目会显示在这里。"
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "配置和目标大小",
+      "convert": "批量转换",
+      "phone": "适用于手机",
+      "audio": "仅音频",
+      "saved": "已保存的配置",
+      "phoneHint": "MP4 或 M4A",
+      "track": "默认音轨，最多双声道。",
+      "limit": "每个文件的大小上限",
+      "size": "大小（MB）",
+      "invalid": "请输入 0.1 到 100,000 MB 之间的数值。",
+      "margin": "预留 6% 和 64 KiB。较小的目标会降低码率或分辨率。视频采用两遍编码，实际文件可能超过目标大小。",
+      "custom": "自定义配置",
+      "name": "配置名称",
+      "local": "需要本地副本。",
+      "noVideo": "此配置需要视频轨道。",
+      "unreadable": "无法读取，请检查文件并重试。",
+      "duration": "时长未知，请取消大小限制。",
+      "tooSmall": "目标过小，请提高上限或选择仅音频。",
+      "duplicate": "已在此批次中。",
+      "exceeded": "已超过目标大小，请在分享前检查。",
+      "remove": "从批次中移除",
+      "expired": "请重新拖放文件以重试。"
+    },
     "dialog": {
       "title": "转换媒体",
       "subtitle": "请选择 {{title}} 的输出格式。",
@@ -1233,7 +1294,7 @@
     "canResume": "可继续下载",
     "folder": "文件夹",
     "details": "传输详情",
-    "active": "正在下载",
+    "active": "正在传输",
     "choose": "选择格式",
     "downloadAs": "下载为 {{format}}",
     "playlistLink": "播放列表链接",

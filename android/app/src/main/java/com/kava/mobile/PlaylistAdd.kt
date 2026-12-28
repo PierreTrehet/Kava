@@ -33,7 +33,7 @@ internal fun PlaylistAdd(
     val present = remember(row.entries) { row.entries.mapTo(hashSetOf()) { it.id } }
     val candidates =
         remember(media, present) {
-            media.filter { it.ready && it.uri != null && it.id !in present }
+            media.filter { it.inLibrary && it.id !in present }
         }
     val available = remember(candidates) { candidates.associateBy { it.id } }
     val draft = rememberTrackSelection(row.list.id, candidates)

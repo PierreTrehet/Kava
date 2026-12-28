@@ -29,6 +29,11 @@ data class Candidate(
     val index: Int = 0,
     val playlistIndex: Int = 0,
     val audioIssue: StoryAudioIssue? = null,
+    val sourcePart: String = "",
+    val estimatedBytes: Long = 0L,
+    val sourceHeight: Int = 0,
+    val sourceBitrate: Int = 0,
+    val sourceSound: Int = -1,
 )
 
 data class Track(
@@ -42,6 +47,7 @@ data class Track(
     val codec: String,
     val language: String,
     val stream: StreamEndpoint? = null,
+    val totalBitrate: Int = bitrate,
 ) {
     val label: String
         get() =
@@ -64,6 +70,7 @@ data class Preview(
     val hasMore: Boolean = false,
     val skipped: Int = 0,
     val sourceKey: String = "",
+    val sourceUrl: String = "",
 ) {
     val allowsVideo
         get() = tracks.isEmpty() || tracks.any { it.video }
@@ -106,6 +113,13 @@ fun JSONObject.toCandidate(url: String, index: Int = 0, playlistIndex: Int = 0):
         optLong("duration", 0).coerceAtLeast(0),
         index,
         playlistIndex,
+        sourceHeight = optInt("height").coerceIn(0, 100_000),
+        sourceBitrate = optInt("abr").coerceIn(0, 10_000_000),
+        sourceSound = when (text("acodec").lowercase()) {
+            "", "unknown", "na" -> -1
+            "none" -> 0
+            else -> 1
+        },
     )
 }
 
@@ -136,6 +150,7 @@ private fun JSONObject.toTrack(): Track? {
         (if (video) v else a).takeUnless { it == "none" }.orEmpty(),
         text("language"),
         streamEndpoint(),
+        optInt("tbr", optInt("abr", 0)),
     )
 }
 
@@ -147,13 +162,18 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
             "Ce direct n’est pas terminé. Réessaie quand la rediffusion sera disponible."
         )
     val entries = value.optJSONArray("entries")
-    if (Links.instagramStory(url) && entries != null)
+    val highlight = Links.highlightItem(url)
+    if (highlight != null && value.text("id") != highlight)
+        throw KavaError("La story choisie n’est plus disponible dans cette collection.")
+    val singleStory = highlight != null || Links.instagramStory(url)
+    if (singleStory && entries != null)
         throw KavaError("Instagram n’a pas identifié la story partagée. Vérifie le lien.")
-    val stories = Links.instagramCollection(url)
+    val stories = !singleStory && Links.instagramCollection(url)
     if (stories && entries == null) throw KavaError("Aucune story vidéo disponible.")
     if (entries != null) {
         val count = if (stories) entries.length() else minOf(entries.length(), PAGE)
         val positions = hashSetOf<Int>()
+        val players = if (stories) emptyMap() else value.html5Players(start)
         val items =
             (0 until count).mapNotNull { offset ->
                 val item = entries.optJSONObject(offset) ?: return@mapNotNull null
@@ -180,6 +200,12 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
                         },
                     )
                 }
+                if (offset in players) {
+                    val key = players[offset] ?: return@mapNotNull null
+                    return@mapNotNull item.toCandidate(url, number, number)
+                        .copy(estimatedBytes = item.optLong("filesize", 0).coerceAtLeast(0))
+                        .asPlayer(key, number)
+                }
                 // Only use an independent webpage for a flat URL entry. For expanded
                 // entries, "url" may be a short-lived CDN stream, not a stable link.
                 val link =
@@ -187,26 +213,33 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
                         ?: if (item.text("_type") in listOf("url", "url_transparent"))
                             Links.normalize(item.text("url"))
                         else null
-                val ownLink = link?.takeIf { it != url && !it.contains("/playlist?") }
+                val ownLink = link?.let(Links::stable)?.takeIf { it != url && !it.contains("/playlist?") }
+                val part = if (ownLink == null) item.text("id").takeIf { trackId.matches(it) }.orEmpty() else ""
                 item.toCandidate(ownLink ?: url, number, if (ownLink == null) number else 0)
+                    .copy(sourcePart = part, estimatedBytes = item.optLong("filesize", 0).coerceAtLeast(0))
             }
         if (stories && items.isEmpty()) throw KavaError("Aucune story vidéo accessible pour ce compte.")
+        if (items.isEmpty() && players.isNotEmpty() && entries.length() <= PAGE)
+            throw KavaError(PLAYER_UNCLEAR)
         if (items.isEmpty() && start == 1 && entries.length() <= PAGE)
             throw KavaError("Aucun titre accessible dans cette playlist.")
         return Preview(
             if (Links.instagramHighlight(url)) value.text("title").ifEmpty { "Stories à la une" }
             else if (stories) "Stories · @${url.trimEnd('/').substringAfterLast('/')}"
+            else if (players.isNotEmpty()) value.text("title").archiveText(400).ifBlank { "Playlist" }
             else value.text("title").ifEmpty { "Playlist" },
             items,
             playlist = true,
             sourceKey = playlistSourceKey(url),
+            sourceUrl = Links.stable(url).orEmpty(),
             hasMore = !stories && entries.length() > PAGE,
             skipped = count - items.size,
         )
     }
     if (value.optBoolean("has_drm")) throw KavaError("Ce contenu est protégé.")
     val rawTracks =
-        value.optJSONArray("formats").objects().ifEmpty {
+        if (value.isHtml5Player()) value.playerFormats().ifEmpty { throw KavaError(PLAYER_UNCLEAR) }
+        else value.optJSONArray("formats").objects().ifEmpty {
             if (value.has("format_id") && value.has("url")) listOf(value) else emptyList()
         }
     val tracks =
@@ -215,11 +248,15 @@ fun parsePreview(url: String, value: JSONObject, start: Int = 1): Preview {
             .sortedWith(compareByDescending<Track> { it.height }.thenByDescending { it.bitrate })
     if (tracks.isEmpty() && rawTracks.isNotEmpty() && rawTracks.all { it.optBoolean("has_drm") })
         throw KavaError("Aucune piste non protégée n’est disponible.")
-    if (Links.instagramStory(url) && tracks.none { it.video })
+    if (singleStory && tracks.none { it.video })
         throw KavaError("Aucune vidéo dans cette story. Elle peut avoir expiré ou contenir une photo.")
-    if (Links.instagramStory(url) && tracks.none { it.audio }) throw KavaError(STORY_NO_SOUND)
-    val item = value.toCandidate(url)
-    return Preview(item.title, listOf(item), tracks)
+    if (singleStory && tracks.none { it.audio }) throw KavaError(STORY_NO_SOUND)
+    val item = value.toCandidate(url).copy(estimatedBytes = value.optLong("filesize", 0).coerceAtLeast(0))
+    val selected = if (value.isHtml5Player()) {
+        val number = value.optInt("playlist_index").coerceAtLeast(1)
+        item.asPlayer(value.html5Key() ?: throw KavaError(PLAYER_UNCLEAR), number)
+    } else item
+    return Preview(selected.title, listOf(selected), tracks)
 }
 
 data class DownloadChoice(
@@ -247,7 +284,7 @@ data class DownloadChoice(
             if (limit.isEmpty()) "" else "/wv+ba/w/wv"
     }
 
-    fun arguments(directory: File, playlistIndex: Int, highlightId: String? = null): List<String> = buildList {
+    fun arguments(directory: File, playlistIndex: Int, highlightId: String? = null, sourcePart: String = ""): List<String> = buildList {
         require(playlistIndex >= 0 && audioExt in setOf("m4a", "mp3"))
         val filter = if (highlightId != null) {
             require(playlistIndex == 0 && Regex("[A-Za-z0-9_-]{1,11}").matches(highlightId))
@@ -256,7 +293,13 @@ data class DownloadChoice(
         } else {
             if (playlistIndex == 0) add("--no-playlist")
             else addAll(listOf("--yes-playlist", "--playlist-items", playlistIndex.toString()))
-            "!is_live"
+            // Old positional cards have no content-bound key. Reject an unverified HTML5
+            // player before requesting any bytes, even when a stored index still exists.
+            val guard = if (playlistIndex > 0) "!is_live & extractor!=html5" else "!is_live"
+            if (sourcePart.isNotEmpty()) {
+                require(trackId.matches(sourcePart))
+                "$guard & id~=^" + sourcePart.replace(".", "[.]") + "$"
+            } else guard
         }
         addAll(
             listOf(
@@ -274,7 +317,7 @@ data class DownloadChoice(
                 "--progress-template",
                 "download:KAVA_PROGRESS:%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
                 "--print",
-                "before_dl:KAVA_INFO:%(.{title,uploader,artist,channel,thumbnail,duration})j",
+                "before_dl:KAVA_INFO:%(.{id,title,uploader,artist,channel,thumbnail,duration,height,abr,acodec,extractor,extractor_key,playlist_id,playlist_index})j",
                 "--print",
                 "after_move:KAVA_DONE:%(filepath)s",
                 "-f",
@@ -318,6 +361,14 @@ data class Progress(val received: Long, val total: Long, val speed: Long, val et
             )
         }
     }
+}
+
+// A position can be reused when a post or playlist is edited. Check the extractor's
+// selected item as well as the filter before accepting the completed file.
+internal fun Candidate.checkExtractedId(received: String?) {
+    val expected = Links.highlightItem(url) ?: sourcePart.takeIf { it.isNotEmpty() } ?: return
+    if (received != expected)
+        throw KavaError("Ce titre n’est plus à cette position. Répare le lien ou choisis de nouveau le titre.")
 }
 
 fun verifiedOutput(directory: File, path: String?, kind: Kind): File {

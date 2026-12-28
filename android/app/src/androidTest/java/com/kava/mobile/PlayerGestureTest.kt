@@ -74,6 +74,39 @@ class PlayerGestureTest {
         send(MotionEvent.ACTION_UP, 1, .26f)
     }
 
+    private fun doubleTap(automation: UiAutomation, width: Int, height: Int) {
+        repeat(2) {
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    width * .16f, height * .67f, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+                try {
+                    assertTrue(automation.injectInputEvent(event, true))
+                } finally {
+                    event.recycle()
+                }
+                SystemClock.sleep(20)
+            }
+            SystemClock.sleep(40)
+        }
+    }
+
+    private fun clickAction(automation: UiAutomation, label: String) {
+        repeat(40) {
+            fun named(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+                if (node.isVisibleToUser && node.contentDescription?.toString() == label) return node
+                return (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::named) }
+            }
+            var node = automation.rootInActiveWindow?.let(::named)
+            while (node != null) {
+                if (node.isClickable && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+                node = node.parent
+            }
+            SystemClock.sleep(100)
+        }
+        fail("Action unavailable: $label")
+    }
+
     @Test fun queueReordersWithAccessibilityActionsWithoutExtraButtons() {
         assumeTrue(BuildConfig.DEBUG && InstrumentationRegistry.getArguments().getString("kavaGestures") == "yes")
         val automation = instrumentation.uiAutomation
@@ -199,6 +232,43 @@ class PlayerGestureTest {
                 waitFor("pinch outward") { _, v -> v?.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM }
                 pinch(false, width, height)
                 waitFor("pinch inward") { _, v -> v?.resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT }
+                fun assertUnchanged() {
+                    SystemClock.sleep(350)
+                    scenario.onActivity {
+                        val player = ViewModelProvider(it)[KavaModel::class.java].player!!
+                        assertFalse(player.playWhenReady)
+                        assertTrue("Paused at ${player.currentPosition}", player.currentPosition in 4950..5050)
+                    }
+                }
+                assertUnchanged()
+                scenario.onActivity { it.window.decorView.playerView()?.showController() }
+                clickAction(automation, "Verrouiller les commandes")
+                waitFor("locked controls") { _, v -> v != null && !v.useController }
+                doubleTap(automation, width, height)
+                assertUnchanged()
+                clickAction(automation, "Déverrouiller les commandes")
+                waitFor("unlocked controls") { _, v -> v?.useController == true }
+                val settings = (instrumentation.targetContext.applicationContext as Kava).listening
+                val previous = settings.gestures.value
+                try {
+                    settings.setGestures(false)
+                    SystemClock.sleep(300)
+                    doubleTap(automation, width, height)
+                    assertUnchanged()
+                    settings.setGestures(true)
+                    SystemClock.sleep(300)
+                    doubleTap(automation, width, height)
+                    waitFor("double tap left") { model, _ ->
+                        val player = model.player!!
+                        if (!player.playWhenReady && player.currentPosition < 4900) {
+                            player.seekTo(5_000)
+                            true
+                        } else false
+                    }
+                } finally {
+                    settings.setGestures(previous)
+                }
+                assertUnchanged()
                 assertTrue(automation.setRotation(UiAutomation.ROTATION_FREEZE_0))
                 waitFor("return from landscape") { _, v -> v != null && !v.useController }
                 scenario.onActivity {

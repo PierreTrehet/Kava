@@ -1,6 +1,6 @@
 # Kava pour Windows x64
 
-Les sources Windows sont en version `0.4.11` et incluent le connecteur de [Kava pour Chrome](chrome.md). L’identité Tauri reste `com.kava.desktop`. Les commandes suivantes préparent un poste de développement. La génération de l’installateur constitue une étape distincte.
+Les sources Windows sont en version `0.5.0` et incluent le panneau [Kava pour Chrome 1.2.0](chrome.md) et son connecteur. L’identité Tauri reste `com.kava.desktop`. Les commandes suivantes préparent un poste de développement. La génération de l’installateur constitue une étape distincte.
 
 La [version 0.4.11](https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11) est disponible en MSI et en EXE. Elle est distribuée sans signature Authenticode ni signature de mise à jour Tauri. L’installation des versions suivantes de Kava se fait manuellement. Les mises à jour automatiques des outils multimédias restent disponibles.
 
@@ -50,13 +50,24 @@ try {
 }
 ```
 
+Pour rejouer les contrôles natifs avec le profil WebView2, le catalogue et les fichiers de test séparés, utiliser les commandes suivantes. Le dossier temporaire de chaque essai est placé sous `target/windows-tests/`. Le programme de débogage lit le profil de test et vérifie le chemin des médias avant les opérations.
+
+```powershell
+npm.cmd run build
+cargo build --locked --manifest-path src-tauri/Cargo.toml
+npm.cmd run test:desktop
+```
+
+Le premier essai ouvre le schéma de la version 0.4.11 avec un titre, un favori, une playlist et un transfert en pause. Les autres scénarios utilisent des sons et des mires de test générés par FFmpeg, des serveurs locaux et WebView2. Le test des raccourcis réserve brièvement une combinaison libre, sans envoyer de touches. La transcription locale est facultative et se vérifie séparément avec `node scripts/windows-passages.mjs --install-tools`. Cette option télécharge le moteur et le modèle de test s’ils sont absents.
+
 Contrôler le démarrage maximisé, les téléchargements audio et vidéo, la pause et la reprise, le mode expert, les playlists et les erreurs réseau. Tester aussi le retour dans une bibliothèque déjà parcourue, les coins et bords du mini-lecteur, le glisser de fenêtre, les boutons et la restauration de la taille. Réserver les essais de Corbeille et de conversion avec remplacement à des données jetables.
 
 ## Données et récupération
 
 Le profil principal suit `ProjectDirs::from("com", "Kava", "Kava")`. Sous Windows, le chemin habituel est `%APPDATA%\Kava\Kava\data`. La base s’appelle `kava.db`. Les fichiers audio et vidéo sont dans les destinations choisies. La sauvegarde SQLite ne les contient pas.
 
-- Avant le passage d’une base historique de version 0 à 1, Kava crée `backups/kava-before-v1-*.db` avec [VACUUM INTO](https://www.sqlite.org/lang_vacuum.html). La copie est contrôlée par `PRAGMA quick_check` avant la migration transactionnelle.
+- Avant la migration d’une bibliothèque de schéma 0 ou 1 vers le schéma 2, Kava crée `backups/kava-before-v2-*.db` avec [VACUUM INTO](https://www.sqlite.org/lang_vacuum.html). La version 0.4.11 utilisait le schéma 1. La copie est contrôlée par `PRAGMA quick_check` avant la transaction. Les changements de schéma et la reprise des destinations des transferts en attente sont validés ensemble. Si l’opération échoue, vérifier l’espace libre et les droits du dossier, puis relancer Kava.
+- Une ancienne application peut refuser une base passée au schéma 2. En cas de retour à une version antérieure, conserver la base récente et utiliser le fichier correspondant à cette version. L’ancienne sauvegarde ignore les modifications effectuées depuis la mise à niveau. Les réglages du profil WebView2, dont certaines positions de lecture, restent distincts de cette copie SQLite.
 - Pour restaurer une base, quitter entièrement Kava, conserver une copie du dossier de données actuel, puis tester une **copie** de la sauvegarde dans un profil isolé. Ne jamais combiner une base restaurée avec les journaux `-wal` ou `-shm` d’une autre base.
 - Les images se trouvent dans `artwork`. Le dossier `bin/win-x64` contient les outils locaux historiques et les versions gérées dans `managed`. Un FFmpeg isolé y est écarté quand la version fournie possède la paire FFmpeg et FFprobe.
 - La version Windows de diffusion écrit ses journaux dans `logs/daily` et limite la rotation à sept fichiers. Les journaux plus anciens déjà présents dans `logs` restent en place.

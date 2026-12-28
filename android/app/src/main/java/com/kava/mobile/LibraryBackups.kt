@@ -59,7 +59,7 @@ internal class LibraryBackups(private val app: Kava) {
         app.scope.launch(Dispatchers.IO) {
             app.recovered.await()
             app.database.invalidationTracker
-                .createFlow("playlists", "members", "waiting_members", "waiting_folders")
+                .createFlow("playlists", "members", "waiting_members", "waiting_folders", "playlist_groups", "bookmarks", "waiting_states")
                 .collect {
                     changed()
                     try {
@@ -106,7 +106,8 @@ internal class LibraryBackups(private val app: Kava) {
 
     private suspend fun reconcile() {
         if (
-            app.catalog.waitingMembers().isNotEmpty() || app.catalog.waitingFolders().isNotEmpty()
+            app.catalog.waitingMembers().isNotEmpty() || app.catalog.waitingFolders().isNotEmpty() ||
+                app.database.extras().waitingStates().isNotEmpty()
         ) {
             app.database.attachWaiting(grants())
         }

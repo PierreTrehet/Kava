@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "Bırakılan dosyalar",
+    "hover": "Dosyaları buraya bırakın",
+    "play": "İçe aktarmadan oynat",
+    "copy": "Kitaplığa ekle",
+    "copyHint": "Yeni dosyalar Kava klasörlerine kopyalanır. Asılları yerinde kalır.",
+    "copied": "Eklenen kopyalar",
+    "known": "Zaten kitaplıkta",
+    "many": "Tek seferde en fazla 200 dosya bırakın.",
+    "truncated": "Klasörün yalnızca bir kısmı kontrol edildi. Eksik dosyaları ayrı bırakın.",
+    "skipped": "Atlanan dosyalar",
+    "unavailable": "İşlem kullanılamıyor veya süresi doldu. Yerel dosyaları tekrar bırakın.",
+    "changed": "Seçim veya hedef değişti. Dosyaları tekrar bırakın.",
+    "unknown": "Boş alan bilinmiyor. Hedef klasörleri kontrol edin."
+  },
+  "chrome": {
+    "link": "Bağla",
+    "test": "Test et",
+    "folder": "Uzantı klasörü",
+    "unlink": "Bağlantıyı kes",
+    "cancel": "İptal",
+    "package": "Dahil edilen paket",
+    "busy": "Kontrol ediliyor…",
+    "help": "Bu kurulumu Chrome paneline bağla. Yalnızca seçtiğin sekme incelenir.",
+    "host": "Bağlayıcı bulunamadı. Bu bilgisayarda Bağla seçeneğini kullan.",
+    "other": "Başka bir kurulum kayıtlı. Bu kurulumu bağlamadan önce diğerini kapat.",
+    "absent": "Panel algılanmadı. Uzantıyı yükleyip bir web sekmesinde Kava’ya tıkla.",
+    "legacy": "Sürümler farklı. Bu kurulumla gelen paneli yeniden yükle.",
+    "engine": "Aktarım motoru eksik. Bakım bölümündeki araçları kontrol et.",
+    "ready": "Chrome bu Kava kurulumuna bağlandı.",
+    "offline": "Bağlayıcı yanıt vermiyor. Önceki Kava kopyasını kapatıp tekrar dene.",
+    "error": "İşlem başarısız. Klasörü ve kayıtlı kurulumu kontrol et.",
+    "confirm": "Bu kopyanın bağlantısı kesilsin ve varsa önceki kopya geri yüklensin mi?",
+    "install": "chrome://extensions sayfasında geliştirici modunu açıp paketlenmemiş uzantı klasörünü yükle. Kava’yı sabitle ve bağlantıyı test et.",
+    "update": "Kava güncellendikten sonra Bağla’yı seç ve uzantıyı yeniden yükle. Motorlar ayrı güncellenir."
+  },
   "instagram": {
     "accounts": "Bağlı hesaplar",
     "login": "Instagram’a giriş yap",
@@ -36,19 +72,19 @@
     "paused": "Duraklatıldı"
   },
   "manager": {
-    "parallel": "Eş zamanlı indirmeler",
+    "parallel": "Eş zamanlı aktarımlar",
     "preferred": "Tercih edilen biçim",
     "original": "Özgün ses",
     "batch": "Birden çok bağlantı ekle",
     "batchHint": "Her satıra bir bağlantı, en fazla 50 ayrı medya. Çalma listeleri için ana alanı kullanın.",
     "links": "Eklenecek bağlantılar",
     "skipped": "Atlanan satırlar",
-    "add": "Sıraya ekle",
+    "add": "Aktarımlara ekle",
     "pauseAll": "Tümünü duraklat",
     "resumeAll": "Tümünü sürdür",
     "retryAll": "Başarısızları yeniden dene",
     "openFolder": "Klasörü aç",
-    "queueSearch": "Sırada ara",
+    "queueSearch": "Aktarımlarda ara",
     "noResult": "Bu filtrelerle sonuç bulunamadı",
     "clear": "Sıfırla",
     "sort": "Sıralama",
@@ -69,7 +105,7 @@
     "chooseFiles": "Dosyaları göster",
     "waiting": "Bekliyor",
     "active": "Etkin",
-    "removeQueue": "Sıradan kaldır",
+    "removeQueue": "Aktarımlardan kaldır",
     "paste": "Yapıştır",
     "trashTitle": "Geri Dönüşüm Kutusu’na taşınsın mı?",
     "trashInfo": "Bu dosyalar kitaplıktan kaldırılıp Geri Dönüşüm Kutusu’na taşınacak.",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "İndirmeler",
-        "description": "Analiz ve sıra"
+        "label": "Aktarımlar",
+        "description": "Bağlantı incele ve aktarımları izle"
       },
       "library": {
         "label": "Kütüphane",
@@ -237,7 +273,7 @@
     "loading": "Tercihler yükleniyor…",
     "sections": {
       "navigation": "Ayar bölümleri",
-      "downloads": "İndirmeler",
+      "downloads": "Aktarımlar",
       "license": "Hesap ve lisans",
       "language": "Dil",
       "system": "Sistem ve tanılama"
@@ -251,7 +287,7 @@
       "loadFailed": "Tercihler yüklenemedi"
     },
     "downloads": {
-      "title": "İndirmeler",
+      "title": "Aktarımlar",
       "description": "İndirmelerin için varsayılan kaliteyi ve klasörleri seç.",
       "defaultQualityLabel": "Varsayılan kalite",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "Kaynak akışı reddetti (403). Daha sonra deneyin veya yt-dlp aracını güncelleyin.",
+      "SOURCE_CHANGED": "Kava bu medyayı kesin olarak tanımlayamıyor. Sayfayı kontrol edip başlığı yeniden seç.",
       "FORMAT_UNAVAILABLE": "Biçim kullanılamıyor. Bağlantıyı tekrar analiz edin.",
       "AUDIO_UNAVAILABLE": "Ses kullanılamıyor.",
       "FFMPEG_BLOCKED": "FFmpeg başlatılamadı. Ayarlardan FFmpeg ve FFprobe araçlarını kontrol edin.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "İndirmeler",
+      "title": "Aktarımlar",
       "empty": "Şu anda indirme yok.",
       "loading": "Güncelleniyor…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "Duraklatıldı"
       },
       "noActions": "—",
-      "heading": "Kuyruk",
+      "heading": "Aktarım durumu",
       "filters": {
         "all": "Tümü",
         "active": "Aktif",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Klasör oluşturulamıyor",
       "folderAssociationSuccess": "{{name}} klasörüne bağlandı",
       "folderDissociated": "Klasör bağlantısı kaldırıldı",
-      "alreadyQueued": "İndirme zaten kuyruğa alındı veya çalışıyor.",
+      "alreadyQueued": "Aktarım etkin veya bekliyor.",
       "recentlyAdded": "İndirme az önce eklendi.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Çalma listesi kuyruğa eklendi ({{count}} öğe)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Yönet",
-      "title": "İndirmeler",
+      "title": "Aktarımlar",
       "supportButton": "Desteklenen platformlar",
       "mode": {
         "badge": "İndirme modu",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "Kuyrukta",
+        "queued": "Bekliyor",
         "analyzing": "Analiz ediliyor",
         "ready": "Hazır",
         "downloading": "İndiriliyor",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "Sıradaki",
+      "upNextTitle": "Oynatma sırası",
       "upNextEmpty": "Kuyruktaki sonraki parçalar burada görünecek."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Profiller ve hedef boyut",
+      "convert": "Toplu dönüştür",
+      "phone": "Telefon için",
+      "audio": "Yalnızca ses",
+      "saved": "Kayıtlı profiller",
+      "phoneHint": "MP4 veya M4A",
+      "track": "Varsayılan ses parçası, en fazla iki kanal.",
+      "limit": "Dosya başına en fazla",
+      "size": "Boyut (MB)",
+      "invalid": "0,1 ile 100.000 MB arasında bir değer seçin.",
+      "margin": "%6 ve 64 KiB pay ayrılır. Küçük hedefler bit hızını veya çözünürlüğü düşürür. Video iki geçişte kodlanır. Dosya hedef boyutu aşabilir.",
+      "custom": "Profili özelleştir",
+      "name": "Profil adı",
+      "local": "Yerel bir kopya gerekiyor.",
+      "noVideo": "Bu profil için video parçası gerekiyor.",
+      "unreadable": "Dosya okunamıyor. Kontrol edip tekrar deneyin.",
+      "duration": "Süre bilinmiyor. Boyut sınırını kaldırın.",
+      "tooSmall": "Bu süre için hedef çok küçük. Artırın veya yalnızca sesi seçin.",
+      "duplicate": "Zaten bu grupta.",
+      "exceeded": "Hedef boyut aşıldı. Paylaşmadan önce boyutu kontrol edin.",
+      "remove": "Gruptan kaldır",
+      "expired": "Tekrar denemek için dosyayı yeniden bırakın."
+    },
     "dialog": {
       "title": "Medyayı dönüştür",
       "subtitle": "{{title}} için çıkış formatını seçin.",
@@ -1233,7 +1294,7 @@
     "canResume": "Devam ettirilebilir",
     "folder": "Klasör",
     "details": "Aktarım ayrıntıları",
-    "active": "Etkin indirmeler",
+    "active": "Etkin aktarımlar",
     "choose": "Biçim seç",
     "downloadAs": "{{format}} olarak indir",
     "playlistLink": "Çalma listesi bağlantısı",

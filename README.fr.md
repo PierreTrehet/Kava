@@ -13,15 +13,26 @@
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk">Télécharger Kava 0.4.11 pour Android (ARM64)</a></strong>
   · <a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk">APK universel</a>
   · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Notes de version</a>
-  · <a href="docs/android.md">Guide Android</a>
+  · <a href="https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/android.md">Guide Android</a>
 </p>
 
 <p align="center">
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip">Télécharger Kava pour Chrome 1.1.1 (ZIP)</a></strong>
-  · <a href="docs/chrome.md">Installation sur Windows</a>
+  · <a href="https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/chrome.md">Installation sur Windows</a>
 </p>
 
 ![La bibliothèque de Kava avec les vidéos à reprendre, les ajouts récents, les playlists et le lecteur audio](docs/images/kava-0.2-library.png)
+
+## Version en préparation
+
+Les sources contiennent **Kava 0.5.0** pour Windows et Android, avec le **panneau Chrome 1.2.0** pour Windows. Les téléchargements ci-dessus restent ceux de Kava 0.4.11 et de son extension 1.1.1.
+
+- [Garder un lien et le lire dans Kava](docs/ecosysteme.md). Ajoutez une page sans télécharger le média. Pour un titre compatible, conservez ensuite une copie hors connexion sur la même fiche, avec les favoris, les playlists et la reprise.
+- [Associer le PC par QR et envoyer en Wi-Fi](docs/appareils.md). Le catalogue est vide au départ. Choisissez les titres à partager, les playlists à suivre et les fichiers à emporter.
+- [Diffuser vers un téléviseur depuis Android](docs/cast.md). Google Cast exige un écran compatible sur le même réseau privé. Le format doit être lisible par le récepteur.
+- [Relier Chrome à Kava Windows](docs/chrome.md). Le panneau peut repérer plusieurs lecteurs dans l’onglet choisi, proposer un aperçu et préparer une sélection pour le téléphone. La disponibilité des médias dépend de la source et des droits d’accès.
+
+Le [guide des quatre livraisons](docs/ecosysteme.md) détaille les 80 fonctions et leurs limites. Pour préparer une installation de test, voir [la mise à niveau Windows](docs/windows-packaging.md) et [la construction Android](docs/android.md).
 
 ## Installation
 
@@ -43,7 +54,7 @@ Les deux installateurs incluent **yt-dlp, FFmpeg, FFprobe et mpv**. Kava utilise
 
 ### Extension Chrome pour Windows
 
-[Téléchargez l’archive ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) et décompressez-la dans un dossier permanent. Installez Kava 0.4.11 sur le PC, puis suivez le [guide de connexion](docs/chrome.md) pour enregistrer le connecteur et charger le dossier `chrome` dans Chrome 116 ou ultérieur. Le panneau peut lancer Kava en arrière-plan, afficher les miniatures et régler la qualité pour un titre ou toute la sélection.
+[Téléchargez l’archive ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) et décompressez-la dans un dossier permanent. Installez Kava 0.4.11 sur le PC, puis suivez le [guide de connexion 1.1.1](https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/chrome.md) pour enregistrer le connecteur et charger le dossier `chrome` dans Chrome 116 ou ultérieur. Le panneau peut lancer Kava en arrière-plan, afficher les miniatures et régler la qualité pour un titre ou toute la sélection.
 
 ## Nouveautés de Kava 0.4.11
 
@@ -140,7 +151,9 @@ Les binaires multimédias ne sont pas suivis dans Git. Consulter le [guide Windo
 | `npm test` | Historique, arrivées concurrentes, liens, catalogue de sources, playlists, filtres de conversion, langues, lecture et configuration des signatures |
 | `npm run build` | Typage et génération de l’interface Vite |
 | `npm run test:browser` | Interface complète, incidents, historique récent, alertes au collage, nouvelles tentatives, sélection sur 5 000 médias, préparation d’une conversion et lecture vidéo avec Playwright. Le pont Tauri est simulé. |
-| `npm run test:languages` | Treize écrans dans chacune des dix langues des réglages, dont la présentation de droite à gauche |
+| `npm run test:languages` | 280 vues dans dix langues, dont la présentation de droite à gauche |
+| `npm run test:desktop` | Lecture, transferts, restauration et conversions dans une fenêtre WebView2 de test avec les outils réels |
+| `npm run test:chrome` | Création du ZIP, chargement dans Chromium, parcours clavier, choix des médias et remise au moteur de test |
 | `npm run test:library` | Bibliothèque de 5 000 éléments, classement en lot, échecs d’enregistrement, recherche, changement de vue, formats de vignettes et reprise audio |
 | `npm run test:audio` | IPC de mpv sous Windows avec sortie audio silencieuse et échantillons synthétiques |
 | `npm run test:download` | yt-dlp, FFmpeg et FFprobe sous Windows sur un serveur temporaire limité à la boucle locale |
@@ -151,7 +164,7 @@ Les binaires multimédias ne sont pas suivis dans Git. Consulter le [guide Windo
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Tests Rust sans dépendance aux sites de diffusion |
 | `npm audit` et `cargo audit` | Avis connus pour les dépendances verrouillées. Exécuter `cargo audit` depuis `src-tauri` avec cargo-audit installé. |
 
-Les tests Windows qui utilisent les outils demandent d’abord `npm run runtime:windows`. Playwright utilise Edge sous Windows. Sous Linux, installer Chromium pour Playwright et FFmpeg pour les essais vidéo.
+Les tests Windows qui utilisent les outils demandent d’abord `npm run runtime:windows`. Avant `test:desktop` ou `test:chrome`, lancer `npm run build` puis `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Playwright utilise Edge pour les pages Windows et un profil Chromium isolé pour le panneau. Sous Linux, installer Chromium pour Playwright et FFmpeg pour les essais vidéo.
 
 </details>
 

@@ -62,7 +62,7 @@ const hooks = {
   enforce: 'pre',
   transform(source, id) {
     if (id.endsWith('/src/lib/browserMocks.ts')) {
-      const save = /const\s+prior\s*=\s*edit\.action\b/;
+      const save = /const\s+prior\s*=\s*'id'\s+in\s+edit\b/;
       const assign = /const\s+match\s*=\s*playlistState\.find\b/;
       assert.match(source, save, 'missing simulated write failure hook');
       assert.match(source, assign, 'missing batch counter hook');
@@ -247,6 +247,15 @@ try {
   await modal.getByRole('button', { name: 'Aucune playlist' }).click();
   assert(await confirm.isEnabled());
   await modal.getByRole('button', { name: /Tropical Escape/ }).click();
+  const keep = modal.getByRole('button', {
+    name: 'Ajouter aussi',
+    exact: true
+  });
+  assert.equal(await keep.getAttribute('aria-pressed'), 'true');
+  await modal
+    .getByRole('button', { name: 'Déplacer vers', exact: true })
+    .click();
+  assert.equal(await keep.getAttribute('aria-pressed'), 'false');
   await click('Confirmer');
   await modal.waitFor({ state: 'hidden' });
   await page.waitForFunction(() =>
@@ -379,7 +388,23 @@ try {
     .click();
   const create = modal.getByRole('textbox', { name: 'Nom de la playlist' });
   await create.fill('Été au crépuscule');
-  assert(await modal.getByRole('checkbox').isChecked());
+  const includeChoice = modal.getByRole('checkbox');
+  assert(await includeChoice.isChecked());
+  assert.equal(
+    await keep.getAttribute('aria-pressed', { timeout: 1700 }),
+    'true'
+  );
+  await modal
+    .getByRole('button', { name: 'Déplacer vers', exact: true })
+    .click();
+  await modal.getByText(/quitteront les autres playlists/).waitFor();
+  await includeChoice.uncheck();
+  await includeChoice.check();
+  assert.equal(
+    await keep.getAttribute('aria-pressed'),
+    'true',
+    'a new selection starts in non-exclusive mode'
+  );
   await page.evaluate(() => (window.failEdit = true));
 
   await modal.getByRole('button', { name: 'Créer une playlist' }).click();
@@ -466,7 +491,7 @@ try {
   await rename.press('Enter');
   const renamed = list('Soirée');
   await renamed.waitFor();
-  assert((await list('Tropical Escape').textContent()).includes('4999'));
+  assert((await list('Tropical Escape').textContent()).includes('5000'));
   await page.screenshot({
     path: resolve(dir, 'playlist-manager.png'),
     animations: 'disabled'
@@ -474,7 +499,9 @@ try {
   await renamed.getByRole('button', { name: /Soirée/ }).click();
   await modal.waitFor({ state: 'hidden' });
   await row('0001').waitFor();
-  assert((await row('0001').textContent()).includes('Soirée'));
+  await row('0001')
+    .locator('[title*="Tropical Escape"][title*="Soirée"]')
+    .waitFor({ timeout: 2500 });
   assert.equal(await rows.count(), 1);
   await click('Gérer les playlists');
 
@@ -494,6 +521,53 @@ try {
   assert(!(await row('0001').textContent()).includes('Soirée'));
   console.log(
     'OK failed edit, retry, rename, filter by playlist, cancel, delete and 5000 files retained'
+  );
+  // Search across the entire library, then come back from a matching playlist.
+  await page.keyboard.press('Control+k');
+  const query = modal.getByRole('searchbox');
+  await query.fill('ete 49');
+  await modal
+    .getByRole('button', { name: 'Voir tout', exact: true })
+    .first()
+    .click();
+  const nextMatches = modal.getByRole('button', { name: /^Suivant/ });
+  await nextMatches.click();
+  await modal.getByText(/^16–30 /).waitFor();
+  const findMatch = modal.getByRole('button', {
+    name: /Tropical Escape · Été à Hawaï/
+  });
+  await findMatch.scrollIntoViewIfNeeded();
+  const topBefore = await modal
+    .locator('.desk-content')
+    .evaluate((n) => n.scrollTop);
+  assert(topBefore > 100, 'make the results scroll');
+  const matchNumber = (await findMatch.innerText()).match(/[0-9]{4}/)[0];
+  await findMatch.click();
+  await page
+    .locator(
+      '[data-media-id="test-' + matchNumber + '"][data-highlighted="true"]'
+    )
+    .waitFor();
+  assert(await page.locator('audio').evaluate((n) => n.paused));
+  await page
+    .locator('.collection-header')
+    .getByRole('button', { name: 'Retour aux résultats' })
+    .click({ timeout: 2700 });
+  await findMatch.waitFor();
+  assert.equal(await query.inputValue(), 'ete 49');
+  await modal.getByText(/^16–30 /).waitFor();
+  await page.waitForFunction(
+    (y) => Math.abs(document.querySelector('.desk-content').scrollTop - y) < 5,
+    topBefore,
+    { timeout: 2500 }
+  );
+  assert(await findMatch.evaluate((el) => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  await modal.waitFor({ state: 'hidden' });
+  await click('Bibliothèque');
+  await row('0002').waitFor();
+  console.log(
+    'OK global search → playlist match → results, page, scroll and keyboard focus retained'
   );
   await page.evaluate(() => {
     const store = window.libraryStore.getState();

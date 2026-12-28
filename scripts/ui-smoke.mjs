@@ -167,7 +167,7 @@ try {
   await click('Vérifier les outils', dialog());
   await ready(button('Rechercher une mise à jour'));
   await page.waitForFunction(() => document.activeElement?.id === 'system');
-  await nav('Téléchargements');
+  await nav('Transferts');
   await click('Réessayer les échecs');
   await ready(button('Réessayer les échecs'), 'hidden');
   await click('Tout mettre en pause');
@@ -206,7 +206,7 @@ try {
 
   await click('Plus d’actions', finished);
   await ready(role('menuitem', 'Associer à un dossier'));
-  await ready(role('menuitem', 'Retirer de la file'));
+  await ready(role('menuitem', 'Retirer des transferts'));
   assert.equal(await dialog().count(), 0);
   await role('menuitem', 'Associer à une playlist').click();
   await click('Créer une playlist…', dialog());
@@ -215,7 +215,7 @@ try {
   await ready(dialog().getByRole('button', { name: /Set du matin/ }));
   await click('Confirmer', dialog());
   await ready(dialog(), 'hidden');
-  await ready(finished.getByText(/Set du matin/));
+  await ready(finished.getByText(/Tropical Escape · Set du matin/));
   await click('Nettoyer les terminés');
   await ready(role('article', 'Paradise Sunset'), 'hidden');
   console.log(
@@ -274,7 +274,13 @@ try {
   assert.equal((await textArea.inputValue()).split('\n').length, 2);
   await click('Annuler le nettoyage', dialog());
   assert.equal(await textArea.inputValue(), originalBatch);
-  await click('Ajouter à la file (2)', dialog());
+  await click('Ajouter aux transferts (2)', dialog());
+  await ready(button('Exporter les erreurs sans URL', dialog()));
+  await page.waitForFunction(
+    () => document.querySelector('#batch-links')?.value.split('\n').length === 4
+  );
+  assert.ok((await textArea.inputValue()).includes('file:///not-media'));
+  await click('Fermer', dialog());
   await ready(role('article', 'https://example.org/song'));
   assert.equal(await page.getByRole('article').count(), 6);
   console.log('OK MP3, expert dialog and batch with URL deduplication');
@@ -365,7 +371,7 @@ try {
   assert.equal(await search().inputValue(), 'ocean');
   await nav('Réglages');
 
-  await click('Téléchargements', page.locator('main nav'));
+  await click('Transferts', page.locator('main nav'));
   await click('4', page.locator('#parallel-downloads'));
   await click('Vidéo', page.locator('#preferred-format'));
   await nav('Bibliothèque');
@@ -670,7 +676,7 @@ try {
 
   await nav('Réglages');
 
-  await click('Téléchargements', page.locator('main nav'));
+  await click('Transferts', page.locator('main nav'));
   assert.equal(
     await button('4', page.locator('#parallel-downloads')).getAttribute(
       'aria-pressed'
@@ -686,34 +692,34 @@ try {
   await ready(button('Rechercher une mise à jour'));
   await click('Rechercher une mise à jour');
   await shot('system');
-  await nav('Téléchargements');
+  await nav('Transferts');
   await input.fill('https://example.org/new');
 
   await ready(button('Télécharger en MP4', dialog()));
   await click('Fermer', dialog());
   await input.fill('');
   await nav('Réglages');
-  await click('Téléchargements', page.locator('main nav'));
+  await click('Transferts', page.locator('main nav'));
   await click('MP3', page.locator('#preferred-format'));
-  await nav('Téléchargements');
+  await nav('Transferts');
   await page.setViewportSize({ width: 1024, height: 660 });
   await shot('downloads-small');
   await expectWidth();
   await page.setViewportSize({ width: 1440, height: 900 });
   await click('Ajouter plusieurs liens');
   const batch = Array.from(
-    { length: 51 },
+    { length: 54 },
     (_, i) => 'https://example.org/file-' + i
   );
   await dialog().locator('textarea').fill(batch.join('\n'));
 
+  await click('Ajouter aux transferts (50)', dialog());
+  await ready(button('Ajouter aux transferts (4)', dialog()));
   assert.equal(
-    await button('Ajouter à la file (51)', dialog()).isDisabled(),
-    true
+    await dialog().locator('textarea').inputValue(),
+    batch.slice(50).join('\n')
   );
-  await dialog().locator('textarea').fill(batch.slice(1).join('\n'));
-
-  await click('Ajouter à la file (50)', dialog());
+  await click('Ajouter aux transferts (4)', dialog());
   await ready(page.locator('main [data-virtuoso-scroller]').first());
   assert.ok((await page.getByRole('article').count()) < 56);
   await search().fill('file-49');

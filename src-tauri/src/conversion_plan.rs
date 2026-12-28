@@ -17,6 +17,8 @@ pub struct ConversionTargetParams {
     pub video_preset: Option<String>,
     #[serde(rename = "videoCrf")]
     pub video_crf: Option<u32>,
+    #[serde(rename = "videoBitrate", skip_serializing_if = "Option::is_none")]
+    pub video_bitrate: Option<u32>,
     #[serde(rename = "maxHeight")]
     pub max_height: Option<u32>,
     #[serde(rename = "fps")]
@@ -76,4 +78,25 @@ pub struct ConversionPlan {
     pub out: ConversionOutput,
     #[serde(default)]
     pub options: ConversionOptions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch: Option<ConversionBatch>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionBatch {
+    pub id: String,
+    pub profile: ConversionProfile,
+    pub estimated_bytes: Option<u64>,
+}
+
+#[derive(Debug, Deserialize, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionProfile {
+    pub name: String,
+    pub format: String,
+    pub height: u32,
+    pub audio_bitrate: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_bytes: Option<u64>,
 }

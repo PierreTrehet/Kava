@@ -108,15 +108,28 @@ test('all supported languages include the full UI and preserve translation varia
     }
     return map;
   };
-  const keys = (code) =>
-    flatten(JSON.parse(readFileSync(new URL(code + '.json', dir), 'utf8')));
-  const reference = keys('fr');
-  assert.deepEqual(
-    readdirSync(dir)
-      .filter((f) => f.endsWith('.json'))
-      .sort(),
-    SUPPORTED_LANGUAGE_CODES.map((k) => k + '.json').sort()
-  );
-  for (const code of SUPPORTED_LANGUAGE_CODES)
-    assert.deepEqual(keys(code), reference, code);
+  const expected = SUPPORTED_LANGUAGE_CODES.map((k) => k + '.json').sort();
+  const base = JSON.parse(readFileSync(new URL('fr.json', dir), 'utf8'));
+  const modules = readdirSync(dir, { withFileTypes: true })
+    .filter((f) => f.isDirectory())
+    .map((f) => f.name);
+  assert.ok(modules.includes('desk'), 'desk translations');
+  for (const name of modules)
+    assert.ok(!(name in base), 'duplicate prefix ' + name);
+  for (const folder of ['', ...modules.map((name) => name + '/')]) {
+    const path = new URL(folder, dir);
+    const keys = (code) =>
+      flatten(JSON.parse(readFileSync(new URL(code + '.json', path), 'utf8')));
+    const reference = keys('fr');
+    assert.ok(Object.keys(reference).length > 0, 'empty catalogue ' + folder);
+    assert.deepEqual(
+      readdirSync(path)
+        .filter((f) => f.endsWith('.json'))
+        .sort(),
+      expected,
+      folder
+    );
+    for (const code of SUPPORTED_LANGUAGE_CODES)
+      assert.deepEqual(keys(code), reference, folder + code);
+  }
 });

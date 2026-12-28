@@ -103,6 +103,57 @@ class Engine(private val context: Context) {
             } ?: throw KavaError("Le site ne répond pas. Vérifie ta connexion et réessaie.")
         }
 
+    // One extraction, one unambiguous player. No later network lookup by DOM position.
+    private suspend fun selectedPlayer(item: Candidate): SelectedPlayer = withContext(Dispatchers.IO) {
+        val page = Links.normalize(item.url) ?: throw KavaError(TEMPORARY_LINK)
+        withTimeoutOrNull(90_000) {
+            val lookup = Html5Lookup(item)
+            execute(listOf(
+                "--dump-json", "--flat-playlist", "--skip-download", "--yes-playlist",
+                "--lazy-playlist", "--", page,
+            )) { line ->
+                if (line.startsWith("{")) lookup.accept(JSONObject(line))
+            }
+            lookup.selected()
+        } ?: throw KavaError("La page ne répond pas. Vérifie ta connexion et réessaie.")
+    }
+
+    /** Resolve only the exact item chosen from a multi-video page. Never substitute a new item at the same index. */
+    internal suspend fun analyzeItem(item: Candidate): Preview {
+        if (item.sourcePart.isHtml5Key) return selectedPlayer(item).preview
+        val highlight = Links.highlightItem(item.url)
+        if (highlight == null && item.playlistIndex == 0) return analyze(item.url)
+        val expected = highlight ?: item.sourcePart.takeIf { it.isNotEmpty() }
+            ?: throw KavaError("Réouvre la collection et confirme le titre.")
+        val page = Links.normalize(item.url) ?: throw KavaError(TEMPORARY_LINK)
+        return withContext(Dispatchers.IO) {
+            withTimeoutOrNull(90_000) {
+                var resolved: Preview? = null
+                val args = buildList {
+                    addAll(listOf("--dump-json", "--skip-download", "--yes-playlist"))
+                    if (highlight == null) addAll(listOf("--playlist-items", item.playlistIndex.toString()))
+                    addAll(listOf("--", page))
+                }
+                execute(args) { line ->
+                    if (line.startsWith("{")) {
+                        val value = JSONObject(line)
+                        if (highlight == null && value.isHtml5Player(position = item.playlistIndex))
+                            throw KavaError(PLAYER_CHANGED)
+                        if (value.optString("id") == expected) {
+                            if (resolved != null)
+                                throw KavaError("Plusieurs titres ont le même identifiant. Vérifie la sélection.")
+                            // The local fragment identifies one highlight item.
+                            // Only the normalized page above goes to the extractor.
+                            val preview = parsePreview(if (highlight != null) item.url else page, value)
+                            resolved = preview.copy(items = listOf(item))
+                        }
+                    }
+                }
+                resolved ?: throw KavaError("Cette sélection a changé. Réouvre la collection et vérifie le titre.")
+            } ?: throw KavaError("La collection ne répond pas. Réessaie plus tard.")
+        }
+    }
+
     suspend fun download(
         item: Candidate,
         choice: DownloadChoice,
@@ -114,13 +165,34 @@ class Engine(private val context: Context) {
             directory.mkdirs()
             var title = item
             var output: String? = null
+            var extractedId: String? = null
             val highlightId = Links.highlightItem(item.url)
             if (Links.instagramCollection(url) && highlightId == null && item.playlistIndex == 0)
                 throw KavaError("Ouvre la collection Instagram pour sélectionner les stories à télécharger.")
-            execute(choice.arguments(directory, item.playlistIndex, highlightId) + listOf("--", url)) { line ->
+            val player = if (item.sourcePart.isHtml5Key) selectedPlayer(item) else null
+            if (player == null && item.playlistIndex > 0 &&
+                item.sourcePart.endsWith("-" + item.playlistIndex)) {
+                // A legacy post-N cannot establish the player's identity. A still-valid ID
+                // belonging to another extractor is allowed to continue through its usual path.
+                analyzeItem(item)
+            }
+            val args = if (player != null)
+                choice.arguments(directory, 0, sourcePart = item.sourcePart) + listOf("--load-info-json", "-")
+            else choice.arguments(directory, item.playlistIndex, highlightId, item.sourcePart) + listOf("--", url)
+            execute(args, stdin = player?.stdin()) { line ->
                 when {
-                    line.startsWith("KAVA_INFO:") ->
-                        title = JSONObject(line.substringAfter(':')).toCandidate(item.url)
+                    line.startsWith("KAVA_INFO:") -> {
+                        val metadata = JSONObject(line.substringAfter(':'))
+                        extractedId = metadata.optString("id")
+                        item.checkExtractedId(extractedId)
+                        if (player == null && (item.playlistIndex > 0 || metadata.optInt("playlist_index") > 0)
+                            && metadata.isHtml5Player(position = item.playlistIndex))
+                            throw KavaError(PLAYER_CHANGED)
+                        title = if (player == null) metadata.toCandidate(item.url)
+                            else player.preview.items.single().copy(
+                                title = item.title, creator = item.creator.ifBlank { player.preview.items.single().creator },
+                            )
+                    }
                     line.startsWith("KAVA_DONE:") -> {
                         if (output != null)
                             throw KavaError("Plusieurs fichiers reçus pour un seul titre.")
@@ -129,6 +201,7 @@ class Engine(private val context: Context) {
                     else -> Progress.parse(line)?.let(onProgress)
                 }
             }
+            item.checkExtractedId(extractedId)
             verifiedOutput(directory, output, choice.kind) to title
         }
 
@@ -273,6 +346,7 @@ class Engine(private val context: Context) {
     private suspend fun execute(
         args: List<String>,
         candidate: File? = null,
+        stdin: String? = null,
         onLine: (String) -> Unit,
     ) {
         prepare()
@@ -320,13 +394,39 @@ class Engine(private val context: Context) {
             if (Links.instagramStory(url) && "--no-playlist" !in args) listOf("--no-playlist")
             else emptyList()
         (context.applicationContext as Kava).instagram.withCookies(url) { cookies ->
-            runTool(command + cookies + options + args, instagram, onLine)
+            runTool(command + cookies + options + args, instagram, stdin = stdin, onLine = onLine)
         }
+    }
+
+    /** The reader only receives a complete local copy of a user-selected recording.
+     * Exclude playlists and network protocols, and never pass a URL or account session. */
+    internal suspend fun localMedia(
+        source: File,
+        probe: Boolean = false,
+        before: List<String> = emptyList(),
+        after: List<String> = emptyList(),
+        onLine: (String) -> Unit = {},
+    ) = withContext(Dispatchers.IO) {
+        require(source.isFile && source.canonicalFile.parentFile == File(context.cacheDir, "playback-work").canonicalFile)
+        prepare()
+        val formats = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,ogg,flac,aac,wav,avi,flv,asf,amr,mpeg,mpegts,ac3,eac3,opus"
+        val command = buildList {
+            add(File(nativeDir, if (probe) "libffprobe.so" else "libffmpeg.so").path)
+            addAll(listOf("-hide_banner", "-v", if (probe) "error" else "info"))
+            if (!probe) addAll(listOf("-nostdin", "-nostats", "-y"))
+            addAll(listOf("-protocol_whitelist", "file", "-format_whitelist", formats))
+            addAll(before)
+            addAll(listOf("-i", source.path))
+            addAll(after)
+        }
+        runTool(command, allOutput = probe, onLine = onLine)
     }
 
     private suspend fun runTool(
         command: List<String>,
         instagram: Boolean = false,
+        allOutput: Boolean = false,
+        stdin: String? = null,
         onLine: (String) -> Unit,
     ) {
         val builder = ProcessBuilder(command).directory(context.cacheDir).redirectErrorStream(true)
@@ -345,13 +445,15 @@ class Engine(private val context: Context) {
             val process = builder.start()
             continuation.invokeOnCancellation { process.destroy() }
             try {
-                process.outputStream.close()
+                process.outputStream.use { out ->
+                    if (stdin != null) out.write(stdin.encodeToByteArray())
+                }
                 val tail = ArrayDeque<String>()
                 process.inputStream.bufferedReader().useLines { lines ->
                     for (line in lines) {
                         if (!continuation.isActive) break
                         if (
-                            line.startsWith("KAVA_") ||
+                            allOutput || line.startsWith("KAVA_") ||
                                 line.startsWith("[Parsed_volumedetect_") ||
                                 line.startsWith("{") ||
                                 engineTag.matches(line)
@@ -391,6 +493,9 @@ internal fun engineError(output: String, instagram: Boolean = false): KavaError 
     val verification = "not a bot" in lower || "captcha" in lower
     val message =
         when {
+            "cannot link executable" in lower && "em_aarch64" in lower &&
+                "instead of em_x86_64" in lower ->
+                APK_INCOMPATIBLE
             instagram && "kava_audio_unavailable_music" in lower -> STORY_MUSIC
             "kava_audio_unavailable" in lower || "unable to obtain file audio codec" in lower ->
                 if (instagram) STORY_NO_SOUND else "Aucune piste audio utilisable pour cette vidéo."
@@ -414,7 +519,7 @@ internal fun engineError(output: String, instagram: Boolean = false): KavaError 
                 "video is unavailable" in lower ||
                 "no video formats" in lower ||
                 "not available" in lower ->
-                "Cette vidéo n’est pas disponible depuis ce lien. Essaie une autre vidéo publique."
+                "Le site ne donne pas accès à cette vidéo. La cause reste incertaine. Vérifie le lien d’origine."
             "drm" in lower -> "Ce contenu est protégé."
             "http error 403" in lower ->
                 "Le site a refusé le téléchargement. Réessaie avec un lien public récent."
@@ -427,13 +532,7 @@ internal fun engineError(output: String, instagram: Boolean = false): KavaError 
                 "no address" in lower ->
                 "Connexion interrompue. Vérifie ton accès à Internet et réessaie."
             instagram -> "Vidéo Instagram indisponible. Une story peut avoir expiré ou ne contenir qu’une photo."
-            else ->
-                output
-                    .lineSequence()
-                    .lastOrNull { it.isNotBlank() }
-                    ?.removePrefix("ERROR: ")
-                    ?.replace(Regex("""https?://\S+|/data/\S+"""), "…")
-                    ?.take(240) ?: "Le moteur s’est arrêté. Réessaie le téléchargement."
+            else -> "Le moteur n’a pas pu terminer cette opération. La cause est incertaine. Réessaie ou vérifie sa version dans Réglages."
         }
     return KavaError(message, verificationRequired = verification)
 }

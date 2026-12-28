@@ -105,6 +105,16 @@ object Links {
         return id?.takeIf(videoId::matches)
     }
 
+    /** Preserve repeated links for batch review. A single share may include ordinary prose. */
+    internal fun batchText(text: String): String? {
+        val tokens = pattern.findAll(text).take(2).count()
+        if (tokens < 2) return null
+        if ('\n' in text) return text
+        return pattern.findAll(text).joinToString("\n") { token ->
+            shared(token.value).singleOrNull() ?: token.value
+        }
+    }
+
     /** Ignore prose surrounding shares. Never turn a non-HTTP intent into a command. */
     fun shared(text: String): List<String> =
         pattern
@@ -116,7 +126,6 @@ object Links {
                 normalize(link.dropLast(minOf(excess, link.takeLastWhile { c -> c == ')' }.length)))
             }
             .distinctBy(::key)
-            .take(MAX_BATCH + 1)
             .toList()
 
     fun normalize(input: String): String? {
@@ -151,6 +160,42 @@ object Links {
         }
         return text
     }
+
+    /** A library link must be usable after restart, without cookies, a CDN ticket or private paths. */
+    fun stable(input: String): String? {
+        val normalized = normalize(input) ?: return null
+        val uri = URI(normalized)
+        val host = uri.host.lowercase().trimEnd('.')
+        if (uri.scheme.lowercase() != "https" || uri.port !in setOf(-1, 443) ||
+            !host.contains('.') || host.any { it == ':' } ||
+            host.all { it.isDigit() || it == '.' } ||
+            listOf("local", "localhost", "internal", "localdomain", "googlevideo.com",
+                "cdninstagram.com", "fbcdn.net", "twimg.com").any { host.onDomain(it) }) return null
+        if (uri.path.contains(Regex("""(?i)(?:^|[/;])(?:token|signature|auth|session|secret|access[_-]key)[=/]""")) ||
+            uri.path.any { it.isISOControl() } || uri.path.split('/').any { it.length > 200 }) return null
+        val highlight = highlightItem(input)
+        if (highlight != null) return "$normalized#kava-story=$highlight"
+        val params = mutableListOf<String>()
+        for (parameter in uri.rawQuery.orEmpty().split('&').filter { it.isNotBlank() }) {
+            val key = parameter.substringBefore('=').lowercase()
+            if (key.startsWith("utm_") || key in trackingKeys) continue
+            if (key !in publicKeys) return null
+            val raw = parameter.substringAfter('=', "")
+            // Windows escapes ':' even for a track marker or a timestamp.
+            // Never decode the whole query, a second escape, credentials or a nested URI.
+            val value = raw.replace("%3A", ":", ignoreCase = true)
+            if (!publicValue.matches(value) || value != raw && !publicMarker.matches(value)) return null
+            params += parameter.substringBefore('=') + "=" + value
+        }
+        val path = normalized.substringBefore('#').substringBefore('?')
+        return if (params.isEmpty()) path else path + "?" + params.joinToString("&")
+    }
+
+    private val trackingKeys = setOf("si", "feature", "fbclid", "igsh", "igshid", "gclid", "ref_src", "ref_url")
+    private val publicKeys = setOf("id", "v", "list", "index", "t", "video", "video_id", "track",
+        "item", "page", "p", "episode", "part", "season", "lang", "start", "end", "time_continue")
+    private val publicValue = Regex("[A-Za-z0-9_.:-]{1,140}")
+    private val publicMarker = Regex("""[a-zA-Z0-9]:[a-zA-Z0-9]|[0-9]+(?::[0-9]{1,2}){1,2}""")
 
     fun key(text: String): String {
         if (highlightItem(text) != null) return text

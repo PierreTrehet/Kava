@@ -69,6 +69,7 @@ export type PlaylistMeta = {
 };
 
 export type PlaylistEntryMeta = {
+  formats?: MediaFormat[];
   id: string;
   audioIssue?: 'music' | 'missing';
   title: string;
@@ -88,6 +89,8 @@ export async function analyzeUrl(payload: AnalyzeUrlPayload) {
 }
 
 export type EnqueueDownloadPayload = {
+  playlistId?: string;
+  folderId?: string;
   url: string;
   source?: MediaMeta['source'];
   target: 'audio' | 'video';
@@ -135,6 +138,26 @@ export async function enqueueDownload(payload: EnqueueDownloadPayload) {
   );
 }
 
+export function previousSelection(job: string) {
+  return invokeCommand<import('./intakeRetry').RetryMember[]>(
+    'intake_retry_selection',
+    { job },
+    () => []
+  );
+}
+
+export function retryPart(
+  job: string,
+  part: number,
+  payload: EnqueueDownloadPayload
+) {
+  return invokeCommand<{ id: string; ids: string[] }>(
+    'intake_retry_part',
+    { job, part, payload },
+    (mocks) => mocks.enqueueBrowserJob(payload)
+  );
+}
+
 export type JobState =
   | 'queued'
   | 'probing'
@@ -153,6 +176,7 @@ export type JobError =
   | 'SOURCE_REFUSED'
   | 'SERVICE_UNAVAILABLE'
   | 'FORMAT_UNAVAILABLE'
+  | 'SOURCE_CHANGED'
   | 'AUDIO_UNAVAILABLE'
   | 'PLAYLIST_INCOMPLETE'
   | 'POSTPROCESSING_FAILED'
@@ -194,6 +218,7 @@ export type DownloadJob = {
   size_bytes?: number;
   playlist_total?: number;
   playlist_completed?: number;
+  playlist_items?: string;
   created_at: string;
   updated_at: string;
   playlist_id?: string;
@@ -267,6 +292,7 @@ export type ConversionPreparation = {
 export type ConversionTargetParamsPayload = {
   videoPreset?: string;
   videoCrf?: number;
+  videoBitrate?: number;
   maxHeight?: number;
   fps?: number;
   audioBitrate?: number;
@@ -309,6 +335,19 @@ export type ConversionPlanPayload = {
   target: ConversionTargetPayload;
   out: ConversionOutputPayload;
   options?: ConversionOptionsPayload;
+  batch?: {
+    id: string;
+    profile: ConversionProfile;
+    estimatedBytes?: number;
+  };
+};
+
+export type ConversionProfile = {
+  name: string;
+  format: 'phone' | 'mp4' | 'mp3' | 'm4a';
+  height: number;
+  audioBitrate: number;
+  maxBytes?: number;
 };
 
 export type ConversionJob = {

@@ -9,9 +9,6 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateCentroidSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,8 +33,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -49,6 +44,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -82,6 +78,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
     val player = model.player ?: return
     val revision = model.playerVersion
     val playing = player.isPlaying
+    val casting by model.app.cast.active.collectAsStateWithLifecycle()
     val elapsed = position(player, item.id, revision, 750)
     val total = player.duration.takeIf { it > 0 } ?: item.seconds * 1000
     Column(
@@ -90,6 +87,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
             .clickable { model.expanded = true }
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
     ) {
+        TimerBanner(model.app.listening, player)
         LinearProgressIndicator(
             { if (total > 0) elapsed.toFloat() / total else 0f },
             Modifier.fillMaxWidth().height(3.dp),
@@ -102,7 +100,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val wide = labelWidth() >= 390.dp
-            if (item.kind == Kind.VIDEO) {
+            if (item.kind == Kind.VIDEO && !casting) {
                 Box(
                     Modifier.width(if (wide) 82.dp else 68.dp)
                         .height(48.dp)
@@ -126,7 +124,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    item.creator.ifBlank { item.source },
+                    item.performer.ifBlank { item.source },
                     style = type(12),
                     color = Cream.copy(.8f),
                     maxLines = 1,
@@ -168,12 +166,24 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
     val revision = model.playerVersion
     val context = LocalContext.current
     val video = item.kind == Kind.VIDEO
+    val casting by model.app.cast.active.collectAsStateWithLifecycle()
+    val receiver by model.app.cast.status.collectAsStateWithLifecycle()
+    val remote = item.uri?.startsWith("$NEARBY_SCHEME:") == true
     val stream = model.app.streams.sessions[item.id]
-    val online = stream != null && !item.ready
-    val onlyStream = online && stream?.retained == false
+    val online = item.onlineOnly || stream != null && !item.availableLocally
+    val onlyStream = online && (item.onlineOnly && item.ready || stream?.retained == false)
     var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var castOpen by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(false) }
-    var speed by remember { mutableStateOf(false) }
+    var tool by rememberSaveable(item.id) { mutableStateOf<PlayerTool?>(null) }
+    val controls = model.app.listening
+    val profile by controls.profiles.collectAsStateWithLifecycle()
+    val jumps = profile.getValue(item.playbackCategory)
+    val captions = externalText(model, item.id)
+    val recording = rememberRecording(model, item)
+    val chapters = remember(recording) { recording?.sections().orEmpty() }
+    val gestures by controls.gestures.collectAsStateWithLifecycle()
+    var locked by rememberSaveable(item.id) { mutableStateOf(false) }
     val playing = player.isPlaying
     val total = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: item.seconds * 1000
     val elapsed = position(player, item.id, revision, 300)
@@ -187,16 +197,33 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
     var exited by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(landscape, video) { if (!landscape || !video) exited = false }
     var fill by rememberSaveable(item.id) { mutableStateOf(false) }
-    val full = video && (fullscreen || landscape && !exited)
+    val full = video && !casting && (fullscreen || landscape && !exited)
     val view = LocalView.current
     val activity = context as? Activity
+    val main = activity as? MainActivity
+    val pip by controls.pip.collectAsStateWithLifecycle()
+    val automatic = canAutoPicture(item.kind, playing, model.expanded && tool == null && !queue && !castOpen, pip, casting)
+    DisposableEffect(main, automatic) {
+        main?.configurePicture(automatic)
+        onDispose { main?.configurePicture(false) }
+    }
+    if (model.inPicture) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (video && !casting) {
+                VideoSurface(player, Modifier.fillMaxSize(), false, externalText = captions != null)
+                CaptionLayer(captions, elapsed)
+            } else Art(item, Modifier.fillMaxSize())
+        }
+        return
+    }
     val closeFull = {
+        locked = false
         fullscreen = false
         exited = landscape
         fill = false
         activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
-    BackHandler(full) { closeFull() }
+    BackHandler(full && !castOpen) { if (locked) locked = false else closeFull() }
     DisposableEffect(full, view, activity) {
         val bars = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
         if (full) {
@@ -213,16 +240,29 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
             }
         }
     }
-    DisposableEffect(playing, video) {
-        view.keepScreenOn = playing && video
+    DisposableEffect(playing, video, casting) {
+        view.keepScreenOn = playing && video && !casting
         onDispose { view.keepScreenOn = false }
     }
     LaunchedEffect(video, fullscreen) { if (!video && fullscreen) closeFull() }
+    CastPanel(model, player, item, receiver, castOpen) { castOpen = false }
+    tool?.let { selected ->
+        PlayerTools(model, player, item, elapsed, selected) { tool = null }
+    }
     if (full) {
         var controlsVisible by remember { mutableStateOf(true) }
-        Box(Modifier.fillMaxSize().background(Color.Black).videoPinch { fill = it }) {
-            VideoSurface(player, Modifier.fillMaxSize(), true, fill) { controlsVisible = it }
-            if (controlsVisible)
+        Box(Modifier.fillMaxSize().background(Color.Black).videoPinch(gestures && !locked, player, jumps) { fill = it }) {
+            VideoSurface(player, Modifier.fillMaxSize(), !locked, fill, captions != null) { controlsVisible = it }
+            CaptionLayer(captions, elapsed, controlsVisible && !locked)
+            if (locked) {
+                Box(Modifier.align(Alignment.TopEnd).displayCutoutPadding().padding(12.dp)
+                    .background(Color.Black.copy(.62f), CircleShape)) {
+                    ActionIcon(Icons.Outlined.LockOpen, "Déverrouiller les commandes", Cream) {
+                        locked = false
+                        controlsVisible = true
+                    }
+                }
+            } else if (controlsVisible)
                 Row(
                     Modifier.align(Alignment.TopStart)
                         .displayCutoutPadding()
@@ -243,6 +283,11 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                         if (fill) "Afficher toute la vidéo" else "Remplir l’écran",
                         Cream,
                     ) { fill = !fill }
+                    CastControl(receiver) { castOpen = true }
+                    ActionIcon(Icons.Outlined.Lock, "Verrouiller les commandes", Cream) { locked = true }
+                    ActionIcon(Icons.Outlined.Tune, "Outils de lecture", Cream) { tool = PlayerTool.MENU }
+                    if (main?.supportsPicture == true && !casting)
+                        ActionIcon(Icons.Outlined.PictureInPictureAlt, "Image dans l’image", Cream) { main.enterPicture() }
                 }
         }
         if (queue) QueueSheet(player, library, model, revision) { queue = false }
@@ -259,7 +304,13 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
             }
             val origin = player.currentMediaItem?.playlistId
             val title =
-                if (online) "En streaming"
+                if (casting) when {
+                    receiver.offerRelay -> "Choisir le relais"
+                    receiver.direct -> "Du PC à " + receiver.name
+                    receiver.fromPc -> "Via ce téléphone · " + receiver.name
+                    else -> "Sur " + receiver.name.ifBlank { "la télévision" }
+                }
+                else if (remote) "Depuis le PC" else if (online) "En streaming"
                 else if (origin != null) {
                     val lists by model.playlists.collectAsStateWithLifecycle()
                     lists.firstOrNull { it.id == origin }?.name ?: "En lecture"
@@ -272,7 +323,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!online && (player.mediaItemCount > 1 || origin != null))
+                if (player.mediaItemCount > 1 || origin != null)
                     Text(
                         "Titre ${player.currentMediaItemIndex + 1} sur ${player.mediaItemCount}",
                         style = type(12, 600),
@@ -281,7 +332,10 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                         overflow = TextOverflow.Ellipsis,
                     )
             }
-            if (onlyStream)
+            CastControl(receiver) { castOpen = true }
+            if (remote)
+                ActionIcon(Icons.Outlined.Computer, "Accéder au PC", Cream) { model.app.nearby.open() }
+            else if (onlyStream && !item.savedLink)
                 ActionIcon(Icons.Outlined.Close, "Fermer le lecteur", Cream) {
                     player.stop()
                     player.clearMediaItems()
@@ -292,12 +346,12 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 }
         }
         Spacer(Modifier.height(if (compact) 4.dp else 16.dp))
-        if (video) {
+        if (video && !casting) {
             Box(
                 Modifier.widthIn(max = 590.dp)
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .videoPinch { zoom ->
+                    .videoPinch(gestures) { zoom ->
                         if (zoom) {
                             fullscreen = true
                             fill = true
@@ -307,8 +361,11 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                     .background(Color.Black)
             ) {
                 if (player.playbackState == Player.STATE_ENDED) Art(item, Modifier.fillMaxSize())
-                else VideoSurface(player, Modifier.fillMaxSize(), false)
-                Box(Modifier.matchParentSize().clickable { player.togglePlayback() })
+                else VideoSurface(player, Modifier.fillMaxSize(), false, externalText = captions != null)
+                CaptionLayer(captions, elapsed)
+                Box(Modifier.matchParentSize().videoTaps(gestures, player, jumps).semantics {
+                    onClick(if (playing) "Pause" else "Lecture") { player.togglePlayback(); true }
+                })
                 IconButton(
                     { fullscreen = true },
                     modifier =
@@ -324,7 +381,10 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 with(LocalDensity.current) {
                     (window.height * (if (compact) .32f else .38f)).toDp().coerceAtMost(410.dp)
                 }
-            Art(item, Modifier.widthIn(max = side).fillMaxWidth().aspectRatio(1f).clip(Round))
+            Box(Modifier.widthIn(max = side).fillMaxWidth().aspectRatio(1f).clip(Round)) {
+                Art(item, Modifier.fillMaxSize())
+                CaptionLayer(captions, elapsed)
+            }
         }
         Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
         Row(
@@ -340,14 +400,14 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    item.creator.ifBlank { item.source },
+                    item.performer.ifBlank { item.source },
                     color = Cream.copy(.72f),
                     style = type(15, 600),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (item.ready)
+            if (item.inLibrary && !remote)
                 ActionIcon(
                     if (item.favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
                     if (item.favorite) "Retirer des favoris" else "Ajouter aux favoris",
@@ -364,7 +424,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 12.dp),
             )
-            if (online)
+            if (online || remote)
                 TextAction("Réessayer", Icons.Outlined.Refresh, Gold) {
                     player.prepare()
                     player.play()
@@ -375,6 +435,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 }
         }
         val max = total.coerceAtLeast(1).toFloat()
+        var cancelled by remember(item.id) { mutableStateOf(false) }
         val buffered = if (online) player.bufferedPosition.toFloat().coerceIn(0f, max) else 0f
         val sliderColors =
             SliderDefaults.colors(
@@ -382,11 +443,13 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 activeTrackColor = Gold,
                 inactiveTrackColor = Cream.copy(.26f),
             )
+        Box(Modifier.widthIn(max = 570.dp).fillMaxWidth()) {
         Slider(
             value = current.toFloat().coerceIn(0f, max),
-            onValueChange = { seek = it },
+            onValueChange = { if (!cancelled) seek = it },
             onValueChangeFinished = {
-                seek?.let { player.seekTo(it.toLong()) }
+                if (!cancelled) seek?.let { player.seekTo(it.toLong()) }
+                cancelled = false
                 seek = null
             },
             enabled = total > 0,
@@ -394,6 +457,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
             modifier =
                 Modifier.widthIn(max = 570.dp)
                     .fillMaxWidth()
+                    .observeScrub { abort -> cancelled = abort; if (abort) seek = null }
                     .padding(top = if (compact) 2.dp else 12.dp),
             colors = sliderColors,
             track = { state ->
@@ -418,6 +482,8 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                     }
             },
         )
+        if (seek != null) SeekPreview(item, current, chapters.chapterAt(current))
+        }
         Row(
             Modifier.widthIn(max = 570.dp).fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -425,6 +491,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
             Text(duration(current / 1000), style = type(12, 650), color = Cream)
             Text(duration(total / 1000), style = type(12, 650), color = Cream)
         }
+        PassageControls(model, item, player)
         Row(
             Modifier.widthIn(max = 465.dp)
                 .fillMaxWidth()
@@ -436,9 +503,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
                 else player.seekToPrevious()
             }
-            ActionIcon(Icons.Outlined.Replay10, "Reculer de 10 secondes", Cream) {
-                player.seekBack()
-            }
+            SeekButton(player, -jumps.back)
             FilledIconButton(
                 { player.togglePlayback() },
                 Modifier.size(if (compact) 56.dp else 66.dp),
@@ -457,9 +522,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                         Modifier.size(36.dp),
                     )
             }
-            ActionIcon(Icons.Outlined.Forward10, "Avancer de 10 secondes", Cream) {
-                player.seekForward()
-            }
+            SeekButton(player, jumps.forward)
             ActionIcon(Icons.Outlined.SkipNext, "Suivant", Cream, player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
             }
@@ -480,7 +543,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                 "${player.playbackParameters.speed.toString().removeSuffix(".0")}×",
                 color = Cream,
             ) {
-                speed = true
+                tool = PlayerTool.PROFILE
             }
             ActionIcon(
                 if (player.repeatMode == Player.REPEAT_MODE_ONE) Icons.Outlined.RepeatOne
@@ -495,33 +558,21 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                         else -> Player.REPEAT_MODE_OFF
                     }
             }
+            ActionIcon(Icons.Outlined.Tune, "Outils de lecture", Cream) { tool = PlayerTool.MENU }
             ActionIcon(Icons.AutoMirrored.Outlined.QueueMusic, "File de lecture", Cream) {
                 queue = true
             }
         }
+        TimerBanner(controls, player)
         if (online) StreamStatus(model, item, onlyStream)
-        if (video)
-            Box(Modifier.background(Forest.copy(alpha = .72f), Pill).padding(horizontal = 6.dp)) {
+        if (video && !casting)
+            Chips(Modifier.background(Forest.copy(alpha = .72f), Pill).padding(horizontal = 6.dp)) {
                 TextAction("Plein écran", Icons.Outlined.Fullscreen, Gold) { fullscreen = true }
+                if (main?.supportsPicture == true && !casting)
+                    TextAction("Image dans l’image", Icons.Outlined.PictureInPictureAlt, Gold) { main.enterPicture() }
             }
     }
     if (queue) QueueSheet(player, library, model, revision) { queue = false }
-    if (speed)
-        KavaSheet({ speed = false }) {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                SectionTitle("Vitesse de lecture")
-                listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { rate ->
-                    SheetAction(
-                        if (player.playbackParameters.speed == rate) Icons.Outlined.CheckCircle
-                        else Icons.Outlined.Speed,
-                        if (rate == 1f) "Normale" else "${rate.toString().replace('.', ',')}×",
-                    ) {
-                        player.setPlaybackSpeed(rate)
-                        speed = false
-                    }
-                }
-            }
-        }
 }
 
 @Composable
@@ -655,35 +706,13 @@ private fun PlayingBackground(compact: Boolean, content: @Composable ColumnScope
     }
 }
 
-// Watch before PlayerView handles taps. Leave single-finger seeking and controls alone.
-private fun Modifier.videoPinch(onZoom: (Boolean) -> Unit) = pointerInput(Unit) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var start = 0f
-        var zoomed = false
-        var multi = false
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (event.changes.count { it.pressed } >= 2) {
-                multi = true
-                val radius = event.calculateCentroidSize()
-                if (start == 0f) start = radius
-                if (!zoomed && radius > 0f && kotlin.math.abs(radius - start) > viewConfiguration.touchSlop) {
-                    onZoom(radius > start)
-                    zoomed = true
-                }
-            }
-            if (multi) event.changes.forEach { it.consume() }
-        } while (event.changes.any { it.pressed })
-    }
-}
-
 @Composable
 private fun VideoSurface(
     player: Player,
     modifier: Modifier,
     controls: Boolean,
     fill: Boolean = false,
+    externalText: Boolean = false,
     onControls: (Boolean) -> Unit = {},
 ) {
     AndroidView(
@@ -695,8 +724,11 @@ private fun VideoSurface(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                 useController = controls
-                if (controls)
-                    setControllerVisibilityListener(
+                addOnLayoutChangeListener { surface, _, _, _, _, _, _, _, _ ->
+                    val bounds = android.graphics.Rect()
+                    if (surface.getGlobalVisibleRect(bounds)) (context as? MainActivity)?.videoBounds(bounds)
+                }
+                setControllerVisibilityListener(
                         PlayerView.ControllerVisibilityListener { onControls(it == View.VISIBLE) }
                     )
                 setShowSubtitleButton(true)
@@ -709,6 +741,8 @@ private fun VideoSurface(
             it.resizeMode =
                 if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                 else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            it.useController = controls
+            it.subtitleView?.visibility = if (externalText) View.INVISIBLE else View.VISIBLE
             it.player = player
         },
         onRelease = { it.player = null },
@@ -736,8 +770,22 @@ private fun QueueSheet(
         model.moveInQueue(items, from, to)
     }
     val streams = model.app.streams
+    var save by remember { mutableStateOf(false) }
+    if (save) {
+        QueueToPlaylist(model, items, current, library.filter { it.inLibrary && it.uri?.startsWith("kava-nearby:") != true }) {
+            save = false
+        }
+        return
+    }
     KavaSheet(close) {
-        SectionTitle("File de lecture · ${items.size}") { TextAction("Fermer", onClick = close) }
+        SectionTitle("File de lecture · ${items.size}") {
+            ActionIcon(Icons.Outlined.Devices, "Transmettre la file au PC") {
+                close()
+                model.app.nearby.openQueue()
+            }
+            ActionIcon(Icons.Outlined.Save, "Enregistrer la file en playlist") { save = true }
+            TextAction("Fermer", onClick = close)
+        }
         if (items.size > 1)
             Text(
                 if (player.shuffleModeEnabled) "Déplacer un titre désactive la lecture aléatoire."
@@ -805,10 +853,10 @@ private fun QueueRow(item: Media, active: Boolean, modifier: Modifier, onRemove:
         Spacer(Modifier.width(6.dp))
         ItemText(
             item.title,
-            item.creator.ifBlank { item.source },
+            item.performer.ifBlank { item.source },
             Modifier.weight(1f).semantics { contentDescription = item.kind.label },
         )
-        if (onRemove != null) ActionIcon(Icons.Outlined.Close, "Retirer de la file", onClick = onRemove)
+        if (onRemove != null) ActionIcon(Icons.Outlined.Close, "Retirer de la file de lecture", onClick = onRemove)
         else Spacer(Modifier.size(48.dp))
     }
 }

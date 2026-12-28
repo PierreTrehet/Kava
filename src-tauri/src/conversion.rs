@@ -97,6 +97,7 @@ async fn run_conversion_job(
 // or raw FFmpeg arguments. One real video excludes attached cover art.
 #[derive(Debug, Default)]
 pub struct StreamSelection {
+    pub(crate) dropped: Option<Arc<crate::dropped::Picked>>,
     video: Option<u32>,
     audio: Vec<u32>,
     subtitles: Vec<(u32, &'static str)>,
@@ -119,6 +120,7 @@ pub fn validate_plan(
     let remux = plan.options.remux == Some(true);
     let video_settings = options.video_preset.is_some()
         || options.video_crf.is_some()
+        || options.video_bitrate.is_some()
         || options.max_height.is_some()
         || options.fps.is_some();
     let audio_settings = options.audio_bitrate.is_some()
@@ -194,6 +196,9 @@ pub fn validate_plan(
     if audio.is_empty() && plan.options.loudnorm == Some(true) {
         return Err("CONVERSION_CHANGED".into());
     }
+    if !valid_batch(plan, meta, video.is_some(), audio.len()) {
+        return Err("CONVERSION_CHANGED".into());
+    }
     let mut subtitles = Vec::new();
     if plan.options.copy_subs == Some(true) {
         for track in meta.streams.iter().filter(|s| s.kind == "subtitle") {
@@ -210,11 +215,70 @@ pub fn validate_plan(
         .cover_stream
         .filter(|_| video.is_none() && matches!(target.container.as_str(), "mp3" | "m4a" | "flac"));
     Ok(StreamSelection {
+        dropped: None,
         video,
         audio,
         subtitles,
         cover,
     })
+}
+
+// A batch is always a new copy. Recheck the budget against the current
+// streams and duration, including a file replaced after the preview.
+fn valid_batch(
+    plan: &ConversionPlan,
+    meta: &media::ProbeMeta,
+    picture: bool,
+    audio_tracks: usize,
+) -> bool {
+    let params = &plan.target.params;
+    let Some(batch) = plan.batch.as_ref() else {
+        return params.video_bitrate.is_none();
+    };
+    let profile = &batch.profile;
+    let target = match profile.format.as_str() {
+        "phone" if meta.kind == "video" => "mp4",
+        "phone" => "m4a",
+        "mp4" | "mp3" | "m4a" => &profile.format,
+        _ => return false,
+    };
+    if plan.out.overwrite
+        || plan.options.remux == Some(true)
+        || uuid::Uuid::parse_str(&batch.id).is_err()
+        || profile.name.encode_utf16().count() > 60
+        || profile.name.chars().any(char::is_control)
+        || plan.target.container != target
+        || !matches!(profile.height, 360 | 480 | 540 | 720 | 1080 | 1440 | 2160)
+        || !matches!(profile.audio_bitrate, 64 | 96 | 128 | 160 | 192 | 256 | 320)
+        || params.max_height.is_some_and(|h| h > profile.height)
+        || params.fps.is_some_and(|n| n > 30)
+        || params.audio_vbr_quality.is_some()
+        || audio_tracks > 1
+        || audio_tracks == 1
+            && !params.audio_bitrate.is_some_and(|n| {
+                matches!(n, 64 | 96 | 128 | 160 | 192 | 256 | 320) && n <= profile.audio_bitrate
+            })
+    {
+        return false;
+    }
+    let Some(limit) = profile.max_bytes else {
+        return params.video_bitrate.is_none();
+    };
+    let Some(duration) = meta.duration_sec.filter(|s| *s > 0) else {
+        return false;
+    };
+    if !(100_000..=100_000_000_000).contains(&limit)
+        || picture
+            && (plan.target.video_codec.as_deref() != Some("libx264")
+                || params.video_crf.is_some()
+                || !matches!(params.video_bitrate, Some(180..=80_000)))
+    {
+        return false;
+    }
+    // 1 kb/s = 125 bytes/s. Allow half a second for FFprobe rounding.
+    let rate = params.video_bitrate.unwrap_or(0) + params.audio_bitrate.unwrap_or(0);
+    let payload = u128::from(rate) * 125 * (2 * u128::from(duration) + 1);
+    payload <= 2 * (u128::from(limit) * 94 / 100 - 65_536)
 }
 
 fn publish_conversion(mut pending: TempPath, desired: &Path, overwrite: bool) -> Result<String> {
@@ -245,6 +309,9 @@ async fn encode_file(
     let plan: ConversionPlan =
         serde_json::from_str(&job.params_json).context("invalid conversion parameters")?;
     let source = Path::new(&job.source_path);
+    if let Some(file) = &selection.dropped {
+        anyhow::ensure!(file.intact(), "CONVERSION_CHANGED");
+    }
     let desired = Path::new(&job.desired_path);
     anyhow::ensure!(
         source.is_file() && !source.is_symlink(),
@@ -268,26 +335,74 @@ async fn encode_file(
         .tempfile_in(dir)?
         .into_temp_path();
 
-    let mut command = TokioCommand::new(ffmpeg_path);
-    configure_background_tokio_command(&mut command);
-    // -y applies only to the fresh staging file. Publish it on success.
-    command
-        .kill_on_drop(true)
-        .args([
-            "-y",
-            "-hide_banner",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-nostats",
-            "-progress",
-            "pipe:1",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-i",
-        ])
-        .arg(source);
-    build_conversion_command(&plan, selection, &mut command, &pending)?;
+    // Confine x264's stats and mbtree files to an empty per-job directory.
+    // Drop it on success, error and cancellation between either pass.
+    let stats = plan
+        .target
+        .params
+        .video_bitrate
+        .map(|_| {
+            tempfile::Builder::new()
+                .prefix(".kava-pass-")
+                .tempdir_in(dir)
+        })
+        .transpose()?;
+    let passes = if stats.is_some() { 2 } else { 1 };
+    for pass in 0..passes {
+        if !state.conversion_running(job_id) {
+            return Ok(());
+        }
+        let mut command = TokioCommand::new(ffmpeg_path);
+        configure_background_tokio_command(&mut command);
+        // -y applies only to the fresh staging file. Publish it on success.
+        command
+            .kill_on_drop(true)
+            .args([
+                "-y",
+                "-hide_banner",
+                "-nostdin",
+                "-loglevel",
+                "error",
+                "-nostats",
+                "-progress",
+                "pipe:1",
+                "-protocol_whitelist",
+                "file,pipe",
+                "-i",
+            ])
+            .arg(source);
+        if let Some(stats) = &stats {
+            command
+                .current_dir(stats.path())
+                .arg("-pass:v:0")
+                .arg((pass + 1).to_string())
+                .args(["-passlogfile:v:0", "video"]);
+        }
+        build_conversion_command(&plan, selection, &mut command, &pending, pass + 1 < passes)?;
+        run_pass(state, job, command, pass, passes, &notify).await?;
+    }
+    if !state.conversion_running(job_id) {
+        return Ok(());
+    }
+    let meta = tokio::fs::symlink_metadata(&pending).await?;
+    anyhow::ensure!(meta.is_file() && meta.len() > 0, "POSTPROCESSING_FAILED");
+    if let Some(updated) = state.finish_conversion(job_id, meta.len(), || {
+        publish_conversion(pending, desired, plan.out.overwrite)
+    })? {
+        notify(&updated);
+    }
+    Ok(())
+}
+
+async fn run_pass(
+    state: &AppState,
+    job: &ConversionJob,
+    mut command: TokioCommand,
+    pass: u8,
+    passes: u8,
+    notify: &impl Fn(&ConversionJob),
+) -> Result<()> {
+    let job_id = &job.id;
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     if !state.conversion_running(job_id) {
         return Ok(());
@@ -323,6 +438,8 @@ async fn encode_file(
             read = chunk.read_until(b'\n', &mut line), if reading => {
                 if read? == 0 { reading = false; continue; }
                 if let Some((percent, eta)) = progress.push(&String::from_utf8_lossy(&line), job.duration_sec) {
+                    let percent = (percent + f32::from(pass) * 100.) / f32::from(passes);
+                    let eta = if pass + 1 < passes { None } else { eta };
                     if let Some(updated) = state.update_conversion_progress(job_id, percent, eta)? {
                         notify(&updated);
                     }
@@ -342,13 +459,6 @@ async fn encode_file(
         }
         return Err(anyhow!("POSTPROCESSING_FAILED"));
     }
-    let meta = tokio::fs::symlink_metadata(&pending).await?;
-    anyhow::ensure!(meta.is_file() && meta.len() > 0, "POSTPROCESSING_FAILED");
-    if let Some(updated) = state.finish_conversion(job_id, meta.len(), || {
-        publish_conversion(pending, desired, plan.out.overwrite)
-    })? {
-        notify(&updated);
-    }
     Ok(())
 }
 
@@ -357,12 +467,15 @@ fn build_conversion_command(
     selection: &StreamSelection,
     command: &mut TokioCommand,
     output: &Path,
+    analysis_only: bool,
 ) -> Result<()> {
     if let Some(index) = selection.video {
         command.args(["-map", &format!("0:{index}")]);
     }
-    for index in &selection.audio {
-        command.args(["-map", &format!("0:{index}")]);
+    if !analysis_only {
+        for index in &selection.audio {
+            command.args(["-map", &format!("0:{index}")]);
+        }
     }
     if let Some(index) = selection.cover {
         command.args([
@@ -399,6 +512,9 @@ fn build_conversion_command(
             if let Some(crf) = plan.target.params.video_crf {
                 command.arg("-crf").arg(crf.to_string());
             }
+            if let Some(bitrate) = plan.target.params.video_bitrate {
+                command.arg("-b:v").arg(format!("{bitrate}k"));
+            }
             // Keep the aspect ratio, avoid upscaling and make odd source
             // dimensions encodable using widely supported 4:2:0 formats.
             let filter = if let Some(height) = plan.target.params.max_height {
@@ -409,6 +525,16 @@ fn build_conversion_command(
             command.args(["-vf", &filter]);
             if let Some(fps) = plan.target.params.fps {
                 command.arg("-r").arg(fps.to_string());
+            }
+            if analysis_only {
+                command.args([
+                    "-an",
+                    "-sn",
+                    "-f",
+                    "null",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                ]);
+                return Ok(());
             }
         } else if selection.cover.is_none() {
             command.arg("-vn");
@@ -453,6 +579,11 @@ fn build_conversion_command(
         "mp4" | "m4v" | "m4a" | "mov"
     ) {
         command.args(["-movflags", "+faststart"]);
+        // The automatic movie clock can overflow the QuickTime chapter
+        // track with 44.1 kHz audio and mov_text. Preserve per-stream clocks.
+        if plan.options.copy_chapters == Some(true) {
+            command.args(["-movie_timescale", "1000"]);
+        }
     }
 
     command.args([
@@ -522,6 +653,34 @@ mod tests {
     use super::*;
     use crate::db::Database;
     use std::fs;
+
+    #[test]
+    fn use_a_millisecond_movie_clock_only_when_copying_mov_chapters() -> Result<()> {
+        for container in ["mp4", "m4v", "m4a", "mov", "mkv", "webm", "mp3"] {
+            for copy in [true, false] {
+                let plan = serde_json::from_value(serde_json::json!({
+                    "sourcePath":"original.mkv", "target":{"container": container, "params":{}},
+                    "options":{"copyChapters":copy}, "out":{"dir":"output","template":"result"}
+                }))?;
+                let mut command = TokioCommand::new("ffmpeg");
+                build_conversion_command(
+                    &plan,
+                    &StreamSelection::default(),
+                    &mut command,
+                    Path::new("result"),
+                    false,
+                )?;
+                let args: Vec<_> = command.as_std().get_args().collect();
+                let clock = args.windows(2).find(|pair| pair[0] == "-movie_timescale");
+                if copy && matches!(container, "mp4" | "m4v" | "m4a" | "mov") {
+                    assert_eq!(clock.unwrap()[1], "1000");
+                } else {
+                    assert!(clock.is_none());
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn ffmpeg_progress_handles_units_and_never_announces_a_finished_file() {

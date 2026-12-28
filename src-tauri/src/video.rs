@@ -18,15 +18,15 @@ use tokio::{
 use uuid::Uuid;
 
 use crate::{
-    commands::{allow_local_path, checked_media_path},
+    commands::allow_local_path,
     media::{self, BinaryKind, ProbeStream},
     path_utils::normalize_path,
     process::{bounded_output, configure_background_tokio_command},
     state::AppState,
 };
 
-fn local_video(state: &AppState, path: &str) -> Result<PathBuf, String> {
-    let checked = checked_media_path(state, Path::new(path))?;
+fn local_video(app: &AppHandle, state: &AppState, path: &str) -> Result<PathBuf, String> {
+    let checked = crate::dropped::playback_path(app, state, Path::new(path))?;
     if !checked
         .extension()
         .and_then(|ext| ext.to_str())
@@ -43,6 +43,8 @@ pub struct VideoInfo {
     path: String,
     duration_sec: Option<u64>,
     streams: Vec<ProbeStream>,
+    chapters: Vec<media::Chapter>,
+    gain: media::ReplayGain,
 }
 
 #[tauri::command]
@@ -51,7 +53,7 @@ pub async fn video_prepare(
     state: State<'_, AppState>,
     path: String,
 ) -> Result<VideoInfo, String> {
-    let file = local_video(&state, &path)?;
+    let file = local_video(&app, &state, &path)?;
     let path = normalize_path(&file);
     allow_local_path(&app, &path);
     // A missing probe should not prevent playback of a natively supported file.
@@ -62,6 +64,14 @@ pub async fn video_prepare(
     Ok(VideoInfo {
         path,
         duration_sec: info.as_ref().and_then(|meta| meta.duration_sec),
+        chapters: info
+            .as_ref()
+            .map(|meta| meta.chapters.clone())
+            .unwrap_or_default(),
+        gain: info
+            .as_ref()
+            .map(|meta| meta.gain.clone())
+            .unwrap_or_default(),
         streams: info.map(|meta| meta.streams).unwrap_or_default(),
     })
 }
@@ -73,7 +83,7 @@ pub async fn video_captions(
     path: String,
     track: u32,
 ) -> Result<String, String> {
-    let file = local_video(&state, &path)?;
+    let file = local_video(&app, &state, &path)?;
     let ffmpeg = media::binary_path(&app, BinaryKind::Ffmpeg).ok_or("FFMPEG_MISSING")?;
     extract_captions(&ffmpeg, &file, track)
         .await
@@ -233,7 +243,7 @@ pub async fn video_stream_open(
     start: f64,
     audio: u32,
 ) -> Result<String, String> {
-    let file = local_video(&state, &path)?;
+    let file = local_video(&app, &state, &path)?;
     let ffmpeg = media::binary_path(&app, BinaryKind::Ffmpeg).ok_or("FFMPEG_MISSING")?;
     let pipe = Pipe::open(&ffmpeg, &file, start, audio).map_err(|err| err.to_string())?;
     Ok(session.start(pipe))

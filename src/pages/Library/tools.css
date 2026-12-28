@@ -1,0 +1,209 @@
+.tools-body {
+  border: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.tools-body
+  :is(input, textarea, select):not(
+    [type='checkbox'],
+    [type='radio'],
+    [type='range'],
+    [type='color']
+  ) {
+  font: inherit;
+  border: 1px solid var(--control-border);
+  background: var(--sheet, #fffdf7);
+  color: inherit;
+  min-height: 39px;
+  border-radius: 10px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 11px;
+}
+.tools-body input:focus-visible,
+.tools-body textarea:focus-visible,
+.tools-body select:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.tools-body :is(input, select, textarea):disabled {
+  opacity: 0.72;
+}
+.tools-body textarea {
+  resize: vertical;
+  min-height: 88px;
+}
+.tools-body label:has(> input[type='checkbox']),
+.tools-body label:has(> input[type='radio']) {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  cursor: pointer;
+}
+.tools-body label:has(> input:not([type='checkbox'], [type='radio'])),
+.tools-body label:has(> textarea),
+.tools-body label:has(> select) {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  align-content: start;
+}
+.tools-body input[type='checkbox'] {
+  flex: none;
+}
+.tools-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  align-self: flex-start;
+}
+.tools-tabs .k-choice {
+  border: 1px solid var(--control-border);
+  min-height: 36px;
+  border-radius: 22px;
+  font-weight: 650;
+}
+.tools-tabs .k-choice[aria-pressed='true'] {
+  border-color: transparent;
+}
+.tools-body .tools-tabs + * {
+  margin-top: 2px;
+}
+.tools-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.tools-item .tools-art {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+.tools-art > * {
+  width: 100%;
+  height: 100%;
+}
+.tools-item strong {
+  font-size: 1.05em;
+  line-height: 1.3;
+}
+.tools-item .k-muted {
+  font-size: 0.91em;
+  margin-top: 4px;
+}
+.tools-box,
+.tools-confirm,
+.tools-error {
+  background: var(--soft);
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  padding: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tools-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.tools-confirm,
+.tools-error {
+  background: #fff3e1;
+  color: #6d3216;
+  border-color: #eeccb0;
+}
+.tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.tools-twos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  min-width: 0;
+}
+.tools-record {
+  display: grid;
+  grid-template-columns: minmax(84px, auto) minmax(0, 1fr);
+  gap: 11px 20px;
+  font-size: 0.94em;
+}
+.tools-record dt {
+  color: var(--muted);
+  font-weight: 650;
+}
+.tools-record dd {
+  overflow-wrap: anywhere;
+}
+.tools-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(45vh, 440px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  padding: 4px;
+}
+.tools-list > * {
+  padding: 9px 4px;
+}
+.tools-list > * + * {
+  border-top: 1px solid var(--rule);
+}
+.tools-list button {
+  display: flex;
+  align-items: center;
+  text-align: start;
+  gap: 10px;
+}
+.tools-list button:not(.k-button, .k-icon):hover {
+  background: var(--soft);
+}
+.tools-body .tools-list button[aria-pressed='true'] {
+  color: #134b40;
+  background: #e3f0de;
+}
+.tools-body summary {
+  cursor: pointer;
+  font-weight: 650;
+}
+.tools-body details[open] summary {
+  margin-bottom: 11px;
+}
+.tools-body .k-line {
+  flex-wrap: wrap;
+}
+.tools-body .k-button {
+  white-space: normal;
+  height: auto;
+  min-height: 37px;
+}
+.tools-body progress {
+  width: 100%;
+  accent-color: var(--ink);
+}
+@media (max-width: 520px) {
+  .tools-record {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .tools-record dt:not(:first-child) {
+    margin-top: 7px;
+  }
+  .tools-item .tools-art {
+    width: 48px;
+    height: 48px;
+  }
+}

@@ -1,6 +1,10 @@
+import { showDesk } from '@/store/deskStore';
+import { openNearby } from '@/components/nearby/open';
+import { Smartphone } from 'lucide-react';
 import {
   useDeferredValue,
   useLayoutEffect,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -123,9 +127,10 @@ export function CollectionHeader({
   const { t } = useTranslation();
   const go = useLibraryNavigation((s) => s.go);
   const folder = 'path' in entry;
-  const back = t(
-    folder ? 'library.filters.folder.all' : 'library.filters.playlist.all'
-  );
+  const results = useLibraryNavigation((s) => s.results);
+  const back = results
+    ? t('desk.backToResults')
+    : t(folder ? 'library.filters.folder.all' : 'library.filters.playlist.all');
   return (
     <div className="k-line collection-header">
       {!folder && <CollectionCover entry={first} />}
@@ -133,7 +138,11 @@ export function CollectionHeader({
         <button
           type="button"
           className="flex items-center gap-1 font-extrabold text-emerald hover:underline"
-          onClick={() => go({ type: folder ? 'folders' : 'playlists' })}
+          onClick={() =>
+            results
+              ? showDesk('Rechercher', { query: results.query, results })
+              : go({ type: folder ? 'folders' : 'playlists' })
+          }
         >
           <ChevronLeft size={18} />
           {back}
@@ -158,6 +167,17 @@ export function CollectionHeader({
                 .join(' · ')}
         </p>
       </div>
+      {!folder && (
+        <button
+          type="button"
+          className="k-icon"
+          title={t('desk.sendPlaylist')}
+          aria-label={t('desk.sendPlaylist')}
+          onClick={() => openNearby({ playlistIds: [entry.id] })}
+        >
+          <Smartphone />
+        </button>
+      )}
       {onCurrent && (
         <button
           className="k-icon"
@@ -201,6 +221,11 @@ export function usePlaylistBrowse() {
     scope: 'all'
   });
   const [pins, setPins] = useState(readPins);
+  useEffect(() => {
+    const reload = () => setPins(readPins());
+    window.addEventListener('kava:pins', reload);
+    return () => window.removeEventListener('kava:pins', reload);
+  }, []);
   const topRef = useRef(0);
   return {
     filters,

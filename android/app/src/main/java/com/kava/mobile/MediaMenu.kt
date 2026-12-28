@@ -54,13 +54,22 @@ private enum class Action {
     MOVE,
     CANCEL,
     ERASE,
+    CARD,
+    REMOVE_COPY,
+    FORGET,
+    SOURCE,
+    REPAIR,
+    EDIT,
+    RELINK,
+    CLIP,
 }
 
 @Composable
 fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: List<Member>) {
     val context = LocalContext.current
     val close = { model.menu = null }
-    var action by rememberSaveable(media.id) { mutableStateOf(Action.MENU) }
+    var action by rememberSaveable(media.id) { mutableStateOf(if (model.showPlaylistChoices) Action.LISTS else Action.MENU) }
+    LaunchedEffect(media.id) { model.showPlaylistChoices = false }
     when (action) {
         Action.MENU ->
             KavaSheet(close) {
@@ -73,7 +82,7 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                         Spacer(Modifier.width(12.dp))
                         ItemText(media.title, media.detail, Modifier.weight(1f))
                     }
-                    if (media.ready) {
+                    if (media.availableLocally) {
                         val location =
                             if (media.imported) media.folder
                             else mediaPath(media.kind, media.folder)
@@ -88,19 +97,38 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                             Text(fileSize(media.size), style = type(12), color = Muted)
                     } else if (media.error.isNotEmpty()) {
                         Text(media.error, style = type(13), color = Danger)
+                        if (media.phase == Phase.ERROR) ErrorActions(model, "Transfert", media.error)
                     }
                     HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = Rule)
-                    if (media.ready) {
-                        SheetAction(Icons.Outlined.PlayCircle, "Lire maintenant") {
+                    if (media.inLibrary) {
+                        if (media.uri != null && media.ready && media.missing)
+                            SheetAction(Icons.Outlined.Link, "Relier le fichier", "Comparer la copie retrouvée") {
+                                action = Action.RELINK
+                            }
+                        SheetAction(Icons.Outlined.EditNote, "Modifier la fiche", "Titre, artiste, couverture et étiquettes") {
+                            action = Action.EDIT
+                        }
+                        SheetAction(Icons.Outlined.Info, "Origine et détails", if (media.onlineOnly) "En ligne" else media.source) {
+                            action = Action.SOURCE
+                        }
+                        if (media.onlineOnly && media.ready) {
+                            val notify = rememberNotificationRequest()
+                            SheetAction(Icons.Outlined.DownloadForOffline, "Conserver hors connexion", mediaPath(media.kind, media.folder)) {
+                                notify()
+                                close()
+                                model.keepOffline(media.id)
+                            }
+                        }
+                        if (media.playable) SheetAction(Icons.Outlined.PlayCircle, "Lire maintenant") {
                             close()
                             model.playFromLibrary(media)
                         }
-                        if (model.player?.currentMediaItem?.mediaId != media.id) {
+                        if (media.playable && model.player?.currentMediaItem?.mediaId != media.id) {
                             SheetAction(Icons.Outlined.QueuePlayNext, "Lire ensuite") {
                                 close()
                                 model.enqueuePlayback(media, next = true)
                             }
-                            SheetAction(Icons.Outlined.AddToQueue, "Ajouter à la file") {
+                            SheetAction(Icons.Outlined.AddToQueue, "Ajouter à la file de lecture") {
                                 close()
                                 model.enqueuePlayback(media, next = false)
                             }
@@ -113,34 +141,75 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                             model.favorite(media)
                             close()
                         }
+                        SheetAction(Icons.Outlined.CheckCircleOutline,
+                            if (media.finished) "Marqué comme terminé" else "Marquer terminé") {
+                            close()
+                            model.finish(media, true)
+                        }
+                        SheetAction(Icons.Outlined.Replay, "Repartir du début") {
+                            close()
+                            model.finish(media, false)
+                        }
+                        if (media.position > 0 || media.resumeHidden) SheetAction(Icons.Outlined.VisibilityOff,
+                            if (media.resumeHidden) "Afficher dans Reprendre" else "Masquer de Reprendre", "Conserver la position") {
+                            close()
+                            model.hideResume(media)
+                        }
                         SheetAction(
                             Icons.AutoMirrored.Outlined.PlaylistAdd,
                             "Gérer les playlists",
                         ) {
                             action = Action.LISTS
                         }
-                        if (!media.imported)
+                        if (!media.imported && media.availableLocally)
                             SheetAction(
                                 Icons.AutoMirrored.Outlined.DriveFileMove,
                                 "Déplacer le fichier",
                             ) {
                                 action = Action.MOVE
                             }
-                        SheetAction(Icons.Outlined.Share, "Partager le fichier") {
+                        if (media.availableLocally || media.onlineOnly)
+                            SheetAction(Icons.Outlined.Devices, "Envoyer au PC") {
+                                close()
+                                model.app.nearby.open(listOf(media))
+                            }
+                        if (media.availableLocally) SheetAction(Icons.Outlined.ContentCut, "Partager une copie", "Choisir un extrait court ou allégé") {
+                            action = Action.CLIP
+                        }
+                        if (media.availableLocally) SheetAction(Icons.Outlined.Share, "Partager le fichier") {
                             close()
                             openMedia(context, media, true, model)
                         }
-                        SheetAction(Icons.AutoMirrored.Outlined.OpenInNew, "Ouvrir avec…") {
+                        if (media.availableLocally) SheetAction(Icons.AutoMirrored.Outlined.OpenInNew, "Ouvrir avec…") {
                             close()
                             openMedia(context, media, false, model)
                         }
-                    } else if (media.phase != Phase.SAVING) {
+                    }
+                    if (!media.ready && media.phase != Phase.SAVING) {
                         if (
-                            media.progressive && model.player?.currentMediaItem?.mediaId != media.id
+                            !media.savedLink && media.progressive && model.player?.currentMediaItem?.mediaId != media.id
                         ) {
                             SheetAction(Icons.Outlined.PlayCircle, "Lire maintenant") {
                                 close()
                                 model.watchTransfer(media)
+                            }
+                        }
+                        if (media.phase == Phase.QUEUED || media.phase == Phase.PAUSED && media.scheduled) {
+                            SheetAction(Icons.Outlined.VerticalAlignTop, "En priorité", "Au prochain transfert disponible") {
+                                close()
+                                model.action { model.transfers.move(media.id) }
+                            }
+                            Row {
+                                TextAction("Monter", Icons.Outlined.ArrowUpward) {
+                                    model.action { model.transfers.move(media.id, -1) }
+                                }
+                                TextAction("Descendre", Icons.Outlined.ArrowDownward) {
+                                    model.action { model.transfers.move(media.id, 1) }
+                                }
+                            }
+                            if (media.phase == Phase.PAUSED) SheetAction(Icons.Outlined.EventBusy, "Ne plus reprendre automatiquement") {
+                                close()
+                                model.action { model.app.catalog.unschedule(media.id) }
                             }
                         }
                         if (media.active)
@@ -156,26 +225,48 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                                 close()
                                 model.action { model.transfers.resume(listOf(media.id)) }
                             }
+                        if (media.phase in setOf(Phase.ERROR, Phase.PAUSED))
+                            SheetAction(Icons.Outlined.Tune, "Réessayer avec une autre qualité",
+                                "Conserver le dossier et les playlists") {
+                                close()
+                                model.retryWithQuality(media)
+                            }
                         SheetAction(Icons.Outlined.Link, "Analyser à nouveau") {
                             close()
                             model.shared(media.url, refresh = true)
                         }
                     }
-                    if (media.url.isNotEmpty())
+                    val stable = remember(media.url) { Links.stable(media.url) }
+                    if (stable != null)
                         SheetAction(Icons.Outlined.ContentCopy, "Copier le lien source") {
                             context
                                 .getSystemService(ClipboardManager::class.java)
-                                ?.setPrimaryClip(ClipData.newPlainText("Kava", media.url))
+                                ?.setPrimaryClip(ClipData.newPlainText("Kava", stable))
                             close()
                         }
-                    if (media.ready) {
-                        SheetAction(
-                            Icons.Outlined.DeleteOutline,
-                            "Supprimer le fichier",
-                            color = Danger,
-                        ) {
-                            action = Action.ERASE
+                    if (!media.imported && (media.ready || media.savedLink && media.phase == Phase.ERROR)) {
+                        SheetAction(Icons.Outlined.Edit, if (stable != null) "Réparer le lien" else "Associer un lien") {
+                            action = Action.REPAIR
                         }
+                    }
+                    if (media.ready) {
+                        if (media.availableLocally && stable != null) {
+                            SheetAction(Icons.Outlined.LinkOff, "Oublier le lien", "Conserver la copie locale") {
+                                action = Action.FORGET
+                            }
+                            if (!media.imported && media.savedLink)
+                                SheetAction(Icons.Outlined.CloudQueue, "Retirer la copie locale",
+                                    "Garder la fiche en ligne", Danger) { action = Action.REMOVE_COPY }
+                        }
+                        SheetAction(Icons.Outlined.RemoveCircleOutline, "Retirer la fiche",
+                            if (media.uri != null) "Garder le fichier et retirer le classement" else "Retirer le lien et son classement",
+                            Danger) { action = Action.CARD }
+                        if (media.availableLocally)
+                            SheetAction(
+                                Icons.Outlined.DeleteOutline,
+                                "Supprimer le fichier",
+                                color = Danger,
+                            ) { action = Action.ERASE }
                     } else if (media.phase != Phase.SAVING) {
                         SheetAction(Icons.Outlined.Cancel, "Annuler le transfert", color = Danger) {
                             action = Action.CANCEL
@@ -183,6 +274,7 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                     }
                 }
             }
+        Action.CLIP -> ClipSheet(model, media, null, close)
         Action.LISTS ->
             KavaSheet(close) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -190,7 +282,7 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                     SheetAction(Icons.Outlined.Add, "Nouvelle playlist") {
                         action = Action.NEW_LIST
                     }
-                    lists.forEach { list ->
+                    lists.filter { it.rule.isBlank() }.forEach { list ->
                         val present =
                             members.any { it.playlistId == list.id && it.mediaId == media.id }
                         SheetAction(
@@ -232,6 +324,18 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                 close()
                 model.cancelTransfer(media)
             }
+        Action.EDIT -> MetadataEditor(model, listOf(media), close)
+        Action.RELINK -> RelinkDocument(model, media, close)
+        Action.SOURCE -> SourceDetails(model, media, lists, members) { action = Action.MENU }
+        Action.REPAIR -> RepairLink(model, media, close)
+        Action.FORGET -> Confirm("Oublier le lien ?", "La copie, les favoris et les playlists seront conservés. Le lien ne pourra plus être réutilisé.",
+            "Oublier", close) { model.replaceLink(media, null); close() }
+        Action.REMOVE_COPY -> Confirm("Retirer la copie locale ?",
+            "Le fichier sera supprimé du téléphone. Si le lien expire, ce titre deviendra inaccessible. Les playlists et la reprise seront conservées.",
+            "Retirer la copie", close) { model.removeOfflineCopy(media); close() }
+        Action.CARD -> Confirm("Retirer la fiche ?",
+            "Le titre quittera ta bibliothèque et toutes ses playlists. Ses repères et sa reprise seront perdus. Les fichiers locaux restent en place.",
+            "Retirer", close) { model.forgetCard(media); close() }
         Action.ERASE -> DeleteMedia(model, remember(media.id) { media }, close)
     }
 }

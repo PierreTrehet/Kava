@@ -20,7 +20,7 @@ private fun String.words() = searchKey().trim().split(spaces).filter { it.isNotE
 
 private fun Media.matches(words: List<String>): Boolean {
     if (words.isEmpty()) return true
-    val key = "$title $creator $fileName".searchKey()
+    val key = searchableText()
     return words.all(key::contains)
 }
 
@@ -31,7 +31,7 @@ internal fun countLabel(count: Int, one: String, many: String = one + "s") =
 internal class PlaylistSummary(val list: Playlist, val entries: List<Media>, val missing: Int) {
     val nameKey = list.name.trim().searchKey()
     val initial = nameKey.firstOrNull()?.takeIf { it in 'a'..'z' }?.uppercaseChar() ?: '#'
-    val playable = entries.filter { it.ready && it.uri != null }
+    val playable = entries.filter { it.playable }
     val seconds = playable.sumOf { it.seconds.coerceAtLeast(0) }
     val size = entries.size + missing
     private val audio = entries.count { it.kind == Kind.AUDIO }
@@ -133,7 +133,7 @@ internal class TrackResults(
     val total: Int,
     val canReorder: Boolean,
 ) {
-    val playable = visible.filter { it.ready && it.uri != null }
+    val playable = visible.filter { it.playable }
     val seconds = playable.sumOf { it.seconds.coerceAtLeast(0) }
     val video
         get() = total - audio

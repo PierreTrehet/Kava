@@ -4,15 +4,25 @@ import type { ConversionProbeStream } from '@/lib/ipc';
 export type VideoInfo = {
   path: string;
   durationSec?: number;
-  streams: Array<ConversionProbeStream & { label?: string }>;
+  streams: Array<ConversionProbeStream & { label?: string; language?: string }>;
+  chapters?: import('@/lib/playbackTools').Chapter[];
+  gain?: import('@/lib/playbackTools').ReplayGain;
 };
 
 export function shouldAdapt(info: VideoInfo) {
   const audio = info.streams.find((track) => track.kind === 'audio');
   const video = info.streams.find((track) => track.kind === 'video');
   // A partly supported container can show a picture without its audio track.
-  if (audio?.codec && !['aac', 'opus', 'vorbis', 'mp3', 'flac'].includes(audio.codec)) return true;
-  if (video?.codec && !['h264', 'vp8', 'vp9', 'av1', 'hevc'].includes(video.codec)) return true;
+  if (
+    audio?.codec &&
+    !['aac', 'opus', 'vorbis', 'mp3', 'flac'].includes(audio.codec)
+  )
+    return true;
+  if (
+    video?.codec &&
+    !['h264', 'vp8', 'vp9', 'av1', 'hevc'].includes(video.codec)
+  )
+    return true;
   return /\.(avi|flv|wmv|ts|mpg|mpeg|3gp|ogv)$/i.test(info.path);
 }
 
@@ -50,7 +60,9 @@ export async function attachStream(
   signal: AbortSignal
 ) {
   const hasAudio = info.streams.some((track) => track.kind === 'audio');
-  const mime = hasAudio ? 'video/mp4; codecs="avc1.640028, mp4a.40.2"' : 'video/mp4; codecs="avc1.640028"';
+  const mime = hasAudio
+    ? 'video/mp4; codecs="avc1.640028, mp4a.40.2"'
+    : 'video/mp4; codecs="avc1.640028"';
   if (typeof MediaSource === 'undefined' || !MediaSource.isTypeSupported(mime))
     throw new Error('MSE_UNAVAILABLE');
   const media = new MediaSource();
@@ -70,7 +82,11 @@ export async function attachStream(
     await opened;
     if (signal.aborted) return;
     const buffer = media.addSourceBuffer(mime);
-    id = await invoke<string>('video_stream_open', { path: info.path, start, audio });
+    id = await invoke<string>('video_stream_open', {
+      path: info.path,
+      start,
+      audio
+    });
     if (signal.aborted) return;
     while (!signal.aborted && media.readyState === 'open') {
       const ranges = buffer.buffered;
@@ -80,7 +96,10 @@ export async function attachStream(
         buffer.remove(0, time - 12);
         await eventOnce(buffer, 'updateend', signal);
       }
-      if (ranges.length && ranges.end(ranges.length - 1) > time + (element.paused ? 5 : 24)) {
+      if (
+        ranges.length &&
+        ranges.end(ranges.length - 1) > time + (element.paused ? 5 : 24)
+      ) {
         await delay(200);
         continue;
       }

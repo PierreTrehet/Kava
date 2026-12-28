@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "File yang diletakkan",
+    "hover": "Letakkan file di sini",
+    "play": "Putar tanpa mengimpor",
+    "copy": "Tambahkan ke koleksi",
+    "copyHint": "File baru disalin ke folder Kava. File asli tetap di tempatnya.",
+    "copied": "Salinan ditambahkan",
+    "known": "Sudah ada di koleksi",
+    "many": "Letakkan maksimal 200 file sekali waktu.",
+    "truncated": "Hanya sebagian folder yang diperiksa. Letakkan file lainnya secara terpisah.",
+    "skipped": "File dilewati",
+    "unavailable": "Tidak tersedia atau kedaluwarsa. Letakkan kembali file lokal.",
+    "changed": "Pilihan atau tujuan berubah. Letakkan kembali file.",
+    "unknown": "Ruang kosong tidak diketahui. Periksa folder tujuan."
+  },
+  "chrome": {
+    "link": "Hubungkan",
+    "test": "Uji",
+    "folder": "Folder ekstensi",
+    "unlink": "Putuskan",
+    "cancel": "Batal",
+    "package": "Paket bawaan",
+    "busy": "Memeriksa…",
+    "help": "Hubungkan instalasi ini ke panel Chrome. Hanya tab yang dipilih yang diperiksa.",
+    "host": "Konektor tidak ditemukan. Pilih Hubungkan di PC ini.",
+    "other": "Instalasi lain sudah terdaftar. Tutup sebelum menghubungkan instalasi ini.",
+    "absent": "Panel tidak terdeteksi. Muat ekstensi lalu klik Kava di tab web.",
+    "legacy": "Versi berbeda. Muat ulang panel bawaan instalasi ini.",
+    "engine": "Mesin transfer tidak lengkap. Periksa alat di Pemeliharaan.",
+    "ready": "Chrome terhubung ke instalasi Kava ini.",
+    "offline": "Konektor tidak merespons. Tutup salinan Kava sebelumnya lalu coba lagi.",
+    "error": "Tindakan gagal. Periksa folder dan instalasi yang terdaftar.",
+    "confirm": "Putuskan salinan ini dan pulihkan yang sebelumnya jika tersedia?",
+    "install": "Di chrome://extensions, aktifkan mode developer dan muat folder ekstensi yang diekstrak. Sematkan Kava lalu uji koneksi.",
+    "update": "Setelah memperbarui Kava, pilih Hubungkan lalu muat ulang ekstensi. Mesin diperbarui secara terpisah."
+  },
   "instagram": {
     "accounts": "Akun terhubung",
     "login": "Masuk ke Instagram",
@@ -36,19 +72,19 @@
     "paused": "Dijeda"
   },
   "manager": {
-    "parallel": "Unduhan bersamaan",
+    "parallel": "Transfer bersamaan",
     "preferred": "Format pilihan",
     "original": "Audio asli",
     "batch": "Tambahkan beberapa tautan",
     "batchHint": "Satu tautan per baris, hingga 50 media tunggal. Gunakan kolom utama untuk daftar putar.",
     "links": "Tautan baru",
     "skipped": "Baris dilewati",
-    "add": "Tambahkan ke antrean",
+    "add": "Tambahkan ke transfer",
     "pauseAll": "Jeda semua",
     "resumeAll": "Lanjutkan semua",
     "retryAll": "Coba lagi yang gagal",
     "openFolder": "Buka folder",
-    "queueSearch": "Cari di antrean",
+    "queueSearch": "Cari transfer",
     "noResult": "Tidak ada hasil dengan filter ini",
     "clear": "Atur ulang",
     "sort": "Urutkan menurut",
@@ -69,7 +105,7 @@
     "chooseFiles": "Tampilkan berkas",
     "waiting": "Menunggu",
     "active": "Aktif",
-    "removeQueue": "Hapus dari antrean",
+    "removeQueue": "Hapus dari transfer",
     "paste": "Tempel",
     "trashTitle": "Pindahkan ke tempat sampah?",
     "trashInfo": "Berkas ini akan dihapus dari pustaka dan dipindahkan ke tempat sampah.",
@@ -119,7 +155,7 @@
     "allSources": "Semua sumber",
     "moveUp": "Naikkan",
     "moveDown": "Turunkan",
-    "removeUpcoming": "Hapus dari antrean",
+    "removeUpcoming": "Hapus dari antrean putar",
     "emptyNext": "Tidak ada lagu berikutnya",
     "playQueue": "Antrean putar",
     "showPanel": "Tampilkan panel pemutar",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "Unduhan",
-        "description": "Analisis & antrean"
+        "label": "Transfer",
+        "description": "Analisis tautan dan pantau transfer"
       },
       "library": {
         "label": "Perpustakaan",
@@ -237,7 +273,7 @@
     "loading": "Memuat preferensi…",
     "sections": {
       "navigation": "Bagian pengaturan",
-      "downloads": "Unduhan",
+      "downloads": "Transfer",
       "license": "Akun dan lisensi",
       "language": "Bahasa",
       "system": "Sistem dan diagnostik"
@@ -251,7 +287,7 @@
       "loadFailed": "Tidak dapat memuat preferensi"
     },
     "downloads": {
-      "title": "Unduhan",
+      "title": "Transfer",
       "description": "Pilih kualitas default dan folder untuk unduhan Anda.",
       "defaultQualityLabel": "Kualitas default",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "Sumber menolak aliran (403). Coba lagi nanti atau perbarui yt-dlp.",
+      "SOURCE_CHANGED": "Kava tidak dapat mengenali media ini dengan pasti. Periksa halaman dan pilih lagi judulnya.",
       "FORMAT_UNAVAILABLE": "Format tidak tersedia. Analisis ulang tautan.",
       "AUDIO_UNAVAILABLE": "Audio tidak tersedia.",
       "FFMPEG_BLOCKED": "FFmpeg gagal dimulai. Periksa FFmpeg dan FFprobe di Pengaturan.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "Unduhan",
+      "title": "Transfer",
       "empty": "Belum ada unduhan.",
       "loading": "Memperbarui…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "Dijeda"
       },
       "noActions": "—",
-      "heading": "Antrean",
+      "heading": "Aktivitas transfer",
       "filters": {
         "all": "Semua",
         "active": "Aktif",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Tidak bisa membuat folder",
       "folderAssociationSuccess": "Terkait dengan folder {{name}}",
       "folderDissociated": "Folder dilepas",
-      "alreadyQueued": "Unduhan sudah ada di antrean atau sedang berjalan.",
+      "alreadyQueued": "Transfer ini sudah aktif atau sedang menunggu.",
       "recentlyAdded": "Unduhan sudah ditambahkan baru-baru ini.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Playlist ditambahkan ({{count}} item)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Kelola",
-      "title": "Unduhan",
+      "title": "Transfer",
       "supportButton": "Platform yang didukung",
       "mode": {
         "badge": "Mode unduhan",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "Dalam antrean",
+        "queued": "Menunggu",
         "analyzing": "Menganalisis",
         "ready": "Siap",
         "downloading": "Mengunduh",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "Berikutnya",
+      "upNextTitle": "Antrean putar",
       "upNextEmpty": "Track berikutnya dalam antrean akan muncul di sini."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Profil dan target ukuran",
+      "convert": "Konversi sekaligus",
+      "phone": "Untuk ponsel",
+      "audio": "Audio saja",
+      "saved": "Profil tersimpan",
+      "phoneHint": "MP4 atau M4A",
+      "track": "Trek audio bawaan, hingga dua saluran.",
+      "limit": "Ukuran maksimal per file",
+      "size": "Ukuran dalam MB",
+      "invalid": "Pilih nilai antara 0,1 dan 100.000 MB.",
+      "margin": "Cadangan 6% dan 64 KiB. Target lebih kecil mengurangi bitrate atau resolusi. Video diproses dua kali. Ukuran akhir dapat melebihi target.",
+      "custom": "Sesuaikan profil",
+      "name": "Nama profil",
+      "local": "Salinan lokal diperlukan.",
+      "noVideo": "Profil ini memerlukan trek video.",
+      "unreadable": "Tidak dapat dibaca. Periksa file dan coba lagi.",
+      "duration": "Durasi tidak diketahui. Hapus batas ukuran.",
+      "tooSmall": "Target terlalu kecil untuk durasi ini. Naikkan atau pilih audio saja.",
+      "duplicate": "Sudah ada di grup ini.",
+      "exceeded": "Ukuran melebihi target. Periksa sebelum membagikan.",
+      "remove": "Hapus dari grup",
+      "expired": "Letakkan kembali file untuk mencoba lagi."
+    },
     "dialog": {
       "title": "Konversi media",
       "subtitle": "Pilih format keluaran untuk {{title}}.",
@@ -1233,7 +1294,7 @@
     "canResume": "Dapat dilanjutkan",
     "folder": "Folder",
     "details": "Detail transfer",
-    "active": "Unduhan aktif",
+    "active": "Transfer aktif",
     "choose": "Pilih format",
     "downloadAs": "Unduh sebagai {{format}}",
     "playlistLink": "Tautan daftar putar",

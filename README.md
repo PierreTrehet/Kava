@@ -13,15 +13,26 @@
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk">Download Kava 0.4.11 for Android (ARM64)</a></strong>
   · <a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk">Universal APK</a>
   · <a href="https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11">Release notes</a>
-  · <a href="docs/android.md">Android guide (French)</a>
+  · <a href="https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/android.md">Android guide (French)</a>
 </p>
 
 <p align="center">
   <strong><a href="https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip">Download Kava for Chrome 1.1.1 (ZIP)</a></strong>
-  · <a href="docs/chrome.md">Windows setup (French)</a>
+  · <a href="https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/chrome.md">Windows setup (French)</a>
 </p>
 
 ![Kava Library showing videos to resume, recently added media, playlists, folders, and the audio player](docs/images/en/library.png)
+
+## Local development version
+
+The source tree targets **Kava 0.5.0** on Windows and Android, with **Kava for Chrome 1.2.0** on Windows. The download links above still refer to the published 0.4.11 release.
+
+- [Save links, play online and keep offline copies](docs/ecosysteme.md). Playlists, favorites and bookmarks belong to the same library item as its file.
+- [Pair by QR code and choose what to share over Wi-Fi](docs/appareils.md). Access starts empty. You can share selected playlists, transfer files and continue playback on the other device.
+- [Choose a TV from the Android player](docs/cast.md). Google Cast requires a compatible receiver, a private network and a format the receiver can play.
+- [Connect the Chrome panel from Settings](docs/chrome.md). The panel can inspect players in the active tab on request. Access restrictions, expired URLs and protected content still apply.
+
+The guides linked above describe the development version in French. See [Windows packaging and migration](docs/windows-packaging.md) before upgrading a test installation.
 
 ## Installation
 
@@ -43,7 +54,7 @@ Both installers include **yt-dlp, FFmpeg, FFprobe, and mpv**. Kava also requires
 
 ### Chrome extension for Windows
 
-[Download the ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) and extract it to a permanent folder. Install Kava 0.4.11 on your PC, then follow the [setup guide](docs/chrome.md) to register the connector and load the `chrome` folder in Chrome 116 or later. The panel can start Kava in the background, show thumbnails, and set quality for one item or a batch.
+[Download the ZIP](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) and extract it to a permanent folder. Install Kava 0.4.11 on your PC, then follow the [1.1.1 setup guide](https://github.com/PierreTrehet/Kava/blob/v0.4.11/docs/chrome.md) to register the connector and load the `chrome` folder in Chrome 116 or later. The panel can start Kava in the background, show thumbnails, and set quality for one item or a batch.
 
 ## What's new in Kava 0.4.11
 
@@ -137,7 +148,9 @@ Media binaries are downloaded separately and verified during preparation. The [W
 | `npm test` | Queue updates, links, platform catalog, playlists, conversion filters, translations, playback, and signing configuration |
 | `npm run build` | TypeScript checks and Vite production build |
 | `npm run test:browser` | Playwright coverage of downloads, platform checks, library selection, conversion, and video playback with a simulated desktop bridge |
-| `npm run test:languages` | Thirteen screens in each of ten languages, including right-to-left layouts |
+| `npm run test:languages` | 280 rendered views across ten languages, including right-to-left layouts |
+| `npm run test:desktop` | Playback, transfers, restore, and conversion in an isolated WebView2 window with the bundled media tools |
+| `npm run test:chrome` | Package the extension, load it in Chromium, check keyboard controls and media selection, and send requests to an isolated Windows engine |
 | `npm run test:library` | Search, selection, scrolling, artwork, and playback with 5,000 library items |
 | `npm run test:audio` | Native mpv playback of generated samples with muted output on Windows |
 | `npm run test:download` | yt-dlp, FFmpeg, and FFprobe against a local test server |
@@ -148,7 +161,7 @@ Media binaries are downloaded separately and verified during preparation. The [W
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Rust tests that do not require live media services |
 | `npm audit` and `cargo audit` | Known dependency advisories. Run `cargo audit` from `src-tauri` with cargo-audit installed. |
 
-Run `npm run runtime:windows` before Windows tests that use the media tools. Playwright uses Edge on Windows. On Linux, install Chromium for Playwright and FFmpeg for video tests.
+Run `npm run runtime:windows` before Windows tests that use the media tools. Before `test:desktop` or `test:chrome`, run `npm run build` followed by `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Playwright uses Edge for Windows pages and a separate Chromium profile for the side panel. On Linux, install Chromium for Playwright and FFmpeg for video tests.
 
 </details>
 

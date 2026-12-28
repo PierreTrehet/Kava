@@ -1,3 +1,4 @@
+pub(crate) mod mix;
 #[cfg(any(windows, test))]
 mod transport;
 
@@ -71,6 +72,8 @@ pub struct PlayerSnapshot {
     #[serde(rename = "usingVlc")]
     pub using_vlc: bool,
     pub engine: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joined: Option<mix::Joined>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -117,6 +120,10 @@ impl PlayerController {
     }
 
     fn ensure_mpv(&mut self, app: &AppHandle) -> Result<&mut MpvContext> {
+        #[cfg(debug_assertions)]
+        if crate::isolated_ui_test() && std::env::var("KAVA_FORCE_HTML").as_deref() == Ok("1") {
+            return Err(anyhow!("HTML fallback requested by isolated test"));
+        }
         if self.mpv_unavailable {
             return Err(anyhow!("mpv previously marked unavailable"));
         }
@@ -148,7 +155,9 @@ impl PlayerController {
         path: &str,
         kind: MediaKind,
         start_ms: u64,
+        gain_db: f64,
     ) -> Result<PlayerSnapshot> {
+        anyhow::ensure!((-24.0..=12.0).contains(&gain_db), "Gain incorrect.");
         if path.trim().is_empty() {
             return Err(anyhow!("Chemin média vide"));
         }
@@ -162,7 +171,7 @@ impl PlayerController {
 
         let cached_volume = self.cached_volume;
 
-        match self.attempt_mpv(app, path, kind, cached_volume, start_ms) {
+        match self.attempt_mpv(app, path, kind, cached_volume, start_ms, gain_db) {
             Ok(snapshot) => {
                 self.backend = BackendKind::Mpv;
                 return Ok(snapshot);
@@ -287,6 +296,17 @@ impl PlayerController {
         }
     }
 
+    pub fn speed(&mut self, value: f64) -> Result<()> {
+        anyhow::ensure!((0.25..=3.0).contains(&value), "Vitesse de lecture invalide");
+        #[cfg(windows)]
+        if matches!(self.backend, BackendKind::Mpv) {
+            if let Some(context) = self.mpv_context.as_mut() {
+                context.send_simple(json!({"command":["set_property","speed",value]}))?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn snapshot(&mut self) -> PlayerSnapshot {
         match self.backend {
             BackendKind::Mpv => self
@@ -308,9 +328,10 @@ impl PlayerController {
         kind: MediaKind,
         volume: i32,
         start_ms: u64,
+        gain_db: f64,
     ) -> Result<PlayerSnapshot> {
         let context = self.ensure_mpv(app)?;
-        context.load_media(path, kind, start_ms)?;
+        context.load_media(path, kind, start_ms, gain_db)?;
         Ok(context.snapshot(BackendKind::Mpv, volume))
     }
 }
@@ -394,6 +415,7 @@ impl HtmlContext {
                 duration_ms: self.duration_ms,
                 volume: self.volume.clamp(0, 100),
                 using_vlc: false,
+                joined: None,
                 engine: backend.engine_label().to_string(),
             },
             None => PlayerSnapshot {
@@ -404,6 +426,7 @@ impl HtmlContext {
                 duration_ms: 0,
                 volume: self.volume.clamp(0, 100),
                 using_vlc: false,
+                joined: None,
                 engine: backend.engine_label().to_string(),
             },
         }
@@ -477,6 +500,7 @@ struct MpvContext {
     current_path: Option<String>,
     kind: MediaKind,
     clock: MpvClock,
+    mix: mix::MixState,
     volume: i32,
 }
 
@@ -486,9 +510,20 @@ impl MpvContext {
         let mpv_path = media::binary_path(app, BinaryKind::Mpv)
             .ok_or_else(|| anyhow!("mpv introuvable. Ajoutez mpv.exe dans resources/bin."))?;
 
-        let pipe_name = format!(r"\\.\pipe\kava-mpv-{}", Uuid::new_v4());
+        let command = Command::new(mpv_path);
+        #[cfg(debug_assertions)]
+        let command = {
+            let mut command = command;
+            if crate::isolated_ui_test() {
+                command.arg("--ao=null");
+            }
+            command
+        };
+        Self::launch(command, initial_volume)
+    }
 
-        let mut command = Command::new(mpv_path);
+    fn launch(mut command: Command, initial_volume: i32) -> Result<Self> {
+        let pipe_name = format!(r"\\.\pipe\kava-mpv-{}", Uuid::new_v4());
         configure_background_command(&mut command);
         command
             .arg("--no-terminal")
@@ -499,6 +534,8 @@ impl MpvContext {
             .arg("--quiet")
             .arg("--idle=yes")
             .arg("--keep-open=yes")
+            .arg("--gapless-audio=yes")
+            .arg("--prefetch-playlist=yes")
             .arg("--force-window=no")
             .arg("--no-video")
             .arg("--pause")
@@ -533,6 +570,7 @@ impl MpvContext {
                 pause_requested: true,
                 cursor: None,
             },
+            mix: mix::MixState::default(),
             volume: initial_volume.clamp(0, 100),
         };
 
@@ -566,17 +604,26 @@ impl MpvContext {
         }
     }
 
-    fn load_media(&mut self, path: &str, kind: MediaKind, start_ms: u64) -> Result<()> {
+    fn load_media(
+        &mut self,
+        path: &str,
+        kind: MediaKind,
+        start_ms: u64,
+        gain_db: f64,
+    ) -> Result<()> {
         if !Path::new(path).exists() {
             return Err(anyhow!("Fichier introuvable: {}", path));
         }
 
+        // mpv fills an audio buffer even while paused. Apply the level before it decodes sample one.
+        let mix = mix::MixState::starting(gain_db)?;
+        let filters = mix.filters();
         // Start only this file at the saved position. The next song starts normally.
         let load = if start_ms == 0 {
-            json!({ "command": ["loadfile", path, "replace"] })
+            json!({ "command": ["loadfile", path, "replace", -1, {"af": filters}] })
         } else {
             let offset = format!("{:.3}", start_ms as f64 / 1000.);
-            json!({ "command": ["loadfile", path, "replace", -1, {"start": offset}] })
+            json!({ "command": ["loadfile", path, "replace", -1, {"start": offset, "af": filters}] })
         };
         let replies = self.exchange(vec![
             load,
@@ -590,6 +637,7 @@ impl MpvContext {
 
         self.current_path = Some(path.to_string());
         self.kind = kind;
+        self.mix = mix;
         self.clock.pause_requested = true;
         self.clock.seek(start_ms as i64);
         Ok(())
@@ -611,6 +659,7 @@ impl MpvContext {
         self.send_simple(json!({ "command": ["stop"] }))?;
         self.current_path = None;
         self.clock = MpvClock::default();
+        self.mix = mix::MixState::default();
         Ok(())
     }
 
@@ -637,7 +686,11 @@ impl MpvContext {
 
         let path = self.current_path.clone().unwrap_or_default();
         let kind = self.kind.as_str().to_string();
-        let commands = ["time-pos", "duration", "pause", "eof-reached"]
+        let mut fields = vec!["time-pos", "duration", "pause", "eof-reached"];
+        if self.mix.queued() {
+            fields.push("path");
+        }
+        let commands = fields
             .into_iter()
             .map(|key| json!({ "command": ["get_property", key] }))
             .collect();
@@ -650,6 +703,9 @@ impl MpvContext {
                 ..PlayerSnapshot::idle_with_volume(fallback_volume)
             };
         };
+        if let Some(playing) = reply.get(4).and_then(|v| v["data"].as_str()) {
+            self.reached(playing);
+        }
         let milliseconds =
             |index: usize| (reply[index]["data"].as_f64().unwrap_or_default() * 1000.0) as i64;
         let duration = milliseconds(1);
@@ -660,7 +716,8 @@ impl MpvContext {
         let (position, at_end) = self.clock.read(milliseconds(0), duration, paused, eof);
 
         PlayerSnapshot {
-            path,
+            path: self.current_path.clone().unwrap_or(path),
+            joined: self.mix.joined.clone(),
             kind,
             state: if at_end {
                 "ended".into()
@@ -711,7 +768,13 @@ impl MpvContext {
         Err(anyhow!("mpv unsupported on this platform"))
     }
 
-    fn load_media(&mut self, _path: &str, _kind: MediaKind, _start_ms: u64) -> Result<()> {
+    fn load_media(
+        &mut self,
+        _path: &str,
+        _kind: MediaKind,
+        _start_ms: u64,
+        _gain_db: f64,
+    ) -> Result<()> {
         Err(anyhow!("mpv unsupported on this platform"))
     }
 
@@ -752,6 +815,7 @@ impl PlayerSnapshot {
             duration_ms: 0,
             volume,
             using_vlc: false,
+            joined: None,
             engine: BackendKind::None.engine_label().to_string(),
         }
     }

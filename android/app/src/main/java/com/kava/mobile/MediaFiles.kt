@@ -71,7 +71,7 @@ class MediaFiles(private val app: Kava) {
      * Copy into an invisible row. Store its URI before the copy so interrupted publications can be
      * reconciled without creating duplicates on restart.
      */
-    suspend fun publish(media: Media, source: File, info: Candidate) =
+    suspend fun publish(media: Media, source: File, info: Candidate, expectedDigest: String? = null) =
         withContext(Dispatchers.IO) {
             val kind = media.kind
             val story = Links.instagramStory(media.url) || Links.instagramCollection(media.url)
@@ -109,7 +109,7 @@ class MediaFiles(private val app: Kava) {
                     else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "video/mp4"
                 }
             val meta = probe(file.toUri(), checkPicture = audio)
-            if (audio && !meta.hasPicture) addDownloadCover(media, file, info, meta.seconds)
+            if (expectedDigest == null && audio && !meta.hasPicture) addDownloadCover(media, file, info, meta.seconds)
             val duration =
                 meta.seconds.takeIf { it > 0 } ?: info.seconds.takeIf { it > 0 } ?: media.seconds
             if (
@@ -117,7 +117,7 @@ class MediaFiles(private val app: Kava) {
                     media.id,
                     title,
                     info.creator.ifBlank { media.creator },
-                    info.thumbnail.ifBlank { media.thumbnail },
+                    Links.stable(info.thumbnail) ?: Links.stable(media.thumbnail).orEmpty(),
                     duration,
                     name,
                     file.length(),
@@ -125,6 +125,9 @@ class MediaFiles(private val app: Kava) {
                 ) == 0
             )
                 return@withContext
+            if (!media.imported && !media.progressive && expectedDigest == null)
+                catalog.resolved(media.id, info.sourceHeight, info.sourceBitrate, info.sourceSound)
+            catalog.verified(media.id, meta.height, meta.bitrate, meta.sound, meta.album, meta.artist, meta.disc)
             val values =
                 ContentValues().apply {
                     put(MediaColumns.DISPLAY_NAME, name)
@@ -154,6 +157,11 @@ class MediaFiles(private val app: Kava) {
                     if (it.statSize >= 0 && it.statSize != file.length())
                         throw KavaError("Copie incomplète. Vérifie l’espace disponible.")
                 }
+                if (expectedDigest != null) {
+                    val actual = resolver.openInputStream(uri)?.use { it.digestBytes() }
+                    if (actual == null || !actual.equals(expectedDigest, ignoreCase = true))
+                        throw KavaError("La copie ne correspond pas au fichier attendu. Réessaie le transfert.")
+                }
                 withContext(NonCancellable) {
                     values.clear()
                     values.put(MediaColumns.IS_PENDING, 0)
@@ -161,6 +169,7 @@ class MediaFiles(private val app: Kava) {
                         throw IOException("MediaStore publish")
                     exposed = true
                     catalog.complete(media.id, runCatching { displayName(uri) }.getOrNull() ?: name)
+                    if (expectedDigest != null) catalog.setDigest(media.id, uri.toString(), expectedDigest.lowercase())
                     app.backups.changed()
                 }
             } finally {
@@ -170,6 +179,9 @@ class MediaFiles(private val app: Kava) {
 
     suspend fun recover() =
         withContext(Dispatchers.IO) {
+            File(app.cacheDir, "portable").deleteRecursively()
+            File(app.cacheDir, "playback-work").deleteRecursively()
+            app.cleanOldClips()
             catalog.pauseAll("Interrompu lors de la fermeture. Reprends quand tu veux.")
             for (media in catalog.pending().filter { it.phase == Phase.SAVING }) recoverPublication(
                 media
@@ -218,6 +230,10 @@ class MediaFiles(private val app: Kava) {
             require(!media.imported && media.ready)
             val uri = requireNotNull(media.uri).toUri()
             val target = safeName(folder, 80)
+            val current = catalog.get(media.id)
+            if (current == null || !current.sameFileAs(media))
+                throw KavaError("Cette fiche a changé. Rouvre ses options.")
+            app.requireOriginal(current, uri)
             val values =
                 ContentValues().apply {
                     put(MediaColumns.RELATIVE_PATH, mediaPath(media.kind, target))
@@ -283,7 +299,7 @@ class MediaFiles(private val app: Kava) {
         }
     }
 
-    suspend fun remove(media: Media, selected: Uri? = null) =
+    suspend fun remove(media: Media, selected: Uri? = null, keepLink: Boolean = false) =
         withContext(Dispatchers.IO) {
             val current = catalog.get(media.id)
             if (
@@ -294,9 +310,12 @@ class MediaFiles(private val app: Kava) {
                     current.fileName != media.fileName ||
                     current.imported != media.imported ||
                     current.kind != media.kind ||
-                    current.size != media.size
+                    current.size != media.size ||
+                    (media.fileDigest.isNotEmpty() && media.fileDigest != current.fileDigest)
             )
                 throw KavaError("Le média a changé. Rouvre ses options avant de le supprimer.")
+            if (keepLink && (current.imported || !current.savedLink || current.identity == null ||
+                    current.url != media.url)) throw KavaError("Le lien de cette copie a changé.")
             val original = requireNotNull(current.uri).toUri()
             val uri = selected ?: original
             require(uri.scheme == ContentResolver.SCHEME_CONTENT)
@@ -324,7 +343,11 @@ class MediaFiles(private val app: Kava) {
                     }
                 else emptyList()
             val ids = references.mapTo(mutableSetOf(current.id)) { it.id }
+            app.requireOriginal(current, uri)
             verifyForDeletion(current, uri)
+            val latest = catalog.get(current.id)
+            if (latest == null || !latest.sameFileAs(current) || latest.missing)
+                throw KavaError("Le fichier a changé. Suppression annulée.")
             currentCoroutineContext().ensureActive()
             withContext(NonCancellable) {
                 val deleted =
@@ -332,7 +355,12 @@ class MediaFiles(private val app: Kava) {
                     else resolver.delete(uri, null, null) == 1
                 if (!deleted)
                     throw KavaError("Impossible de supprimer le fichier. Le média reste dans Kava.")
-                app.database.withTransaction { ids.forEach { catalog.forget(it) } }
+                app.database.withTransaction {
+                    if (keepLink) {
+                        val latest = catalog.get(media.id) ?: return@withTransaction
+                        catalog.update(latest.withoutLocalCopy())
+                    } else ids.forEach { catalog.forget(it) }
+                }
                 ids.forEach { artFile(it).delete() }
                 references.forEach { reference ->
                     val location = reference.uri.toUri()
@@ -348,6 +376,8 @@ class MediaFiles(private val app: Kava) {
         val seconds: Long = 0,
         val hasPicture: Boolean = false,
         val number: Int = 0,
+        val height: Int = 0, val bitrate: Int = 0, val sound: Int = -1,
+        val album: String = "", val disc: Int = 0,
     )
 
     private fun probe(uri: Uri, checkPicture: Boolean = false): Metadata {
@@ -370,6 +400,12 @@ class MediaFiles(private val app: Kava) {
                 taggedTrackNumber(
                     probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)
                 ),
+                height = probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0,
+                bitrate = (probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()
+                    ?.div(1000L)?.toInt() ?: 0),
+                sound = if (probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes") 1 else 0,
+                album = probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty().take(200),
+                disc = taggedTrackNumber(probe.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)),
             )
         } catch (_: Exception) {
             Metadata()
@@ -410,7 +446,7 @@ class MediaFiles(private val app: Kava) {
         val dir = directory(media.id)
         if (file.parentFile != dir || file.extension !in setOf("mp3", "m4a")) return
         if (
-            dir.usableSpace < file.length() + 32L * 1024 * 1024 || !app.transfers.permittedNetwork()
+            dir.freeForWork < file.length() + 32L * 1024 * 1024 || !app.transfers.permittedNetwork()
         )
             return
         val image = File(dir, "front.jpg")
@@ -437,6 +473,15 @@ class MediaFiles(private val app: Kava) {
 
     private fun persist(uri: Uri) {
         require(uri.scheme == ContentResolver.SCHEME_CONTENT)
+        if (DocumentsContract.isTreeUri(uri) && DocumentsContract.isDocumentUri(app, uri)) {
+            // Child URIs use the permission already persisted on their parent tree. Android
+            // does not issue a second persistable grant for each individual child.
+            val root = DocumentsContract.buildTreeDocumentUri(
+                requireNotNull(uri.authority),
+                DocumentsContract.getTreeDocumentId(uri),
+            )
+            if (resolver.persistedUriPermissions.any { it.uri == root && it.isReadPermission }) return
+        }
         val read = Intent.FLAG_GRANT_READ_URI_PERMISSION
         try {
             resolver.takePersistableUriPermission(
@@ -529,6 +574,46 @@ class MediaFiles(private val app: Kava) {
         return true
     }
 
+    internal suspend fun inspectDocument(uri: Uri): Media = withContext(Dispatchers.IO) {
+        require(uri.scheme == "content")
+        val name = displayName(uri) ?: throw KavaError("Fichier inaccessible.")
+        val kind = when (resolver.getType(uri)?.substringBefore('/')) {
+            "audio" -> Kind.AUDIO
+            "video" -> Kind.VIDEO
+            else -> throw KavaError("Sélectionne un fichier audio ou vidéo.")
+        }
+        val bytes = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length.coerceAtLeast(0) }
+            ?: throw KavaError("Ce fichier ne peut pas être ouvert.")
+        val candidate = importedMedia(FoundMedia(uri, kind, name, "", bytes, 0))
+        app.inspectAccess(candidate, uri, hash = true).takeUnless { it.missing }
+            ?: throw KavaError("Ce fichier est vide ou a changé. Sélectionne-le à nouveau.")
+    }
+
+    internal suspend fun relink(
+        original: Media, candidate: Media, acceptReplacement: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        val uri = requireNotNull(candidate.uri).toUri()
+        if (original.kind != candidate.kind) throw KavaError("Choisis le même type de média.")
+        if (candidate.fileDigest.isEmpty() || app.inspectAccess(candidate, uri, hash = true).missing)
+            throw KavaError("Le fichier a changé depuis la comparaison. Sélectionne-le à nouveau.")
+        if (original.isDifferentEdition(candidate) && !acceptReplacement)
+            throw KavaError("Ce fichier est différent. Confirme son remplacement pour continuer.")
+        val identity = documentIdentity(uri)
+        persist(uri)
+        app.database.withTransaction {
+            val duplicate = catalog.byUri(uri.toString())?.let { it.id != original.id } == true || identity != null && (
+                catalog.importedLocations().any { it.id != original.id && documentIdentity(it.uri.toUri()) == identity } ||
+                    catalog.publishedLocations().any { it.id != original.id && it.asDocument() == identity })
+            if (duplicate) throw KavaError("Ce fichier a déjà une fiche. Compare les deux versions.")
+            val current = catalog.get(original.id) ?: throw KavaError("Cette fiche a changé.")
+            if (!current.sameFileAs(original))
+                throw KavaError("Cette fiche a changé. Réessaie.")
+            catalog.update(current.withVerifiedLink(candidate, acceptReplacement))
+        }
+        artFile(original.id).delete()
+        app.backups.changed()
+    }
+
     private fun importedMedia(file: FoundMedia): Media {
         val meta = probe(file.uri)
         val now = System.currentTimeMillis()
@@ -537,6 +622,12 @@ class MediaFiles(private val app: Kava) {
             title = meta.title.ifBlank { file.name.substringBeforeLast('.') },
             trackNumber = meta.number,
             creator = meta.artist,
+            artist = meta.artist,
+            album = meta.album,
+            discNumber = meta.disc,
+            actualHeight = meta.height,
+            actualBitrate = meta.bitrate,
+            actualSound = meta.sound,
             kind = file.kind,
             uri = file.uri.toString(),
             seconds = meta.seconds,
@@ -550,10 +641,71 @@ class MediaFiles(private val app: Kava) {
         )
     }
 
-    suspend fun importDocuments(uris: List<Uri>, tree: Boolean): Pair<Int, Int> =
+    suspend fun importDocuments(
+        uris: List<Uri>, tree: Boolean, verifyKnown: Boolean = true,
+        reviewed: (restored: Int, conflicts: Int) -> Unit = { _, _ -> },
+    ): Pair<Int, Int> =
         withContext(Dispatchers.IO) {
             var added = 0
             var failed = 0
+            var restored = 0
+            var conflicts = 0
+            // A tree and a single-document grant can refer to the same provider ID. Never
+            // guess by filename alone, nor merge multiple old cards that share that ID.
+            fun key(uri: Uri) = documentIdentity(uri) ?: ("" to uri.toString())
+            // The automatic startup scan keeps the fast path for known entries. An explicit
+            // reauthorization must also check a file silently replaced at the same address.
+            val candidates = if (verifyKnown) catalog.allMedia().filter { row ->
+                row.ready && row.uri?.startsWith("content://") == true &&
+                    (row.missing || row.size > 0 || row.fileDigest.isNotEmpty())
+            } else catalog.missingFiles()
+            val toCheck = candidates.groupBy { row ->
+                if (row.imported) key(requireNotNull(row.uri).toUri())
+                else PublishedLocation(row.kind, row.folder, row.fileName).asDocument()
+            }.toMutableMap()
+            suspend fun recover(uri: Uri, found: FoundMedia? = null): Boolean {
+                if (toCheck.isEmpty()) return false
+                val matches = toCheck.remove(key(uri)) ?: return false
+                val row = matches.singleOrNull() ?: run {
+                    if (matches.any { it.missing }) conflicts++
+                    return true
+                }
+                val previous = requireNotNull(row.uri)
+                val sameUri = previous == uri.toString()
+                val sameType = if (found != null) found.kind == row.kind else
+                    resolver.getType(uri)?.substringBefore('/') == if (row.kind == Kind.AUDIO) "audio" else "video"
+                val checked = when {
+                    !sameType -> row.copy(missing = true)
+                    found != null && row.fileDigest.isEmpty() && !row.missing ->
+                        row.checkedLocation(found.bytes)
+                    else -> app.inspectAccess(row, uri)
+                }
+                if (checked.missing) {
+                    if (!row.missing) app.recordChecks(listOf(row to checked))
+                    conflicts++
+                    return true
+                }
+                if (!row.missing && sameUri) return true
+                // Keep a valid MediaStore handle so Android still recognises Kava's own file.
+                val keepOriginal = sameUri || (!row.imported || !row.missing) && try {
+                    !app.inspectAccess(row, previous.toUri()).missing
+                } catch (e: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    false
+                }
+                if (keepOriginal && !row.missing) return true
+                app.database.withTransaction {
+                    val latest = catalog.get(row.id) ?: return@withTransaction
+                    if (!latest.sameFileAs(row) || latest.missing != row.missing) return@withTransaction
+                    catalog.update(latest.copy(
+                        uri = if (keepOriginal) previous else uri.toString(),
+                        imported = row.imported || !keepOriginal, missing = false,
+                        size = checked.size, fileDigest = checked.fileDigest,
+                    ))
+                    restored++
+                }
+                return true
+            }
             val known = hashSetOf<Pair<String, String>>()
             val incomplete = hashMapOf<Pair<String, String>, ImportedLocation>()
             for (location in catalog.importedLocations()) {
@@ -567,7 +719,7 @@ class MediaFiles(private val app: Kava) {
                 try {
                     if (
                         !tree &&
-                            documentIdentity(uri) in known &&
+                            documentIdentity(uri) in known && key(uri) !in toCheck &&
                             catalog.byUri(uri.toString()) == null
                     )
                         continue
@@ -579,7 +731,7 @@ class MediaFiles(private val app: Kava) {
                     )
                         persist(uri)
                     if (!tree) {
-                        if (importOne(uri, "", known)) added++
+                        if (!recover(uri) && importOne(uri, "", known)) added++
                         continue
                     }
                     if (kavaRoot(uri) != null) {
@@ -591,12 +743,16 @@ class MediaFiles(private val app: Kava) {
                             batch.clear()
                         }
                         // Older versions could index a file before the writer closed it.
-                        val skip = if (incomplete.isEmpty()) known else known - incomplete.keys
+                        val skip = if (incomplete.isEmpty() && toCheck.isEmpty()) known
+                            else known - incomplete.keys - toCheck.keys
                         resolver.scanKavaFolder(uri, skip) { file ->
                             try {
                                 val identity = requireNotNull(documentIdentity(file.uri))
                                 val previous = incomplete[identity]
+                                val recovered = recover(file.uri, file)
+                                if (recovered) return@scanKavaFolder
                                 if (previous == null) {
+                                    if (identity in known) return@scanKavaFolder
                                     batch.add(importedMedia(file))
                                     known.add(identity)
                                 } else if (previous.uri == file.uri.toString()) {
@@ -605,7 +761,7 @@ class MediaFiles(private val app: Kava) {
                                         previous.id,
                                         previous.uri,
                                         file.bytes,
-                                        meta.title,
+                                        meta.title.ifBlank { file.name.substringBeforeLast('.') },
                                         meta.artist,
                                         meta.seconds,
                                         meta.number,
@@ -634,7 +790,7 @@ class MediaFiles(private val app: Kava) {
                             currentCoroutineContext().ensureActive()
                             try {
                                 if (child.isDirectory) queue.addLast(child)
-                                else if (importOne(child.uri, folder, known)) added++
+                                else if (!recover(child.uri) && importOne(child.uri, folder, known)) added++
                             } catch (e: Exception) {
                                 currentCoroutineContext().ensureActive()
                                 failed++
@@ -647,6 +803,7 @@ class MediaFiles(private val app: Kava) {
                 }
             }
             app.backups.changed()
+            reviewed(restored, conflicts)
             added to failed
         }
 

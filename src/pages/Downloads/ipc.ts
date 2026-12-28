@@ -1,6 +1,7 @@
 import {
   analyzeUrl as invokeAnalyzeUrl,
   enqueueDownload as invokeEnqueueDownload,
+  retryPart,
   type EnqueueDownloadPayload
 } from '@/lib/ipc';
 import type { AnalyzeMeta, LicenseLabel } from './types';
@@ -29,6 +30,8 @@ const formatAnalyzeErrorMessage = (reason?: string) => {
   if (!reason) {
     return translate('downloads.analysis.errors.default');
   }
+  if (reason === 'SOURCE_CHANGED')
+    return translate('downloads.issues.SOURCE_CHANGED');
   if (reason === 'AUDIO_UNAVAILABLE') return translate('instagram.noSound');
   if (reason === 'INSTAGRAM_MUSIC') return translate('instagram.musicNotice');
   if (reason === 'INSTAGRAM_UNAVAILABLE' || reason === 'INSTAGRAM_EMPTY')
@@ -125,6 +128,7 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
           thumbUrl: playlist.thumbUrl ?? undefined,
           entries: playlist.entries.map((entry) => ({
             videoId: entry.id,
+            formats: entry.formats,
             audioIssue: entry.audioIssue,
             url: entry.url,
             title: entry.title,
@@ -153,6 +157,8 @@ export async function analyzeMedia(url: string): Promise<AnalyzeMeta> {
 }
 
 export async function enqueueWithFormat(options: {
+  playlistId?: string;
+  folderId?: string;
   url: string;
   formatSelector: string;
   target: 'audio' | 'video';
@@ -163,6 +169,8 @@ export async function enqueueWithFormat(options: {
 }) {
   const payload: EnqueueDownloadPayload = {
     url: options.url,
+    playlistId: options.playlistId,
+    folderId: options.folderId,
     target: options.target,
     formatId: options.formatSelector
   };
@@ -191,6 +199,7 @@ export async function enqueueWithFormat(options: {
     };
     if (
       meta.kind === 'playlist' &&
+      !meta.retry?.part &&
       meta.playlist &&
       meta.playlist.entries.length > 0
     ) {
@@ -213,6 +222,7 @@ export async function enqueueWithFormat(options: {
     }
   }
 
-  const { id, ids } = await invokeEnqueueDownload(payload);
-  return { id, ids };
+  return meta?.retry?.part
+    ? retryPart(meta.retry.job, meta.retry.part, payload)
+    : invokeEnqueueDownload(payload);
 }

@@ -390,11 +390,12 @@ fun Hint(
 fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kind.VIDEO) {
     val app = LocalContext.current.applicationContext as Kava
     val url = media?.thumbnail ?: source
+    val chosen = media?.customCover?.takeIf { it.startsWith("content://") }
     val video = (media?.kind ?: kind) == Kind.VIDEO
     val local by
         produceState<File?>(null, media?.id, media?.uri, media?.size) {
             value = null
-            if (media != null && media.ready)
+            if (media != null && media.availableLocally)
                 value = app.files.localArt(media, waitForNetwork = true)
         }
     Box(
@@ -409,9 +410,9 @@ fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kin
             Modifier.size(28.dp),
             Green,
         )
-        if (local != null || url.isNotEmpty())
+        if (chosen != null || local != null || url.isNotEmpty())
             AsyncImage(
-                model = local ?: url,
+                model = chosen ?: local ?: url,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),

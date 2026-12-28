@@ -1,3 +1,20 @@
+import { DeliveryOptions, folderFor, type Delivery } from './DeliveryOptions';
+import { ExpertDelivery, existingCopy } from './ExpertDelivery';
+import {
+  associate,
+  CollectionOptions,
+  useCollection
+} from './CollectionOptions';
+import { blockedEntry, collectionSources } from '@/lib/collections';
+import {
+  messageOf,
+  findCopy,
+  storeLink,
+  type Link as SavedSource,
+  checkSpace,
+  cost
+} from '@/lib/onlineMedia';
+import { stablePage } from '@/lib/hybrid';
 import {
   instagramLink,
   InstagramAccount,
@@ -32,6 +49,15 @@ import {
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { PasteBar } from './PasteBar';
+import { Subscriptions } from './Subscriptions';
+import { TransferPlanner } from './TransferPlanner';
+import { rememberQuality } from '@/lib/transferReport';
+import {
+  retryChoice,
+  retryIntent,
+  restoreRetry,
+  type RetryIntent
+} from '@/lib/intakeRetry';
 import { QueueList, matchesFilter, type QueueFilter } from './QueueList';
 import { enqueueDownloadRequest, useDownloadsState } from './state';
 import type {
@@ -60,6 +86,7 @@ import {
 import {
   createLibraryFolder,
   fetchLibraryFolders,
+  previousSelection,
   setDownloadFolder,
   type LibraryFolder
 } from '@/lib/ipc';
@@ -231,8 +258,10 @@ export function DownloadsPage({
       : 'high';
   const [downloadBusy, setDownloadBusy] = useState(false);
   const [draftUrl, setDraft] = useState('');
+  const [requestedRetry, setRequestedRetry] = useState<RetryIntent>();
   const [allStories, setAllStories] = useState(false);
   const setDraftUrl = useCallback((value: string) => {
+    setRequestedRetry(undefined);
     setAllStories(false);
     setDraft(value);
   }, []);
@@ -247,6 +276,9 @@ export function DownloadsPage({
   const [selectedStandardChoice, setSelectedStandardChoice] = useState<
     string | null
   >(null);
+  const [expertSelection, setExpertSelection] = useState<
+    Record<string, boolean>
+  >({});
   const [showFormatModal, setShowFormatModal] = useState(false);
   const [showPlaylistModal, setShowPlaylistModal] = useState(false);
   const [playlistSelection, setPlaylistSelection] = useState<
@@ -259,6 +291,19 @@ export function DownloadsPage({
     useState<DownloadQuality>(qualityKey);
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>('idle');
   const [analysisMeta, setAnalysisMeta] = useState<AnalyzeMeta | null>(null);
+  const [delivery, setDelivery] = useState<Delivery>({});
+  const [receipt, setReceipt] = useState<{
+    id: string;
+    jobIds: string[];
+  } | null>(null);
+  const retry =
+    requestedRetry?.url === effectiveUrl ? requestedRetry : undefined;
+  useEffect(() => {
+    setDelivery(
+      retry ? { folderId: retry.folderId, playlistId: retry.playlistId } : {}
+    );
+  }, [effectiveUrl, retry]);
+
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [analysisRefreshToken, setAnalysisRefreshToken] = useState(0);
   const [query, setQuery] = useState('');
@@ -284,12 +329,59 @@ export function DownloadsPage({
   const [bulkBusy, setBulkBusy] = useState(false);
   const [queueFilter, setQueueFilter] = useState<QueueFilter>('all');
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEffect(() => {
+    const onLot = (event: Event) => {
+      const lot = (event as CustomEvent<{ id: string; jobIds: string[] }>)
+        .detail;
+      if (!Array.isArray(lot?.jobIds)) return;
+      setReceipt(lot);
+      setQuery('');
+      setQueueFilter('all');
+      setFocusedId(lot.jobIds[0] ?? null);
+    };
+    const onRetry = (event: Event) => {
+      const item = (event as CustomEvent<QueueItem>).detail;
+      if (!item?.url) return;
+      const request = retryIntent(item);
+      setDraftUrl(request.url);
+      setRequestedRetry(request);
+      setSelectedStandardChoice(null);
+      setExpertSelection({});
+      setAnalysisRefreshToken((n) => n + 1);
+      setDownloadMode('standard');
+      setDetailsId(null);
+      setReceipt(null);
+    };
+    const onSelection = (event: Event) => {
+      const { id, url } = (event as CustomEvent<{ id?: string; url?: string }>)
+        .detail;
+      setReceipt(null);
+      setDetailsId(id || null);
+      if (id) {
+        setQuery('');
+        setQueueFilter('all');
+        setFocusedId(id);
+      }
+      if (url) {
+        setDelivery({});
+        setDownloadMode('standard');
+        setDraftUrl(url);
+        setAnalysisRefreshToken((n) => n + 1);
+      }
+    };
+    window.addEventListener('kava:selection', onSelection);
+    window.addEventListener('kava:receipt', onLot);
+    window.addEventListener('kava:retry', onRetry);
+    return () => {
+      window.removeEventListener('kava:selection', onSelection);
+      window.removeEventListener('kava:receipt', onLot);
+      window.removeEventListener('kava:retry', onRetry);
+    };
+  }, [setDraftUrl]);
   const [batch, setBatch] = useState<string | null>(null);
   const [showSupportModal, setShowSupportModal] = useState(false);
   const [audioChoices, setAudioChoices] = useState<Record<string, string>>({});
-  const [expertSelection, setExpertSelection] = useState<
-    Record<string, boolean>
-  >({});
   const playlists = usePlaylistStore((s) => s.playlists);
   const hydratePlaylists = usePlaylistStore((s) => s.hydrate);
   const editPlaylist = usePlaylistStore((s) => s.edit);
@@ -326,9 +418,13 @@ export function DownloadsPage({
 
   const matching = useMemo(() => {
     const text = searchText(query);
-    if (!text) return timelineItems;
-    return timelineItems.filter((item) => searchQueueItem(item).includes(text));
-  }, [query, timelineItems]);
+    const selection = receipt ? new Set(receipt.jobIds) : null;
+    const scope = selection
+      ? timelineItems.filter((item) => selection.has(item.id))
+      : timelineItems;
+    if (!text) return scope;
+    return scope.filter((item) => searchQueueItem(item).includes(text));
+  }, [query, timelineItems, receipt]);
   const visible = useMemo(
     () => matching.filter((item) => matchesFilter(item, queueFilter)),
     [matching, queueFilter]
@@ -489,9 +585,19 @@ export function DownloadsPage({
 
     const timer = window.setTimeout(() => {
       void analyzeMedia(normalizedUrl)
-        .then((meta) => {
+        .then(async (meta) => {
           if (cancelled) {
             return;
+          }
+          if (retry) {
+            const previous =
+              retry.scope === 'collection'
+                ? await previousSelection(retry.job)
+                : [];
+            if (cancelled) return;
+            const selected = restoreRetry(meta, retry, previous);
+            if (!selected) throw new Error(t('intake.retryUnavailable'));
+            meta = selected;
           }
           setAnalysisStatus('success');
           setAnalysisMeta(meta);
@@ -502,8 +608,8 @@ export function DownloadsPage({
             return;
           }
           const message =
-            err instanceof Error
-              ? err.message
+            err instanceof Error || err === 'RETRY_UNAVAILABLE'
+              ? messageOf(err)
               : t('downloads.errors.analysisFailed');
           setAnalysisStatus('error');
           setAnalysisMeta(null);
@@ -515,7 +621,7 @@ export function DownloadsPage({
       window.clearTimeout(timer);
       cancelled = true;
     };
-  }, [analysisRefreshToken, effectiveUrl, t]);
+  }, [analysisRefreshToken, effectiveUrl, retry, t]);
 
   const progressiveFormats = useMemo(() => {
     if (!analysisMeta) {
@@ -789,6 +895,7 @@ export function DownloadsPage({
       if (prev && standardChoices.some((choice) => choice.id === prev)) {
         return prev;
       }
+      if (retry) return retryChoice(standardChoices, retry);
       const preferred = standardChoices.find(({ kind, plan }) => {
         if (
           instagramLink(analysisMeta?.url ?? '')?.single ||
@@ -804,9 +911,10 @@ export function DownloadsPage({
       });
       return preferred?.id ?? standardChoices[0].id;
     });
-  }, [standardChoices, preferredFormat, analysisMeta?.url]);
+  }, [standardChoices, preferredFormat, analysisMeta?.url, retry]);
 
   const selectedStandardPlan = useMemo(() => {
+    if (delivery.override) return delivery.override;
     if (!selectedStandardChoice) {
       return null;
     }
@@ -814,7 +922,7 @@ export function DownloadsPage({
       standardChoices.find((choice) => choice.id === selectedStandardChoice) ??
       null
     );
-  }, [standardChoices, selectedStandardChoice]);
+  }, [standardChoices, selectedStandardChoice, delivery.override]);
 
   const playlistEntries = useMemo(
     () => analysisMeta?.playlist?.entries ?? [],
@@ -831,7 +939,7 @@ export function DownloadsPage({
   const allPlaylistKeys = useMemo(
     () =>
       playlistEntriesWithKeys
-        .filter(({ entry }) => !entry.audioIssue)
+        .filter(({ entry }) => !blockedEntry(entry))
         .map(({ key }) => key),
     [playlistEntriesWithKeys]
   );
@@ -841,6 +949,15 @@ export function DownloadsPage({
     [allPlaylistKeys, playlistSelection]
   );
 
+  const collection = useCollection(
+    effectiveUrl,
+    isPlaylist && !analysisMeta?.retry?.part,
+    playlistEntriesWithKeys,
+    playlistSelection,
+    playlistTarget,
+    playlistQuality,
+    delivery.folderId
+  );
   const togglePlaylistEntry = useCallback((key: string, value: boolean) => {
     setPlaylistSelection((prev) => ({ ...prev, [key]: value }));
   }, []);
@@ -879,7 +996,7 @@ export function DownloadsPage({
         return created;
       } catch (err) {
         const fallback = t('downloads.errors.playlistCreateFailed');
-        const message = err instanceof Error ? err.message : fallback;
+        const message = messageOf(err) || fallback;
         toast.error(t('downloads.toasts.playlistCreateErrorTitle'), {
           description: message
         });
@@ -890,13 +1007,22 @@ export function DownloadsPage({
   );
 
   const handlePlaylistAssociation = useCallback(
-    async (playlistId: string | null) => {
+    async (playlistId: string | null, keepOthers: boolean) => {
       const item = playlistDialogItem;
       if (!item) {
         throw new Error(t('downloads.errors.noDownloadSelected'));
       }
       try {
-        const label = await assignPlaylist([item.id], playlistId);
+        const label =
+          playlistId && keepOthers
+            ? (
+                await editPlaylist({
+                  action: 'add',
+                  id: playlistId,
+                  ids: [item.id]
+                })
+              ).name
+            : await assignPlaylist([item.id], playlistId);
         toast.success(
           playlistId
             ? t('downloads.toasts.playlistAssociationSuccess', {
@@ -914,7 +1040,7 @@ export function DownloadsPage({
         throw err instanceof Error ? err : new Error(message);
       }
     },
-    [playlistDialogItem, assignPlaylist, t]
+    [playlistDialogItem, assignPlaylist, editPlaylist, t]
   );
 
   const handleCreateFolder = useCallback(
@@ -1001,9 +1127,13 @@ export function DownloadsPage({
     async (
       choice: DownloadPlan,
       metaOverride?: AnalyzeMeta,
-      options?: { allowSameUrl?: boolean }
+      options?: { allowSameUrl?: boolean; combined?: boolean }
     ) => {
-      const allowSameUrl = options?.allowSameUrl ?? false;
+      const allowSameUrl =
+        options?.allowSameUrl ||
+        delivery.allowVersion ||
+        !!(collection.current && isPlaylist) ||
+        false;
       const normalizedUrl = effectiveUrl;
       if (!normalizedUrl) {
         toast.error(t('downloads.errors.urlRequired'));
@@ -1022,6 +1152,8 @@ export function DownloadsPage({
           return (
             item.state !== 'error' &&
             item.state !== 'canceled' &&
+            (!metaToUse.retry?.part ||
+              item.meta?.videoId === metaToUse.videoId) &&
             (itemUrl === normalizedUrl ||
               (newKey !== null && linkKey(itemUrl) === newKey)) &&
             item.kind ===
@@ -1038,6 +1170,7 @@ export function DownloadsPage({
         const lastEnqueued = lastEnqueuedRef.current;
         if (
           lastEnqueued &&
+          !metaToUse.retry?.part &&
           lastEnqueued.url === normalizedUrl &&
           lastEnqueued.format === choice.format.formatId
         ) {
@@ -1056,13 +1189,29 @@ export function DownloadsPage({
       }
 
       const target = isAudio ? 'audio' : 'video';
+      const folderId = folderFor(delivery, target);
       const videoFmt = isVideo ? resolveContainer(format) : undefined;
       const audioFmt = isAudio ? audioOutputFormat : undefined;
 
       try {
-        setDownloadBusy(true);
+        if (!options?.combined) setDownloadBusy(true);
+        const collectionJob = metaToUse.kind === 'playlist';
+        const space = await checkSpace(
+          target,
+          folderId,
+          collectionJob ? collection.size.bytes : cost(metaToUse, choice).bytes,
+          collectionJob
+            ? collection.size.merging
+            : !!choice.audioId || !!choice.isConversion
+        );
+        if (space?.available != null && space.required > space.available)
+          throw new Error(
+            t(collectionJob ? 'intake.shortMany' : 'intake.short')
+          );
         const { id, ids } = await enqueueDownloadRequest({
           url: normalizedUrl,
+          playlistId: delivery.playlistId,
+          folderId,
           formatSelector,
           target,
           audioFmt,
@@ -1071,6 +1220,17 @@ export function DownloadsPage({
           source: metaToUse.source
         });
 
+        for (const key of ids.length ? ids : [id])
+          rememberQuality(key, {
+            target: collectionJob
+              ? collection.size.target
+              : (delivery.profile?.height ?? delivery.profile?.bitrate),
+            source: isVideo
+              ? format.height
+              : Math.round(format.abr || format.tbr || 0) || undefined,
+            silent: choice.videoOnly,
+            selector: format.formatId
+          });
         lastEnqueuedRef.current = {
           id,
           url: normalizedUrl,
@@ -1084,30 +1244,39 @@ export function DownloadsPage({
           title: metaToUse.title ?? t('downloads.labels.untitled'),
           uploader: metaToUse.uploader ?? t('downloads.labels.unknown')
         });
-        toast.success(
-          metaToUse.kind === 'playlist'
-            ? t('downloads.toasts.playlistEnqueued', { count: playlistCount })
-            : t('downloads.toasts.downloadEnqueued'),
-          { description }
-        );
+        if (!options?.combined)
+          toast.success(
+            metaToUse.kind === 'playlist'
+              ? t('downloads.toasts.playlistEnqueued', { count: playlistCount })
+              : t('downloads.toasts.downloadEnqueued'),
+            { description }
+          );
 
         setQueueFilter('all');
         setQuery('');
         setFocusedId(ids[0] ?? id);
-        if (!isTauriApp()) await actions.refresh();
-        resetAnalysisState();
+        setReceipt(null);
+        if (!isTauriApp() && !options?.combined) await actions.refresh();
+        if (!options?.combined) resetAnalysisState();
+        return true;
       } catch (err) {
         const fallback = t('downloads.errors.enqueueFailed');
-        const message = err instanceof Error ? err.message : fallback;
+        const message =
+          err instanceof Error || typeof err === 'string'
+            ? messageOf(err)
+            : fallback;
         toast.error(message);
       } finally {
-        setDownloadBusy(false);
+        if (!options?.combined) setDownloadBusy(false);
       }
     },
     [
       actions,
       activeItems,
       analysisMeta,
+      collection,
+      isPlaylist,
+      delivery,
       effectiveUrl,
       queueItems,
       resetAnalysisState,
@@ -1124,18 +1293,39 @@ export function DownloadsPage({
       toast.error(t('downloads.errors.noFormatSelected'));
       return;
     }
-    for (const formatId of selectedExpertIds) {
-      const plan = expertFormatPlans[formatId];
-      if (plan) {
-        await handleDownloadFormat(plan, undefined, { allowSameUrl: true });
+    const failed: Record<string, boolean> = {};
+    setDownloadBusy(true);
+    try {
+      for (const formatId of selectedExpertIds) {
+        const plan = expertFormatPlans[formatId];
+        if (
+          !plan ||
+          !(await handleDownloadFormat(plan, undefined, {
+            allowSameUrl: true,
+            combined: true
+          }))
+        ) {
+          failed[formatId] = true;
+        }
       }
+      setExpertSelection(failed);
+      const remaining = Object.keys(failed).length;
+      if (!remaining) {
+        toast.success(t('intake.sent') + ' · ' + selectedExpertIds.length);
+        resetAnalysisState();
+      } else if (remaining < selectedExpertIds.length)
+        toast.error(t('intake.retryRemain', { n: remaining }));
+      if (!isTauriApp()) await actions.refresh();
+    } finally {
+      setDownloadBusy(false);
     }
-    setExpertSelection({});
   }, [
     selectedExpertIds,
     hasInvalidSelection,
     expertFormatPlans,
     handleDownloadFormat,
+    actions,
+    resetAnalysisState,
     t
   ]);
 
@@ -1157,8 +1347,13 @@ export function DownloadsPage({
       return;
     }
 
-    const filteredEntries = playlistEntriesWithKeys
-      .filter(({ key, entry }) => !entry.audioIssue && playlistSelection[key])
+    const filteredEntries = collectionSources(
+      effectiveUrl,
+      playlistEntriesWithKeys
+    )
+      .filter(
+        ({ key, entry }) => !blockedEntry(entry) && playlistSelection[key]
+      )
       .map(({ entry }) => entry);
 
     if (filteredEntries.length === 0) {
@@ -1187,6 +1382,7 @@ export function DownloadsPage({
     playlistTarget,
     playlistQuality,
     handleDownloadFormat,
+    effectiveUrl,
     playlistEntriesWithKeys,
     playlistSelection,
     selectedPlaylistCount,
@@ -1209,7 +1405,6 @@ export function DownloadsPage({
     }
   }, [queueItems, activeItems]);
 
-  const [detailsId, setDetailsId] = useState<string | null>(null);
   const details = detailsId
     ? timelineItems.find((item) => item.id === detailsId)
     : null;
@@ -1248,6 +1443,40 @@ export function DownloadsPage({
       toggle={() => setAllStories((value) => !value)}
     />
   ) : null;
+  const retryInfo = analysisMeta?.retry;
+  const retryTargetMissing =
+    retry &&
+    ((retry.folderId && !folders.some((f) => f.id === retry.folderId)) ||
+      (retry.playlistId && !playlists.some((p) => p.id === retry.playlistId)));
+  const optionsScope = retryInfo ? (
+    <>
+      {storyScope}
+      <div className="k-info retry-summary">
+        <p>
+          {t('intake.retryPrevious', {
+            choice:
+              t('common.labels.' + retryInfo.kind) +
+              ' ' +
+              retryInfo.format.toUpperCase()
+          })}
+        </p>
+        {retryTargetMissing && <p role="alert">{t('intake.retryTargets')}</p>}
+        {!!retryInfo.missing && (
+          <p role="alert">
+            {t('intake.retryMissing', { n: retryInfo.missing })}
+          </p>
+        )}
+        {retryInfo.selection &&
+          !retryInfo.selection.some(Boolean) &&
+          !retryInfo.missing && <p role="alert">{t('intake.retryManual')}</p>}
+        {!isPlaylist && !retryChoice(standardChoices, retryInfo) && (
+          <p role="alert">{t('intake.retryChanged')}</p>
+        )}
+      </div>
+    </>
+  ) : (
+    storyScope
+  );
   const ready = analysisStatus === 'success' && !!analysisMeta;
   useEffect(() => {
     if (!analysisMeta) {
@@ -1259,16 +1488,19 @@ export function DownloadsPage({
     if (analysisMeta.playlist) {
       const initialSelection: Record<string, boolean> = {};
       analysisMeta.playlist.entries.forEach((entry, index) => {
-        initialSelection[getPlaylistEntryKey(entry, index)] = !entry.audioIssue;
+        initialSelection[getPlaylistEntryKey(entry, index)] =
+          !blockedEntry(entry) &&
+          (analysisMeta.retry?.selection?.[index] ?? true);
       });
       setPlaylistSelection(initialSelection);
       setDownloadMode('standard');
       const defaults = usePreferencesStore.getState();
       setPlaylistTarget(
-        instagramLink(analysisMeta.url)?.collection ||
+        analysisMeta.retry?.kind ??
+          (instagramLink(analysisMeta.url)?.collection ||
           defaults.audioDefault === 'video'
-          ? 'video'
-          : 'audio'
+            ? 'video'
+            : 'audio')
       );
       setPlaylistQuality(defaults.downloadQuality);
       setShowPlaylistModal(true);
@@ -1288,7 +1520,79 @@ export function DownloadsPage({
     }
   };
   const [playlistHint, setPlaylistHint] = useState(false);
+  async function keepCollection() {
+    if (!analysisMeta?.playlist || !selectedPlaylistCount) return;
+    setDownloadBusy(true);
+    const saved: string[] = [];
+    const failed: string[] = [];
+    try {
+      const selection = collectionSources(
+        effectiveUrl,
+        playlistEntriesWithKeys
+      ).filter(
+        ({ key, entry }) => playlistSelection[key] && !blockedEntry(entry)
+      );
+      for (const { key, entry } of selection) {
+        try {
+          const url = analysisMeta.retry?.part
+            ? stablePage(effectiveUrl)
+            : (stablePage(entry.url) ?? stablePage(effectiveUrl));
+          if (!url || (url === stablePage(effectiveUrl) && !entry.index))
+            throw new Error(t('intake.temporary'));
+          const link: SavedSource = {
+            url,
+            title: entry.title,
+            uploader: entry.uploader || analysisMeta.uploader,
+            kind: playlistTarget,
+            videoId: entry.videoId,
+            durationSec: entry.duration,
+            artworkPath: entry.thumbUrl,
+            part: url === stablePage(effectiveUrl) ? entry.index : undefined
+          };
+          const copy = findCopy(link);
+          const result = copy?.savedLink
+            ? copy
+            : await storeLink(link, undefined, copy?.id, false);
+          saved.push(result.id);
+        } catch {
+          failed.push(key);
+        }
+      }
+      if (saved.length) {
+        const previous = delivery.playlistId || collection.current?.id;
+        if (previous || !analysisMeta.retry?.part) {
+          const receipt = previous
+            ? await editPlaylist({ action: 'add', id: previous, ids: saved })
+            : await editPlaylist({
+                action: 'collect',
+                name: analysisMeta.playlist.title || analysisMeta.title,
+                ids: saved
+              });
+          if (!delivery.playlistId && stablePage(effectiveUrl))
+            await associate(effectiveUrl, receipt.id, saved);
+        }
+        await refreshLibrarySnapshot();
+        toast.success(t('intake.savedLinks', { n: saved.length }));
+      }
+      if (failed.length) {
+        setPlaylistSelection(Object.fromEntries(failed.map((k) => [k, true])));
+        toast.error(t('intake.checkAddresses', { n: failed.length }));
+      } else resetAnalysisState();
+    } catch (e) {
+      toast.error(messageOf(e));
+    } finally {
+      setDownloadBusy(false);
+    }
+  }
   const changeMode = (mode: 'standard' | 'expert') => {
+    if (mode !== downloadMode) {
+      const kind = selectedStandardPlan?.kind ?? 'video';
+      setDelivery((d) =>
+        mode === 'expert'
+          ? { playlistId: d.playlistId, folders: { [kind]: d.folderId } }
+          : { playlistId: d.playlistId, folderId: folderFor(d, kind) }
+      );
+    }
     setDownloadMode(mode);
     if (ready && !isPlaylist) setShowFormatModal(true);
   };
@@ -1354,6 +1658,13 @@ export function DownloadsPage({
               <ListPlus />
               {t('manager.batch')}
             </button>
+            <Subscriptions
+              initial={draftUrl}
+              analyze={(url) => {
+                setDraftUrl(url);
+                setAnalysisRefreshToken((n) => n + 1);
+              }}
+            />
             <button
               type="button"
               className="k-button quiet"
@@ -1430,9 +1741,24 @@ export function DownloadsPage({
       </section>
 
       <section className="transfer-queue">
+        {receipt && (
+          <div className="transfer-receipt">
+            <strong>{t('intake.fromChrome')}</strong>
+            <span role="status" aria-atomic="true">
+              {t('intake.completed', {
+                done: matching.filter((i) => i.state === 'completed').length,
+                total: receipt.jobIds.length
+              })}
+            </span>
+            <button className="k-button quiet" onClick={() => setReceipt(null)}>
+              {t('intake.seeAll')}
+            </button>
+          </div>
+        )}
         <div className="k-line flex-wrap">
           <h2 className="k-subtitle">{t('downloads.queue.heading')}</h2>
           <div className="k-wrap queue-tools">
+            <TransferPlanner items={timelineItems} />
             {!!pausable.length && (
               <button
                 type="button"
@@ -1584,13 +1910,33 @@ export function DownloadsPage({
             showFormatModal &&
             (isStandardMode ? (
               <StandardDialog
-                scope={storyScope}
+                scope={optionsScope}
                 meta={analysisMeta}
                 busy={downloadBusy}
                 onClose={closeOptions}
                 choices={standardChoices}
                 current={selectedStandardPlan}
-                onSelect={setSelectedStandardChoice}
+                options={
+                  selectedStandardPlan && (
+                    <DeliveryOptions
+                      meta={analysisMeta}
+                      url={effectiveUrl}
+                      choice={selectedStandardPlan}
+                      value={delivery}
+                      change={setDelivery}
+                      disabled={downloadBusy}
+                      onFinish={resetAnalysisState}
+                    />
+                  )
+                }
+                blocked={!!delivery.blocked}
+                onSelect={(choice) => {
+                  setSelectedStandardChoice(choice);
+                  setDelivery((d) => ({
+                    playlistId: d.playlistId,
+                    folderId: d.folderId
+                  }));
+                }}
                 onDownload={handleStandardDownload}
                 onExpert={() => changeMode('expert')}
                 onSettings={() => {
@@ -1600,10 +1946,23 @@ export function DownloadsPage({
               />
             ) : (
               <ExpertDialog
-                scope={storyScope}
+                blocked={!!delivery.blocked}
+                scope={optionsScope}
                 meta={analysisMeta}
                 busy={downloadBusy}
                 onClose={closeOptions}
+                options={
+                  <ExpertDelivery
+                    url={effectiveUrl}
+                    meta={analysisMeta}
+                    plans={expertFormatPlans}
+                    selected={selectedExpertIds}
+                    value={delivery}
+                    change={setDelivery}
+                    disabled={downloadBusy}
+                    onFinish={resetAnalysisState}
+                  />
+                }
                 audio={audioFormats}
                 adaptive={adaptiveVideoFormats}
                 progressive={progressiveFormats}
@@ -1617,21 +1976,53 @@ export function DownloadsPage({
                 onAudio={(id, audioId) =>
                   setAudioChoices((prev) => ({ ...prev, [id]: audioId }))
                 }
-                onDownload={handleDownloadFormat}
+                onDownload={(plan) => {
+                  const kind = plan.format.kind === 'audio' ? 'audio' : 'video';
+                  if (
+                    !delivery.allowVersion &&
+                    existingCopy(analysisMeta, effectiveUrl, kind)
+                  ) {
+                    setExpertSelection({ [plan.format.formatId]: true });
+                    toast.info(t('intake.knownCopy'));
+                    return;
+                  }
+                  void handleDownloadFormat(plan);
+                }}
                 onDownloadAll={handleDownloadSelectedFormats}
               />
             ))}
           {ready && isPlaylist && showPlaylistModal && (
             <PlaylistDialog
-              scope={storyScope}
+              scope={optionsScope}
               url={effectiveUrl}
+              blocked={collection.blocked}
+              options={
+                <CollectionOptions
+                  report={collection}
+                  kind={playlistTarget}
+                  destination={delivery}
+                  count={selectedPlaylistCount}
+                  single={!!analysisMeta.retry?.part}
+                  selection={(keys) =>
+                    setPlaylistSelection(
+                      Object.fromEntries(keys.map((k) => [k, true]))
+                    )
+                  }
+                  onChange={(d) => setDelivery(d)}
+                  busy={downloadBusy}
+                  save={() => void keepCollection()}
+                />
+              }
               name={analysisMeta.playlist?.title || analysisMeta.title}
               busy={downloadBusy}
               entries={playlistEntriesWithKeys}
               available={allPlaylistKeys.length}
               target={playlistTarget}
               quality={playlistQuality}
-              onTarget={setPlaylistTarget}
+              onTarget={(value) => {
+                setPlaylistTarget(value);
+                setDelivery((d) => ({ playlistId: d.playlistId }));
+              }}
               onQuality={setPlaylistQuality}
               selected={playlistSelection}
               count={selectedPlaylistCount}
@@ -1678,6 +2069,7 @@ export function DownloadsPage({
                 }
               }}
               playlists={playlists}
+              mediaIds={[playlistDialogItem.id]}
               currentPlaylistId={playlistDialogItem?.playlistId ?? null}
               itemTitle={
                 playlistDialogItem?.meta?.title ?? playlistDialogItem?.url

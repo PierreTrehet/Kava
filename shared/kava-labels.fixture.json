@@ -1,0 +1,37 @@
+{
+  "private": [
+    "https%3A%2F%2Fexample.invalid%2Fa%3Ftoken%3DDEMO",
+    "100% & lien https%253a%252f%252fexample.invalid%252fDEMO",
+    "Reprise %252Fstorage%252Femulated%252F0%252FDEMO",
+    "C%3A%5CUsers%5CDEMO%5CClip.mp4",
+    "https://example.invalid/watch?access_token=DEMO",
+    "Session%5FID%3DDEMO",
+    "Session=DEMO",
+    "Secret=DEMO",
+    "Signature=DEMO",
+    "Access_key=DEMO",
+    "api-key%3a%20DEMO",
+    "Access-Token%25253DDEMO",
+    "Authorization%3A%20Bearer%20DEMO",
+    "Cookie%3A%20value%3DDEMO",
+    "Jeton & bearer%20DEMO",
+    "Titre %74oken%3DDEMO",
+    "Mot de passe : password = DEMO"
+  ],
+  "public": [
+    "Béatrice – l’été d’André",
+    "L'amour à 100 %",
+    "100% + Thé & café",
+    "100%20live",
+    "Été%20Acoustique",
+    "A%2B + B%2B",
+    "AC/DC",
+    "Rock / Pop",
+    "Cookies et thé",
+    "Jam session",
+    "موسيقى 🎵",
+    "夜の音楽",
+    "Björk 🌿",
+    "Café"
+  ]
+}

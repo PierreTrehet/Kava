@@ -13,12 +13,15 @@ private fun String.readableTag(): String {
 
 // Interpret both new and already imported tags without changing the stored file identity.
 internal fun Media.withReadableTags(): Media {
-    if (!imported) return this
-    val label =
-        title.readableTag().takeUnless { it != title && title == fileName.substringBeforeLast('.') }
-            ?: title
-    val artist = creator.readableTag()
-    return if (label == title && artist == creator) this else copy(title = label, creator = artist)
+    if (!imported && customTitle.isEmpty() && customArtist.isEmpty()) return this
+    val label = customTitle.ifBlank {
+        if (imported) title.readableTag().takeUnless { it != title && title == fileName.substringBeforeLast('.') } ?: title
+        else title
+    }
+    val uploader = if (imported) creator.readableTag() else creator
+    val performer = customArtist.ifBlank { if (imported) artist.readableTag() else artist }
+    return if (label == title && uploader == creator && performer == artist) this
+    else copy(title = label, creator = uploader, artist = performer)
 }
 
 internal enum class Order(val label: String) {
@@ -41,6 +44,12 @@ internal data class LibraryFilter(
     val source: String = "",
     val format: String = "",
     val playlist: Set<String>? = null,
+    val labels: Set<String> = emptySet(),
+    val mode: Availability = Availability.ANY,
+    val minimumSeconds: Long = 0,
+    val started: Boolean = false,
+    val unclassified: Boolean = false,
+    val classifiedIds: Set<String> = emptySet(),
 ) {
     val filtered
         get() =
@@ -48,7 +57,8 @@ internal data class LibraryFilter(
                 source.isNotEmpty() ||
                 folder.isNotEmpty() ||
                 format.isNotEmpty() ||
-                playlist != null ||
+                playlist != null || labels.isNotEmpty() || mode != Availability.ANY ||
+                minimumSeconds > 0 || started || unclassified ||
                 favorites ||
                 kind != null
 
@@ -59,14 +69,17 @@ internal data class LibraryFilter(
                 (kind == null || kind == m.kind) &&
                     (!favorites || m.favorite) &&
                     (playlist == null || m.id in playlist) &&
+                    (labels.isEmpty() || m.labels.containsAll(labels)) &&
+                    mode.accepts(m) && (minimumSeconds <= 0 || m.seconds > minimumSeconds) &&
+                    (!started || m.position > 0 && !m.finished) &&
+                    (!unclassified || m.id !in classifiedIds) &&
                     (source.isEmpty() || m.source == source) &&
                     (folder.isEmpty() || m.folder == folder) &&
                     (format.isEmpty() || m.format == format) &&
                     (words.isEmpty() ||
                         run {
                             val key =
-                                "${m.title} ${m.creator} ${m.source} ${m.fileName} ${m.folder}"
-                                    .searchKey()
+                                m.searchableText()
                             words.all(key::contains)
                         })
             }
@@ -94,10 +107,9 @@ internal data class LibraryIndex(
 )
 
 private class Entry(val media: Media, byArtist: Boolean) {
-    private val title = media.title.trim().searchKey()
-    private val artist = media.creator.trim().searchKey().takeUnless { it == "inconnu" }.orEmpty()
-    val primary = if (byArtist) artist else title
-    val secondary = if (byArtist) title else artist
+    private val names = media.orderKeys()
+    val primary = if (byArtist) names.second else names.first
+    val secondary = if (byArtist) names.first else names.second
     val letter = primary.firstOrNull()?.takeIf { it in 'a'..'z' }?.uppercaseChar() ?: '#'
 }
 

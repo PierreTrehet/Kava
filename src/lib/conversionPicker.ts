@@ -9,7 +9,10 @@ export type PickerContext = {
   filters?: MediaFacets;
   extract?: boolean;
 };
-export type PickRow = MediaFacets & { item: LibraryEntry };
+export type PickRow = MediaFacets & {
+  item: LibraryEntry;
+  playlistIds: string[];
+};
 export const NO_COLLECTION = '__none';
 export const clearFacets: MediaFacets = {
   playlist: '',
@@ -19,14 +22,30 @@ export const clearFacets: MediaFacets = {
 
 export function indexMedia(
   items: LibraryEntry[],
-  sourceOf: (item: LibraryEntry) => string
+  sourceOf: (item: LibraryEntry) => string,
+  playlists: readonly { id: string; itemIds: readonly string[] }[] = []
 ) {
-  return items.map((item) => ({
-    item,
-    playlist: item.playlistId || NO_COLLECTION,
-    folder: item.folderId || NO_COLLECTION,
-    source: sourceOf(item)
-  }));
+  // A LibraryEntry keeps one legacy playlistId. The hydrated playlist
+  // snapshot carries the complete membership without duplicating picker rows.
+  const memberships = new Map<string, Set<string>>();
+  for (const list of playlists) {
+    for (const id of list.itemIds) {
+      const ids = memberships.get(id) ?? new Set<string>();
+      ids.add(list.id);
+      memberships.set(id, ids);
+    }
+  }
+  return items.map((item) => {
+    const ids = memberships.get(item.id);
+    const playlistIds = ids ? [...ids] : [item.playlistId || NO_COLLECTION];
+    return {
+      item,
+      playlist: playlistIds[0],
+      playlistIds,
+      folder: item.folderId || NO_COLLECTION,
+      source: sourceOf(item)
+    };
+  });
 }
 
 export function pickerGroups(
@@ -37,7 +56,11 @@ export function pickerGroups(
 ) {
   const labels = new Map<string, string>();
   for (const row of rows) {
-    if (!labels.has(row[key])) labels.set(row[key], label(row));
+    if (key === 'playlist') {
+      for (const playlist of row.playlistIds)
+        if (!labels.has(playlist))
+          labels.set(playlist, label({ ...row, playlist }));
+    } else if (!labels.has(row[key])) labels.set(row[key], label(row));
   }
   const collator = new Intl.Collator(locale, {
     numeric: true,
@@ -73,7 +96,7 @@ export function filterMedia(
   };
   for (const row of rows) {
     if (!matches(row.item)) continue;
-    const p = !filters.playlist || row.playlist === filters.playlist;
+    const p = !filters.playlist || row.playlistIds.includes(filters.playlist);
     const f = !filters.folder || row.folder === filters.folder;
     const s = !filters.source || row.source === filters.source;
     if (p && f && s) {
@@ -81,7 +104,8 @@ export function filterMedia(
       counts.kind[row.item.kind]++;
     }
     if (kind !== 'all' && row.item.kind !== kind) continue;
-    if (f && s) add(counts.playlist, row.playlist);
+    if (f && s)
+      for (const playlist of row.playlistIds) add(counts.playlist, playlist);
     if (p && s) add(counts.folder, row.folder);
     if (p && f) add(counts.source, row.source);
     if (p && f && s) results.push(row);

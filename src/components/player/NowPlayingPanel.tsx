@@ -1,3 +1,8 @@
+import { showDesk } from '@/store/deskStore';
+import { ListPlus as SaveQueue } from 'lucide-react';
+import { openNearby } from '@/components/nearby/open';
+import { Smartphone } from 'lucide-react';
+import { canPlay } from '@/lib/hybrid';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import { useMemo, useRef, type MouseEvent } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -18,8 +23,10 @@ import { Virtuoso } from 'react-virtuoso';
 import { SourceLabel } from '@/components/icons/SourceLabel';
 import { UNKNOWN_SOURCE_LABEL } from '@/lib/sourceLabels';
 import { useTranslation } from 'react-i18next';
-import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import type { LibraryEntry } from '@/store/libraryStore';
+import { useQueueItems } from '@/components/conversion/dropPlayback';
 import { useLibraryNavigation } from '@/store/libraryNavigation';
+import { ListeningButton } from './ListeningPanel';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePlaybackPositions } from '@/store/playbackPositions';
 import { useFavoriteStore } from '@/store/favoriteStore';
@@ -29,7 +36,7 @@ import { MediaArtwork } from '@/components/media/MediaArtwork';
 import { deriveMediaLabels } from '@/pages/Library/mediaDisplay';
 
 function usePlayQueue() {
-  const items = useLibraryStore((s) => s.items);
+  const items = useQueueItems();
   const currentId = usePlayerStore((s) => s.currentId);
   const queue = usePlayerStore((s) => s.queue);
   const byId = useMemo(() => new Map(items.map((e) => [e.id, e])), [items]);
@@ -39,7 +46,7 @@ function usePlayQueue() {
     const start = currentId ? queue.indexOf(currentId) + 1 : 0;
     for (let i = start; i < queue.length; i++) {
       const item = byId.get(queue[i]);
-      if (item?.path && item.id !== currentId) result.push(item);
+      if (item && canPlay(item) && item.id !== currentId) result.push(item);
     }
     return result;
   }, [byId, currentId, queue]);
@@ -273,6 +280,35 @@ export function QueueDrawer({
               <ListMusic aria-hidden />
               {t('manager.playQueue')}
             </Dialog.Title>
+            {current && !current.preview && (
+              <button
+                type="button"
+                className="k-icon ms-auto"
+                title={t('listening.savePlaylist')}
+                aria-label={t('listening.savePlaylist')}
+                onClick={() => {
+                  onClose();
+                  showDesk('Playlists', { queue: true });
+                }}
+              >
+                <SaveQueue />
+              </button>
+            )}
+            {current && <ListeningButton entry={current} />}
+            {current && !current.preview && (
+              <button
+                type="button"
+                className="k-icon"
+                title={t('listening.handover')}
+                aria-label={t('listening.handover')}
+                onClick={() => {
+                  onClose();
+                  openNearby({ queue: true });
+                }}
+              >
+                <Smartphone />
+              </button>
+            )}
             <Dialog.Close
               className="k-icon"
               aria-label={t('manager.hidePanel')}
@@ -362,7 +398,7 @@ export function NowPlayingPanel({
       void startMedia(
         entry,
         usePlayerStore.getState().queue,
-        bookmark?.position
+        current ? undefined : bookmark?.position
       );
     else onRequestPlay(entry, Boolean(bookmark));
   };
@@ -395,16 +431,18 @@ export function NowPlayingPanel({
               >
                 {entry.title}
               </h2>
-              <button
-                className="k-icon"
-                onClick={() => void toggle(entry.id, !favorite)}
-                aria-pressed={favorite}
-                aria-label={t(
-                  favorite ? 'manager.unfavorite' : 'manager.favorite'
-                )}
-              >
-                <Heart fill={favorite ? 'currentColor' : 'none'} />
-              </button>
+              {!entry.preview && (
+                <button
+                  className="k-icon"
+                  onClick={() => void toggle(entry.id, !favorite)}
+                  aria-pressed={favorite}
+                  aria-label={t(
+                    favorite ? 'manager.unfavorite' : 'manager.favorite'
+                  )}
+                >
+                  <Heart fill={favorite ? 'currentColor' : 'none'} />
+                </button>
+              )}
             </div>
             {context && (
               <p className="playlist-playing truncate" title={context}>
@@ -421,6 +459,25 @@ export function NowPlayingPanel({
               <span dir="ltr">{details}</span>
             </div>
             <div className="k-wrap">
+              {current && !current.preview && (
+                <button
+                  type="button"
+                  className="k-button"
+                  onClick={() => showDesk('Playlists', { queue: true })}
+                >
+                  <SaveQueue />
+                  {t('listening.saveQueue')}
+                </button>
+              )}
+              {current && !current.preview && (
+                <button
+                  className="k-button"
+                  onClick={() => openNearby({ queue: true })}
+                >
+                  <Smartphone />
+                  {t('listening.handoverShort')}
+                </button>
+              )}
               {bookmark && (
                 <button className="k-button soft" onClick={action}>
                   <Play />
@@ -442,13 +499,15 @@ export function NowPlayingPanel({
                     : 'workspace.mini'
                 )}
               </button>
-              <button
-                className="k-button"
-                onClick={(event) => onMore(entry, event)}
-              >
-                <Ellipsis />
-                {t('manager.more')}
-              </button>
+              {!entry.preview && (
+                <button
+                  className="k-button"
+                  onClick={(event) => onMore(entry, event)}
+                >
+                  <Ellipsis />
+                  {t('manager.more')}
+                </button>
+              )}
             </div>
           </section>
         ) : (

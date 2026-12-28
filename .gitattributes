@@ -1,0 +1,3 @@
+# docs/platform-logos.csv records the exact bytes of each packaged asset.
+# Preserve its checksum on Windows even with core.autocrlf=true.
+/public/platforms/* -text

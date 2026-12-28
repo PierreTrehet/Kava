@@ -135,6 +135,68 @@ class LibraryDeviceTest {
                                 it.readBytes().sha256()
                             }
                     }
+                // The same tree grant becomes valid again. The selected path must not create
+                // another card, erase a correction or discard an existing byte comparison.
+                val edited = requireNotNull(app.catalog.get(original.id)).copy(
+                    customTitle = "Correction locale", missing = true,
+                    fileDigest = before.getValue(original.id),
+                )
+                var review = 0 to 0
+                // An external edit can replace a recording at exactly the same URI,
+                // without a prior playback error to mark the card as missing.
+                val replaced = edited.copy(missing = false, fileDigest = "0".repeat(64))
+                try {
+                    app.catalog.update(replaced)
+                    app.files.importDocuments(paths, true, verifyKnown = false)
+                    assertEquals(replaced, app.catalog.get(edited.id))
+                    app.files.importDocuments(paths, true) { restored, conflicts ->
+                        review = restored to conflicts
+                    }
+                    assertEquals(0 to 1, review)
+                    assertEquals(replaced.copy(missing = true), app.catalog.get(edited.id))
+                    val selected = app.files.inspectDocument(Uri.parse(edited.uri))
+                    assertTrue(runCatching { app.files.relink(replaced, selected) }.isFailure)
+                    app.files.relink(replaced, selected, acceptReplacement = true)
+                    assertEquals(edited.fileDigest, app.catalog.get(edited.id)?.fileDigest)
+                    assertEquals(members, app.catalog.members(playlist.id))
+                } finally {
+                    app.catalog.update(edited)
+                }
+                assertEquals(0 to 0, app.files.importDocuments(paths, true) { restored, conflicts ->
+                    review = restored to conflicts
+                })
+                assertEquals(1 to 0, review)
+                val linkedAgain = edited.copy(missing = false)
+                assertEquals(linkedAgain, app.catalog.get(edited.id))
+                assertEquals(members, app.catalog.members(playlist.id))
+                app.catalog.update(edited.copy(size = edited.size + 1))
+                app.files.importDocuments(paths, true) { restored, conflicts -> review = restored to conflicts }
+                assertEquals(0 to 1, review)
+                assertTrue(requireNotNull(app.catalog.get(edited.id)).missing)
+                // Relinking a missing saved edition to a user-owned document must never turn
+                // the newly selected original into a disposable offline download.
+                val broken = edited.copy(
+                    uri = "content://media/external/audio/media/0",
+                    imported = false,
+                    savedLink = true,
+                    url = "https://example.org/tutorial",
+                )
+                app.catalog.update(broken)
+                try {
+                    app.files.relink(broken, linkedAgain)
+                    val protected = requireNotNull(app.catalog.get(broken.id))
+                    assertTrue(protected.imported && protected.savedLink && protected.availableLocally)
+                    assertTrue(runCatching { app.files.remove(protected, keepLink = true) }.isFailure)
+                    assertEquals(protected, app.catalog.get(broken.id))
+                    val afterRelink =
+                        app.contentResolver.openInputStream(Uri.parse(protected.uri))!!.use {
+                            it.digestBytes()
+                        }
+                    assertEquals(before.getValue(original.id), afterRelink)
+                    assertEquals(members, app.catalog.members(playlist.id))
+                } finally {
+                    app.catalog.update(linkedAgain)
+                }
                 val moved = app.files.moveSelection(linked, "KavaClassifiedQA")
                 assertTrue(moved.errors.toString(), moved.errors.isEmpty())
                 assertEquals(2, moved.done.size)

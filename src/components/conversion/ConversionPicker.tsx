@@ -2,6 +2,7 @@ import { Select } from '@/components/ui/Select';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   ArrowLeftRight,
+  CheckSquare,
   ChevronRight,
   Film,
   Folder,
@@ -11,6 +12,7 @@ import {
   RotateCcw,
   Search,
   SearchX,
+  Square,
   X
 } from 'lucide-react';
 import {
@@ -42,7 +44,7 @@ import {
   type PickerContext
 } from '@/lib/conversionPicker';
 import { useFolderStore } from '@/store/folderStore';
-import { usePlaylistStore } from '@/store/playlistStore';
+import { usePlaylistNames, usePlaylistStore } from '@/store/playlistStore';
 import type { LibraryEntry } from '@/store/libraryStore';
 import './ConversionPicker.css';
 
@@ -99,12 +101,14 @@ export function PickFile({
   context,
   items,
   onClose,
-  onConvert
+  onConvert,
+  onMultiple
 }: {
   context?: PickerContext;
   items: LibraryEntry[];
   onClose: () => void;
   onConvert: (entry: LibraryEntry, context: PickerContext) => void;
+  onMultiple?: (entries: LibraryEntry[]) => void;
 }) {
   const { t, i18n } = useTranslation();
   const searchBox = useRef<HTMLInputElement>(null);
@@ -112,6 +116,11 @@ export function PickFile({
   const buttons = useRef(new Map<number, HTMLButtonElement>());
   const pendingFocus = useRef<string | null>(null);
   const [query, setQuery] = useState('');
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const chosen = useMemo(
+    () => items.filter((item) => selection.has(item.id)),
+    [items, selection]
+  );
   const extract = !!context?.extract;
   const [type, setType] = useState<MediaKind>(
     extract ? 'video' : (context?.kind ?? 'all')
@@ -120,8 +129,12 @@ export function PickFile({
     context?.filters ?? clearFacets
   );
   const search = useDeferredValue(query);
-  const rows = useMemo(() => indexMedia(items, sourceOf), [items]);
   const playlists = usePlaylistStore((s) => s.playlists);
+  const names = usePlaylistNames();
+  const rows = useMemo(
+    () => indexMedia(items, sourceOf, playlists),
+    [items, playlists]
+  );
   const folders = useFolderStore((s) => s.folders);
   const groups = useMemo(() => {
     const playlistNames = new Map(playlists.map((p) => [p.id, p.name]));
@@ -160,10 +173,16 @@ export function PickFile({
   }, [folders, playlists, rows, i18n.language, t]);
   const { results, counts } = useMemo(() => {
     const tokens = searchText(search).split(/\s+/).filter(Boolean);
-    return filterMedia(rows, type, filters, (item) =>
-      matchesLibraryText(item, tokens)
-    );
-  }, [rows, type, filters, search]);
+    return filterMedia(rows, type, filters, (item) => {
+      const labels = tokens.length && names.get(item.id);
+      if (!labels) return matchesLibraryText(item, tokens);
+      const playlists = searchText(labels);
+      return matchesLibraryText(
+        item,
+        tokens.filter((token) => !playlists.includes(token))
+      );
+    });
+  }, [rows, type, filters, search, names]);
   const active = !!(
     query ||
     (!extract && type !== 'all') ||
@@ -213,6 +232,13 @@ export function PickFile({
 
   function select(entry: LibraryEntry) {
     if (search !== query) return;
+    if (onMultiple) {
+      const next = new Set(selection);
+      if (next.has(entry.id)) next.delete(entry.id);
+      else next.add(entry.id);
+      setSelection(next);
+      return;
+    }
     onClose();
     onConvert(entry, { kind: type, filters, extract });
   }
@@ -238,7 +264,11 @@ export function PickFile({
             <Dialog.Title className="k-subtitle">
               <ArrowLeftRight />
               {t(
-                extract ? 'conversion.tools.extract' : 'workspace.newConversion'
+                onMultiple
+                  ? 'conversion.batch.convert'
+                  : extract
+                    ? 'conversion.tools.extract'
+                    : 'workspace.newConversion'
               )}
             </Dialog.Title>
             <Dialog.Close
@@ -380,6 +410,9 @@ export function PickFile({
                 return (
                   <button
                     className="k-pick-file"
+                    aria-pressed={
+                      onMultiple ? selection.has(item.id) : undefined
+                    }
                     ref={(button) => {
                       if (!button) {
                         buttons.current.delete(index);
@@ -423,7 +456,7 @@ export function PickFile({
                         {title}
                       </strong>
                       <small className="truncate k-muted" dir="auto">
-                        {[subtitle, item.playlistName]
+                        {[subtitle, names.get(item.id) || item.playlistName]
                           .filter(Boolean)
                           .join(' · ')}
                       </small>
@@ -438,7 +471,15 @@ export function PickFile({
                     <span className="pick-duration" dir="ltr">
                       {formatDuration(item.durationSec)}
                     </span>
-                    <ChevronRight className="pick-next" />
+                    {onMultiple ? (
+                      selection.has(item.id) ? (
+                        <CheckSquare className="pick-next" />
+                      ) : (
+                        <Square className="pick-next" />
+                      )
+                    ) : (
+                      <ChevronRight className="pick-next" />
+                    )}
                   </button>
                 );
               }}
@@ -448,6 +489,48 @@ export function PickFile({
               <SearchX />
               <strong className="k-minor">{t('manager.noResult')}</strong>
             </div>
+          )}
+          {onMultiple && (
+            <footer>
+              <span className="sr-only" role="status" aria-atomic="true">
+                {t('downloads.playlist.modal.selectionCount', {
+                  selected: chosen.length,
+                  total: items.length
+                })}
+              </span>
+              <button
+                className="k-button quiet"
+                disabled={!results.length || query !== search}
+                onClick={() =>
+                  setSelection(
+                    new Set([
+                      ...selection,
+                      ...results.map(({ item }) => item.id)
+                    ])
+                  )
+                }
+              >
+                {t('common.actions.selectAll')}
+              </button>
+              {chosen.length > 0 && (
+                <button
+                  className="k-button quiet"
+                  onClick={() => setSelection(new Set())}
+                >
+                  {t('common.actions.deselectAll')}
+                </button>
+              )}
+              <button
+                className="k-button primary"
+                disabled={!chosen.length}
+                onClick={() => {
+                  onClose();
+                  onMultiple(chosen);
+                }}
+              >
+                {t('conversion.batch.title')} ({chosen.length})
+              </button>
+            </footer>
           )}
         </PanelContent>
       </Dialog.Portal>

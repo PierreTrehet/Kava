@@ -1,7 +1,8 @@
 import { create } from 'zustand';
+import { checkpoints } from '../lib/listening.ts';
 
 const storageKey = 'kava.media.positions.v1';
-type Bookmark = { id: string; position: number; duration: number };
+export type Bookmark = { id: string; position: number; duration: number; updatedAt?: number };
 
 function readBookmarks(): Bookmark[] {
   try {
@@ -28,7 +29,9 @@ function readBookmarks(): Bookmark[] {
 export const usePlaybackPositions = create<{
   records: Bookmark[];
   save: (id: string, position: number, duration: number) => void;
+  saveSynced: (id: string, millis: number, duration: number, updatedAt: number) => void;
   remove: (ids: string[]) => void;
+  restore: (records: Bookmark[])=>void;
 }>((set) => {
   const persist = (records: Bookmark[]) => {
     try {
@@ -40,8 +43,23 @@ export const usePlaybackPositions = create<{
   };
   return {
     records: readBookmarks(),
+    restore:records=>set(persist(records.slice(0,200))),
+    // A confirmed sync is an explicit choice. Local periodic checkpoints have
+    // stricter start/end thresholds and must not silently discard that choice.
+    saveSynced: (id, millis, duration, updatedAt) =>
+      set((state) => {
+        if (
+          !id || !Number.isSafeInteger(millis) || !Number.isSafeInteger(duration) ||
+          millis < 0 || millis >= duration || !Number.isSafeInteger(updatedAt) || updatedAt < 0
+        ) return state;
+        const records = state.records.filter((entry) => entry.id !== id);
+        if (millis > 0)
+          records.unshift({ id, position: millis / 1000, duration: duration / 1000, updatedAt });
+        return persist(records.slice(0, 200));
+      }),
     save: (id, position, duration) =>
       set((state) => {
+        if (!checkpoints.position(id)) return state;
         const keep =
           Number.isFinite(position) &&
           Number.isFinite(duration) &&
@@ -50,7 +68,7 @@ export const usePlaybackPositions = create<{
         const old = state.records.find((entry) => entry.id === id);
         if ((!old && !keep) || (old?.position === position && old.duration === duration)) return state;
         const records = state.records.filter((entry) => entry.id !== id);
-        if (keep) records.unshift({ id, position, duration });
+        if (keep) records.unshift({ id, position, duration, updatedAt: Date.now() });
         return persist(records.slice(0, 200));
       }),
     remove: (ids) =>

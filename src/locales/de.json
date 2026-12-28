@@ -1,4 +1,40 @@
 {
+  "dropped": {
+    "title": "Abgelegte Dateien",
+    "hover": "Dateien hier ablegen",
+    "play": "Ohne Import abspielen",
+    "copy": "Zur Bibliothek hinzufügen",
+    "copyHint": "Neue Dateien werden beim Hinzufügen in Kava-Ordner kopiert. Die Originale bleiben an ihrem Ort.",
+    "copied": "Kopien hinzugefügt",
+    "known": "Bereits in der Bibliothek",
+    "many": "Lege bis zu 200 Dateien auf einmal ab.",
+    "truncated": "Nur ein Teil des Ordners konnte geprüft werden. Lege fehlende Dateien separat ab.",
+    "skipped": "Übersprungene Dateien",
+    "unavailable": "Ablage nicht verfügbar oder abgelaufen. Lege die lokalen Dateien erneut ab.",
+    "changed": "Auswahl oder Ziel hat sich geändert. Lege die Dateien erneut ab.",
+    "unknown": "Freier Speicherplatz unbekannt. Prüfe die Zielordner."
+  },
+  "chrome": {
+    "link": "Verbinden",
+    "test": "Testen",
+    "folder": "Erweiterungsordner",
+    "unlink": "Trennen",
+    "cancel": "Abbrechen",
+    "package": "Enthaltenes Paket",
+    "busy": "Prüfung läuft…",
+    "help": "Verbinde diese Installation mit dem Chrome-Seitenbereich. Kava prüft nur den ausgewählten Tab.",
+    "host": "Verbindungskomponente nicht gefunden. Wähle auf diesem PC „Verbinden“.",
+    "other": "Eine andere Installation ist registriert. Beende sie, bevor du diese verbindest.",
+    "absent": "Seitenbereich nicht erkannt. Lade die Erweiterung und klicke in einem Web-Tab auf Kava.",
+    "legacy": "Die Versionen stimmen nicht überein. Lade den mitgelieferten Seitenbereich neu.",
+    "engine": "Die Übertragungssoftware ist unvollständig. Überprüfe die Tools unter „Wartung“.",
+    "ready": "Chrome ist mit dieser Kava-Installation verbunden.",
+    "offline": "Keine Antwort. Schließe die bisherige Kava-Instanz und versuche es erneut.",
+    "error": "Aktion fehlgeschlagen. Überprüfe den Ordner und die registrierte Installation.",
+    "confirm": "Diese Installation trennen und die frühere Verbindung wiederherstellen, falls vorhanden?",
+    "install": "Aktiviere unter chrome://extensions den Entwicklermodus und lade den Ordner als entpackte Erweiterung. Pinne Kava an und teste die Verbindung.",
+    "update": "Wähle nach einem Kava-Update „Verbinden“ und lade die Erweiterung neu. Die Tools werden separat aktualisiert."
+  },
   "instagram": {
     "accounts": "Verbundene Konten",
     "login": "Bei Instagram anmelden",
@@ -36,19 +72,19 @@
     "paused": "Pausiert"
   },
   "manager": {
-    "parallel": "Gleichzeitige Downloads",
+    "parallel": "Parallele Übertragungen",
     "preferred": "Bevorzugtes Format",
     "original": "Originalton",
     "batch": "Mehrere Links hinzufügen",
     "batchHint": "Ein Link pro Zeile, bis zu 50 einzelne Medien. Für Wiedergabelisten das Hauptfeld verwenden.",
     "links": "Neue Links",
     "skipped": "Übersprungene Zeilen",
-    "add": "Zur Warteschlange",
+    "add": "Zu Übertragungen hinzufügen",
     "pauseAll": "Alle pausieren",
     "resumeAll": "Alle fortsetzen",
     "retryAll": "Fehlgeschlagene erneut versuchen",
     "openFolder": "Ordner öffnen",
-    "queueSearch": "Warteschlange durchsuchen",
+    "queueSearch": "Übertragungen durchsuchen",
     "noResult": "Keine Treffer mit diesen Filtern",
     "clear": "Zurücksetzen",
     "sort": "Sortieren nach",
@@ -69,7 +105,7 @@
     "chooseFiles": "Dateien anzeigen",
     "waiting": "Wartend",
     "active": "Aktiv",
-    "removeQueue": "Aus Warteschlange entfernen",
+    "removeQueue": "Aus Übertragungen entfernen",
     "paste": "Einfügen",
     "trashTitle": "In den Papierkorb verschieben?",
     "trashInfo": "Diese Dateien werden aus der Bibliothek entfernt und in den Papierkorb verschoben.",
@@ -113,15 +149,15 @@
     "continueWatching": "Weiterschauen",
     "libraryAll": "Alle Medien",
     "listenNext": "Als Nächstes abspielen",
-    "addQueue": "Zur Warteschlange hinzufügen",
+    "addQueue": "Zur Wiedergabewarteschlange hinzufügen",
     "inQueue": "Zur Warteschlange hinzugefügt",
     "source": "Quelle",
     "allSources": "Alle Quellen",
     "moveUp": "Nach oben",
     "moveDown": "Nach unten",
-    "removeUpcoming": "Aus Warteschlange entfernen",
+    "removeUpcoming": "Aus Wiedergabewarteschlange entfernen",
     "emptyNext": "Keine weiteren Titel",
-    "playQueue": "Warteschlange",
+    "playQueue": "Wiedergabewarteschlange",
     "showPanel": "Wiedergabeleiste anzeigen",
     "hidePanel": "Wiedergabeleiste ausblenden",
     "moveFile": "Verschieben",
@@ -205,8 +241,8 @@
     },
     "nav": {
       "downloads": {
-        "label": "Downloads",
-        "description": "Analyse & Warteschlange"
+        "label": "Übertragungen",
+        "description": "Link prüfen und Übertragungen verfolgen"
       },
       "library": {
         "label": "Bibliothek",
@@ -237,7 +273,7 @@
     "loading": "Einstellungen werden geladen…",
     "sections": {
       "navigation": "Bereiche der Einstellungen",
-      "downloads": "Downloads",
+      "downloads": "Übertragungen",
       "license": "Konto und Lizenz",
       "language": "Sprache",
       "system": "System und Diagnose"
@@ -251,7 +287,7 @@
       "loadFailed": "Präferenzen konnten nicht geladen werden"
     },
     "downloads": {
-      "title": "Downloads",
+      "title": "Übertragungen",
       "description": "Wähle die Standardqualität und Ordner für deine Downloads.",
       "defaultQualityLabel": "Standardqualität",
       "quality": {
@@ -392,6 +428,7 @@
   "downloads": {
     "issues": {
       "SOURCE_REFUSED": "Die Quelle verweigert den Zugriff (403). Später erneut versuchen oder yt-dlp aktualisieren.",
+      "SOURCE_CHANGED": "Kava kann diesen Titel nicht eindeutig erkennen. Prüfe die Seite und wähle den Titel erneut aus.",
       "FORMAT_UNAVAILABLE": "Format nicht verfügbar. Link erneut analysieren.",
       "AUDIO_UNAVAILABLE": "Tonspur nicht verfügbar.",
       "FFMPEG_BLOCKED": "FFmpeg konnte nicht starten. FFmpeg und FFprobe in den Einstellungen prüfen.",
@@ -431,7 +468,7 @@
       "placeholder": "https://"
     },
     "queue": {
-      "title": "Downloads",
+      "title": "Übertragungen",
       "empty": "Derzeit keine Downloads.",
       "loading": "Aktualisiere…",
       "columns": {
@@ -471,7 +508,7 @@
         "pausedFallback": "Pausiert"
       },
       "noActions": "—",
-      "heading": "Warteschlange",
+      "heading": "Übertragungsstatus",
       "filters": {
         "all": "Alle",
         "active": "Aktiv",
@@ -547,7 +584,7 @@
       "folderCreateErrorTitle": "Ordner kann nicht erstellt werden",
       "folderAssociationSuccess": "Ordner {{name}} verknüpft",
       "folderDissociated": "Ordner getrennt",
-      "alreadyQueued": "Download bereits in der Warteschlange oder läuft.",
+      "alreadyQueued": "Diese Übertragung läuft bereits oder wartet.",
       "recentlyAdded": "Download wurde kürzlich hinzugefügt.",
       "enqueueDescription": "{{title}} • {{uploader}}",
       "playlistEnqueued": "Playlist hinzugefügt ({{count}} Elemente)",
@@ -593,7 +630,7 @@
     },
     "page": {
       "badge": "Verwalten",
-      "title": "Downloads",
+      "title": "Übertragungen",
       "supportButton": "Unterstützte Plattformen",
       "mode": {
         "badge": "Download-Modus",
@@ -642,7 +679,7 @@
     },
     "detail": {
       "state": {
-        "queued": "In Warteschlange",
+        "queued": "Ausstehend",
         "analyzing": "Analyse läuft",
         "ready": "Bereit",
         "downloading": "Wird heruntergeladen",
@@ -976,7 +1013,7 @@
       }
     },
     "panel": {
-      "upNextTitle": "Als Nächstes",
+      "upNextTitle": "Wiedergabewarteschlange",
       "upNextEmpty": "Die nächsten Titel in der Warteschlange werden hier angezeigt."
     }
   },
@@ -1043,6 +1080,30 @@
     }
   },
   "conversion": {
+    "batch": {
+      "title": "Profile und Zielgröße",
+      "convert": "Stapel konvertieren",
+      "phone": "Fürs Handy",
+      "audio": "Nur Audio",
+      "saved": "Gespeicherte Profile",
+      "phoneHint": "MP4 oder M4A",
+      "track": "Standardtonspur mit bis zu zwei Kanälen.",
+      "limit": "Maximale Größe je Datei",
+      "size": "Größe in MB",
+      "invalid": "Wähle einen Wert zwischen 0,1 und 100.000 MB.",
+      "margin": "6 % und 64 KiB Reserve. Ein kleineres Ziel verringert Bitrate oder Auflösung. Videos werden in zwei Durchgängen kodiert. Die Datei kann größer ausfallen.",
+      "custom": "Profil anpassen",
+      "name": "Profilname",
+      "local": "Eine lokale Kopie ist erforderlich.",
+      "noVideo": "Dieses Profil benötigt eine Videospur.",
+      "unreadable": "Nicht lesbar. Prüfe die Datei und versuche es erneut.",
+      "duration": "Unbekannte Dauer. Entferne das Größenlimit.",
+      "tooSmall": "Ziel für diese Dauer zu klein. Erhöhe die Größe oder wähle nur Audio.",
+      "duplicate": "Bereits im Stapel.",
+      "exceeded": "Zielgröße überschritten. Prüfe die Größe vor der Freigabe.",
+      "remove": "Aus Stapel entfernen",
+      "expired": "Ziehe die Datei für einen neuen Versuch wieder hierher."
+    },
     "dialog": {
       "title": "Medium konvertieren",
       "subtitle": "Wähle das Ausgabeformat für {{title}}.",
@@ -1233,7 +1294,7 @@
     "canResume": "Fortsetzen möglich",
     "folder": "Ordner",
     "details": "Übertragungsdetails",
-    "active": "Aktive Downloads",
+    "active": "Aktive Übertragungen",
     "choose": "Format wählen",
     "downloadAs": "Als {{format}} herunterladen",
     "playlistLink": "Playlist-Link",

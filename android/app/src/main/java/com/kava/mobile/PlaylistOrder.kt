@@ -47,7 +47,10 @@ internal fun playlistEntries(
     media: Map<String, Media>,
 ): List<Media> =
     orderedTracks(rows.mapNotNull { media[it.mediaId] }, list.manualOrder) {
-        trackNumber(it.trackNumber, it.title, it.fileName)
+        trackNumber(it.trackNumber, it.title, it.fileName)?.let { number ->
+            val disc = it.discNumber.coerceIn(1, 9999)
+            (disc - 1) * 10000 + number
+        }
     }
 
 /** The dragged order is the one displayed, which may already be sorted by track number. */

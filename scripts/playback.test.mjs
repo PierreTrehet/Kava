@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatTime, formatBytes, formatTotalDuration, searchText } from '../src/lib/mediaFormat.ts';
-import { audioCheckpoint, usePlaybackPositions } from '../src/store/playbackPositions.ts';
+import {
+  formatTime,
+  formatBytes,
+  formatTotalDuration,
+  searchText
+} from '../src/lib/mediaFormat.ts';
+import {
+  audioCheckpoint,
+  usePlaybackPositions
+} from '../src/store/playbackPositions.ts';
 import { usePlayerStore } from '../src/store/playerStore.ts';
 
 function freshQueue(ids) {
@@ -24,7 +32,8 @@ test('shuffle matches the visible queue and walks back through the actual tracks
     assert.deepEqual(state().queue, order);
   }
   assert.equal(state().next(), null);
-  for (const id of order.slice(0, -1).reverse()) assert.equal(state().previous(), id);
+  for (const id of order.slice(0, -1).reverse())
+    assert.equal(state().previous(), id);
   assert.equal(state().previous(), null);
   state().toggleShuffle();
   assert.deepEqual(state().queue, ids);
@@ -58,6 +67,25 @@ test('drag order survives a decoder change and is cleared by a new playlist', ()
   assert.equal(state().next(), 'a');
 });
 
+test('a missing item never replaces the cursor while skipping a mixed queue', () => {
+  const state = freshQueue(['a', 'missing', 'b', 'gone']);
+  const playable = new Set(['a', 'b']);
+  state().play();
+  assert.equal(state().previous(playable), null);
+  assert.equal(state().next(false, playable), 'b');
+  state().play();
+  assert.equal(state().next(true, playable), null);
+  assert.equal(state().currentId, 'b');
+  assert.equal(state().status, 'playing');
+  assert.equal(state().previous(playable), 'a');
+  state().cycleRepeat();
+  assert.equal(state().previous(playable), 'b');
+  assert.equal(state().next(true, playable), 'a');
+  state().cycleRepeat();
+  assert.equal(state().next(false, playable), 'a');
+  assert.equal(state().next(true, playable), 'b');
+});
+
 test('repeat, explicit skip and end of list', () => {
   const state = freshQueue(['a', 'b']);
   state().cycleRepeat();
@@ -73,13 +101,24 @@ test('repeat, explicit skip and end of list', () => {
   assert.equal(state().next(), null);
 });
 
-test('long audio has an optional resume point, short tracks and completed files do not', () => {
+test('long audio has an optional resume point, short tracks and completed files do not', (context) => {
+  let clock = 1_800_000_000_000;
+  context.mock.method(Date, 'now', () => clock);
   const state = usePlaybackPositions.getState;
   audioCheckpoint('song', 180, 210);
   assert.equal(state().records.length, 0);
   audioCheckpoint('mix', 123.4, 5613);
+  clock += 3000;
   audioCheckpoint('mix', 1045, 5613);
-  assert.deepEqual(state().records, [{ id: 'mix', position: 1045, duration: 5613 }]);
+  const saved = { id: 'mix', position: 1045, duration: 5613, updatedAt: clock };
+  assert.deepEqual(state().records, [saved]);
+  clock += 3000;
+  audioCheckpoint('mix', 1045, 5613);
+  assert.deepEqual(
+    state().records,
+    [saved],
+    'a repeated bookmark must not supersede a newer device'
+  );
   audioCheckpoint('mix', 5612, 5613);
   assert.equal(state().records.length, 0);
   for (let i = 0; i < 230; i++) state().save(String(i), 6, 30);

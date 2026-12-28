@@ -263,7 +263,7 @@ try {
       );
       await button('Lire', dialog).click();
       for (const title of [
-        'Téléchargements',
+        'Transferts',
         'Favoris',
         'Conversions',
         'Bibliothèque'
@@ -441,20 +441,28 @@ try {
     if (name === 'direct') {
       const cdp = await page.context().newCDPSession(page);
       const viewport = await video.boundingBox();
-      const fingers = (spread) => [-1, 1].map((direction, id) => ({
-        id,
-        x: Math.round(viewport.x + viewport.width * (0.5 + direction * spread)),
-        y: Math.round(viewport.y + viewport.height * 0.45)
-      }));
+      const fingers = (spread) =>
+        [-1, 1].map((direction, id) => ({
+          id,
+          x: Math.round(
+            viewport.x + viewport.width * (0.5 + direction * spread)
+          ),
+          y: Math.round(viewport.y + viewport.height * 0.45)
+        }));
       const touch = (type, touchPoints) =>
         cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
       const paused = await video.evaluate((el) => el.paused);
-      for (const [from, to, fit] of [[0.06, 0.25, 'cover'], [0.25, 0.06, 'contain']]) {
+      for (const [from, to, fit] of [
+        [0.06, 0.25, 'cover'],
+        [0.25, 0.06, 'contain']
+      ]) {
         await touch('touchStart', fingers(from));
         await touch('touchMove', fingers(to));
         await touch('touchEnd', []);
         await page.waitForFunction(
-          (expected) => getComputedStyle(document.querySelector('video')).objectFit === expected,
+          (expected) =>
+            getComputedStyle(document.querySelector('video')).objectFit ===
+            expected,
           fit
         );
         assert.equal(await video.evaluate((el) => el.paused), paused);
@@ -463,9 +471,16 @@ try {
       console.log('OK two-finger fill and fit without toggling playback');
     }
     await page.keyboard.press('z');
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('video')).objectFit === 'cover');
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector('video')).objectFit === 'cover'
+    );
     await page.keyboard.press('z');
-    await page.waitForFunction(() => getComputedStyle(document.querySelector('video')).objectFit === 'contain');
+    await page.waitForFunction(
+      () =>
+        getComputedStyle(document.querySelector('video')).objectFit ===
+        'contain'
+    );
     await button('Quitter le plein écran', dialog).click();
     await page.waitForFunction(() => !document.fullscreenElement);
     await page.screenshot({

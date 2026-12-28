@@ -1,3 +1,6 @@
+import { useListening } from '@/store/listeningStore';
+import { categoryOf, defaults } from '@/lib/playbackTools';
+import { useDesk } from '@/store/deskStore';
 import { useEffect, useEffectEvent } from 'react';
 import type { LibraryEntry } from '@/store/libraryStore';
 
@@ -20,12 +23,22 @@ export function useMediaSession({
   playing,
   duration,
   position,
-  speed = 1,
+  speed,
   toggle,
   seek,
   previous,
   next
 }: Session) {
+  const discreet = useDesk(
+    (s) =>
+      s.discreet || (!!entry && (s.privateId === entry.id || !!entry.preview))
+  );
+  const profile = useListening((s) =>
+    entry
+      ? s.profiles[categoryOf(entry, s.categories[entry.id])]
+      : defaults.music
+  );
+  const rate = speed ?? profile.speed;
   const active = Boolean(entry);
   const canNext = Boolean(next);
   const canPrevious = Boolean(previous);
@@ -44,13 +57,16 @@ export function useMediaSession({
         next?.();
         break;
       case 'seekbackward':
-        seek(Math.max(0, position - (details.seekOffset ?? 10)));
+        seek(Math.max(0, position - (details.seekOffset ?? profile.back)));
         break;
       case 'seekforward':
-        seek(Math.min(duration, position + (details.seekOffset ?? 10)));
+        seek(
+          Math.min(duration, position + (details.seekOffset ?? profile.forward))
+        );
         break;
       case 'seekto':
-        if (details.seekTime !== undefined) seek(Math.min(duration, details.seekTime));
+        if (details.seekTime !== undefined)
+          seek(Math.min(duration, details.seekTime));
         break;
     }
   });
@@ -58,11 +74,21 @@ export function useMediaSession({
   useEffect(() => {
     if (!entry || !navigator.mediaSession || !window.MediaMetadata) return;
     const session = navigator.mediaSession;
-    const actions: MediaSessionAction[] = ['play', 'pause', 'seekto', 'seekforward', 'seekbackward'];
+    const actions: MediaSessionAction[] = [
+      'play',
+      'pause',
+      'seekto',
+      'seekforward',
+      'seekbackward'
+    ];
     if (canNext) actions.push('nexttrack');
     if (canPrevious) actions.push('previoustrack');
     // Keep source URLs and local file paths out of the system controls.
-    session.metadata = new MediaMetadata({ title: entry.title, artist: entry.uploader });
+    session.metadata = new MediaMetadata(
+      discreet
+        ? { title: 'Kava' }
+        : { title: entry.title, artist: entry.uploader }
+    );
     for (const action of actions) {
       try {
         session.setActionHandler(action, (details) => handle(details));
@@ -82,7 +108,7 @@ export function useMediaSession({
       session.metadata = null;
       session.setPositionState?.();
     };
-  }, [entry, canNext, canPrevious]);
+  }, [entry, canNext, canPrevious, discreet]);
 
   // Media Session advances its own clock while playing.
   const second = Math.floor(position);
@@ -92,9 +118,9 @@ export function useMediaSession({
     if (Number.isFinite(duration) && duration > 0 && Number.isFinite(second)) {
       navigator.mediaSession.setPositionState?.({
         duration,
-        playbackRate: speed,
+        playbackRate: rate,
         position: Math.max(0, Math.min(duration, second))
       });
     }
-  }, [active, entry, canNext, canPrevious, playing, second, duration, speed]);
+  }, [active, entry, canNext, canPrevious, playing, second, duration, rate]);
 }

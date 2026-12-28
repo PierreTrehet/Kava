@@ -63,21 +63,32 @@ try {
         'utf8'
       )
     );
+    const desk = JSON.parse(
+      await readFile(
+        new URL('../src/locales/desk/' + code + '.json', import.meta.url),
+        'utf8'
+      )
+    );
     const inspect = async (name, root = dialog) => {
       await root.waitFor();
       await page.evaluate(() => document.fonts.ready);
       const problems = await root.evaluate((el, code) => {
         const issues = [];
-        const text = el.innerText;
+        const text = [
+          el.innerText,
+          ...[...el.querySelectorAll('[aria-label],[placeholder]')].flatMap(
+            (n) => [n.getAttribute('aria-label'), n.getAttribute('placeholder')]
+          )
+        ].join(' ');
         if (
-          /{{[\s\w]+}}|\b(?:platforms|conversion|directory|manager|workspace|transfer|panels|downloads|common|library|settings)\.\w+\.\w+/.test(
+          /{{[\s\w]+}}|\b(?:intake|desk|listening|link)\.\w+|\b(?:platforms|conversion|directory|manager|workspace|transfer|panels|downloads|common|library|settings)\.\w+\.\w+/.test(
             text
           )
         )
           issues.push('raw key');
         if (
           code !== 'fr' &&
-          /Sans titre|Inconnu\b|Mettre en pause|Aucune sélection|Créer un dossier|Ajouter plusieurs liens|Fichier local/.test(
+          /Sans titre|Inconnu\b|Mettre en pause|Aucune sélection|Créer un dossier|Ajouter plusieurs liens|Fichier local|Rechercher partout|Artistes et albums|Mes sélections|Mes fichiers|Sauvegardes|Nouveautés à découvrir|Toutes les sources|Chercher un nom ou un album|Historique et démarrage|Aucun titre pour le moment|Gérer ce titre|Ajouter à des playlists|Ordre de la source|Faites glisser la poignée|État de lecture|Réessayer le lien|Restaurer depuis un fichier|Ignorer les liens/.test(
             text
           )
         )
@@ -85,7 +96,7 @@ try {
         const elements = [
           el,
           ...el.querySelectorAll(
-            '.k-panel,.k-scroll,.picker-items,.pick-filters,.pick-tools,.k-pick-file,.convert-output,.convert-modes,.convert-grid,.convert-options,.panel-actions,.platform-picks,.k-field,.choice-cards,.transfer-live,.k-panel>header,.k-panel>footer'
+            '.desk-content,.desk-body,.desk-tab,.tools-tabs,.tools-box,.k-panel,.k-scroll,.picker-items,.pick-filters,.pick-tools,.k-pick-file,.convert-output,.convert-modes,.convert-grid,.convert-options,.panel-actions,.platform-picks,.k-field,.choice-cards,.transfer-live,.k-panel>header,.k-panel>footer'
           )
         ];
         for (const node of elements) {
@@ -126,6 +137,55 @@ try {
       [code, getLanguageDirection(code)]
     );
     await inspect('language', page.locator('.preferences-page'));
+    await page.keyboard.press('Control+k');
+    const navigation = dialog.getByRole('navigation', {
+      name: desk.organizeLibrary
+    });
+    await button(l.manager.searchShort, navigation).waitFor();
+    await dialog.getByRole('searchbox').waitFor();
+    await inspect('desk-search');
+    await dialog.getByRole('searchbox').fill('tropical house');
+    const manageLabel = l.common.actions.manage + ' · Tropical House';
+    const edit = dialog
+      .getByRole('button', { name: new RegExp('^' + manageLabel) })
+      .first();
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    const details = page.getByRole('dialog').last();
+    await button(desk.edit, details).waitFor();
+    await inspect('desk-item', details);
+    await click(desk.edit, details);
+    await inspect('desk-edit', details);
+    await page.keyboard.press('Escape');
+    await navigation.waitFor();
+    for (const [id, label] of Object.entries({
+      resume: l.manager.resume,
+      people: desk.creators,
+      selection: desk.selections,
+      lists: l.downloads.playlistManager.title,
+      storage: desk.files,
+      backup: desk.backups
+    })) {
+      await click(label, navigation);
+      await inspect('desk-' + id);
+      if (id === 'lists') {
+        for (const [part, name] of Object.entries({
+          queue: l.manager.playQueue,
+          groups: desk.groups,
+          time: desk.byDuration,
+          compare: desk.compare,
+          exchange: 'M3U8'
+        })) {
+          await click(name, dialog.locator('.tools-tabs').first());
+          await inspect('desk-' + part);
+        }
+      }
+      if (id === 'storage') {
+        await click(desk.offlineMode, dialog.locator('.tools-tabs').first());
+        await inspect('desk-offline');
+      }
+    }
+    await close();
     await click(l.appShell.nav.downloads.label, aside);
     await click(l.downloads.page.supportButton);
     await dialog.getByText(l.directory.featured, { exact: true }).waitFor();

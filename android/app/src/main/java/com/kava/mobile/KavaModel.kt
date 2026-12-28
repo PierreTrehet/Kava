@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.runningFold
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -45,12 +46,12 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     private val catalog = app.catalog
     private val events = Channel<String>(Channel.BUFFERED)
     val messages = events.receiveAsFlow()
-    val media =
-        catalog
-            .observeMedia()
-            .map { rows -> rows.map(Media::withReadableTags) }
-            .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    internal val shelf = catalog.observeMedia()
+        .runningFold(MediaShelf()) { previous, rows -> MediaShelf.from(rows, previous) }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, MediaShelf())
+    val media = shelf.map { it.all }.flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val playlists =
         catalog.observePlaylists().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val members =
@@ -64,11 +65,12 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                 val missing = pending.groupingBy { it.playlistId }.eachCount()
                 lists.map { list ->
                     val group = groups[list.id].orEmpty()
-                    val entries = playlistEntries(list, group, tracks)
+                    val entries = if (list.rule.isBlank()) playlistEntries(list, group, tracks)
+                        else viewTracks(list.rule, library, rows)
                     PlaylistSummary(
                         list,
                         entries,
-                        (missing[list.id] ?: 0) + group.size - entries.size,
+                        (missing[list.id] ?: 0) + (group.size - entries.size).coerceAtLeast(0),
                     )
                 }
             }
@@ -78,7 +80,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         catalog.observeFoldersToLink().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val transfers = app.transfers
 
-    var page by mutableStateOf(Page.DOWNLOADS)
+    var page by mutableStateOf(if (app.options.value.landing == Landing.TRANSFERS) Page.DOWNLOADS else Page.LIBRARY)
     var link by mutableStateOf("")
         private set
 
@@ -105,6 +107,10 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         private set
 
     var batch by mutableStateOf<String?>(null)
+    var retryItem by mutableStateOf<Media?>(null)
+        private set
+    var batchRemainder by mutableStateOf<String?>(null)
+        private set
     var saving by mutableStateOf(false)
         private set
 
@@ -115,8 +121,18 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         private set
 
     var selectedPlaylist by mutableStateOf<String?>(null)
+    var playlistMatch by mutableStateOf<String?>(null)
+    var globalSearch by mutableStateOf(false)
+    var searchEverywhere by mutableStateOf("")
+    var libraryFolder by mutableStateOf<String?>(null)
+    var browsing by mutableStateOf(false)
+    internal var undoEdits by mutableStateOf<Map<String, Overrides>>(emptyMap())
+    var resumeHome by mutableStateOf(app.options.value.landing == Landing.RESUME)
+    var showPlaylistChoices by mutableStateOf(false)
     internal var selecting by mutableStateOf(false)
     var expanded by mutableStateOf(false)
+    var inPicture by mutableStateOf(false)
+    var widgetSettings by mutableStateOf(false)
     var menu by mutableStateOf<Media?>(null)
     var player by mutableStateOf<MediaController?>(null)
         private set
@@ -151,6 +167,45 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         )
     }
 
+    internal fun resumeFromWidget() {
+        future.addListener({
+            action {
+                val live = player ?: return@action message("Lecteur indisponible. Rouvre Kava.")
+                if (live.mediaItemCount > 0) {
+                    expanded = true
+                    if (!live.isPlaying && !live.playWhenReady) live.togglePlayback()
+                    return@action
+                }
+                val session = app.memory.last.value
+                val available = session.restore(catalog.allMedia().map { it.withReadableTags() })
+                if (available.items.isEmpty()) {
+                    expanded = false
+                    page = Page.LIBRARY
+                    resumeHome = true
+                } else {
+                    restoreSession(session, available)
+                    if (live.playbackState == Player.STATE_IDLE) live.prepare()
+                    live.play()
+                    if (available.unavailable > 0) message("Certains titres de la session sont indisponibles.")
+                }
+            }
+        }, ContextCompat.getMainExecutor(app))
+    }
+
+    internal fun openPinnedList() = action {
+        expanded = false
+        val selected = app.home.selected.value
+        val target = catalog.allPlaylists().firstOrNull { it.pinned && it.id == selected }
+        if (target == null) {
+            page = Page.SETTINGS
+            widgetSettings = true
+        } else {
+            page = Page.PLAYLISTS
+            playlistMatch = null
+            selectedPlaylist = target.id
+        }
+    }
+
     override fun onCleared() {
         player?.removeListener(this)
         MediaController.releaseFuture(future)
@@ -183,16 +238,18 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         }
         page = Page.DOWNLOADS
         expanded = false
+        resumeHome = false
         menu = null
-        if (!refresh && !allStories && links.singleOrNull() == link && (analyzing || preview != null)) return
+        val review = Links.batchText(text)
+        if (review == null && !refresh && !allStories && links.singleOrNull() == link && (analyzing || preview != null)) return
         if (refresh) recent.clear()
         dismissPreview()
         batch = null
         allStories = false
-        if (links.size == 1) {
+        if (review == null && links.size == 1) {
             link = links.single()
             analyze()
-        } else batch = links.joinToString("\n")
+        } else batch = review ?: links.joinToString("\n")
     }
 
     fun updateLink(text: String) {
@@ -202,9 +259,10 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         link = text.take(8193)
         if (pasted && text.isNotBlank()) {
             val links = Links.shared(text)
-            if (links.size > 1) {
+            val review = Links.batchText(text)
+            if (review != null || links.size > 1 || text.lines().count { it.isNotBlank() } > 1 && links.isNotEmpty()) {
                 link = ""
-                batch = links.joinToString("\n")
+                batch = review ?: text
             } else if (links.size == 1) {
                 link = links.first()
                 analyze(300)
@@ -216,6 +274,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         analysis?.cancel()
         youTubeVerification = null
         preview = null
+        retryItem = null
         analyzing = false
         nextPage = 1
         analysisError = ""
@@ -271,7 +330,92 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
             }
     }
 
-    fun confirmBatch(input: String) {
+    fun retryWithQuality(item: Media) {
+        if (item.phase !in setOf(Phase.ERROR, Phase.PAUSED)) return
+        dismissPreview()
+        menu = null
+        expanded = false
+        page = Page.DOWNLOADS
+        retryItem = item
+        link = item.url
+        allStories = false
+        recent.clear()
+        analyzing = true
+        analysis = viewModelScope.launch {
+            try {
+                val result = app.engine.analyzeItem(item.candidate())
+                if (result.playlist || result.items.size != 1) throw KavaError("Le titre n’est plus disponible à cette adresse.")
+                preview = result
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                analysisError = e.userMessage()
+            } finally {
+                if (analysis == coroutineContext[Job]) analyzing = false
+            }
+        }
+    }
+
+    fun saveOnline(items: List<Candidate>, choice: DownloadChoice, folder: String, playlist: Playlist?,
+        create: Boolean, automatic: Boolean) {
+        if (saving || items.isEmpty()) return
+        saving = true
+        analysisError = ""
+        action {
+            try {
+                val rows = app.database.saveOnline(items, choice, folder, playlist, create, automatic)
+                link = ""
+                allStories = false
+                dismissPreview()
+                app.backups.changed()
+                message(countLabel(rows.size, "titre") + " dans la bibliothèque · Aucun fichier téléchargé.")
+                showFollowingBatch()
+            } catch (e: SQLiteConstraintException) {
+                analysisError = "Ce nom de playlist est déjà utilisé."
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                analysisError = e.userMessage()
+            } finally {
+                saving = false
+            }
+        }
+    }
+
+    fun forgetCard(item: Media) = action {
+        app.database.withTransaction {
+            val latest = catalog.get(item.id) ?: return@withTransaction
+            if (!latest.ready || latest.uri != item.uri) throw KavaError("Le média a changé.")
+            catalog.forget(item.id)
+        }
+        removeFromPlayer(setOf(item.id))
+        app.backups.changed()
+        message("Fiche retirée de Kava.")
+    }
+
+    fun removeOfflineCopy(item: Media) = action {
+        removeFromPlayer(app.files.remove(item, keepLink = true), fromLibrary = false)
+        app.backups.changed()
+        message("La fiche et le lien sont conservés.")
+    }
+
+    fun replaceLink(item: Media, source: Candidate?) = action {
+        if (item.savedLink && item.phase == Phase.ERROR && source != null) transfers.cancel(item.id, item)
+        val updated = app.database.updateLink(item.id, source, expected = item)
+        val wasAttached = app.streams.sessions[item.id]?.attached == true
+        app.streams.discard(item.id)
+        refreshLocations(listOf(updated), sourceChanged = true, attached = wasAttached)
+        app.backups.changed()
+        message(if (source == null) "Lien oublié." else "Lien mis à jour.")
+    }
+
+    fun showFollowingBatch() {
+        val remainder = batchRemainder ?: return
+        batchRemainder = null
+        batch = remainder
+    }
+
+    fun confirmBatch(input: String, remainder: String? = null, analyzed: Map<String, Candidate> = emptyMap()) {
+        batchRemainder = remainder
         val lines = input.lineSequence().map(String::trim).filter(String::isNotEmpty).toList()
         val valid = lines.mapNotNull(Links::normalize).distinctBy(Links::key)
         require(valid.size in 1..Links.MAX_BATCH)
@@ -283,7 +427,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         }
         val items =
             valid.mapIndexed { i, url ->
-                Candidate(
+                analyzed[url]?.copy(index = i + 1) ?: Candidate(
                     url,
                     url.toUri().lastPathSegment?.takeIf { it.length > 3 } ?: Links.source(url),
                     index = i + 1,
@@ -301,25 +445,45 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         stream: StreamPlan? = null,
         keep: Boolean = true,
         automatic: Boolean = false,
+        newEdition: Boolean = false,
     ) {
         if (saving || items.isEmpty()) return
         saving = true
         analysisError = ""
         viewModelScope.launch {
             try {
+                val retry = retryItem
+                if (retry != null && keep) {
+                    transfers.retry(retry, items.single(), choice, folder, playlist, create)
+                    link = ""
+                    dismissPreview()
+                    message("Reprise avec la nouvelle qualité.")
+                    return@launch
+                }
                 if (stream != null) {
                     val controller =
                         player ?: throw KavaError("Le lecteur démarre. Réessaie dans un instant.")
                     if (!transfers.permittedNetwork()) throw KavaError(Transfers.NETWORK_PAUSE)
-                    val pending =
+                    val previous = items.single().identity(choice.kind)?.let { identity ->
+                        media.value.firstOrNull { !newEdition && it.savedLink && it.onlineOnly && it.identity == identity }
+                    }
+                    if (previous != null && (!previous.ready || previous.id in app.streams.sessions.keys)) {
+                        if (keep && previous.ready) keepStream(requireNotNull(app.streams.sessions[previous.id]))
+                        playFromLibrary(previous)
+                        dismissPreview()
+                        return@launch
+                    }
+                    val request =
                         Media.queued(
                                 items.single(),
                                 stream.exact(choice),
                                 safeName(folder, 80),
                                 System.currentTimeMillis(),
                             )
-                            .copy(progressive = true)
+                            .copy(progressive = !stream.adaptive)
+                    val pending = previous?.forDownload(request) ?: request
                     val session = app.streams.prepare(pending, stream, playlist, create)
+                    session.newEdition = newEdition
                     try {
                         if (keep) keepStream(session)
                         playStream(controller, session)
@@ -339,10 +503,12 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                         playlist,
                         create,
                         automatic = automatic,
+                        newEdition = newEdition,
                     )
                 link = ""
                 allStories = false
                 dismissPreview()
+                showFollowingBatch()
                 message(
                     if (automatic && playlist != null) {
                         val detail =
@@ -352,7 +518,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                                 else -> "$count titres en file"
                             }
                         "$detail · ${playlist.name}"
-                    } else if (count == 1) "Un titre ajouté à la file."
+                    } else if (count == 0) "Les copies présentes ont été classées."
+                    else if (count == 1) "Un titre ajouté à la file."
                     else "$count titres ajoutés à la file."
                 )
             } catch (e: CancellationException) {
@@ -371,23 +538,55 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     private suspend fun keepStream(session: StreamSession) {
         if (session.retained) return
         val item = session.media
+        val exact = session.plan.exact(item.choice())
+        val candidate = item.candidate().withPlan(session.plan, exact)
+        val request = Media.queued(candidate, exact, item.folder, System.currentTimeMillis())
+            .copy(id = item.id, progressive = !session.plan.adaptive)
         transfers.enqueue(
-            listOf(item.candidate()),
-            item.choice(),
-            item.folder,
-            session.playlist,
-            session.create,
-            item,
+            listOf(candidate), exact, item.folder, session.playlist, session.create,
+            request, newEdition = session.newEdition,
         )
     }
 
-    fun keepOffline(id: String) {
-        val session = app.streams.sessions[id] ?: return
-        if (saving || session.retained) return
+    internal fun keepSelection(rows: List<Media>) {
+        if (saving) return
         saving = true
         action {
             try {
-                keepStream(session)
+                val estimated = estimateTransfer(rows.map { it.candidate() })
+                if (estimated.insufficient(app.filesDir.freeForWork))
+                    throw KavaError("Espace insuffisant. Réduis la sélection.")
+                val fresh = rows.mapNotNull { catalog.get(it.id) }.filter { it.onlineOnly && it.ready }
+                val (playing, other) = fresh.partition { app.streams.sessions[it.id] != null }
+                var count = 0
+                for (row in playing) {
+                    val session = app.streams.sessions[row.id] ?: continue
+                    if (!session.retained) {
+                        keepStream(session)
+                        count++
+                    }
+                }
+                for ((settings, items) in other.groupBy { it.folder to it.choice() }) {
+                    count += transfers.enqueue(items.map { it.candidate() }, settings.second,
+                        settings.first, null, false)
+                }
+                message(countLabel(count, "titre ajouté", "titres ajoutés") + " à la file.")
+            } finally { saving = false }
+        }
+    }
+
+    fun keepOffline(id: String) {
+        val session = app.streams.sessions[id]
+        if (saving || session?.retained == true) return
+        saving = true
+        action {
+            try {
+                if (session != null) keepStream(session)
+                else {
+                    val row = catalog.get(id) ?: return@action
+                    if (!row.ready || !row.onlineOnly) return@action
+                    transfers.enqueue(listOf(row.candidate()), row.choice(), row.folder, null, false)
+                }
                 message("Téléchargement ajouté à la file.")
             } finally {
                 saving = false
@@ -437,22 +636,30 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         importing = true
         action {
             try {
-                val (added, failed) = app.files.importDocuments(uris, tree)
+                var restored = 0
+                var conflicts = 0
+                val (added, failed) = app.files.importDocuments(uris, tree, verifyKnown = !automatic) { recovered, ambiguous ->
+                    restored = recovered
+                    conflicts = ambiguous
+                }
                 val count =
                     when (added) {
                         0 -> "Aucun nouveau média"
                         1 -> "Un média ajouté"
                         else -> "$added médias ajoutés"
                     }
-                val summary =
-                    when {
+                val summary = buildList {
+                    if (added > 0 || restored + conflicts == 0 || failed > 0) add(when {
                         failed == 0 -> count
                         added == 0 -> "Accès incomplet. Vérifie l’autorisation du dossier."
                         else -> "$count · $failed non accessibles"
-                    }
+                    })
+                    if (restored > 0) add(countLabel(restored, "fichier retrouvé", "fichiers retrouvés"))
+                    if (conflicts > 0) add(countLabel(conflicts, "fichier à comparer", "fichiers à comparer") + " dans l’état de l’index")
+                }.joinToString(" · ")
                 when {
                     result != null -> result(summary)
-                    !automatic || failed > 0 -> message(summary)
+                    !automatic || failed + conflicts > 0 -> message(summary)
                 }
             } finally {
                 importing = false
@@ -460,7 +667,36 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         }
     }
 
-    fun favorite(item: Media) = action { catalog.toggleFavorite(item.id) }
+    fun favorite(item: Media) = action { catalog.toggleFavorite(item.id); app.backups.changed() }
+
+    fun finish(item: Media, done: Boolean) = action {
+        val controller = player
+        if (controller?.currentMediaItem?.mediaId == item.id) {
+            if (done) controller.pause()
+            controller.seekTo(0)
+        }
+        catalog.finished(item.id, done)
+        app.memory.resetPosition(item.id)
+        app.backups.changed()
+        if (!done) message("La prochaine lecture commencera au début.")
+    }
+
+    fun hideResume(item: Media) = action {
+        catalog.hideResume(item.id, !item.resumeHidden)
+        app.backups.changed()
+    }
+
+    internal fun restoreSession(snapshot: ListeningSession, queue: RestoredQueue) {
+        val controller = player ?: return message("Le lecteur démarre.")
+        if (queue.items.isEmpty()) return message("Aucun titre de cette session n’est disponible.")
+        controller.pause()
+        queueEdited = true
+        controller.setMediaItems(queue.items.map { it.asPlayerItem() }, queue.current, queue.position)
+        controller.repeatMode = snapshot.repeat
+        controller.shuffleModeEnabled = snapshot.shuffle
+        if (queue.items[queue.current].availableLocally) controller.prepare()
+        expanded = true
+    }
 
     fun remove(item: Media, selected: Uri?) = action {
         removeFromPlayer(app.files.remove(item, selected))
@@ -478,10 +714,31 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         }
     }
 
-    private fun removeFromPlayer(ids: Set<String>) {
+    private fun removeFromPlayer(ids: Set<String>, fromLibrary: Boolean = true) {
+        app.memory.removed(ids, fromLibrary)
         player?.let { p ->
             for (i in p.mediaItemCount - 1 downTo 0) {
                 if (p.getMediaItemAt(i).mediaId in ids) p.removeMediaItem(i)
+            }
+        }
+    }
+
+    internal fun refreshLocations(
+        rows: List<Media>, sourceChanged: Boolean = false, attached: Boolean = false,
+    ) {
+        if (rows.isEmpty()) return
+        val p = player ?: return
+        val relocated = rows.associateBy { it.id }
+        for (i in 0 until p.mediaItemCount) {
+            val current = p.getMediaItemAt(i)
+            val row = relocated[current.mediaId] ?: continue
+            val location = row.replacementUri(current.localConfiguration?.uri?.toString(), sourceChanged, attached)
+                ?: continue
+            val position = p.currentPosition.coerceAtLeast(0L).takeIf { p.currentMediaItemIndex == i }
+            p.replaceMediaItem(i, row.withReadableTags().asPlayerItem(location, current.playlistId))
+            if (position != null) {
+                playbackError = ""
+                p.seekTo(i, position)
             }
         }
     }
@@ -494,17 +751,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                 val result = app.files.moveSelection(items, folder)
                 // MediaStore URIs stay stable. A tree move changes the document URI even
                 // though the database ID, playlist memberships and local cover stay valid.
-                val relocated = result.done.filter { it.imported }.associateBy { it.id }
-                player?.let { p ->
-                    for (i in 0 until p.mediaItemCount) {
-                        val current = p.getMediaItemAt(i)
-                        val item = relocated[current.mediaId] ?: continue
-                        if (current.localConfiguration?.uri?.toString() == item.uri) continue
-                        val position = p.currentPosition.takeIf { p.currentMediaItemIndex == i }
-                        p.replaceMediaItem(i, item.asPlayerItem(playlistId = current.playlistId))
-                        position?.let { p.seekTo(i, it) }
-                    }
-                }
+                refreshLocations(result.done.filter { it.imported })
                 finish(result)
                 val count = result.done.size
                 if (count > 0)
@@ -556,6 +803,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     fun byTrackNumber(playlist: Playlist) = action { catalog.setManualOrder(playlist.id, false) }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.size() == 1 && events.contains(Player.EVENT_VOLUME_CHANGED)) return
         playerVersion++
         if (player.mediaItemCount == 0) expanded = false
         if (player.playbackState == Player.STATE_READY) playbackError = ""
@@ -563,7 +811,11 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
 
     override fun onPlayerError(error: PlaybackException) {
         playbackError =
-            if (player?.currentMediaItem?.mediaId in app.streams.sessions.keys) {
+            if (player?.currentMediaItem?.localConfiguration?.uri?.scheme == NEARBY_SCHEME ||
+                app.nearby.media.value.any { it.id == player?.currentMediaItem?.mediaId })
+                "Vérifie le partage sur ton PC, puis réessaie."
+            else if (player?.currentMediaItem?.mediaId in app.streams.sessions.keys ||
+                media.value.any { it.id == player?.currentMediaItem?.mediaId && it.onlineOnly }) {
                 if (!transfers.permittedNetwork()) Transfers.NETWORK_PAUSE
                 else "Lecture interrompue. Vérifie ta connexion ou choisis un autre format."
             } else
@@ -573,28 +825,13 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
                         "Le fichier a été déplacé ou son accès a été retiré."
                     else -> "Le téléphone ne peut pas lire ce fichier. Essaie un autre lecteur."
                 }
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NO_PERMISSION) {
+            val row = media.value.firstOrNull { it.id == player?.currentMediaItem?.mediaId }
+            if (row?.uri != null && row.availableLocally) action { catalog.markMissing(row.id, row.uri, true) }
+        }
         if (!expanded) message(playbackError)
     }
-
-    private fun Media.asPlayerItem(
-        location: String = requireNotNull(uri),
-        playlistId: String? = null,
-    ) =
-        MediaItem.Builder()
-            .setMediaId(id)
-            .setUri(location)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(title)
-                    .setExtras(playlistId?.let { Bundle().apply { putString(PLAYLIST_ID, it) } })
-                    .setArtist(creator.ifBlank { source })
-                    .setMediaType(
-                        if (kind == Kind.VIDEO) MediaMetadata.MEDIA_TYPE_VIDEO
-                        else MediaMetadata.MEDIA_TYPE_MUSIC
-                    )
-                    .build()
-            )
-            .build()
 
     fun play(
         item: Media,
@@ -603,7 +840,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         playlistId: String? = null,
     ) {
         val p = player ?: return message("Le lecteur démarre. Réessaie dans un instant.")
-        val queue = from.filter { it.ready && it.uri != null }.ifEmpty { listOf(item) }
+        if (!item.playable) return message("Ce média n’est pas disponible. Vérifie son accès.")
+        val queue = from.filter { it.playable }.distinctBy { it.id }.ifEmpty { listOf(item) }
         val index = queue.indexOfFirst { it.id == item.id }
         if (index == -1) return
         playbackError = ""
@@ -616,6 +854,20 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         p.prepare()
         p.play()
         expanded = show
+    }
+
+    internal fun playAt(item: Media, millis: Long) {
+        val p = player ?: return message("Le lecteur démarre. Réessaie dans un instant.")
+        if (!item.playable) return message("Fichier indisponible. Relie son dossier avant de lire ce repère.")
+        app.listening.loop.value = null
+        app.listening.startPoint.value = null
+        val target = millis.coerceAtLeast(0)
+        if (p.currentMediaItem?.mediaId == item.id) {
+            p.seekTo(target)
+            if (p.playbackState == Player.STATE_IDLE) p.prepare()
+            p.play()
+            expanded = true
+        } else play(item.copy(position = target))
     }
 
     internal fun playFromPlaylist(item: Media, tracks: List<Media>, playlistId: String) {
@@ -677,12 +929,13 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         val p = player ?: return
         if (index !in ids.indices || !p.matchesQueue(ids)) return
         queueEdited = true
+        app.memory.removed(setOf(ids[index]), fromLibrary = false)
         p.removeMediaItem(index)
     }
 
     fun enqueuePlayback(item: Media, next: Boolean) {
         val p = player ?: return
-        if (!item.ready || item.uri == null || p.currentMediaItem?.mediaId == item.id) return
+        if (!item.playable || p.currentMediaItem?.mediaId == item.id) return
         if (p.mediaItemCount == 0) return play(item, show = false)
         val existing =
             (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == item.id }
@@ -702,6 +955,35 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         )
     }
 }
+
+internal fun Media.asPlayerItem(
+    location: String = when {
+        uri?.startsWith("$NEARBY_SCHEME:") == true -> uri
+        onlineOnly || savedLink && !availableLocally -> "$STREAM_SCHEME://media/$id"
+        else -> requireNotNull(uri)
+    },
+    playlistId: String? = null,
+) =
+    MediaItem.Builder()
+        .setMediaId(id)
+        .setUri(location)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setExtras(Bundle().apply {
+                    if (playlistId != null) putString(PLAYLIST_ID, playlistId)
+                    putInt(CATEGORY_KEY, playbackCategory.ordinal)
+                    putString(SERIES_KEY, series)
+                })
+                .setAlbumTitle(album.ifBlank { null })
+                .setArtist(performer.ifBlank { source })
+                .setMediaType(
+                    if (kind == Kind.VIDEO) MediaMetadata.MEDIA_TYPE_VIDEO
+                    else MediaMetadata.MEDIA_TYPE_MUSIC
+                )
+                .build()
+        )
+        .build()
 
 // Keep the origin on each queue entry, even if Android reconnects to the media session.
 private const val PLAYLIST_ID = "com.kava.mobile.playlistId"

@@ -14,24 +14,74 @@ import {
 } from 'node:fs';
 import { chromium } from 'playwright';
 import { inspectPage } from '../chrome/detect.js';
+import { testDetection } from './chrome-detection.mjs';
+import { testTransitions } from './chrome-transitions.mjs';
+import { testConsent } from './chrome-consent.mjs';
+import { testWorkflows } from './chrome-workflows.mjs';
+import { testAccessibility } from './chrome-accessibility.mjs';
+import {
+  attachBridge,
+  isolatedDesktop,
+  verifyLibrary,
+  verifyResults
+} from './chrome-native.mjs';
 
 const native = process.argv.includes('--native');
+const isolated = process.argv.includes('--native-isolated');
+assert.ok(!(native && isolated));
+const lab = process.argv.includes('--nearby')
+  ? process.env.KAVA_NEARBY_LAB
+  : undefined;
+if (process.argv.includes('--nearby')) assert.ok(isolated && lab);
+let desktop;
 const cold = native && process.argv.includes('--cold');
-const source = path.resolve('chrome');
-const output = 'target/chrome-tests';
+const source = path.resolve(
+  process.env.KAVA_TEST_CHROME_PACKAGE || '.',
+  'chrome'
+);
+const output = process.env.KAVA_CHROME_TEST_OUTPUT || 'target/chrome-tests';
 mkdirSync(output, { recursive: true });
 const ext = native ? source : path.resolve(output, 'simulation');
 if (!native) {
   // The first action can precede the mock. Never wake a personal Kava session.
   cpSync(source, ext, { recursive: true });
+  // Chromium has no prompt UI in headless mode. Only the simulated profile
+  // pre-grants one synthetic frame origin. Explicit selection is still required.
+  const manifestPath = path.join(ext, 'manifest.json');
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  assert.ok(!manifest.host_permissions?.length);
+  manifest.host_permissions = ['https://lecteur.example/*'];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
   const panel = path.join(ext, 'panel.js');
-  writeFileSync(
-    panel,
-    readFileSync(panel, 'utf8').replace(
-      "'com.kava.desktop'",
-      "'com.kava.desktop.unregistered_test'"
-    )
+  const original = readFileSync(panel, 'utf8');
+  const isolated = original.replace(
+    /(['"])com\.kava\.desktop\1/g,
+    "'com.kava.desktop.unregistered_test'"
   );
+  assert.notEqual(
+    isolated,
+    original,
+    'Le test doit isoler le pont de la session Windows.'
+  );
+  assert.doesNotMatch(isolated, /com\.kava\.desktop(?!\.unregistered_test)/);
+  // The real service worker owns receipt persistence. Route only its native
+  // transport back to this disposable panel's synthetic/stdio binding.
+  const worker = path.join(ext, 'worker.js');
+  const workerSource = readFileSync(worker, 'utf8');
+  const workerTest = workerSource.replace(
+    /chrome\.runtime\.sendNativeMessage\(\s*['"]com\.kava\.desktop['"]\s*,\s*request\s*\)/,
+    "chrome.runtime.sendMessage({kind:'kava-test-transport',request})"
+  );
+  assert.notEqual(workerSource, workerTest);
+  assert.doesNotMatch(workerTest, /com\.kava\.desktop/);
+  writeFileSync(worker, workerTest);
+  const testBridge = `chrome.runtime.onMessage.addListener((message,_sender,reply)=>{
+    if(message?.kind!=='kava-test-transport')return;
+    chrome.runtime.sendNativeMessage('com.kava.desktop.unregistered_test',message.request)
+      .then(reply,()=>reply({error:'host'}));
+    return true;
+  });\n`;
+  writeFileSync(panel, testBridge + isolated);
 }
 const ctx = await chromium.launchPersistentContext('', {
   channel: 'chromium',
@@ -47,6 +97,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(fn, timeout = 10000) {
   const end = Date.now() + timeout;
   do {
+    if (lab && existsSync(path.join(lab, 'chrome.cancel')))
+      throw Error('Le laboratoire a arrêté le test.');
     const result = await fn();
     if (result) return result;
     await sleep(100);
@@ -177,7 +229,31 @@ async function openPanel(page, worker) {
       ),
     20000
   );
-  return { evaluate, shot, resize, activateTab };
+  if (isolated) {
+    assert.equal(id, 'lggmppheocpgaofkknaoaaioiegmpgcn');
+    await attachBridge({ call, evaluate, root, sessionId, desktop });
+    await until(
+      () =>
+        evaluate(
+          'document.getElementById("connection").dataset.state==="online"'
+        ),
+      20000
+    );
+  }
+  const press = async (key, code, keyCode, modifiers = 0) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await call('Input.dispatchKeyEvent', {
+        type,
+        key,
+        code,
+        modifiers,
+        ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}),
+        windowsVirtualKeyCode: keyCode,
+        nativeVirtualKeyCode: keyCode
+      });
+    }
+  };
+  return { evaluate, shot, resize, activateTab, press, call };
 }
 
 const changeSelect = (evaluate, selector, value) =>
@@ -289,7 +365,8 @@ async function simulated(page, worker) {
   ]);
   assert.ok(!clips[1].covers?.length);
   await page.goto('https://x.com/home');
-  const { evaluate, shot, resize, activateTab } = await openPanel(page, worker);
+  const panel = await openPanel(page, worker);
+  const { evaluate, shot, resize, activateTab, press } = panel;
   // Stub only the native boundary, before any social URL is present.
   await evaluate(
     '(' +
@@ -727,6 +804,39 @@ async function simulated(page, worker) {
   console.log(
     'Chrome: panneau, images, choix groupés et individuels, X virtualisé, Instagram à la une, changements de collection, limite de 50, ancienne version et reconnexion OK (analyse simulée).'
   );
+  await testConsent({
+    ctx,
+    page,
+    worker,
+    evaluate,
+    shot,
+    activateTab,
+    until,
+    sleep
+  });
+  await testWorkflows({
+    page,
+    evaluate,
+    shot,
+    resize,
+    activateTab,
+    until,
+    sleep,
+    changeSelect,
+    press
+  });
+  await testAccessibility({ page, ...panel, until, output });
+  await testTransitions({
+    page,
+    worker,
+    reopen: () => openPanel(page, worker),
+    evaluate,
+    activateTab,
+    until,
+    changeSelect,
+    sleep,
+    shot
+  });
 }
 
 function mediaTool(name, args) {
@@ -788,16 +898,82 @@ function hlsFixtures() {
   return files;
 }
 
+// The browser target and media are synthetic. Only the Native Messaging
+// transport is bound by the harness. The PC and phone use their actual stores,
+// offer/acknowledgment protocol, certificate checks and HTTP range reads.
+async function mobilePage(page, worker) {
+  await page.route('**/*', (r) =>
+    r.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: '<title>Essai local Kava</title><main></main>'
+    })
+  );
+  await page.goto('https://example.org/kava-local-test');
+  const { evaluate, shot, resize } = await openPanel(page, worker);
+  await resize(400, 760);
+  await until(() =>
+    evaluate(
+      '!document.getElementById("capture").hidden && !document.getElementById("mobile-page").disabled'
+    )
+  );
+  await evaluate('document.getElementById("capture").open = true');
+  await shot('offer-page');
+  writeFileSync(path.join(lab, 'chrome.ready'), '');
+  await until(() => existsSync(path.join(lab, 'phone.ready')), 85000);
+  await evaluate('document.getElementById("mobile-page").click()');
+  await until(
+    () => evaluate('document.getElementById("receipt").textContent.length>0'),
+    18000
+  );
+  assert.match(
+    await evaluate('document.getElementById("receipt").textContent'),
+    /Page ajoutée sur le PC/
+  );
+  await until(() =>
+    evaluate(
+      'document.getElementById("tracking").textContent.includes("téléphone")'
+    )
+  );
+  await shot('offered');
+  await until(
+    () =>
+      evaluate(
+        'document.getElementById("tracking").textContent.includes("Reçu par le téléphone")'
+      ),
+    90000
+  );
+  assert.equal(
+    await evaluate('document.getElementById("revoke").hidden'),
+    true
+  );
+  const id = await evaluate('document.getElementById("history").value');
+  const reply = await desktop.send({ action: 'mobilestatus', id });
+  assert.deepEqual(reply, {
+    ok: true,
+    state: 'received',
+    confirmed: 1,
+    total: 1
+  });
+  await shot('received');
+  console.log(
+    'Chrome → Kava Windows → Android → Chrome · copie et lien reçus, 1/1 confirmé.'
+  );
+}
+
 async function local(page, worker) {
   const { DatabaseSync } = await import('node:sqlite');
-  const dbFile = path.join(process.env.KAVA_TEST_DATA_DIR, 'kava.db');
+  const dbFile = path.join(
+    desktop?.data || process.env.KAVA_TEST_DATA_DIR,
+    'kava.db'
+  );
   if (cold)
     assert.ok(
       !existsSync(dbFile),
       'Le démarrage à froid exige un profil vierge.'
     );
-  const data = readFileSync(process.env.KAVA_CHROME_TEST_CLIP);
+  const data = readFileSync(desktop?.clip || process.env.KAVA_CHROME_TEST_CLIP);
   const streams = hlsFixtures();
+  desktop?.fixtures(streams);
   streams.set('/source.mp3', [
     'audio/mpeg',
     mediaTool('ffmpeg', [
@@ -818,26 +994,49 @@ async function local(page, worker) {
     ])
   ]);
   const requests = [];
+  let reversed = false;
   let holdAudio = false;
+  let waitingForBrowser = false;
   let resume;
   const closed = new Promise((resolve) => {
     resume = resolve;
   });
   server = createServer((req, res) => {
+    if (isolated && req.url === '/reordered') {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(
+        '<title>Carrousel</title><body>' +
+          [1, 2]
+            .map(
+              (i) =>
+                '<video title="Piste ' +
+                i +
+                '" controls preload="none" src="/part' +
+                i +
+                '.mp4?expires=100"></video>'
+            )
+            .join('') +
+          '<script>document.body.append(document.querySelector("video"))</script></body>'
+      );
+      return;
+    }
     if (streams.has(req.url)) {
       const [type, body] = streams.get(req.url);
-      // In the cold test the last transfer cannot complete before Chrome exits.
+      // The final audio job must outlive the disposable browser session.
       const waitForBrowser = req.url === '/source.mp3' && holdAudio;
       res.writeHead(200, {
         'Content-Type': type,
         'Content-Length': Buffer.byteLength(body)
       });
-      if (waitForBrowser) void closed.then(() => res.end(body));
-      else res.end(body);
+      if (waitForBrowser) {
+        waitingForBrowser = true;
+        void closed.then(() => res.end(body));
+      } else res.end(body);
       return;
     }
-    if (req.url.endsWith('.mp4')) {
-      requests.push(req.url);
+    const pathname = req.url.split('?')[0];
+    if (pathname.endsWith('.mp4')) {
+      requests.push(pathname);
       res.writeHead(200, {
         'Content-Type': 'video/mp4',
         'Content-Length': data.length
@@ -845,28 +1044,80 @@ async function local(page, worker) {
       res.end(data);
       return;
     }
+    if (req.url.startsWith('/dash/')) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.end(
       req.url === '/post'
-        ? '<html><head><title>Carrousel</title></head><body><video src="/part1.mp4"></video><video src="/part2.mp4"></video></body></html>'
+        ? '<html><head><title>Carrousel</title></head><body>' +
+            (reversed ? [2, 1] : [1, 2])
+              .map((i) => '<video src="/part' + i + '.mp4"></video>')
+              .join('') +
+            '</body></html>'
         : '<title>Extraits de test</title><a href="/clip.mp4">Vidéo</a><a href="/extrait.mp4">Audio</a><a href="/qualities.m3u8">Plusieurs résolutions</a>'
     );
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const origin = 'http://127.0.0.1:' + server.address().port;
+  if (isolated) {
+    await page.goto(origin + '/reordered');
+    const inspected = await page.evaluate(inspectPage);
+    const first = inspected.items.find((entry) => entry.player === 1);
+    assert.equal(first.label, 'Piste 2');
+    assert.equal(first.temporary, true);
+    assert.equal(inspected.players, 2);
+    assert.doesNotMatch(
+      JSON.stringify(inspected.items),
+      /expires=|part[12]\.mp4/
+    );
+    const query = { action: 'analyze', url: first.url };
+    const result = await desktop.send({
+      ...query,
+      player: first.player,
+      players: inspected.players
+    });
+    assert.deepEqual(
+      result,
+      { error: 'ambiguous' },
+      'a DOM ordinal cannot identify the static track after a client-side reorder'
+    );
+    const list = await desktop.send({ ...query, players: 0 });
+    assert.deepEqual(
+      list.items?.map((item) => item.part),
+      [1, 2]
+    );
+    assert.doesNotMatch(JSON.stringify(list), /expires=|part[12]\.mp4/);
+    requests.length = 0;
+    const preview = await desktop.send({
+      action: 'audition',
+      ticket: list.items[1].ticket
+    });
+    assert.ok(preview.clip?.startsWith('data:video/webm;base64,'));
+    assert.ok(
+      requests.includes('/part2.mp4') && !requests.includes('/part1.mp4')
+    );
+    console.log(
+      'PASS reordered temporary players refused, explicit full-page ticket previews the selected video'
+    );
+  }
   await page.goto(origin + '/');
   const { evaluate, shot } = await openPanel(page, worker);
   assert.equal(
     await evaluate('document.getElementById("connection").textContent'),
     'Kava connecté'
   );
-  const db = new DatabaseSync(dbFile, { readOnly: true });
+  const db = new DatabaseSync(dbFile, { readOnly: !isolated });
   db.exec('PRAGMA busy_timeout=5000');
-  const send = (msg) =>
-    worker.evaluate(
-      (m) => chrome.runtime.sendNativeMessage('com.kava.desktop', m),
-      msg
-    );
+  const send =
+    desktop?.send ||
+    ((msg) =>
+      worker.evaluate(
+        (m) => chrome.runtime.sendNativeMessage('com.kava.desktop', m),
+        msg
+      ));
   if (cold) {
     const replies = await Promise.all([
       send({ action: 'ping' }),
@@ -896,6 +1147,9 @@ async function local(page, worker) {
     ),
     ['', '720', '360']
   );
+  const fixtures = isolated
+    ? await verifyLibrary({ desktop, origin, db, evaluate, shot, until })
+    : null;
   await evaluate('document.getElementById("all").click()');
   await changeSelect(evaluate, '.post:nth-child(2) .format', 'audio');
   await changeSelect(evaluate, '.post:nth-child(2) .quality', '192');
@@ -921,6 +1175,23 @@ async function local(page, worker) {
     items: [{ ...pick.items[0], quality: 9999 }]
   };
   assert.deepEqual((await send(unsupported)).results, ['format']);
+  // The user selected the second video. Recycle its ordinal before preview,
+  // before queueing and once more when asking for the local copy.
+  if (isolated) {
+    reversed = true;
+    requests.length = 0;
+    const preview = await send({
+      action: 'audition',
+      ticket: pick.items[0].ticket
+    });
+    assert.ok(
+      preview.clip?.startsWith('data:video/webm;base64,'),
+      'Preview must follow the selected video after a swap'
+    );
+    assert.ok(
+      requests.includes('/part2.mp4') && !requests.includes('/part1.mp4')
+    );
+  }
   requests.length = 0;
   assert.deepEqual((await send(pick)).results, ['queued']);
   assert.deepEqual((await send(pick)).results, ['duplicate']);
@@ -938,6 +1209,24 @@ async function local(page, worker) {
   }, 30000);
   assert.equal(files.filter((f) => f.kind === 'audio').length, 1);
   assert.equal(files.filter((f) => f.playlist_items === '2').length, 1);
+  if (isolated) {
+    const swapped = await send({ action: 'analyze', url: origin + '/post' });
+    assert.equal(swapped.items[0].identity, result.items[1].identity);
+    assert.equal(swapped.items[0].copies.video, true);
+    assert.equal(swapped.items[1].copies.video, false);
+    assert.deepEqual(
+      (
+        await send({
+          action: 'queue',
+          items: [{ target: 'video', ticket: swapped.items[0].ticket }]
+        })
+      ).results,
+      ['duplicate']
+    );
+    console.log(
+      'Ordre des lecteurs inversé · aperçu, fichier choisi et copie existante vérifiés.'
+    );
+  }
   for (const file of files) assert.ok(statSync(file.path).size > 0);
   const probe = (file) =>
     JSON.parse(
@@ -970,12 +1259,22 @@ async function local(page, worker) {
     target: 'audio',
     quality: 96
   };
-  holdAudio = cold;
+  const history = isolated
+    ? await evaluate('document.getElementById("history").value')
+    : null;
+  holdAudio = cold || isolated;
   assert.deepEqual(
     (await send({ action: 'queue', items: [audioJob] })).results,
     ['queued']
   );
-  if (cold) {
+  if (holdAudio) {
+    await until(() => waitingForBrowser, 15000);
+    assert.notEqual(
+      db
+        .prepare('SELECT status FROM downloads WHERE url=?')
+        .get(origin + '/source.mp3').status,
+      'done'
+    );
     await ctx.close();
     resume();
   }
@@ -986,11 +1285,13 @@ async function local(page, worker) {
     return job && ['error', 'done'].includes(job.status) && job;
   }, 30000);
   assert.equal(mp3.status, 'done');
-  if (cold) console.log('Transfert achevé après la fermeture de Chrome.');
+  if (holdAudio) console.log('Transfert achevé après la fermeture de Chrome.');
   assert.equal(
     Number(probe(mp3).find((stream) => stream.codec_type === 'audio').bit_rate),
     96000
   );
+  if (isolated)
+    await verifyResults({ desktop, origin, db, history, fixtures, until });
   db.close();
   console.log(
     'Chrome → Kava: vidéo, MP3 à 192 et 96 kb/s, HLS à 360p avec son, sélection du deuxième élément, refus de qualité invalide et doublon vérifiés.'
@@ -1000,8 +1301,53 @@ try {
   const worker =
     ctx.serviceWorkers()[0] ||
     (await ctx.waitForEvent('serviceworker', { timeout: 8000 }));
-  await (native ? local : simulated)(ctx.pages()[0], worker);
+  const page = ctx.pages()[0];
+  if (isolated) {
+    desktop = await isolatedDesktop(lab);
+    await (lab ? mobilePage : local)(page, worker);
+  } else if (!native && process.argv.includes('--transitions')) {
+    await page.route('**/*', (r) =>
+      r.fulfill({ contentType: 'text/html', body: '<title>Démarrage</title>' })
+    );
+    await page.goto('https://media.example/');
+    await testTransitions({
+      page,
+      worker,
+      reopen: () => openPanel(page, worker),
+      ...(await openPanel(page, worker)),
+      until,
+      changeSelect,
+      sleep
+    });
+  } else if (!native && process.argv.includes('--accessibility')) {
+    await page.route('**/*', (r) =>
+      r.fulfill({ contentType: 'text/html', body: '<title>Test</title>' })
+    );
+    await page.goto('https://panneau.example/');
+    await testAccessibility({
+      page,
+      ...(await openPanel(page, worker)),
+      until,
+      output
+    });
+  } else if (!native && process.argv.includes('--workflows')) {
+    await page.route('**/*', (r) =>
+      r.fulfill({ contentType: 'text/html', body: '<title>Test</title>' })
+    );
+    await page.goto('https://panneau.example/');
+    await testWorkflows({
+      page,
+      ...(await openPanel(page, worker)),
+      until,
+      sleep,
+      changeSelect
+    });
+  } else {
+    if (!native) await testDetection(ctx, inspectPage);
+    await (native ? local : simulated)(page, worker);
+  }
 } finally {
   await ctx.close();
   server?.close();
+  await desktop?.close();
 }

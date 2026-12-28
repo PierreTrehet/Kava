@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::process::bounded_output;
+pub(crate) mod html5;
 
 pub const YOUTUBE_EXTRACTOR_ARGS: &str = "";
 
@@ -458,6 +459,40 @@ async fn spawn_analyze_command(
         .context("yt-dlp")
 }
 
+/// Playback re-resolves the exact selection and keeps sensitive URLs in memory.
+pub(crate) async fn analyze_stream(
+    app: &AppHandle,
+    url: &str,
+    selection: Option<&str>,
+) -> Result<Value> {
+    let path = resolve_binary(app, BinaryKind::YtDlp).context("yt-dlp")?;
+    let cookies = crate::instagram::job_file(app, url).await?;
+    let mut args = vec![
+        "--dump-json",
+        "--skip-download",
+        "--ignore-config",
+        "--no-warnings",
+        "--no-check-formats",
+    ];
+    let filter;
+    match selection {
+        Some(v) if v.starts_with("stories:") => {
+            filter = crate::instagram::story_filter(v)?;
+            args.extend(["--match-filters", &filter]);
+        }
+        Some(v) => {
+            args.extend(["--playlist-items", v]);
+        }
+        None => args.push("--no-playlist"),
+    }
+    let output = spawn_analyze_command(&path, url, &args, cookies.as_deref()).await?;
+    anyhow::ensure!(output.status.success(), "Source unavailable");
+    let mut rows = Deserializer::from_slice(&output.stdout).into_iter::<Value>();
+    let page = rows.next().context("Empty response")??;
+    anyhow::ensure!(rows.next().is_none(), "Select a single item");
+    Ok(page)
+}
+
 pub async fn analyze_with_ytdlp(app: &AppHandle, url: &str) -> Result<Value> {
     let path =
         resolve_binary(app, BinaryKind::YtDlp).ok_or_else(|| anyhow!("yt-dlp introuvable"))?;
@@ -663,6 +698,9 @@ pub struct DownloadOutcome {
 
 #[derive(Debug, Clone)]
 pub struct MediaTagSummary {
+    pub album: Option<String>,
+    pub disc: Option<u32>,
+    pub track: Option<u32>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub duration_sec: Option<u64>,
@@ -745,7 +783,7 @@ fn extract_source_url_from_tags(tags: &Map<String, Value>) -> Option<String> {
 
 // Read metadata in-process whenever the container exposes a usable time base.
 // Unsupported or malformed containers still go through the bounded fallback.
-fn read_local_summary(path: &Path) -> Option<MediaTagSummary> {
+pub(crate) fn read_local_summary(path: &Path) -> Option<MediaTagSummary> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(
         ext.as_str(),
@@ -815,6 +853,9 @@ fn read_local_summary(path: &Path) -> Option<MediaTagSummary> {
         return None;
     }
     let mut result = MediaTagSummary {
+        album: None,
+        disc: None,
+        track: None,
         title: None,
         artist: None,
         duration_sec: Some(seconds as u64),
@@ -831,6 +872,13 @@ fn read_local_summary(path: &Path) -> Option<MediaTagSummary> {
                 match &tag.std {
                     Some(StandardTag::TrackTitle(value)) => {
                         result.title = normalize_tag_value(value)
+                    }
+                    Some(StandardTag::Album(value)) => result.album = normalize_tag_value(value),
+                    Some(StandardTag::TrackNumber(value)) => {
+                        result.track = u32::try_from(*value).ok()
+                    }
+                    Some(StandardTag::DiscNumber(value)) => {
+                        result.disc = u32::try_from(*value).ok()
                     }
                     Some(StandardTag::Artist(value)) => result.artist = normalize_tag_value(value),
                     Some(StandardTag::AlbumArtist(value)) if result.artist.is_none() => {
@@ -941,6 +989,9 @@ pub(crate) async fn summarize_file(path: &Path, ffprobe: Option<&Path>) -> Resul
         Err(error) => return fast.ok_or(error),
     };
     Ok(MediaTagSummary {
+        album: meta.album.or_else(|| fast.as_ref()?.album.clone()),
+        disc: fast.as_ref().and_then(|m| m.disc),
+        track: fast.as_ref().and_then(|m| m.track),
         title: meta.title.or_else(|| fast.as_ref()?.title.clone()),
         artist: meta.artist.or_else(|| fast.as_ref()?.artist.clone()),
         duration_sec: meta.duration_sec.or_else(|| fast.as_ref()?.duration_sec),
@@ -953,6 +1004,7 @@ pub(crate) async fn summarize_file(path: &Path, ffprobe: Option<&Path>) -> Resul
 #[derive(Debug, Clone, Serialize)]
 pub struct ProbeStream {
     pub label: Option<String>,
+    pub language: Option<String>,
     pub index: u32,
     pub kind: String,
     pub codec: Option<String>,
@@ -967,7 +1019,25 @@ pub struct ProbeStream {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct Chapter {
+    pub start: f64,
+    pub end: f64,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplayGain {
+    pub track: Option<f64>,
+    pub album: Option<f64>,
+    pub track_peak: Option<f64>,
+    pub album_peak: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ProbeMeta {
+    pub chapters: Vec<Chapter>,
+    pub gain: ReplayGain,
     pub kind: String,
     pub container: Option<String>,
     pub duration_sec: Option<u64>,
@@ -1022,7 +1092,7 @@ pub(crate) async fn probe_file(ffprobe_path: &Path, path: &Path) -> Result<Conve
             "-show_streams",
             "-show_format",
             "-show_entries",
-            "chapter=id",
+            "chapter=id,start_time,end_time:chapter_tags=title",
             "-print_format",
             "json",
         ])
@@ -1136,6 +1206,45 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
     let source_url = extract_source_url_from_tags(&tags);
 
     let chapter_count = value["chapters"].as_array().map_or(0, Vec::len);
+    let mut chapters: Vec<_> = value["chapters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(10000)
+        .enumerate()
+        .filter_map(|(n, chapter)| {
+            let time = |key: &str| {
+                let value = &chapter[key];
+                value
+                    .as_f64()
+                    .or_else(|| value.as_str()?.parse().ok())
+                    .filter(|v| v.is_finite() && (0.0..=31_536_000.).contains(v))
+            };
+            let (start, end) = (time("start_time")?, time("end_time")?);
+            if end <= start {
+                return None;
+            }
+            let title = chapter
+                .pointer("/tags/title")
+                .and_then(Value::as_str)
+                .and_then(normalize_tag_value)
+                .map(|v| v.chars().take(240).collect::<String>())
+                .unwrap_or_else(|| format!("Chapitre {}", n + 1));
+            Some(Chapter { start, end, title })
+        })
+        .collect();
+    chapters.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let number = |key: &str| {
+        field(key)
+            .and_then(|v| v.split_whitespace().next()?.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let gain = ReplayGain {
+        track: number("replaygain_track_gain"),
+        album: number("replaygain_album_gain"),
+        track_peak: number("replaygain_track_peak").filter(|p| *p > 0.),
+        album_peak: number("replaygain_album_peak").filter(|p| *p > 0.),
+    };
     let mut cover_stream = None;
     let mut streams = Vec::new();
     for stream in streams_value {
@@ -1223,6 +1332,15 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
             .map(|label| label.chars().take(80).collect());
         streams.push(ProbeStream {
             label,
+            language: stream
+                .pointer("/tags/language")
+                .and_then(Value::as_str)
+                .filter(|v| {
+                    v.len() <= 35
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                })
+                .map(str::to_owned),
             index: index.max(0) as u32,
             kind: codec_type,
             codec,
@@ -1260,6 +1378,8 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
     .to_string();
 
     Ok(ProbeMeta {
+        chapters,
+        gain,
         kind,
         container,
         duration_sec,
@@ -1278,6 +1398,26 @@ fn parse_probe_meta(value: &Value) -> Result<ProbeMeta> {
 #[cfg(test)]
 mod tests {
     use super::{extract_source_url_from_tags, find_in_roots};
+    #[test]
+    fn playback_profile_reads_language_gain_and_valid_chapters_independently() {
+        let probe = super::parse_probe_meta(&serde_json::json!({
+            "format":{"format_name":"matroska","duration":"245.21",
+                "tags":{"REPLAYGAIN_ALBUM_GAIN":"-2.5 dB","REPLAYGAIN_TRACK_PEAK":"0.892"}},
+            "streams":[{"codec_type":"audio","codec_name":"aac","index":2,
+                "tags":{"language":"fra","title":"Français","replaygain_track_gain":"3.75 dB"}}],
+            "chapters":[{"start_time":"0.0","end_time":"72.5","tags":{"title":"Introduction"}},
+              {"start_time":"72.5","end_time":"245.2"},{"start_time":"NaN","end_time":"99.2"}]
+        }))
+        .unwrap();
+        assert_eq!(probe.streams[0].language.as_deref(), Some("fra"));
+        assert_eq!(probe.streams[0].label.as_deref(), Some("Français"));
+        assert_eq!(probe.chapters.len(), 2);
+        assert_eq!(probe.chapters[1].start, 72.5);
+        assert_eq!(probe.chapters[0].title, "Introduction");
+        assert_eq!(probe.gain.album, Some(-2.5));
+        assert_eq!(probe.gain.track, Some(3.75));
+        assert_eq!(probe.gain.track_peak, Some(0.892));
+    }
     use serde_json::{json, Map, Value};
     use std::fs;
     use std::path::PathBuf;
@@ -1792,6 +1932,7 @@ fn parse_fps(value: &str) -> Option<f32> {
 pub enum Inspection {
     Single(Value),
     Playlist(PlaylistDetails),
+    Ambiguous,
     Incomplete,
 }
 
@@ -1841,6 +1982,15 @@ pub async fn inspect_playlist(app: &AppHandle, url: &str) -> Result<Inspection> 
         return Ok(Inspection::Single(flat));
     }
     let Some((details, needs_full)) = parse_playlist_value(&flat)? else {
+        // Falling back to single-item extraction here would pick the first
+        // element of a page whose embedded players are indistinguishable.
+        if flat["entries"].as_array().is_some_and(|entries| {
+            html5::identities(&flat, entries)
+                .iter()
+                .any(|p| matches!(p, html5::Player::Ambiguous))
+        }) {
+            return Ok(Inspection::Ambiguous);
+        }
         return Ok(Inspection::Incomplete);
     };
     if needs_full {
@@ -1993,11 +2143,23 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
     let mut entries = Vec::new();
     let mut missing_titles = 0usize;
 
+    let players = html5::identities(value, entries_value);
     for (position, entry) in entries_value.iter().enumerate() {
+        let player = match &players[position] {
+            html5::Player::Ordinary => None,
+            html5::Player::Identified(id) => Some(id.as_str()),
+            html5::Player::Ambiguous => continue,
+        };
         let Some(url) = entry["webpage_url"]
             .as_str()
             .filter(|url| !url.is_empty())
-            .or_else(|| entry["url"].as_str().filter(|url| !url.is_empty()))
+            .or_else(|| {
+                if player.is_some() {
+                    value["webpage_url"].as_str()
+                } else {
+                    entry["url"].as_str().filter(|url| !url.is_empty())
+                }
+            })
             // Multi-video posts may carry only formats on each child. Keep
             // the post permalink and select its original index at transfer.
             .or_else(|| {
@@ -2010,7 +2172,10 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
         else {
             continue;
         };
-        let id = match entry["id"].as_str().filter(|id| !id.trim().is_empty()) {
+        let id = match player
+            .or_else(|| entry["id"].as_str())
+            .filter(|id| !id.trim().is_empty())
+        {
             Some(id) => id.to_owned(),
             // Flat RSS entries often carry just a title and an enclosure URL.
             // The actual download selects by original position, never this UI key.
@@ -2054,7 +2219,9 @@ fn parse_playlist_value(value: &Value) -> Result<Option<(PlaylistDetails, bool)>
             id,
             // A single social post may include several videos with different streams.
             // Only retain formats already present in the analysis, never expand a channel.
-            formats: if matches!(source.as_str(), "twitter" | "instagram")
+            formats: if player.is_some() && entries.len() < format_limit {
+                html5::formats(entry)
+            } else if matches!(source.as_str(), "twitter" | "instagram")
                 && entries.len() < format_limit
             {
                 crate::commands::parse_formats(entry)

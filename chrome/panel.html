@@ -17,6 +17,16 @@
         <div class="heading">
           <h1>Médias de l’onglet</h1>
           <div class="tools">
+            <button
+              id="options"
+              aria-label="Profils, dossiers, import et diagnostic"
+              title="Profils, dossiers, import et diagnostic"
+              aria-haspopup="dialog"
+            >
+              <svg aria-hidden="true">
+                <use href="assets/icons.svg#sliders-horizontal" />
+              </svg>
+            </button>
             <button id="walk" disabled>
               <svg aria-hidden="true">
                 <use href="assets/icons.svg#list-video" />
@@ -43,8 +53,31 @@
           Cette version de Kava choisit la qualité automatiquement. Ouvre la
           version mise à jour pour la régler.
         </div>
+        <div id="compat" hidden></div>
       </div>
     </header>
+    <section class="filters" aria-label="Filtrer les résultats" hidden>
+      <input
+        id="search"
+        type="search"
+        maxlength="128"
+        aria-label="Rechercher un média ou un auteur"
+        placeholder="Rechercher"
+      />
+      <select id="filter" aria-label="Filtrer les médias">
+        <option value="all">Tous</option>
+        <option value="short">Vidéos ≤ 1 min</option>
+        <option value="sound">Avec son</option>
+        <option value="unavailable">Indisponibles</option>
+        <option value="checked">Sélectionnés</option>
+      </select>
+      <select id="scope" aria-label="Portée du fil sur X" hidden>
+        <option value="post">Cette publication</option>
+        <option value="author">Même auteur</option>
+        <option value="thread">Fil chargé</option>
+        <option value="all">Tout ce qui est détecté</option>
+      </select>
+    </section>
     <div class="summary">
       <label class="all" hidden
         ><input type="checkbox" id="all" /><span>Tout sélectionner</span></label
@@ -76,21 +109,184 @@
       </label>
     </section>
     <main aria-label="Médias détectés">
+      <div id="origin"></div>
+      <div id="group-panel" hidden>
+        <strong id="group"></strong>
+        <button id="next" type="button">Groupe suivant</button>
+        <button id="back" type="button">Revenir à l’onglet</button>
+      </div>
+      <details id="capture" hidden>
+        <summary>Lecteurs et flux de cet onglet</summary>
+        <div class="capture-tools">
+          <button id="observe" type="button" aria-pressed="false" disabled>
+            Repérer pendant la lecture
+          </button>
+          <button id="analyze-page" type="button">
+            Analyser cette page dans Kava
+          </button>
+          <button id="save-page" type="button" hidden>
+            Garder la page dans la bibliothèque
+          </button>
+          <button id="mobile-page" type="button" hidden>
+            Garder la page sur le PC et la proposer au téléphone
+          </button>
+        </div>
+        <div id="frames"></div>
+        <div id="capture-note" role="status"></div>
+      </details>
       <div id="empty">
         <svg aria-hidden="true"><use href="assets/icons.svg#scan-line" /></svg>
         <span>Les vidéos et les pistes audio repérées apparaîtront ici.</span>
       </div>
       <div id="list"></div>
+      <div id="none" hidden>Aucun résultat pour ces filtres.</div>
       <button id="manual" hidden>Analyser les liens directs</button>
     </main>
     <footer>
+      <div id="batches" hidden>
+        <select id="history" aria-label="Lots de cette session" hidden></select>
+        <span id="tracking" role="status"></span>
+        <button id="transfers" type="button" hidden>Voir les transferts</button>
+        <button id="revoke" type="button" hidden>Révoquer</button>
+      </div>
       <div id="receipt" role="status"></div>
+      <div id="actions" hidden>
+        <select id="intent" aria-label="Action dans Kava">
+          <option value="queue">Télécharger</option>
+          <option value="save">Ajouter à la bibliothèque</option>
+          <option value="mobile">Ajouter à ma liste mobile</option>
+        </select>
+        <button type="button" id="destinations" aria-haspopup="dialog">
+          Destination
+        </button>
+      </div>
+      <div id="destination"></div>
+      <div
+        id="selection-status"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+      ></div>
+      <button
+        type="button"
+        id="recap-open"
+        title="Vérifier les choix"
+        aria-haspopup="dialog"
+        hidden
+      >
+        <span id="count"></span>
+        <svg aria-hidden="true">
+          <use href="assets/icons.svg#chevron-down" />
+        </svg>
+      </button>
       <button id="download" disabled>
         <svg aria-hidden="true"><use href="assets/icons.svg#download" /></svg>
-        <span>Télécharger dans Kava</span>
+        <span>Envoyer dans Kava</span>
         <strong hidden></strong>
       </button>
     </footer>
+    <dialog id="recap" aria-labelledby="recap-title">
+      <h2 id="recap-title" tabindex="-1">Vérifier les choix</h2>
+      <div class="scroll">
+        <p id="recap-summary"></p>
+        <p id="recap-note"></p>
+        <div id="recap-list"></div>
+      </div>
+      <div class="confirm">
+        <button id="recap-close" type="button">Revenir à la sélection</button>
+      </div>
+    </dialog>
+    <dialog id="settings" aria-labelledby="settings-title">
+      <h2 id="settings-title" tabindex="-1">Options de l’envoi</h2>
+      <div class="scroll">
+        <details id="preferences" name="settings" open>
+          <summary>Profil et destination</summary>
+          <fieldset id="prefs">
+            <label
+              >Profil de Kava sur ce PC
+              <select id="profile">
+                <option value="">Personnalisé</option>
+              </select>
+            </label>
+            <label
+              >Si la qualité manque
+              <select id="fallback">
+                <option value="lower">Inférieure si disponible</option>
+                <option value="nearest">La plus proche</option>
+                <option value="strict">Me laisser choisir</option>
+              </select>
+            </label>
+            <label
+              >Playlist
+              <select id="playlist">
+                <option value="">Sans classement</option>
+              </select>
+            </label>
+            <label
+              >Dossier vidéo
+              <select id="folder-video">
+                <option value="">Vidéos par défaut</option>
+              </select>
+            </label>
+            <label
+              >Dossier audio
+              <select id="folder-audio">
+                <option value="">Audio par défaut</option>
+              </select>
+            </label>
+          </fieldset>
+          <p id="prefs-status" role="status"></p>
+          <button id="reload" type="button">Actualiser depuis le PC</button>
+        </details>
+        <details id="imports" name="settings">
+          <summary id="open-list">Coller ou importer une liste</summary>
+          <p>
+            Une adresse publique par ligne. Tu choisis quand analyser chaque
+            groupe de 50 liens au plus.
+          </p>
+          <textarea
+            id="paste"
+            rows="4"
+            aria-label="Liens à importer"
+            placeholder="https://…"
+            spellcheck="false"
+          ></textarea>
+          <label
+            >Fichier texte (1 Mo maximum)
+            <input id="file" type="file" accept=".txt,text/plain" />
+          </label>
+          <button id="parse" type="button">Vérifier la liste</button>
+          <div id="import-status" role="status"></div>
+          <div id="issues"></div>
+          <button id="export" type="button" hidden>
+            Copier les erreurs sans les liens
+          </button>
+          <button id="review" type="button" hidden>
+            Analyser le premier groupe
+          </button>
+        </details>
+        <details id="help" name="settings">
+          <summary id="versions">Versions et diagnostic</summary>
+          <p id="updates">
+            Dans Kava, utilise Réglages pour mettre à jour le moteur. Pour le
+            panneau, choisis Relier puis recharge l’extension dans
+            chrome://extensions.
+          </p>
+          <textarea
+            id="diagnostic"
+            rows="8"
+            aria-label="Diagnostic expurgé"
+            readonly
+          ></textarea>
+          <button id="copy" type="button">Copier le diagnostic</button>
+          <p id="copied" role="status"></p>
+        </details>
+      </div>
+      <div class="confirm">
+        <button id="cancel" type="button">Annuler</button>
+        <button id="apply" type="button">Appliquer</button>
+      </div>
+    </dialog>
     <template id="row">
       <div class="row">
         <input type="checkbox" />
