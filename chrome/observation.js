@@ -259,6 +259,7 @@ export function observeTab(
   chrome.tabs.onActivated.addListener(onTab);
   chrome.tabs.onUpdated.addListener(onUpdate);
   chrome.tabs.onRemoved.addListener(onClose);
+  chrome.tabs.onDetached.addListener(onClose);
   window.addEventListener('pagehide', pause);
   $('frames').replaceChildren();
   $('capture').hidden = true;
@@ -298,6 +299,7 @@ export function observeTab(
       chrome.tabs.onActivated.removeListener(onTab);
       chrome.tabs.onUpdated.removeListener(onUpdate);
       chrome.tabs.onRemoved.removeListener(onClose);
+      chrome.tabs.onDetached.removeListener(onClose);
       window.removeEventListener('pagehide', pause);
     }
   };

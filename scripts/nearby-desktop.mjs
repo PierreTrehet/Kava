@@ -71,7 +71,8 @@ try {
   const initial = await status();
   assert.ok(!initial.live && !initial.peers.length);
   assert.ok(
-    initial.interfaces.length === 1 && initial.interfaces[0] === '127.0.0.1',
+    initial.interfaces.length === 1 &&
+      initial.interfaces[0].address === '127.0.0.1',
     'The UI test may only listen on loopback'
   );
   const panel = page.locator('.nearby-panel').first();

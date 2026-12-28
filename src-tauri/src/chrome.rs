@@ -47,6 +47,12 @@ pub fn chrome_quality(state: tauri::State<'_, AppState>, job: String) -> Option<
 
 #[cfg(windows)]
 #[tauri::command]
+pub async fn chrome_status() -> Result<Value, String> {
+    setup::status()
+}
+
+#[cfg(windows)]
+#[tauri::command]
 pub async fn chrome_test(app: AppHandle) -> Result<Value, String> {
     setup::test(&app).await
 }
@@ -1028,7 +1034,7 @@ mod tests {
     #[test]
     fn accept_only_scoped_panel_actions_and_ticket_options() {
         for request in [
-            json!({"action":"hello","version":"1.2.0"}),
+            json!({"action":"hello","version":"1.2.1"}),
             json!({"action":"settings"}),
             json!({"action":"analyze","url":"https://example.org/post","player":2,"players":2}),
             json!({"action":"receipt","id":"batch"}),

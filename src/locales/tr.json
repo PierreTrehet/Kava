@@ -15,6 +15,7 @@
     "unknown": "Boş alan bilinmiyor. Hedef klasörleri kontrol edin."
   },
   "chrome": {
+    "current": "Açık kopya",
     "link": "Bağla",
     "test": "Test et",
     "folder": "Uzantı klasörü",
@@ -24,7 +25,11 @@
     "busy": "Kontrol ediliyor…",
     "help": "Bu kurulumu Chrome paneline bağla. Yalnızca seçtiğin sekme incelenir.",
     "host": "Bağlayıcı bulunamadı. Bu bilgisayarda Bağla seçeneğini kullan.",
-    "other": "Başka bir kurulum kayıtlı. Bu kurulumu bağlamadan önce diğerini kapat.",
+    "relink": "Bu kopyayı bağla",
+    "copy": "Chrome, Kava’nın başka bir kopyasına bağlı. Açıksa o kopyayı kapat. Kava bu kopyayı bağlamadan önce geçerli ayarı kaydedecek.",
+    "other": "Başka bir bağlayıcı kayıtlı. Kava bu bağlayıcıyı değiştirmeyecek.",
+    "linked": "Chrome, Kava’nın bu kopyası için yapılandırıldı. Bağlantıyı kontrol etmek için Test et’i seç.",
+    "retry": "Önceki ayar kaydedildi. Chrome’daki Kava panelinde “Réessayer” (Yeniden dene) düğmesine tıkla.",
     "absent": "Panel algılanmadı. Uzantıyı yükleyip bir web sekmesinde Kava’ya tıkla.",
     "legacy": "Sürümler farklı. Bu kurulumla gelen paneli yeniden yükle.",
     "engine": "Aktarım motoru eksik. Bakım bölümündeki araçları kontrol et.",

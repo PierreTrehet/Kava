@@ -6,15 +6,22 @@ import android.app.Application
 import android.net.Network
 import android.os.Looper
 import android.os.PowerManager
+import androidx.compose.runtime.Applier
+import androidx.compose.runtime.Composition
+import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.MediaStatus
+import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastReasonCodes
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.cast.framework.media.RemoteMediaClient.MediaChannelResult
@@ -83,6 +90,7 @@ class CastSimulationTest {
     private var reason = MediaStatus.IDLE_REASON_NONE
     private val requests = mutableListOf<MediaLoadRequestData>()
     private val commands = mutableListOf<String>()
+    private val notices = mutableListOf<String>()
     private var noInfo = false
     private var noStatus = false
     private var differentInfo: MediaInfo? = null
@@ -206,11 +214,28 @@ class CastSimulationTest {
         controller.playWhenReady = true
     }
 
+    // The simulated receiver bypasses MediaRouter discovery and the Wi-Fi selector.
+    private fun connect() {
+        CastOutput::class
+            .java
+            .getDeclaredField("connected")
+            .apply { isAccessible = true }
+            .set(output, session)
+        output.active.value = true
+    }
+
     private fun begin(advance: Boolean = true) {
+        connect()
+        val before = requests.size
         player.startRemote(session, CastNetwork(mock<Network>(), loop, loop), advance, null)
-        settle { requests.isNotEmpty() || player.remote == null }
+        settle { requests.size > before || player.remote == null }
         assertNotNull(output.status.value.problem, player.remote)
     }
+
+    private fun observeNotices() =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            output.notices.collect { notices.add(it) }
+        }
 
     private fun settle(ready: () -> Boolean) {
         repeat(1000) {
@@ -231,6 +256,7 @@ class CastSimulationTest {
 
     @Test
     fun noDoubleSoundAndAccuratePositionFromServiceThroughPrivatePlayer() {
+        observeNotices()
         begin()
         assertEquals(12_000L, requests.single().currentTime)
         assertTrue(controller.isPlaying)
@@ -254,6 +280,10 @@ class CastSimulationTest {
         assertFalse(decoder.playWhenReady)
         assertNotNull(pendingStop)
         pendingStop?.onResult(result)
+        output.onSessionSuspended(session, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(notices.isEmpty())
         assertNull(player.remote)
         assertTrue(decoder.playWhenReady)
         assertEquals(35_000L, decoder.currentPosition)
@@ -270,6 +300,198 @@ class CastSimulationTest {
         assertEquals(22_202L, decoder.currentPosition)
         assertEquals(3, controller.mediaItemCount)
         assertNull(receiver)
+    }
+
+    @Test
+    fun openingTheLocalPlayerAfterTvLossNeverReplaysTheWarning() {
+        begin()
+        position = 22_202L
+        receiver?.onStatusUpdated()
+        output.onSessionSuspended(session, 1)
+        assertFalse(decoder.playWhenReady)
+        assertEquals(22_202L, decoder.currentPosition)
+        val model: KavaModel = mock()
+        val view: MediaController = mock()
+        stub(model.app).thenReturn(app)
+        // Mount the real closed panel as the user reopens the player or rotates the phone.
+        fun openPlayer() {
+            val recomposer = Recomposer(scope.coroutineContext)
+            val composition = Composition(mock<Applier<Any>>(), recomposer)
+            val item = media[controller.currentMediaItemIndex]
+            try {
+                composition.setContent {
+                    CastPanel(model, view, item, output.status.value, false) {}
+                }
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            } finally {
+                composition.dispose()
+                recomposer.cancel()
+            }
+        }
+        controller.play()
+        openPlayer()
+        controller.seekToNextMediaItem()
+        openPlayer()
+        openPlayer()
+        controller.seekToNextMediaItem()
+        openPlayer()
+        assertTrue(decoder.playWhenReady)
+        assertEquals("f2", controller.currentMediaItem?.mediaId)
+        Mockito.verify(model, Mockito.never()).message(Mockito.anyString())
+    }
+
+    @Test
+    fun closingACastPanelThatDisplayedAnInterruptionClearsItsWarning() {
+        observeNotices()
+        begin()
+        output.show()
+        output.onSessionSuspended(session, 1)
+        assertTrue(output.status.value.problem.contains("interrompue"))
+        output.hide()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(notices.isEmpty())
+        assertEquals(CastStatus(), output.status.value)
+    }
+
+    @Test
+    fun aRealLossIsReportedOnlyOnceAndANewSessionCanReportTheSameLoss() {
+        val firstObserver = observeNotices()
+        begin()
+        val first = session
+        val client = first.remoteMediaClient
+        val callback = requireNotNull(receiver)
+        output.onSessionSuspended(first, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionEnded(first, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionResumeFailed(first, CastStatusCodes.NETWORK_ERROR)
+        callback.onStatusUpdated()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val warning = notices.single()
+        assertTrue(warning.contains("interrompue"))
+        assertEquals(CastStatus(), output.status.value)
+        assertFalse(decoder.playWhenReady)
+        firstObserver.cancel()
+        controller.play()
+        controller.seekToNextMediaItem()
+        observeNotices()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(warning), notices)
+
+        session = mock()
+        stub(session.isConnected).thenReturn(true)
+        stub(session.remoteMediaClient).thenReturn(client)
+        begin()
+        output.onSessionSuspended(first, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionEnded(first, CastStatusCodes.NETWORK_ERROR)
+        callback.onMetadataUpdated()
+        assertTrue(output.active.value)
+        assertEquals(listOf(warning), notices)
+        output.onSessionEnding(session)
+        output.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(listOf(warning, warning), notices)
+        assertFalse(decoder.playWhenReady)
+        assertNull(player.remote)
+    }
+
+    @Test
+    fun stopInKavaIgnoresLateLoadAndDisconnectionAfterLocalPlaybackResumes() {
+        observeNotices()
+        holdLoad = true
+        begin()
+        val callback = requireNotNull(receiver)
+        output.stop()
+        assertFalse(decoder.playWhenReady)
+        controller.play()
+        controller.seekToNextMediaItem()
+        requireNotNull(pendingLoad).onResult(result)
+        callback.onStatusUpdated()
+        output.onSessionEnding(session)
+        output.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionSuspended(session, CastStatusCodes.NETWORK_ERROR)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+        assertTrue(decoder.playWhenReady)
+        assertEquals("f1", controller.currentMediaItem?.mediaId)
+        assertEquals(CastStatus(), output.status.value)
+        assertTrue(notices.isEmpty())
+        assertNull(receiver)
+    }
+
+    @Test
+    fun normalSessionEndAndLateDisconnectsStaySilentAndPaused() {
+        begin()
+        output.show()
+        lastReport()
+        output.onSessionEnding(session)
+        output.onSessionEnded(session, CastStatusCodes.SUCCESS)
+        output.onSessionSuspended(session, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+        assertInterrupted()
+        assertEquals(CastStatus(), output.status.value)
+    }
+
+    @Test
+    fun suspensionDuringAnAnnouncedStopWaitsForTheActualEndReason() {
+        observeNotices()
+        begin()
+        lastReport()
+        output.onSessionEnding(session)
+        output.onSessionSuspended(session, CastStatusCodes.NETWORK_ERROR)
+        output.onSessionEnded(session, CastStatusCodes.SUCCESS)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+        assertInterrupted()
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun aCanceledSessionIsNotALossEvenIfSuspensionIsDeliveredFirst() {
+        observeNotices()
+        begin()
+        output.onSessionSuspended(session, CastStatusCodes.CANCELED)
+        output.onSessionEnded(session, CastStatusCodes.CANCELED)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertNull(player.remote)
+        assertFalse(decoder.playWhenReady)
+        assertTrue(notices.isEmpty())
+    }
+
+    @Test
+    fun missingFinalCallbackReleasesAccessImmediatelyAndNeverResumesThePhone() {
+        observeNotices()
+        begin()
+        val url = java.net.URI(requireNotNull(requests.single().mediaInfo?.contentUrl))
+        assertEquals(loop.hostAddress, url.host)
+        lastReport()
+        output.onSessionEnding(session)
+        assertTrue(runCatching { java.net.Socket(loop, url.port).close() }.isFailure)
+        assertFalse(decoder.playWhenReady)
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(6, TimeUnit.SECONDS)
+        assertInterrupted()
+        output.onSessionEnded(session, CastStatusCodes.NETWORK_ERROR)
+        assertTrue(notices.single().contains("répond plus"))
+    }
+
+    @Test
+    fun explicitStopByTheReceiverRevokesDirectVideoWithoutALossWarning() {
+        beginPc()
+        settle { requests.size == 1 }
+        val context: CastContext = mock()
+        val stopped = 9999 // A private SDK status must be mapped, not compared to reason codes.
+        stub(context.getCastReasonCodeForCastStatusCode(stopped))
+            .thenReturn(CastReasonCodes.CASTING_STOPPED)
+        CastOutput::class
+            .java
+            .getDeclaredField("cast")
+            .apply { isAccessible = true }
+            .set(output, context)
+        output.show()
+        lastReport()
+        output.onSessionEnding(session)
+        settle { ends.get() == 1 }
+        assertTrue(output.status.value.problem.isEmpty())
+        output.onSessionEnded(session, stopped)
+        assertInterrupted()
+        assertEquals(CastStatus(), output.status.value)
+        assertEquals(0, ranges.get())
     }
 
     private fun bufferingAtZero() {
@@ -374,6 +596,7 @@ class CastSimulationTest {
     @Test
     fun receiverCancellationWithoutMetadataClosesThePhoneRelayImmediately() {
         begin()
+        output.show()
         val url = java.net.URI(requireNotNull(requests.single().mediaInfo?.contentUrl))
         assertEquals(loop.hostAddress, url.host)
         lastReport()
@@ -382,6 +605,7 @@ class CastSimulationTest {
         reason = MediaStatus.IDLE_REASON_CANCELED
         receiver?.onStatusUpdated()
         assertInterrupted()
+        assertEquals(CastStatus(), output.status.value)
         assertTrue(runCatching { java.net.Socket(loop, url.port).close() }.isFailure)
     }
 
@@ -720,12 +944,7 @@ class CastSimulationTest {
                     else -> Mockito.RETURNS_DEFAULTS.answer(call)
                 }
             }
-        CastOutput::class
-            .java
-            .getDeclaredField("connected")
-            .apply { isAccessible = true }
-            .set(output, session)
-        output.active.value = true
+        connect()
         player.startRemote(
             session,
             net,
@@ -845,10 +1064,14 @@ class CastSimulationTest {
 
     @Test
     fun failedDirectSessionRequiresExplicitRelayClickAndKeepsPosition() {
+        val firstObserver = observeNotices()
         reject = true
         beginPc()
         settle { output.status.value.offerRelay || player.remote == null }
         assertTrue(output.status.value.offerRelay)
+        assertTrue(notices.single().contains("relais"))
+        firstObserver.cancel()
+        observeNotices()
         assertEquals(0, ranges.get())
         assertTrue(requests.isEmpty())
         controller.pause()
@@ -866,6 +1089,7 @@ class CastSimulationTest {
         assertEquals(31_234L, requests.single().currentTime)
         assertEquals(1, ranges.get())
         assertEquals(1, starts.get())
+        assertEquals(1, notices.size)
         output.stop()
         assertNull(player.remote)
         assertFalse(decoder.playWhenReady)
@@ -892,6 +1116,7 @@ class CastSimulationTest {
 
     @Test
     fun pcRevocationKeepsPhonePausedAndNeverStartsARelay() {
+        observeNotices()
         beginPc()
         settle { requests.size == 1 }
         assertTrue(output.status.value.direct)
@@ -905,7 +1130,9 @@ class CastSimulationTest {
         assertEquals(0, ranges.get())
         assertEquals(1, requests.size)
         assertFalse(output.status.value.offerRelay)
-        assertTrue(output.status.value.problem.isNotBlank())
+        assertTrue(notices.single().contains("PC"))
+        assertFalse(notices.single().contains("http"))
+        assertTrue(output.status.value.problem.isEmpty())
         assertFalse(output.status.value.toString().contains("http"))
     }
 

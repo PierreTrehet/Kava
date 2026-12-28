@@ -15,6 +15,7 @@
     "unknown": "Espace disponible inconnu. Vérifie les dossiers de destination."
   },
   "chrome": {
+    "current": "Copie ouverte",
     "link": "Relier",
     "test": "Tester",
     "folder": "Dossier de l’extension",
@@ -24,7 +25,11 @@
     "busy": "Vérification en cours…",
     "help": "Relie cette installation au panneau Chrome. Seul l’onglet que tu choisis est analysé.",
     "host": "Connecteur introuvable. Choisis Relier sur ce PC.",
-    "other": "Une autre installation est enregistrée. Quitte-la avant de relier celle-ci.",
+    "relink": "Relier cette copie",
+    "copy": "Chrome pointe vers une autre copie de Kava. Quitte-la si elle est ouverte. Kava sauvegardera le réglage actuel avant de relier cette copie.",
+    "other": "Un autre connecteur est enregistré. Kava ne le remplacera pas.",
+    "linked": "Chrome est configuré pour cette copie de Kava. Choisis Tester pour vérifier la connexion.",
+    "retry": "Le réglage précédent est sauvegardé. Dans le panneau Kava de Chrome, clique sur « Réessayer ».",
     "absent": "Panneau non détecté. Charge l’extension puis clique sur Kava dans un onglet Web.",
     "legacy": "Versions différentes. Recharge le panneau fourni avec cette installation.",
     "engine": "Le moteur de transfert est incomplet. Vérifie les outils dans Maintenance.",

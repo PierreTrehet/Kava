@@ -144,24 +144,6 @@ pub(super) fn reset(root: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn interfaces() -> Vec<Ipv4Addr> {
-    // A dedicated emulator lab must not offer or bind any real adapter.
-    if emulator() {
-        return vec![Ipv4Addr::LOCALHOST];
-    }
-    let mut addresses: Vec<Ipv4Addr> = if_addrs::get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|iface| match iface.ip() {
-            IpAddr::V4(addr) if is_private(addr) => Some(addr),
-            _ => None,
-        })
-        .collect();
-    addresses.sort_unstable();
-    addresses.dedup();
-    addresses
-}
-
 pub(super) fn emulator() -> bool {
     cfg!(debug_assertions)
         && std::env::var_os("KAVA_TEST_DATA_DIR").is_some_and(|p| Path::new(&p).is_absolute())

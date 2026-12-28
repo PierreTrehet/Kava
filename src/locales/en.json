@@ -15,6 +15,7 @@
     "unknown": "Free space unknown. Check your destination folders."
   },
   "chrome": {
+    "current": "Current copy",
     "link": "Connect",
     "test": "Test",
     "folder": "Extension folder",
@@ -24,7 +25,11 @@
     "busy": "Checking…",
     "help": "Connect this installation to the Chrome panel. Kava checks only the tab you choose.",
     "host": "Connector not found. Select Connect on this PC.",
-    "other": "A different installation is registered. Quit it before connecting this one.",
+    "relink": "Connect this copy",
+    "copy": "Chrome points to a different copy of Kava. Quit it if it’s running. Kava will save the current setting before connecting this copy.",
+    "other": "Another connector is registered. Kava will leave it in place.",
+    "linked": "Chrome is configured for this copy of Kava. Select Test to check the connection.",
+    "retry": "The previous setting has been saved. In the Kava panel in Chrome, click “Réessayer” (Retry).",
     "absent": "Panel not detected. Load the extension, then click Kava in a web tab.",
     "legacy": "Versions differ. Reload the panel bundled with this installation.",
     "engine": "The transfer engine is incomplete. Check the tools in Maintenance.",

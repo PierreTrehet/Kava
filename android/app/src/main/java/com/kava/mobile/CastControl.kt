@@ -45,14 +45,9 @@ internal fun CastPanel(
     open: Boolean,
     dismiss: () -> Unit,
 ) {
+    if (!open) return
     val cast = model.app.cast
     val active = status.phase != null
-    LaunchedEffect(status.problem, status.offerRelay) {
-        if (!open && status.offerRelay)
-            model.message("Direct indisponible. Ouvre Google Cast pour choisir le relais.")
-        else if (!open && status.problem.isNotBlank()) model.message(status.problem)
-    }
-    if (!open) return
     val unavailable =
         if (active || status.connecting) null
         else castProblem(media, model.app.streams.sessions[media.id]?.plan)

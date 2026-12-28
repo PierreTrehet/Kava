@@ -1,9 +1,93 @@
 // Each click authorizes one document in the active tab. Only the document
 // token and a possible ordinal reach storage, never the page or media URL.
 const activations = new Map();
+const opening = new Map();
+const panelUrl = chrome.runtime.getURL('panel.html');
+const popupUrl = (source) => panelUrl + '?source=' + source;
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A Chrome app window may resolve open() without ever displaying a panel.
+// Call open synchronously within the gesture, then ask the visible document.
+async function openPanel(windowId) {
+  let rejected = false;
+  try {
+    chrome.sidePanel.open({ windowId }).catch(() => {
+      rejected = true;
+    });
+  } catch {
+    rejected = true;
+  }
+  const win = await chrome.windows.get(windowId).catch(() => null);
+  if (!win) return false;
+  const deadline = Date.now() + (win.type === 'normal' ? 1500 : 250);
+  do {
+    const visible = await chrome.runtime
+      .sendMessage({ kind: 'kava-panel-visible', windowId })
+      .catch(() => false);
+    if (visible === true) return true;
+    if (rejected) return false;
+    await wait(60);
+  } while (Date.now() < deadline);
+  return false;
+}
+
+// Only our own extension tab can be reused or closed. Chrome keeps these
+// contexts across service-worker restarts. Never open a copy of the page.
+async function detached(source) {
+  const [context] = await chrome.runtime.getContexts({
+    contextTypes: ['TAB'],
+    documentUrls: [popupUrl(source)]
+  });
+  return context;
+}
+
+async function closeDetached(source) {
+  const popup = await detached(source);
+  if (popup) await chrome.tabs.remove(popup.tabId).catch(() => {});
+}
+
+async function openDetached(source) {
+  const popup = await detached(source);
+  if (popup) {
+    try {
+      const win = await chrome.windows.get(popup.windowId);
+      await chrome.windows.update(popup.windowId, {
+        ...(win.state === 'minimized' && { state: 'normal' }),
+        focused: true
+      });
+      await chrome.tabs.update(popup.tabId, { active: true });
+      return popup.windowId;
+    } catch {
+      // The user closed the window while the action was being handled.
+    }
+  }
+  const win = await chrome.windows.create({
+    type: 'popup',
+    url: popupUrl(source),
+    width: 460,
+    height: 780,
+    focused: true
+  });
+  return win.id;
+}
+
+function showDetached(source) {
+  if (!opening.has(source))
+    opening.set(
+      source,
+      openDetached(source).finally(() => opening.delete(source))
+    );
+  return opening.get(source);
+}
+
 async function activate(tab, info) {
-  if (!tab?.active || !Number.isInteger(tab.id)) return;
-  const panel = chrome.sidePanel.open({ windowId: tab.windowId });
+  if (
+    !tab?.active ||
+    !Number.isInteger(tab.id) ||
+    tab.url?.startsWith(panelUrl)
+  )
+    return;
+  const panel = openPanel(tab.windowId);
   const activation = crypto.randomUUID();
   activations.set(tab.windowId, activation);
   let documentId, focus;
@@ -60,17 +144,30 @@ async function activate(tab, info) {
       // An external player first needs a separate, domain-specific grant.
     }
   }
-  await panel;
-  if (activations.get(tab.windowId) !== activation) return;
-  activations.delete(tab.windowId);
-  await chrome.storage.session.set({
-    ['scan-' + tab.windowId]: {
-      tabId: tab.id,
-      activation,
-      ...(documentId ? { documentId, bound: true } : { blocked: true }),
-      focus
-    }
-  });
+  const source = tab.windowId;
+  const active = () => activations.get(source) === activation;
+  try {
+    const visible = await panel;
+    if (!active()) return;
+    const original = await chrome.tabs.get(tab.id);
+    if (!active() || original.windowId !== source || !original.active) return;
+    if (visible) await closeDetached(source);
+    const panelId = visible ? source : await showDetached(source);
+    if (!active()) return;
+    await chrome.storage.session.set({
+      ['scan-' + source]: {
+        tabId: tab.id,
+        panelId,
+        activation,
+        ...(documentId ? { documentId, bound: true } : { blocked: true }),
+        focus
+      }
+    });
+  } catch {
+    // The tab or its window disappeared during startup. Never retarget.
+  } finally {
+    if (active()) activations.delete(source);
+  }
 }
 chrome.action.onClicked.addListener((tab) => activate(tab));
 chrome.runtime.onInstalled.addListener(() => {
@@ -84,10 +181,14 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'kava-add') void activate(tab, info);
 });
-chrome.windows.onRemoved.addListener((id) => {
-  activations.delete(id);
-  return chrome.storage.session.remove(['scan-' + id, 'receipts-' + id]);
-});
+chrome.windows.onRemoved.addListener(
+  (id) => {
+    activations.delete(id);
+    void closeDetached(id);
+    return chrome.storage.session.remove(['scan-' + id, 'receipts-' + id]);
+  },
+  { windowTypes: ['normal', 'popup', 'app'] }
+);
 
 // Submit in the worker. Closing a side panel destroys its JS context even
 // though the Windows app has already accepted the batch. Save its opaque
@@ -120,9 +221,9 @@ function rememberReceipt(windowId, request, answer) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (
     sender.id !== chrome.runtime.id ||
-    sender.url !== chrome.runtime.getURL('panel.html') ||
     message?.kind !== 'kava-transfer' ||
-    !Number.isSafeInteger(message.windowId)
+    !Number.isSafeInteger(message.windowId) ||
+    (sender.url !== panelUrl && sender.url !== popupUrl(message.windowId))
   )
     return;
   const { windowId, request } = message;

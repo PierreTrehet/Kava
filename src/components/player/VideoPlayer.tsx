@@ -18,6 +18,8 @@ import { QuickLoop, SeekPreview } from './SeekPreview';
 import { embedded, selectedStreams, subtitlesFor } from './captionPlayback';
 import { atEnd } from './listeningControl';
 import { ListeningButton } from './ListeningPanel';
+import { DesktopCastButton } from './DesktopCast';
+import { localSeekDuringCast } from './DesktopCastSession';
 import { KeepOfflineButton } from './KeepOfflineButton';
 import { attachNetwork, useNetworkTracks } from '@/lib/networkPlayback';
 import { Select } from '@/components/ui/Select';
@@ -309,6 +311,7 @@ function VideoSurface({
   const seek = (value: number) => {
     const el = player.current;
     if (!el || !info || !duration || !Number.isFinite(value)) return;
+    localSeekDuringCast();
     const at = Math.max(0, Math.min(value, duration - 0.05));
     setDrag(undefined);
     setPosition(at);
@@ -567,6 +570,20 @@ function VideoSurface({
       controls: {
         toggle,
         seek,
+        castState: () => {
+          const el = player.current;
+          if (
+            !el ||
+            !info ||
+            remote ||
+            error ||
+            el.error ||
+            el.ended ||
+            el.readyState < 1
+          )
+            return null;
+          return { paused: el.paused, position: offset + el.currentTime };
+        },
         time: () =>
           player.current
             ? offset + player.current.currentTime
@@ -898,6 +915,9 @@ function VideoSurface({
           </p>
         </div>
         <ListeningButton entry={entry} video />
+        {mode === 'viewer' && (
+          <DesktopCastButton entry={entry} video container={portal} />
+        )}
         {remote ? (
           <KeepOfflineButton entry={entry} />
         ) : (

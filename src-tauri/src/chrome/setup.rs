@@ -16,7 +16,7 @@ use tauri::AppHandle;
 
 const REG_KEY: &str = r"Software\Google\Chrome\NativeMessagingHosts\com.kava.desktop";
 const HOST: &str = "com.kava.desktop";
-pub(super) const PANEL: &str = "1.2.0";
+pub(super) const PANEL: &str = "1.2.1";
 const PACKAGE: &[(&str, &[u8])] = &[
     (
         "manifest.json",
@@ -184,6 +184,10 @@ fn write(file: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn chrome_directory(local: &Path) -> PathBuf {
+    local.join("Kava").join("Chrome")
+}
+
 pub(super) fn directory() -> io::Result<PathBuf> {
     #[cfg(debug_assertions)]
     if std::env::var_os("KAVA_CHROME_ISOLATED_BRIDGE").is_some() {
@@ -193,9 +197,9 @@ pub(super) fn directory() -> io::Result<PathBuf> {
             .map(|p| p.join("Chrome"))
             .ok_or_else(denied);
     }
-    Ok(dirs::data_local_dir()
-        .ok_or_else(denied)?
-        .join("Kava/Chrome"))
+    Ok(chrome_directory(
+        &dirs::data_local_dir().ok_or_else(denied)?,
+    ))
 }
 
 pub(super) fn manifest(file: &Path) -> Option<Value> {
@@ -210,6 +214,23 @@ pub(super) fn manifest(file: &Path) -> Option<Value> {
         && exe.is_absolute()
         && exe.file_name()?.to_str()?.eq_ignore_ascii_case("kava.exe"))
     .then_some(data)
+}
+
+fn existing_manifest(path: &Path) -> io::Result<Option<Value>> {
+    if path.is_symlink() {
+        return Err(denied());
+    }
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    manifest(path).map(Some).ok_or_else(denied)
+}
+
+#[derive(PartialEq)]
+struct Registration {
+    registered: bool,
+    current: Option<Value>,
+    previous: Option<Value>,
 }
 
 impl Installation {
@@ -235,14 +256,41 @@ impl Installation {
     fn panel(&self) -> PathBuf {
         self.dir.join("panel")
     }
-    fn other(&self) -> io::Result<bool> {
-        Ok(self.registry.get()?.is_some_and(|path| path != self.host()))
+    // Only inspect our own small manifests, never the target executable or an
+    // arbitrary location supplied by another registration.
+    fn registration(&self) -> io::Result<Registration> {
+        let registered = self.registry.get()?;
+        if self.dir.is_symlink() || registered.as_ref().is_some_and(|p| *p != self.host()) {
+            return Err(denied());
+        }
+        Ok(Registration {
+            registered: registered.is_some(),
+            current: existing_manifest(&self.host())?,
+            previous: existing_manifest(&self.dir.join("previous.json"))?,
+        })
+    }
+
+    fn binding(&self) -> &'static str {
+        match self.registration() {
+            Err(_) => "other",
+            Ok(Registration {
+                registered: true,
+                current: Some(host),
+                ..
+            }) => {
+                if host["path"].as_str().map(Path::new) == Some(&self.exe) {
+                    "linked"
+                } else {
+                    "copy"
+                }
+            }
+            _ => "host",
+        }
     }
 
     fn attach(&self) -> io::Result<()> {
-        if self.other()?
-            || self.dir.is_symlink()
-            || self.panel().is_symlink()
+        let registration = self.registration()?;
+        if self.panel().is_symlink()
             || self.panel().join("assets").is_symlink()
             || self.dir.join("bridge.id").is_symlink()
             || !self
@@ -254,11 +302,6 @@ impl Installation {
         }
         let old = self.host();
         let previous = self.dir.join("previous.json");
-        let current = if old.exists() {
-            Some(manifest(&old).ok_or_else(denied)?)
-        } else {
-            None
-        };
         if self.panel().exists() && !self.dir.join("panel.managed").is_file() {
             return Err(denied());
         }
@@ -278,10 +321,12 @@ impl Installation {
         {
             write(&bridge, uuid::Uuid::new_v4().to_string().as_bytes())?;
         }
-        if let Some(value) = &current {
-            if value["path"].as_str().map(Path::new) != Some(&self.exe)
-                && self.registry.get()?.as_ref() == Some(&old)
-            {
+        // Another installation could have been linked while the panel was being written.
+        if self.registration()? != registration {
+            return Err(denied());
+        }
+        if let Some(value) = &registration.current {
+            if registration.registered && value["path"].as_str().map(Path::new) != Some(&self.exe) {
                 write(&previous, &serde_json::to_vec(value)?)?;
             }
         }
@@ -289,7 +334,7 @@ impl Installation {
             "path":self.exe,"allowed_origins":[pipe::ORIGIN]});
         write(&old, &serde_json::to_vec_pretty(&document)?)?;
         if let Err(error) = self.registry.set(Some(&old)) {
-            if let Some(value) = current {
+            if let Some(value) = registration.current {
                 write(&old, &serde_json::to_vec(&value)?)?
             } else {
                 remove(&old)?
@@ -300,16 +345,15 @@ impl Installation {
     }
 
     fn detach(&self) -> io::Result<()> {
-        if self.other()? || self.dir.is_symlink() {
-            return Err(denied());
-        }
+        let registration = self.registration()?;
         let host = self.host();
-        let own = manifest(&host).ok_or_else(denied)?;
-        if own["path"].as_str().map(Path::new) != Some(&self.exe) {
+        let own = registration.current.ok_or_else(denied)?;
+        if !registration.registered || own["path"].as_str().map(Path::new) != Some(&self.exe) {
             return Err(denied());
         }
         let previous = self.dir.join("previous.json");
-        if let Some(value) = manifest(&previous)
+        if let Some(value) = registration
+            .previous
             .filter(|v| v["path"].as_str().is_some_and(|p| Path::new(p).is_file()))
         {
             write(&host, &serde_json::to_vec(&value)?)?;
@@ -323,16 +367,9 @@ impl Installation {
     }
 
     fn status(&self, active: bool, extension: Option<&str>, no_engine: bool) -> &'static str {
-        match self.registry.get() {
-            Ok(None) => return "host",
-            Ok(Some(path)) if path == self.host() => (),
-            _ => return "other",
-        }
-        let Some(value) = manifest(&self.host()) else {
-            return "host";
-        };
-        if value["path"].as_str().map(Path::new) != Some(&self.exe) {
-            return "other";
+        match self.binding() {
+            "linked" => (),
+            state => return state,
         }
         if !active {
             return "offline";
@@ -387,6 +424,13 @@ pub(super) async fn versions(app: &AppHandle) -> Value {
     );
     json!({"app":env!("CARGO_PKG_VERSION"),"supported":PANEL,"ytDlp":short_version(extract.version),
         "ffmpeg":short_version(encode.version),"ffprobe":short_version(probe.version)})
+}
+
+// Only the desktop settings window receives the current path. The extension's
+// Versions request above has no access to the registration or local paths.
+pub(super) fn status() -> Result<Value, String> {
+    let bridge = Installation::current().map_err(|_| "host")?;
+    Ok(json!({"status": bridge.binding(), "path": bridge.exe}))
 }
 
 pub(super) async fn test(app: &AppHandle) -> Result<Value, String> {
@@ -462,10 +506,10 @@ mod tests {
                 .unwrap();
         assert_eq!(manifest["version"], PANEL);
         let second = fixture(temp.path(), "other");
-        assert_eq!(second.status(true, Some(PANEL), false), "other");
+        assert_eq!(second.status(true, Some(PANEL), false), "copy");
         second.attach().unwrap();
         assert_eq!(second.status(true, Some(PANEL), false), "ready");
-        assert_eq!(first.status(true, Some(PANEL), false), "other");
+        assert_eq!(first.status(true, Some(PANEL), false), "copy");
         second.detach().unwrap();
         assert_eq!(first.status(true, Some(PANEL), false), "ready");
         first.detach().unwrap();
@@ -479,8 +523,81 @@ mod tests {
         let copy = fixture(temp.path(), "app");
         let foreign = temp.path().join("different-host.json");
         copy.registry.set(Some(&foreign)).unwrap();
+        assert_eq!(copy.status(true, Some(PANEL), false), "other");
         assert!(copy.attach().is_err());
         assert!(copy.detach().is_err());
         assert_eq!(copy.registry.get().unwrap(), Some(foreign));
+    }
+
+    #[test]
+    fn a_removed_copy_is_detected_without_repair_and_saved_only_on_explicit_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = fixture(temp.path(), "old");
+        let current = fixture(temp.path(), "current");
+        old.attach().unwrap();
+        fs::remove_file(&old.exe).unwrap();
+        let original = fs::read(old.host()).unwrap();
+        let backup = current.dir.join("previous.json");
+        assert_eq!(current.status(false, None, true), "copy");
+        assert_eq!(fs::read(old.host()).unwrap(), original);
+        assert!(!backup.exists());
+        current.attach().unwrap();
+        current.attach().unwrap();
+        assert_eq!(manifest(&backup).unwrap()["path"], json!(old.exe));
+        current.detach().unwrap();
+        assert_eq!(current.status(false, None, false), "host");
+        assert!(current.exe.is_file());
+    }
+
+    #[test]
+    fn an_unknown_manifest_in_the_usual_location_is_not_a_repairable_kava_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let copy = fixture(temp.path(), "app");
+        copy.attach().unwrap();
+        let mut foreign = manifest(&copy.host()).unwrap();
+        foreign["allowed_origins"] = json!(["chrome-extension://unexpected/"]);
+        let bytes = serde_json::to_vec(&foreign).unwrap();
+        fs::write(copy.host(), &bytes).unwrap();
+        assert_eq!(copy.status(false, None, false), "other");
+        assert!(copy.attach().is_err());
+        assert!(copy.detach().is_err());
+        assert_eq!(fs::read(copy.host()).unwrap(), bytes);
+    }
+
+    #[test]
+    fn mixed_separators_from_the_old_panel_are_read_but_never_written() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut copy = fixture(temp.path(), "app");
+        copy.dir = chrome_directory(temp.path());
+        copy.attach().unwrap();
+        let legacy = temp.path().join("Kava/Chrome").join("host.json");
+        copy.registry.set(Some(&legacy)).unwrap();
+        assert_eq!(copy.binding(), "linked");
+        assert_eq!(
+            copy.registry.get().unwrap().unwrap().as_os_str(),
+            legacy.as_os_str()
+        );
+        copy.attach().unwrap();
+        let registered = copy.registry.get().unwrap().unwrap();
+        assert!(registered
+            .to_str()
+            .unwrap()
+            .ends_with(r"Kava\Chrome\host.json"));
+        assert!(!copy.dir.join("previous.json").exists());
+    }
+
+    #[test]
+    fn a_foreign_backup_is_neither_replaced_nor_removed() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = fixture(temp.path(), "first");
+        let second = fixture(temp.path(), "second");
+        first.attach().unwrap();
+        let backup = first.dir.join("previous.json");
+        fs::write(&backup, b"unrelated").unwrap();
+        assert_eq!(second.binding(), "other");
+        assert!(second.attach().is_err());
+        assert!(first.detach().is_err());
+        assert_eq!(fs::read(backup).unwrap(), b"unrelated");
+        assert_eq!(manifest(&first.host()).unwrap()["path"], json!(first.exe));
     }
 }

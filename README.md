@@ -25,11 +25,11 @@
 
 ## Local development version
 
-The source tree targets **Kava 0.5.0** on Windows and Android, with **Kava for Chrome 1.2.0** on Windows. The download links above still refer to the published 0.4.11 release.
+The source tree targets **Kava 0.5.1** on Windows and Android, with **Kava for Chrome 1.2.1** on Windows. The download links above still refer to the published 0.4.11 release.
 
 - [Save links, play online and keep offline copies](docs/ecosysteme.md). Playlists, favorites and bookmarks belong to the same library item as its file.
 - [Pair by QR code and choose what to share over Wi-Fi](docs/appareils.md). Access starts empty. You can share selected playlists, transfer files and continue playback on the other device.
-- [Choose a TV from the Android player](docs/cast.md). Google Cast requires a compatible receiver, a private network and a format the receiver can play.
+- [Choose a TV from the Windows or Android player](docs/cast.md). Windows opens Google Chrome to cast a completed local file. Both apps need a compatible receiver and a trusted private network.
 - [Connect the Chrome panel from Settings](docs/chrome.md). The panel can inspect players in the active tab on request. Access restrictions, expired URLs and protected content still apply.
 
 The guides linked above describe the development version in French. See [Windows packaging and migration](docs/windows-packaging.md) before upgrading a test installation.
@@ -150,7 +150,8 @@ Media binaries are downloaded separately and verified during preparation. The [W
 | `npm run test:browser` | Playwright coverage of downloads, platform checks, library selection, conversion, and video playback with a simulated desktop bridge |
 | `npm run test:languages` | 280 rendered views across ten languages, including right-to-left layouts |
 | `npm run test:desktop` | Playback, transfers, restore, and conversion in an isolated WebView2 window with the bundled media tools |
-| `npm run test:chrome` | Package the extension, load it in Chromium, check keyboard controls and media selection, and send requests to an isolated Windows engine |
+| `npm run test:chrome` | Check the extension package, the side panel and detached window in Chromium, then send requests to an isolated Windows engine |
+| `npm run test:cast` | Test the Windows player and Chrome controller with a simulated receiver and loopback media |
 | `npm run test:library` | Search, selection, scrolling, artwork, and playback with 5,000 library items |
 | `npm run test:audio` | Native mpv playback of generated samples with muted output on Windows |
 | `npm run test:download` | yt-dlp, FFmpeg, and FFprobe against a local test server |
@@ -161,7 +162,7 @@ Media binaries are downloaded separately and verified during preparation. The [W
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml` | Rust tests that do not require live media services |
 | `npm audit` and `cargo audit` | Known dependency advisories. Run `cargo audit` from `src-tauri` with cargo-audit installed. |
 
-Run `npm run runtime:windows` before Windows tests that use the media tools. Before `test:desktop` or `test:chrome`, run `npm run build` followed by `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Playwright uses Edge for Windows pages and a separate Chromium profile for the side panel. On Linux, install Chromium for Playwright and FFmpeg for video tests.
+Run `npm run runtime:windows` before Windows tests that use the media tools. Before `test:desktop`, `test:chrome` or `test:cast`, run `npm run build` followed by `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Playwright uses Edge for Windows pages and a separate Chromium profile for the side panel. On Linux, install Chromium for Playwright and FFmpeg for video tests.
 
 </details>
 

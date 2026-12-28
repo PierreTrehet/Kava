@@ -1,6 +1,6 @@
 {
   "name": "kava",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,6 +18,7 @@
     "setup:wsl": "bash scripts/setup-wsl.sh",
     "test:languages": "npm run build && node scripts/languages-ui.mjs",
     "test:chrome": "npm run build:chrome && node scripts/chrome-settings.mjs && node scripts/chrome-package.mjs",
+    "test:cast": "node scripts/cast-sender.mjs && node scripts/cast-player.mjs && node scripts/windows-cast.mjs",
     "test:library": "node scripts/library-smoke.mjs",
     "test:audio": "node scripts/audio-smoke.mjs",
     "test:platforms": "node scripts/verify-platforms.mjs",
@@ -28,7 +29,7 @@
     "test:video": "npm run build && node scripts/video-smoke.mjs",
     "test": "node --test scripts/*.test.mjs",
     "test:browser": "npm run build && node scripts/ui-smoke.mjs && node scripts/conversion-ui.mjs && node scripts/platforms-ui.mjs && node scripts/video-smoke.mjs && node scripts/ecosystem-ui.mjs",
-    "test:desktop": "node scripts/windows-upgrade.mjs && node scripts/windows-streaming.mjs --complete && node scripts/windows-selector.mjs && node scripts/windows-manifests.mjs && node scripts/windows-adaptive.mjs && node scripts/windows-audio-retry.mjs && node scripts/windows-video-retry.mjs && node scripts/windows-storage.mjs && node scripts/windows-intake.mjs && node scripts/windows-conversions.mjs && node scripts/windows-session.mjs && node scripts/windows-archive.mjs && node scripts/windows-privacy.mjs && node scripts/windows-desktop.mjs && node scripts/windows-audio.mjs && node scripts/windows-passages.mjs --skip-speech"
+    "test:desktop": "node scripts/windows-upgrade.mjs && node scripts/windows-network.mjs && node scripts/windows-split.mjs && node scripts/windows-streaming.mjs --complete && node scripts/windows-selector.mjs && node scripts/windows-manifests.mjs && node scripts/windows-adaptive.mjs && node scripts/windows-audio-retry.mjs && node scripts/windows-video-retry.mjs && node scripts/windows-storage.mjs && node scripts/windows-intake.mjs && node scripts/windows-conversions.mjs && node scripts/windows-session.mjs && node scripts/windows-archive.mjs && node scripts/windows-privacy.mjs && node scripts/windows-desktop.mjs && node scripts/windows-audio.mjs && node scripts/windows-passages.mjs --skip-speech"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^5.3.2",

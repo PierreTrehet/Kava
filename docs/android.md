@@ -2,7 +2,7 @@
 
 Kava fonctionne sur les téléphones équipés d’Android 10 ou d’une version plus récente. L’application est en français. Le téléphone garde sa propre bibliothèque. Tu peux l’utiliser sans compte Kava et sans PC. Si tu veux échanger des titres, des playlists ou une position de lecture avec Kava pour Windows, consulte [Mes appareils](appareils.md).
 
-Ce guide décrit les écrans de la version locale **0.5.0**. Les liens d’installation ci-dessous renvoient encore à la version publiée **0.4.11**. Les fonctions ajoutées en 0.5.0 demandent le nouvel APK.
+Ce guide décrit les écrans de la version locale **0.5.1**. Les liens d’installation ci-dessous renvoient encore à la version publiée **0.4.11**. Les fonctions de la série 0.5 demandent le nouvel APK.
 
 ## Installer sur le téléphone
 
@@ -13,7 +13,7 @@ Télécharge **un seul APK** depuis la [version 0.4.11 sur GitHub](https://githu
 | [Kava-0.4.11-arm64-v8a.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk) · 57,1 Mio | Premier choix pour un smartphone ARM 64 bits. |
 | [Kava-0.4.11-universal.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk) · 149,3 Mio | Si l’architecture est inconnue ou si Android indique une incompatibilité de processeur. Inclut ARM64, ARM 32 bits et x86-64. |
 
-Dans Kava 0.5.0, ouvre **Réglages → Versions et compatibilité** pour retrouver le choix adapté au processeur. Sur un appareil x86-64 qui accepte aussi les applications ARM64 par traduction, l’interface peut s’ouvrir sans que les outils de téléchargement démarrent. Installe alors l’APK universel de la même version ou d’une version plus récente par-dessus Kava. Garde l’application et ses données en place.
+Dans Kava 0.5.1, ouvre **Réglages → Versions et compatibilité** pour retrouver le choix adapté au processeur. Sur un appareil x86-64 qui accepte aussi les applications ARM64 par traduction, l’interface peut s’ouvrir sans que les outils de téléchargement démarrent. Installe alors l’APK universel de la même version ou d’une version plus récente par-dessus Kava. Garde l’application et ses données en place.
 
 1. Si tu as téléchargé le fichier sur un PC, copie-le dans **Téléchargements** sur ton téléphone, par exemple par USB. Les [empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt) permettent de vérifier les fichiers.
 2. Dans **Fichiers**, ouvre l’APK et touche **Mettre à jour** si Kava est déjà installé ou **Installer** pour une première installation. Si Android te demande une autorisation, accorde-la uniquement à l’application qui ouvre cet APK. Tu peux la retirer ensuite. Garde Play Protect actif. [Aide Android](https://support.google.com/android/answer/9457058?hl=fr)
@@ -183,7 +183,7 @@ Depuis le lecteur, ouvre **Outils de lecture**.
 ### Vidéo, widget et autres écrans
 
 - Touche deux fois le côté gauche ou droit de la vidéo pour reculer ou avancer. Dans **Réglages → Lecture → Gestes vidéo**, tu peux désactiver ces gestes et le pincement. En plein écran, le cadenas bloque les commandes. Le bouton de déverrouillage reste visible.
-- Sur un appareil compatible, **Image dans l’image** garde la vidéo au-dessus des autres applications. L’option automatique se règle dans **Réglages → Lecture**. Pour diffuser sur un téléviseur, consulte [Google Cast](cast.md).
+- Sur un appareil compatible, **Image dans l’image** garde la vidéo au-dessus des autres applications. L’option automatique se règle dans **Réglages → Lecture**. Pour diffuser sur un téléviseur, consulte [Google Cast](cast.md). Après un arrêt volontaire de la diffusion, tu peux changer de titre sur le téléphone sans recevoir d’alerte TV. Une perte de connexion en cours de diffusion est signalée une seule fois.
 - Ajoute le widget Kava depuis l’écran d’accueil d’Android. Choisis la playlist épinglée dans **Réglages → Appareils → Widget Kava**. Seul un toucher sur **Coller** demande la lecture du presse-papiers. Tu peux masquer les titres en permanence sur le widget.
 - **Mode discret** dans **Réglages** masque les titres des notifications et suspend l’historique de lecture pour la session. Les fichiers et l’état des transferts restent visibles.
 - Le catalogue expérimental Android Auto propose **Favoris**, **Playlists** et **Reprendre** pour les cours et podcasts. Il se limite aux pistes locales et à 60 éléments par rubrique. La disponibilité sur une unité de bord dépend de la prise en charge d’Android Auto et du mode d’installation.

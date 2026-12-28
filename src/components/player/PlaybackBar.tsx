@@ -2,6 +2,12 @@ import { canPlay, isRemote } from '@/lib/hybrid';
 import { finished, isDiscreet } from '@/store/deskStore';
 import { SeekPreview, QuickLoop } from './SeekPreview';
 import { ListeningButton } from './ListeningPanel';
+import { DesktopCastButton, DesktopCastStop } from './DesktopCast';
+import {
+  localSeekDuringCast,
+  pausingForCast,
+  useCastPlayback
+} from './DesktopCastSession';
 import { atEnd, usePlaybackTools, frequentTicks } from './listeningControl';
 import { KeepOfflineButton } from './KeepOfflineButton';
 import { attachNetwork, useNetworkTracks } from '@/lib/networkPlayback';
@@ -665,11 +671,13 @@ export function PlaybackBar({
     let timer: number | undefined;
     const tick = async () => {
       try {
+        if (pausingForCast(currentId)) return;
         const originalSeek = seekVersion.current;
         const snapshot = await playerState();
         const latest = usePlayerStore.getState();
         if (
           cancelled ||
+          pausingForCast(currentId) ||
           latest.currentId !== currentId ||
           latest.status !== status ||
           originalSeek !== seekVersion.current ||
@@ -782,10 +790,11 @@ export function PlaybackBar({
   }, [currentEntry, previewEntry, video, queue, startPlayback, status, engine]);
 
   const handleSeek = useCallback(
-    (value: number) => {
+    (value: number, origin?: 'cast') => {
       if (!currentEntry) {
         return;
       }
+      if (origin !== 'cast' && engine !== 'video') localSeekDuringCast();
       if (engine === 'none') {
         setProgress(value);
         return;
@@ -800,10 +809,22 @@ export function PlaybackBar({
         const version = ++seekVersion.current;
         clearTimeout(seekTimeout.current);
         seekTimeout.current = window.setTimeout(async () => {
+          // A local command may have taken over while the Cast seek was queued.
+          const canRestore = () => {
+            const state = usePlayerStore.getState();
+            return (
+              state.currentId === currentEntry.id &&
+              state.engine === engine &&
+              state.status === 'paused' &&
+              state.progressSec === nextPosition
+            );
+          };
           try {
+            if (origin === 'cast' && !canRestore()) return;
             const snapshot = await playerSeek(Math.round(nextPosition * 1000));
             if (
               version === seekVersion.current &&
+              (origin !== 'cast' || canRestore()) &&
               usePlayerStore.getState().currentId === currentEntry.id
             ) {
               applySnapshot(snapshot);
@@ -835,6 +856,7 @@ export function PlaybackBar({
   );
 
   usePlaybackTools(currentEntry, audioRef, handleSeek, handleTogglePlay);
+  useCastPlayback(currentEntry, audioRef, loadedAudio, handleSeek);
 
   const handleVolume = useCallback(
     (value: number) => {
@@ -1042,6 +1064,7 @@ export function PlaybackBar({
             </div>
             <div className="k-player-buttons">
               {transport}
+              <DesktopCastStop />
               {onToggleMiniPlayerAlwaysOnTop ? (
                 <ControlButton
                   label={
@@ -1145,6 +1168,7 @@ export function PlaybackBar({
           </div>
 
           <div className="k-player-options">
+            {currentEntry && <DesktopCastButton entry={currentEntry} />}
             <ControlButton label={t('manager.playQueue')} onClick={onOpenQueue}>
               <ListMusic />
             </ControlButton>

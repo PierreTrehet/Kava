@@ -4,10 +4,12 @@ Kava Windows et Kava Android communiquent directement sur un réseau privé. Le 
 
 ## Relier le téléphone
 
-1. Dans **Réglages → Mes appareils** sur le PC, choisissez l’adresse privée du réseau commun. Cliquez sur **Activer et afficher le QR**. Si le partage est déjà actif, utilisez **Afficher le QR**.
+1. Dans **Réglages → Mes appareils** sur le PC, vérifiez l’adresse proposée. Kava privilégie le Wi-Fi ou l’Ethernet du réseau privé. Une adresse marquée **Réseau virtuel** peut être inaccessible depuis le téléphone, même si les deux appareils utilisent la même box. Cliquez sur **Activer et afficher le QR**. Si le partage est déjà actif, utilisez **Afficher le QR**.
 2. Sur le téléphone, ouvrez **Réglages → Mon PC → Liaison**. Donnez un nom reconnaissable au téléphone. Choisissez si la liaison doit être mémorisée, puis **Scanner le QR du PC**. Cadrez le QR dans Kava. L’invitation est valable deux minutes et pour un seul appareil.
 3. Vérifiez le nom du téléphone et comparez les huit caractères du code affiché sur les deux écrans, lettres comprises. S’ils correspondent, choisissez **Même code** sur le téléphone et **Même code, autoriser** sur le PC. En cas de doute, refusez. Le premier catalogue est vide.
 4. Pour associer un autre téléphone, générez un nouveau QR. Dans les vues d’envoi, d’accès et d’échanges du PC, vérifiez le destinataire sélectionné avant de confirmer.
+
+Si un autre scanner affiche du texte commençant par `KAVA1`, ouvrez le scanner intégré à Kava Android. Ce texte contient les données de l’invitation. Gardez-le privé.
 
 Sans caméra, ouvrez **Saisie manuelle sans caméra** sous le QR et **Saisir les codes sans caméra** sur Android. Recopiez l’adresse avec le port, les 24 caractères de l’empreinte et le code unique à huit chiffres. Utilisez **Vérifier les codes**, puis comparez le nouveau code sur les deux écrans comme à l’étape 3. En cas d’expiration, renouvelez l’invitation et recommencez.
 
@@ -62,7 +64,7 @@ Réservez cette option à un **réseau privé de confiance**. Le téléphone com
 3. Sur Android, choisissez **Lire depuis mon PC**. Dans le menu de diffusion du lecteur, cochez **Du PC directement à la TV**, puis sélectionnez le téléviseur. Le téléphone reste la télécommande. Si la TV ne peut pas ouvrir ce flux, **Passer par ce téléphone** permet d’accepter le relais séparément.
 4. Pour retirer l’autorisation sur Windows, choisissez **Couper l’accès TV** sur la carte du téléphone. L’adresse du récepteur apparaît pendant la diffusion. Modifier les accès du téléphone, déplacer ou arrêter le partage réinitialise aussi cette autorisation.
 
-La TV ne peut demander que le fichier vidéo sélectionné, déjà disponible sur le PC. Les formats proposés sont MP4, M4V et WebM. La compatibilité dépend des pistes et du téléviseur. Une page en ligne, la lecture ponctuelle d’une file et une offre de copie ne donnent aucun droit de diffusion directe. Les sous-titres externes choisis sur Android restent servis par le téléphone. Voir le [guide Google Cast](cast.md).
+Dans ce mode piloté par le téléphone, la TV ne peut demander que le fichier vidéo sélectionné, déjà disponible sur le PC. Les formats proposés sont MP4, M4V et WebM. La compatibilité dépend des pistes et du téléviseur. Une page en ligne, la lecture ponctuelle d’une file et une offre de copie ne donnent aucun droit de diffusion directe. Les sous-titres externes choisis sur Android restent servis par le téléphone. Voir le [guide Google Cast](cast.md).
 
 Chaque vidéo utilise une adresse temporaire limitée au récepteur choisi. Le PC ferme cet accès à l’arrêt, au changement de titre ou après une révocation. Le téléphone renouvelle l’accès toutes les cinq secondes pendant la séance. En cas de déconnexion brutale, il expire au bout de seize secondes sans renouvellement. Des données déjà reçues peuvent rester brièvement en mémoire sur la TV.
 
@@ -99,6 +101,7 @@ Kava retire une sélection en attente si l’une de ses pages est remplacée, ma
 | --- | --- |
 | Le PC a redémarré | Ouvrez Kava Windows, puis **Mes appareils → Activer le partage local**. Pour une liaison mémorisée, utilisez **Se reconnecter** sur Android ou activez **Reconnexion automatique** pendant que l’application est ouverte. |
 | L’adresse du PC a changé | Sur Windows, actualisez les adresses, sélectionnez celle du réseau commun et confirmez **Déplacer le partage**. Sur Android, reconnectez-vous. La découverte locale peut retrouver le PC. À défaut, ouvrez **Liaison → L’adresse du PC a changé** et recopiez l’adresse et le port actuels. La même identité du PC reste exigée. |
+| Le QR a été créé sur une interface virtuelle (WSL, Hyper-V ou VPN) | Dans **Mes appareils**, choisissez **Changer d’adresse réseau** si nécessaire, puis **Actualiser les adresses**. Sélectionnez le Wi-Fi ou l’Ethernet commun et confirmez **Déplacer le partage**. Utilisez **Afficher le QR** et scannez la nouvelle invitation dans Kava. Le déplacement invalide l’ancien QR. |
 | Le téléphone ne trouve pas le PC | Vérifiez le Wi-Fi privé, l’adresse IPv4 choisie et le port affiché. Les réseaux invités, un VPN ou l’isolation des appareils peuvent bloquer la liaison. Vérifiez les autorisations de Kava sur le réseau privé dans le pare-feu Windows. Évitez d’ouvrir un port vers Internet. Vérifiez aussi les préférences de réseau non facturé sur Android. |
 | L’identité ne correspond plus | Refusez l’accès. Vérifiez le PC et son profil avant d’oublier la liaison et de créer un nouveau QR. |
 | Vous voulez interrompre tous les accès | Utilisez **Arrêter** dans **Mes appareils** ou le menu Kava près de l’horloge Windows. Fermer la boîte de dialogue seule laisse le partage actif. |

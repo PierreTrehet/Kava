@@ -15,6 +15,7 @@
     "unknown": "Ruang kosong tidak diketahui. Periksa folder tujuan."
   },
   "chrome": {
+    "current": "Salinan yang terbuka",
     "link": "Hubungkan",
     "test": "Uji",
     "folder": "Folder ekstensi",
@@ -24,7 +25,11 @@
     "busy": "Memeriksa…",
     "help": "Hubungkan instalasi ini ke panel Chrome. Hanya tab yang dipilih yang diperiksa.",
     "host": "Konektor tidak ditemukan. Pilih Hubungkan di PC ini.",
-    "other": "Instalasi lain sudah terdaftar. Tutup sebelum menghubungkan instalasi ini.",
+    "relink": "Hubungkan salinan ini",
+    "copy": "Chrome mengarah ke salinan Kava lain. Tutup jika masih berjalan. Kava akan menyimpan pengaturan saat ini sebelum menghubungkan salinan ini.",
+    "other": "Konektor lain sudah terdaftar. Kava tidak akan menggantinya.",
+    "linked": "Chrome telah diatur untuk salinan Kava ini. Pilih Uji untuk memeriksa koneksi.",
+    "retry": "Pengaturan sebelumnya telah disimpan. Di panel Kava di Chrome, klik “Réessayer” (Coba lagi).",
     "absent": "Panel tidak terdeteksi. Muat ekstensi lalu klik Kava di tab web.",
     "legacy": "Versi berbeda. Muat ulang panel bawaan instalasi ini.",
     "engine": "Mesin transfer tidak lengkap. Periksa alat di Pemeliharaan.",

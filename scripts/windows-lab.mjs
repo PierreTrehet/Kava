@@ -171,6 +171,7 @@ export async function fixtureServer(root) {
       const event = {
         name,
         method: req.method,
+        clientPort: req.socket.remotePort,
         start,
         end,
         ifMatch: req.headers['if-match'],

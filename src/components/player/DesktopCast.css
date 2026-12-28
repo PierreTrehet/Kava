@@ -1,0 +1,41 @@
+.k-panel.modal.desktop-cast-panel {
+  width: min(94vw, 465px);
+}
+.cast-network,
+.cast-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cast-network .nearby-address {
+  max-width: none;
+  min-width: 0;
+}
+.cast-network .nearby-address select {
+  padding-inline: 10px;
+  background: white;
+  border-radius: 10px;
+  border: 1px solid var(--control-border);
+  min-height: 39px;
+}
+.cast-network .nearby-note,
+.cast-network .nearby-warning {
+  overflow-wrap: anywhere;
+}
+.cast-status {
+  background: var(--soft);
+  color: var(--forest);
+  padding: 14px;
+  border-radius: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.desktop-cast-panel [role='alert'] {
+  color: var(--danger);
+}
+.desktop-cast[aria-pressed='true'] {
+  background: #ffffff14;
+}
+.desktop-cast-panel:dir(rtl) .primary svg {
+  transform: scaleX(-1);
+}

@@ -1,5 +1,7 @@
-//! One read-only, short-lived Google Cast resource per explicitly allowed phone.
+//! Short-lived, read-only Google Cast resources. The phone flow requires an
+//! explicit grant per paired phone. The PC flow grants only the current item.
 //! The receiver never sees the controller's TLS credentials or media identifiers.
+mod desktop;
 mod http;
 
 use super::{
@@ -45,16 +47,18 @@ pub(super) struct Control {
 
 // The same address can belong to a different adapter after a reconnect.
 #[derive(PartialEq, Eq)]
-struct Lan {
+pub(super) struct Lan {
     host: Ipv4Addr,
     mask: Ipv4Addr,
     adapter: String,
 }
 
 impl Lan {
-    fn attached(host: Ipv4Addr) -> Option<Self> {
-        #[cfg(test)]
-        if host == Ipv4Addr::LOCALHOST {
+    pub(super) fn attached(host: Ipv4Addr) -> Option<Self> {
+        #[cfg(debug_assertions)]
+        if host == Ipv4Addr::LOCALHOST
+            && (cfg!(test) || super::identity::emulator() && crate::isolated_ui_test())
+        {
             return Some(Self {
                 host,
                 mask: Ipv4Addr::BROADCAST,
@@ -93,6 +97,14 @@ impl Lan {
         if self.host == Ipv4Addr::LOCALHOST {
             return phone == self.host && tv == self.host;
         }
+        phone != tv && self.permits(phone) && self.permits(tv)
+    }
+
+    fn permits(&self, tv: Ipv4Addr) -> bool {
+        #[cfg(debug_assertions)]
+        if self.host == Ipv4Addr::LOCALHOST {
+            return tv == self.host;
+        }
         let mask = u32::from(self.mask);
         let network = u32::from(self.host) & mask;
         let broadcast = network | !mask;
@@ -104,15 +116,14 @@ impl Lan {
             && is_private(Ipv4Addr::from(network))
             && is_private(Ipv4Addr::from(broadcast))
             && self.host != tv
-            && self.host != phone
-            && phone != tv
-            && [self.host, phone, tv].into_iter().all(host_address)
+            && host_address(self.host)
+            && host_address(tv)
     }
 }
 
 // Dropping Active drops the only sender. Listener, open connections and
 // in-flight responses all observe that cancellation independently.
-struct Active {
+pub(super) struct Active {
     lease: Arc<Lease>,
     _stop: watch::Sender<()>,
 }
@@ -154,7 +165,10 @@ impl Hub {
             .map(|(peer, consent)| {
                 (
                     peer.clone(),
-                    consent.active.as_ref().map(|active| active.lease.receiver),
+                    consent
+                        .active
+                        .as_ref()
+                        .and_then(|active| *active.lease.receiver.lock()),
                 )
             })
             .collect()
@@ -221,8 +235,8 @@ impl Hub {
         let lease = Arc::new(Lease {
             clip,
             lan,
-            phone,
-            receiver,
+            phone: Some(phone),
+            receiver: Mutex::new(Some(receiver)),
             host: format!("{host}:{}", address.port()),
             session: fresh_id(),
             token_proof: proof(&token),
@@ -311,7 +325,7 @@ impl Hub {
             .lock()
             .get(peer)
             .and_then(|e| e.active.as_ref())
-            .filter(|a| a.lease.session == request.session && phone == a.lease.phone)
+            .filter(|a| a.lease.session == request.session && Some(phone) == a.lease.phone)
             .map(|a| a.lease.clone())
             .ok_or(GONE)?;
         if renew && lease.check().await.is_ok() {
@@ -341,18 +355,21 @@ impl Hub {
 
 // Check both clocks. The wall clock accounts for machine sleep, monotonic time
 // prevents a clock correction from keeping a capability alive indefinitely.
-struct Deadline {
+pub(super) struct Deadline {
     instant: Instant,
     wall: u64,
 }
 impl Deadline {
     fn new() -> Self {
+        Self::after(TTL_SECONDS)
+    }
+    pub(super) fn after(seconds: u64) -> Self {
         Self {
-            instant: Instant::now() + Duration::from_secs(TTL_SECONDS),
-            wall: now() + 1000 * TTL_SECONDS,
+            instant: Instant::now() + Duration::from_secs(seconds),
+            wall: now() + 1000 * seconds,
         }
     }
-    fn past(&self) -> bool {
+    pub(super) fn past(&self) -> bool {
         Instant::now() >= self.instant || now() >= self.wall
     }
 }
@@ -360,8 +377,8 @@ impl Deadline {
 struct Lease {
     clip: Clip,
     lan: Arc<Lan>,
-    phone: Ipv4Addr,
-    receiver: Ipv4Addr,
+    phone: Option<Ipv4Addr>,
+    receiver: Mutex<Option<Ipv4Addr>>,
     host: String,
     session: String,
     token_proof: String,
@@ -369,6 +386,16 @@ struct Lease {
 }
 
 impl Lease {
+    // Android supplies the receiver IP up front. The Web Sender API does
+    // not, so bind the private grant to the first valid GET or HEAD.
+    fn accepts(&self, peer: Ipv4Addr) -> bool {
+        self.lan.permits(peer) && self.receiver.lock().is_none_or(|ip| ip == peer)
+    }
+
+    fn claim(&self, peer: Ipv4Addr) -> bool {
+        self.lan.permits(peer) && *self.receiver.lock().get_or_insert(peer) == peer
+    }
+
     fn live(&self) -> bool {
         !self.expires.lock().past()
     }
@@ -393,11 +420,18 @@ impl Lease {
     }
 }
 
-struct Clip {
+enum Permission {
+    Phone {
+        projection: Arc<Projection>,
+        revision: AtomicI64,
+        id: String,
+    },
+    Desktop(Box<Resource>),
+}
+
+pub(super) struct Clip {
     state: AppState,
-    projection: Arc<Projection>,
-    revision: AtomicI64,
-    id: String,
+    permission: Permission,
     identity: Handle,
     mime: &'static str,
     length: u64,
@@ -415,21 +449,17 @@ impl Clip {
         if item.version != version {
             return Err(412);
         }
-        let mut file = Self::local(item, &state)?;
-        let mut header = [0u8; 12];
-        file.read_exact(&mut header).map_err(|_| 415u16)?;
-        let mime = match item.format.as_str() {
-            "mp4" | "m4v" if &header[4..8] == b"ftyp" => "video/mp4",
-            "webm" if header.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]) => "video/webm",
-            _ => return Err(415),
-        };
-        let length = item.size;
-        let identity = Handle::from_file(file).map_err(|_| GONE)?;
+        if item.local.kind != "video" {
+            return Err(415);
+        }
+        let (identity, mime, length) = Self::inspect(item, &state)?;
         Ok(Self {
             state,
-            revision: AtomicI64::new(projection.revision),
-            projection,
-            id,
+            permission: Permission::Phone {
+                revision: AtomicI64::new(projection.revision),
+                projection,
+                id,
+            },
             identity,
             mime,
             length,
@@ -437,7 +467,7 @@ impl Clip {
     }
 
     fn local(item: &Resource, state: &AppState) -> HttpResult<File> {
-        if item.local.kind != "video" || item.size == 0 {
+        if item.size == 0 {
             return Err(415);
         }
         let path = item.local.path.as_deref().ok_or(GONE)?;
@@ -457,20 +487,34 @@ impl Clip {
         item.current_file(state)
     }
 
-    fn file(&self) -> HttpResult<File> {
-        let peer = &self.projection.peer;
-        if registry::peer_revision(&self.state, &peer.id)? != self.revision.load(Ordering::Relaxed)
-        {
-            let (revision, registry) = registry::snapshot(&self.state).map_err(|_| GONE)?;
-            let current = registry.peer(&peer.id).map_err(|_| GONE)?;
-            if !current.policy.stream || current.selection != peer.selection {
-                return Err(GONE);
+    fn authorized(&self) -> HttpResult<&Resource> {
+        match &self.permission {
+            Permission::Desktop(item) => Ok(item),
+            Permission::Phone {
+                projection,
+                revision,
+                id,
+            } => {
+                let peer = &projection.peer;
+                if registry::peer_revision(&self.state, &peer.id)?
+                    != revision.load(Ordering::Relaxed)
+                {
+                    let (new_revision, registry) =
+                        registry::snapshot(&self.state).map_err(|_| GONE)?;
+                    let current = registry.peer(&peer.id).map_err(|_| GONE)?;
+                    if !current.policy.stream || current.selection != peer.selection {
+                        return Err(GONE);
+                    }
+                    revision.store(new_revision, Ordering::Relaxed);
+                }
+                // Membership can change even without a change to the sharing policy.
+                projection.shared_resource(&self.state, id)
             }
-            self.revision.store(revision, Ordering::Relaxed);
         }
-        // Membership can change even without a change to the sharing policy.
-        let item = self.projection.shared_resource(&self.state, &self.id)?;
-        let file = Self::local(item, &self.state)?;
+    }
+
+    fn file(&self) -> HttpResult<File> {
+        let file = Self::local(self.authorized()?, &self.state)?;
         let identity = Handle::from_file(file.try_clone().map_err(|_| GONE)?).map_err(|_| GONE)?;
         if identity != self.identity {
             return Err(GONE);
@@ -483,9 +527,7 @@ impl Clip {
         file.seek(SeekFrom::Start(first)).map_err(|_| GONE)?;
         let mut block = vec![0; count];
         file.read_exact(&mut block).map_err(|_| GONE)?;
-        self.projection
-            .shared_resource(&self.state, &self.id)?
-            .verify_file(&file)?;
+        self.authorized()?.verify_file(&file)?;
         Ok(block)
     }
 }

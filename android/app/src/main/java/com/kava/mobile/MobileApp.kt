@@ -19,8 +19,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.flowWithLifecycle
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.merge
 
 @Composable
 fun MobileApp(model: KavaModel) {
@@ -37,8 +40,9 @@ fun MobileApp(model: KavaModel) {
     val current = currentId?.let(shelf.byId::get)?.takeIf { it.inLibrary || it.progressive } ?: stream?.media
         ?: nearby.firstOrNull { it.id == currentId }
     val notices = remember { SnackbarHostState() }
-    LaunchedEffect(model) {
-        model.messages.collectLatest {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(model, lifecycle) {
+        merge(model.messages, model.app.cast.notices.flowWithLifecycle(lifecycle)).collectLatest {
             notices.currentSnackbarData?.dismiss()
             notices.showSnackbar(it)
         }

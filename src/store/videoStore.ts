@@ -14,6 +14,7 @@ type VideoState = {
     toggle: () => void;
     seek: (seconds: number) => void;
     time?: () => number;
+    castState?: () => { paused: boolean; position: number } | null;
   } | null;
   setMode: (mode: VideoState['mode']) => void;
   close: () => void;

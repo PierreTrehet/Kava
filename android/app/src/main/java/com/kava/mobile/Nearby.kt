@@ -141,6 +141,7 @@ internal class Nearby(private val app: Kava) {
     private fun action(
         label: String,
         silent: Boolean = false,
+        associating: Boolean = false,
         block: suspend () -> Unit,
     ): Job = app.scope.launch(Dispatchers.IO) {
         if (!operations.tryLock()) {
@@ -154,6 +155,7 @@ internal class Nearby(private val app: Kava) {
                 return@launch
             }
         }
+        val previous = ui.value.device
         try {
             if (ui.value.transfer != null) return@launch
             if (!silent) ui.update { it.copy(busy = label, error = "", info = "") }
@@ -161,10 +163,12 @@ internal class Nearby(private val app: Kava) {
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (failure: Exception) {
-            if (failure is NearbyHttp && failure.code == 401 && ui.value.pending == null) {
+            // Until activation, a new invitation cannot disconnect or revoke the current PC.
+            val affectsCurrent = !associating || ui.value.device !== previous
+            if (affectsCurrent && failure is NearbyHttp && failure.code == 401 && ui.value.pending == null) {
                 runCatching { removeLocal() }
             }
-            val networkError = failure is IOException && failure !is NearbyHttp &&
+            val networkError = affectsCurrent && failure is IOException && failure !is NearbyHttp &&
                 (failure !is NearbyProblem || api?.usable() != true)
             ui.update { screen ->
                 screen.copy(
@@ -202,12 +206,13 @@ internal class Nearby(private val app: Kava) {
         vault.save(ui.value.devices)
     }
 
-    fun request(text: String, name: String, remember: Boolean) = action("Vérification du PC") {
-        pair(NearbyInvitation.parse(text), name, remember)
-    }
+    fun request(text: String, name: String, remember: Boolean) =
+        action("Vérification du PC", associating = true) {
+            pair(NearbyInvitation.parse(text), name, remember)
+        }
 
     fun manual(address: String, pin: String, digits: String, name: String, remember: Boolean) =
-        action("Vérification du PC") {
+        action("Vérification du PC", associating = true) {
             pair(NearbyInvitation.manual(address, pin, digits), name, remember)
         }
 
@@ -223,7 +228,7 @@ internal class Nearby(private val app: Kava) {
     }
 
     fun confirm() {
-        pairing = action("En attente de l’accord sur Windows") {
+        pairing = action("En attente de l’accord sur Windows", associating = true) {
             val pending = ui.value.pending ?: return@action
             val device = pending.phone
             val client = NearbyTransport(app, device)

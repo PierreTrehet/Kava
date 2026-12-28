@@ -158,6 +158,12 @@ class NearbyInteropTest {
         check(paired.catalog.items.isEmpty())
         val device = vault.load().single()
         check(device.id == paired.device?.id && device.pin == qr.pin)
+        // A rejected invitation for another PC must leave the active association intact.
+        nearby.manual(manual.address.toString(), "0".repeat(24), "00000000", avdName, false).join()
+        val rejected = nearby.ui.value
+        check(rejected.error.contains("identité du PC") && rejected.pending == null)
+        check(rejected.connected && rejected.device === paired.device && vault.load().single().id == device.id)
+        nearby.clearMessage()
         val client = NearbyTransport(app, device)
         try {
             val catalog = withTimeout(20_000) {

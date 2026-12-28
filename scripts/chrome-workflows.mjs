@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 export function fakeDesktop() {
   window.requests = [];
   window.mode = 'normal';
-  window.desktop = '1.2.0';
+  window.desktop = chrome.runtime.getManifest().version;
   window.phone = 'waiting';
   window.nextBatch = 0;
   window.track = (n, part = 1) => ({
@@ -33,7 +33,7 @@ export function fakeDesktop() {
           ok: true,
           protocol: 2,
           qualityDetails: true,
-          version: '0.5.0',
+          version: '0.5.1',
           panel: window.desktop,
           session: 'modern',
           mp3Bitrates: [96, 192, 256, 320],
@@ -41,11 +41,11 @@ export function fakeDesktop() {
           instagramCollections: true
         };
       case 'hello':
-        return { ok: true, compatible: window.desktop === '1.2.0' };
+        return { ok: true, compatible: window.desktop === message.version };
       case 'versions':
         return {
-          app: '0.5.0',
-          supported: '1.2.0',
+          app: '0.5.1',
+          supported: window.desktop,
           ytDlp: '2026.12.15',
           ffmpeg: '8.0',
           ffprobe: '8.0'
@@ -314,7 +314,7 @@ export async function testWorkflows({
   await waitFor('document.querySelectorAll(".post").length===120');
   assert.ok(await count('#scope'), 'choix de la portée du fil');
   await waitFor('document.querySelectorAll(".row .format").length===119');
-  assert.deepEqual(await last('hello'), { action: 'hello', version: '1.2.0' });
+  assert.deepEqual(await last('hello'), { action: 'hello', version: '1.2.1' });
   assert.equal(
     await evaluate('document.querySelector("#scope").value'),
     'thread'

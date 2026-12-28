@@ -23,6 +23,7 @@ import {
   X
 } from 'lucide-react';
 import { PanelContent } from '@/components/dialogs/PanelContent';
+import { NetworkAddress, networkLabel } from './NetworkAddress';
 import {
   manualCode,
   networkChoice,
@@ -321,7 +322,9 @@ function Phone({
               disabled={
                 busy ||
                 !state.live ||
-                !state.interfaces?.includes(state.live.address)
+                !state.interfaces?.some(
+                  (item) => item.address === state.live?.address
+                )
               }
               danger={false}
               action={() => void run(tv)}
@@ -377,24 +380,19 @@ export function NearbyDevices({
   const { t, number } = useLinkLabels();
   const { live, peers } = state;
   const [choice, setChoice] = useState('');
+  const adapters = state.interfaces ?? [];
+  const current = adapters.find((item) => item.address === live?.address);
   const { address, choices, missing } = networkChoice(
-    state.interfaces ?? [],
+    adapters.map((item) => item.address),
     live?.address,
     choice
   );
   const addresses = address ? (
-    <label className="nearby-address">
-      <span>{t('link.networkAddress')}</span>
-      <select
-        dir="ltr"
-        value={address}
-        onChange={(e) => setChoice(e.target.value)}
-      >
-        {choices.map((item) => (
-          <option key={item}>{item}</option>
-        ))}
-      </select>
-    </label>
+    <NetworkAddress
+      adapters={adapters.filter((item) => choices.includes(item.address))}
+      address={address}
+      choose={setChoice}
+    />
   ) : null;
   const move = (
     <>
@@ -406,7 +404,12 @@ export function NearbyDevices({
           disabled={busy}
           danger={false}
           className="k-button primary"
-          action={() => void run({ type: 'rebind', address }, t('link.moved'))}
+          action={() =>
+            void run(
+              { type: 'rebind', address },
+              peers.length ? t('link.moved') : t('link.newQr')
+            )
+          }
         >
           {t('link.moveHint', { address: isolate(address) })}
         </ConfirmButton>
@@ -428,6 +431,11 @@ export function NearbyDevices({
     <div className="nearby-scroll nearby-devices">
       <div className="nearby-stack">
         <section className="nearby-card nearby-pair">
+          {current?.kind === 'virtual' && (
+            <p className="nearby-warning" role="status">
+              {t('link.virtualHint')}
+            </p>
+          )}
           {live && !missing ? (
             <InvitationCard live={live} run={run} busy={busy} />
           ) : live ? (
@@ -475,7 +483,13 @@ export function NearbyDevices({
             <div className="k-line">
               <div>
                 <h3 className="k-minor" dir="ltr">
-                  {live.endpoint}
+                  {current
+                    ? networkLabel(
+                        current,
+                        t('link.virtualNetwork'),
+                        live.endpoint
+                      )
+                    : live.endpoint}
                 </h3>
                 <p className="nearby-note">
                   {missing
@@ -497,7 +511,10 @@ export function NearbyDevices({
               </button>
             </div>
             {!missing && choices.length > 0 && (
-              <details className="nearby-help">
+              <details
+                className="nearby-help"
+                open={current?.kind === 'virtual' || undefined}
+              >
                 <summary>
                   <ChevronRight />
                   {t('link.changeAddress')}

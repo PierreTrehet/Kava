@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ internal fun NearbyCompareCode(nearby: Nearby, pending: NearbyPending, busy: Boo
 @Composable
 private fun NearbyPair(nearby: Nearby, ui: NearbyUi) {
     val context = LocalContext.current
+    val focus = LocalFocusManager.current
     var manual by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf(Build.MODEL.take(48)) }
@@ -78,6 +80,7 @@ private fun NearbyPair(nearby: Nearby, ui: NearbyUi) {
         result.contents?.let { nearby.request(it, name, save) }
     }
     fun scan() {
+        focus.clearFocus()
         denied = false
         scanner.launch(
             ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -136,6 +139,7 @@ private fun NearbyPair(nearby: Nearby, ui: NearbyUi) {
             )
             Button(
                 onClick = {
+                    focus.clearFocus()
                     nearby.manual(address, pin, code, name, save)
                     code = ""
                 },

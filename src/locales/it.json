@@ -15,6 +15,7 @@
     "unknown": "Spazio disponibile sconosciuto. Controlla le cartelle di destinazione."
   },
   "chrome": {
+    "current": "Copia aperta",
     "link": "Collega",
     "test": "Verifica",
     "folder": "Cartella dell’estensione",
@@ -24,7 +25,11 @@
     "busy": "Verifica in corso…",
     "help": "Collega questa installazione al pannello di Chrome. Kava analizza solo la scheda scelta.",
     "host": "Connettore non trovato. Seleziona Collega su questo PC.",
-    "other": "È registrata un’altra installazione. Chiudila prima di collegare questa.",
+    "relink": "Collega questa copia",
+    "copy": "Chrome punta a un’altra copia di Kava. Chiudila se è aperta. Kava salverà l’impostazione attuale prima di collegare questa copia.",
+    "other": "È registrato un altro connettore. Kava non lo sostituirà.",
+    "linked": "Chrome è configurato per questa copia di Kava. Seleziona Verifica per controllare la connessione.",
+    "retry": "L’impostazione precedente è stata salvata. Nel pannello di Kava in Chrome, fai clic su «Réessayer» (Riprova).",
     "absent": "Pannello non rilevato. Carica l’estensione e fai clic su Kava in una scheda web.",
     "legacy": "Le versioni non corrispondono. Ricarica il pannello incluso in questa installazione.",
     "engine": "Il motore di trasferimento è incompleto. Verifica gli strumenti in Manutenzione.",

@@ -36,10 +36,29 @@ function audioLanguage(code) {
   return code;
 }
 const win = await chrome.windows.getCurrent();
-const key = 'scan-' + win.id;
+// The detached view owns no scan or history. Both belong to the window
+// where the user clicked Kava, even while this view has keyboard focus.
+const source =
+  Number(new URL(location.href).searchParams.get('source')) || win.id;
+const key = 'scan-' + source;
+if (source === win.id) {
+  chrome.runtime.onMessage.addListener((message, sender, respond) => {
+    if (
+      sender.id === chrome.runtime.id &&
+      message?.kind === 'kava-panel-visible' &&
+      message.windowId === win.id &&
+      !document.hidden
+    )
+      respond(true);
+  });
+} else {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    if (tabId === current?.tabId) window.close();
+  });
+}
 const version = chrome.runtime.getManifest().version;
 const tracking = followBatches({
-  key: 'receipts-' + win.id,
+  key: 'receipts-' + source,
   native,
   current: () => current
 });
@@ -99,7 +118,7 @@ async function native(request) {
       return (
         (await chrome.runtime.sendMessage({
           kind: 'kava-transfer',
-          windowId: win.id,
+          windowId: source,
           request
         })) || { error: 'host' }
       );
@@ -758,6 +777,7 @@ function showCover(cover, post, item) {
 function provenance(post) {
   if (post.post) {
     return [
+      post.focused ? 'Clic droit' : '',
       'Publication ' + post.post,
       post.author ? '@' + post.author : 'Auteur incertain',
       post.suggestion ? 'Suggestion de X' : ''
@@ -1368,7 +1388,7 @@ function merge(s, result, refresh = false) {
 async function scan(s, move = false, refresh = false) {
   try {
     const epoch = s.observation.generation();
-    const [tab] = await chrome.tabs.query({ windowId: win.id, active: true });
+    const [tab] = await chrome.tabs.query({ windowId: source, active: true });
     if (
       tab?.id !== s.tabId ||
       s !== current ||
@@ -1469,6 +1489,7 @@ async function walk(s) {
 }
 function start(activation) {
   if (!activation || activation.activation === current?.activation) return;
+  if (activation.panelId != null && activation.panelId !== win.id) return;
   closeClip?.();
   tracking.detach();
   $('settings').close();
@@ -1478,7 +1499,7 @@ function start(activation) {
   void chrome.storage.session.remove(key);
   const s = (current = {
     ...activation,
-    windowId: win.id,
+    windowId: source,
     posts: new Map(),
     active: 0,
     group: 0,

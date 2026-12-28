@@ -1,5 +1,6 @@
 //! Local sharing is opt-in. The browser connector can stage or revoke batches;
 //! only the desktop may start a listener, approve phones or change permissions.
+mod adapters;
 mod cast;
 #[cfg(test)]
 mod cast_tests;
@@ -10,6 +11,7 @@ mod incoming;
 mod lab;
 mod protocol;
 mod registry;
+pub(crate) mod sender;
 mod server;
 mod sync;
 use crate::state::AppState;
@@ -263,7 +265,7 @@ fn status(state: &AppState, nearby: &Nearby, network: bool) -> Result<Value, Str
             "castEpoch":active.cast.epoch, "cast":active.cast.devices(),
         })
     });
-    let interfaces = network.then(identity::interfaces);
+    let interfaces = network.then(adapters::interfaces);
     Ok(json!({
         "time":now(),"live":live,"interfaces":interfaces,"peers":data.peers,"outgoing":outgoing,
         "incoming":incoming,"journal":data.journal,
@@ -365,7 +367,10 @@ pub async fn nearby_control(
     let _guard = nearby.commands.lock().await;
     match action {
         Control::Start { address } | Control::Rebind { address } => {
-            if !identity::interfaces().contains(&address) {
+            if !adapters::interfaces()
+                .iter()
+                .any(|item| item.address == address)
+            {
                 return Err("link.needNetwork".into());
             }
             let move_listener = matches!(action, Control::Rebind { .. });

@@ -9,7 +9,11 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.Proxy
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
@@ -19,6 +23,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -125,15 +130,54 @@ private fun allowed(caps: NetworkCapabilities?, unmetered: Boolean): Boolean =
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) &&
         (!unmetered || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
 
+// null means no usable IPv4 prefix. Zero means known prefixes, none matching.
+internal class NearbyRoute<N>(val network: N, val matchingPrefix: Int?) {
+    val outsideSubnet get() = matchingPrefix == 0
+}
+
+// Prefer the longest match. Ties and routed destinations keep the active network first.
+internal fun <N> nearbyRoute(
+    address: NearbyAddress,
+    networks: List<N>,
+    eligible: (N) -> Boolean,
+    links: (N) -> List<Pair<InetAddress, Int>>,
+): NearbyRoute<N>? = networks.filter(eligible).map { network ->
+    val prefix = links(network)
+        .filter { (ip, bits) ->
+            ip is Inet4Address && ip != address.ip && bits in 1..32 && !ip.isAnyLocalAddress &&
+                !ip.isLoopbackAddress && !ip.isMulticastAddress && !ip.isLinkLocalAddress
+        }.maxOfOrNull { (ip, bits) ->
+            if (sameCastNetwork(ip, address.ip, bits)) bits else 0
+        }
+    NearbyRoute(network, prefix)
+}.maxByOrNull { it.matchingPrefix ?: 0 }
+
 @Suppress("DEPRECATION")
-private fun localNetwork(app: Kava): Network {
-    val manager = app.getSystemService(ConnectivityManager::class.java)
-    val list = listOfNotNull(manager.activeNetwork) + manager.allNetworks
-    return list.distinct().firstOrNull {
-        allowed(manager.getNetworkCapabilities(it), app.options.value.unmetered)
+private fun localNetwork(
+    manager: ConnectivityManager, address: NearbyAddress, unmetered: Boolean,
+): NearbyRoute<Network> {
+    val networks = (listOfNotNull(manager.activeNetwork) + manager.allNetworks).distinct()
+    return nearbyRoute(address, networks, { allowed(manager.getNetworkCapabilities(it), unmetered) }) {
+        manager.getLinkProperties(it)?.linkAddresses.orEmpty().map { link -> link.address to link.prefixLength }
     } ?: throw NearbyProblem(
-        if (app.options.value.unmetered) "Connecte-toi au même Wi-Fi non facturé que le PC."
+        if (unmetered) "Connecte-toi au même Wi-Fi non facturé que le PC."
         else "Connecte-toi au même Wi-Fi que le PC. La liaison n’utilise pas les données mobiles."
+    )
+}
+
+// Only diagnose a failed socket during the initial exchange. Leave HTTP, TLS,
+// permission errors and validation of the returned comparison code alone.
+internal inline fun <T> nearbyPairRequest(
+    address: NearbyAddress, outsideSubnet: Boolean, send: () -> T,
+): T = try {
+    send()
+} catch (failure: IOException) {
+    if (failure !is SocketException && failure !is SocketTimeoutException) throw failure
+    throw NearbyProblem(
+        if (outsideSubnet) "PC inaccessible (${address.host}). Sur le PC, ouvre « Changer d’adresse réseau », " +
+            "choisis le Wi-Fi ou l’Ethernet puis scanne le nouveau QR ou saisis les nouveaux codes."
+        else "PC inaccessible. Vérifie le partage dans Kava et le pare-feu Windows. " +
+            "Évite les réseaux invités qui isolent les appareils."
     )
 }
 
@@ -149,12 +193,19 @@ internal class NearbyTransport(
 ) {
     constructor(app: Kava, device: NearbyDevice) : this(app, device.address, device.pin, device.secret)
 
-    private val network = localNetwork(app)
     private val manager = app.getSystemService(ConnectivityManager::class.java)
+    private val route = localNetwork(manager, address, app.options.value.unmetered)
+    private val network = route.network
     private val trust = NearbyPin(pin)
     private val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     private val client = OkHttpClient.Builder()
         .socketFactory(network.socketFactory)
+        .dns(object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                if (hostname != address.host) throw UnknownHostException()
+                return listOf(address.ip)
+            }
+        })
         .sslSocketFactory(tls.socketFactory, trust)
         .hostnameVerifier { hostname, session ->
             hostname == address.host && session.peerCertificates.singleOrNull()?.let {
@@ -270,7 +321,8 @@ internal class NearbyTransport(
         val data = JSONObject().put("token", invite.token)
             .put("proof", proof).put("name", name.nearbyPublicText(48).ifEmpty { "Android" })
             .put("remember", remember)
-        return execute(request("pair").post(data.toString().toRequestBody(jsonType))).use { response ->
+        val req = request("pair").post(data.toString().toRequestBody(jsonType))
+        return nearbyPairRequest(address, route.outsideSubnet) { execute(req) }.use { response ->
             // OkHttp may omit the cleaned peer chain for a self-signed leaf.
             // The TLS trust manager saw the original chain before sending data.
             val fullPin = trust.verified ?: throw IOException()

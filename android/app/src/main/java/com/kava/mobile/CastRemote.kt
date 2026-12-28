@@ -55,6 +55,7 @@ internal class CastRemote(
     private var guard: Job? = null
     private var leaving: Job? = null
     private var closed = false
+    private var awaitingEnd = false
     private var loaded = false
     private var offerRelay = false
     private var relayAccepted = false
@@ -303,7 +304,10 @@ internal class CastRemote(
                     status.idleReason == MediaStatus.IDLE_REASON_INTERRUPTED)
         ) {
             if (info != null || before.phase != CastPhase.LOADING)
-                lostReport("La TV a arrêté la lecture.")
+                lostReport(
+                    if (status.idleReason == MediaStatus.IDLE_REASON_CANCELED) ""
+                    else "La TV a arrêté la lecture."
+                )
             return
         }
         // Some receivers acknowledge LOAD and only reject the URL during the initial buffering.
@@ -353,7 +357,7 @@ internal class CastRemote(
     private fun publish() {
         if (closed) return
         keepAwake()
-        val ui = app.cast.status
+        val cast = app.cast
         val texts =
             if (!loaded || !ownsReceiver()) emptyList()
             else {
@@ -375,8 +379,9 @@ internal class CastRemote(
                     session.volume.takeIf { it in 0.0..1.0 }?.let { (it * 100).roundToInt() }
                 }
                 .getOrNull()
-        ui.value =
-            ui.value.copy(
+        cast.publish(
+            session,
+            cast.status.value.copy(
                 phase = now?.phase,
                 shared = source?.shared == true,
                 fromPc = source?.fromPc == true,
@@ -385,7 +390,8 @@ internal class CastRemote(
                 direct = direct != null && !relayAccepted && !offerRelay,
                 offerRelay = offerRelay,
                 muted = runCatching { session.isMute }.getOrDefault(false),
-            )
+            ),
+        )
         owner.changed()
     }
 
@@ -445,8 +451,10 @@ internal class CastRemote(
             if (!result.status.isSuccess) {
                 pendingPlay = null
                 pendingSeek = null
-                app.cast.status.value =
-                    app.cast.status.value.copy(problem = "Commande refusée par la TV.")
+                app.cast.publish(
+                    session,
+                    app.cast.status.value.copy(problem = "Commande refusée par la TV."),
+                )
             }
             readState()
         }
@@ -472,8 +480,10 @@ internal class CastRemote(
         client.setActiveMediaTracks((keep + listOfNotNull(id)).toLongArray()).setResultCallback {
             if (transfer.owns(ticket)) {
                 if (!it.status.isSuccess)
-                    app.cast.status.value =
-                        app.cast.status.value.copy(problem = "Piste incompatible avec la TV.")
+                    app.cast.publish(
+                        session,
+                        app.cast.status.value.copy(problem = "Piste incompatible avec la TV."),
+                    )
                 publish()
             }
         }
@@ -489,6 +499,28 @@ internal class CastRemote(
         if (!canCommand()) return
         runCatching { session.isMute = value }
         publish()
+    }
+
+    fun connectionLost(problem: String) {
+        if (!awaitingEnd) interrupted(problem)
+    }
+
+    // CAF announces the end before supplying its reason. Revoke access immediately and wait for
+    // onSessionEnded without playing locally or mistaking a deliberate stop for a network loss.
+    fun ending() {
+        if (closed || !transfer.returnToPhone()) return
+        awaitingEnd = true
+        offerRelay = false
+        resolving?.cancel()
+        guard?.cancel()
+        source?.close()
+        source = null
+        publish()
+        leaving =
+            scope.launch {
+                delay(5_000)
+                interrupted(NO_REPLY, endReceiver = false)
+            }
     }
 
     fun returnToPhone() {

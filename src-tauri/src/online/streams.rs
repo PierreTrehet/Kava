@@ -1,5 +1,6 @@
 //! Native playback broker. WebView2 receives a per-play nonce, never a session
 //! cookie or an extractor URL. The only media route accepts bounded byte ranges.
+mod split;
 use super::{classify_manifest, normalize, public_client, web_url, SavedLink};
 use crate::{media, state::AppState};
 use parking_lot::Mutex;
@@ -50,7 +51,7 @@ fn content_range(value: &str) -> Option<(u64, u64, u64)> {
     (start <= end && end < size).then_some((start, end, size))
 }
 
-fn select_format<'a>(page: &'a Value, link: &SavedLink) -> Result<&'a Value, String> {
+fn validate_selection(page: &Value, link: &SavedLink) -> Result<(), String> {
     if link.part.is_some()
         && link
             .video_id
@@ -64,6 +65,11 @@ fn select_format<'a>(page: &'a Value, link: &SavedLink) -> Result<&'a Value, Str
     if page["has_drm"] == true {
         return Err(PROTECTED.into());
     }
+    Ok(())
+}
+
+fn select_format<'a>(page: &'a Value, link: &SavedLink) -> Result<&'a Value, String> {
+    validate_selection(page, link)?;
     let candidates = page["formats"]
         .as_array()
         .into_iter()
@@ -92,6 +98,11 @@ fn select_format<'a>(page: &'a Value, link: &SavedLink) -> Result<&'a Value, Str
             let h = f["height"].as_u64().unwrap_or(0);
             (
                 link.kind == "audio" && f["vcodec"] == "none",
+                if link.kind == "audio" {
+                    f["language_preference"].as_i64().unwrap_or(0)
+                } else {
+                    0
+                },
                 native,
                 h <= 2160,
                 h,
@@ -102,13 +113,14 @@ fn select_format<'a>(page: &'a Value, link: &SavedLink) -> Result<&'a Value, Str
         if locked {
             PROTECTED.into()
         } else {
-            "Aucune piste lisible avec son. Sélectionnez un format de téléchargement compatible."
-                .into()
+            "La source n’a fourni aucune piste compatible pour la lecture en ligne.".into()
         }
     })
 }
 
-async fn resolve(app: &AppHandle, card: &SavedLink) -> Result<(Url, String, String), String> {
+type Resolved = (Playback, super::ManifestInfo);
+
+async fn resolve(app: &AppHandle, card: &SavedLink) -> Result<Resolved, String> {
     let page = web_url(&card.url)?;
     let ext = page
         .path()
@@ -139,7 +151,16 @@ async fn resolve(app: &AppHandle, card: &SavedLink) -> Result<(Url, String, Stri
                 | "mpd"
         )
     {
-        return Ok((page, String::new(), String::new()));
+        return Playback::open(
+            card.clone(),
+            Source {
+                url: page,
+                agent: String::new(),
+                referer: String::new(),
+                pool: Mutex::default(),
+            },
+        )
+        .await;
     }
     let selection = crate::commands::post_selection(
         crate::instagram::media(&card.url),
@@ -156,13 +177,26 @@ async fn resolve(app: &AppHandle, card: &SavedLink) -> Result<(Url, String, Stri
         }
         current
     };
-    let chosen = select_format(&data, card)?;
+    match select_format(&data, card) {
+        Ok(chosen) => Playback::open(card.clone(), source(&data, chosen, true)?).await,
+        Err(reason) => {
+            // Never reinterpret a changed edition or an explicitly protected page.
+            validate_selection(&data, card)?;
+            if card.kind != "video" {
+                return Err(reason);
+            }
+            split::open(&data, card, reason).await
+        }
+    }
+}
+
+fn source(data: &Value, chosen: &Value, master: bool) -> Result<Source, String> {
     let adaptive = chosen["protocol"]
         .as_str()
         .is_some_and(|p| p.contains("dash") || p.contains("m3u8"));
     let source = chosen["manifest_url"]
         .as_str()
-        .filter(|_| adaptive)
+        .filter(|_| master && adaptive)
         .or_else(|| chosen["url"].as_str())
         .ok_or(EXPIRED)?;
     let url = web_url(source)?;
@@ -179,7 +213,12 @@ async fn resolve(app: &AppHandle, card: &SavedLink) -> Result<(Url, String, Stri
         .ok()
         .map(|u| format!("{}/", u.origin().ascii_serialization()))
         .unwrap_or_default();
-    Ok((url, header("User-Agent"), referer))
+    Ok(Source {
+        url,
+        agent: header("User-Agent"),
+        referer,
+        pool: Mutex::default(),
+    })
 }
 
 // Preserve the level of each path component while withholding the original
@@ -227,9 +266,25 @@ struct Source {
     url: Url,
     agent: String,
     referer: String,
+    pool: Mutex<Option<(url::Origin, reqwest::Client)>>,
 }
 
 impl Source {
+    // A client is confined to one track and to the exact origin for which
+    // public_client pinned its addresses. A redirect or cross-origin segment
+    // must go through the same validation before it gets a connection.
+    async fn client(&self, url: &Url) -> Result<reqwest::Client, String> {
+        let origin = url.origin();
+        if let Some((cached, client)) = self.pool.lock().as_ref() {
+            if *cached == origin {
+                return Ok(client.clone());
+            }
+        }
+        let client = public_client(url).await?;
+        *self.pool.lock() = Some((origin, client.clone()));
+        Ok(client)
+    }
+
     async fn fetch(
         &self,
         mut url: Url,
@@ -237,7 +292,8 @@ impl Source {
         etag: Option<&str>,
     ) -> Result<Response, String> {
         for _ in 0..5 {
-            let mut get = public_client(&url)
+            let mut get = self
+                .client(&url)
                 .await?
                 .get(url.clone())
                 .header("accept-encoding", "identity");
@@ -295,6 +351,7 @@ struct Playback {
     etag: Option<String>,
     blocks: tokio::sync::Mutex<VecDeque<(u64, Vec<u8>)>>,
     limit: tokio::sync::Semaphore,
+    companion: Option<Box<split::Companion>>,
 }
 
 fn header<'a>(r: &'a Response, name: &str) -> &'a str {
@@ -308,6 +365,22 @@ fn returned_range(r: &Response) -> Option<(u64, u64, u64)> {
 }
 
 impl Playback {
+    fn direct(&self) -> bool {
+        self.size > 0 && self.companion.is_none()
+    }
+    fn new(link: SavedLink, source: Source, mime: String) -> Self {
+        Self {
+            created: Instant::now(),
+            link,
+            source,
+            size: 0,
+            mime,
+            etag: None,
+            blocks: Default::default(),
+            limit: tokio::sync::Semaphore::new(4),
+            companion: None,
+        }
+    }
     async fn open(
         link: SavedLink,
         mut source: Source,
@@ -333,16 +406,7 @@ impl Playback {
             .next()
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let mut this = Self {
-            created: Instant::now(),
-            link,
-            source,
-            size: 0,
-            mime: mime.clone(),
-            etag: None,
-            blocks: Default::default(),
-            limit: tokio::sync::Semaphore::new(4),
-        };
+        let mut this = Self::new(link, source, mime.clone());
         if manifest || mime.contains("mpegurl") || mime.contains("dash+xml") {
             if response.status() == StatusCode::PARTIAL_CONTENT
                 && returned_range(&response).is_some_and(|(_, end, size)| end + 1 < size)
@@ -464,11 +528,14 @@ static SESSIONS: LazyLock<Mutex<HashMap<String, Arc<Playback>>>> = LazyLock::new
 pub(crate) async fn buffer_bytes(evict: bool) -> u64 {
     let sessions: Vec<_> = SESSIONS.lock().values().cloned().collect();
     let mut total = 0;
-    for source in sessions {
-        let mut blocks = source.blocks.lock().await;
-        total += blocks.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
-        if evict {
-            blocks.clear();
+    for session in sessions {
+        let extra = session.companion.as_ref().map(|c| &c.audio);
+        for source in std::iter::once(session.as_ref()).chain(extra) {
+            let mut blocks = source.blocks.lock().await;
+            total += blocks.iter().map(|(_, b)| b.len() as u64).sum::<u64>();
+            if evict {
+                blocks.clear();
+            }
         }
     }
     total
@@ -496,23 +563,18 @@ pub async fn online_open(
         Some(id) => super::by_id(&state, &id)?,
         None => normalize(preview.ok_or("Choisissez un titre.")?)?,
     };
-    let (url, agent, referer) = resolve(&app, &link).await?;
-    let (session, info) = Playback::open(
-        link,
-        Source {
-            url,
-            agent,
-            referer,
-        },
-    )
-    .await?;
+    let (session, info) = resolve(&app, &link).await?;
     let id = uuid::Uuid::new_v4().to_string();
     let result = Opened {
         id: id.clone(),
-        master: master_alias(&session.source.url),
+        master: if session.companion.is_some() {
+            split::MASTER.to_owned()
+        } else {
+            master_alias(&session.source.url)
+        },
         kind: info.kind,
         live: info.live,
-        bytes: (session.size > 0).then_some(session.size),
+        bytes: session.direct().then_some(session.size),
         mime: session.mime.clone(),
     };
     let mut sessions = SESSIONS.lock();
@@ -543,7 +605,7 @@ pub async fn online_segment(
     manifest: bool,
 ) -> Result<ipc::Response, String> {
     let session = SESSIONS.lock().get(&id).cloned().ok_or(EXPIRED)?;
-    if session.size != 0
+    if session.direct()
         || route.len() > 8192
         || range.as_deref().is_some_and(|r| {
             r.len() > 80
@@ -554,6 +616,12 @@ pub async fn online_segment(
         return Err("Segment non reconnu.".into());
     }
     let _slot = session.limit.acquire().await.map_err(|_| EXPIRED)?;
+    if let Some(pair) = session.companion.as_deref() {
+        let bytes = pair
+            .serve(&session, &route, range.as_deref(), manifest)
+            .await?;
+        return Ok(ipc::Response::new(bytes));
+    }
     let target = segment_url(&session.source.url, &route)?;
     let response = session.source.fetch(target, range.as_deref(), None).await?;
     let mime = header(&response, "content-type").to_owned();
@@ -580,7 +648,7 @@ pub fn serve(
     responder: tauri::UriSchemeResponder,
 ) {
     let id = request.uri().path().trim_start_matches('/');
-    let session = SESSIONS.lock().get(id).cloned().filter(|s| s.size > 0);
+    let session = SESSIONS.lock().get(id).cloned().filter(|s| s.direct());
     if ctx.webview_label() != "main"
         || !matches!(request.method().as_str(), "GET" | "HEAD")
         || session.is_none()
@@ -681,7 +749,7 @@ pub(crate) fn retained(job: &crate::state::DownloadJob) -> Option<CachedCopy> {
     SESSIONS
         .lock()
         .values()
-        .filter(|s| s.size > 0 && s.link.url == s.source.url.as_str())
+        .filter(|s| s.direct() && s.link.url == s.source.url.as_str())
         .filter_map(|s| {
             Some(CachedCopy {
                 session: s.clone(),

@@ -15,6 +15,7 @@
     "unknown": "Freier Speicherplatz unbekannt. Prüfe die Zielordner."
   },
   "chrome": {
+    "current": "Geöffnete Kopie",
     "link": "Verbinden",
     "test": "Testen",
     "folder": "Erweiterungsordner",
@@ -24,7 +25,11 @@
     "busy": "Prüfung läuft…",
     "help": "Verbinde diese Installation mit dem Chrome-Seitenbereich. Kava prüft nur den ausgewählten Tab.",
     "host": "Verbindungskomponente nicht gefunden. Wähle auf diesem PC „Verbinden“.",
-    "other": "Eine andere Installation ist registriert. Beende sie, bevor du diese verbindest.",
+    "relink": "Diese Kopie verbinden",
+    "copy": "Chrome verweist auf eine andere Kopie von Kava. Beende sie, falls sie läuft. Kava sichert die aktuelle Einstellung, bevor es diese Kopie verbindet.",
+    "other": "Eine andere Verbindungskomponente ist registriert. Kava ersetzt sie nicht.",
+    "linked": "Chrome ist für diese Kopie von Kava eingerichtet. Mit „Testen“ prüfst du die Verbindung.",
+    "retry": "Die vorherige Einstellung wurde gesichert. Klicke im Kava-Seitenbereich von Chrome auf „Réessayer“ (erneut versuchen).",
     "absent": "Seitenbereich nicht erkannt. Lade die Erweiterung und klicke in einem Web-Tab auf Kava.",
     "legacy": "Die Versionen stimmen nicht überein. Lade den mitgelieferten Seitenbereich neu.",
     "engine": "Die Übertragungssoftware ist unvollständig. Überprüfe die Tools unter „Wartung“.",

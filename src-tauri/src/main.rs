@@ -172,6 +172,7 @@ fn main() {
         .manage(app_state)
         .manage(dropped::Inbox::default())
         .manage(nearby::Nearby::default())
+        .manage(nearby::sender::Controller::default())
         .manage(portable::Portable::default())
         .manage(video::VideoSession::default())
         .manage(listening::SleepClock::default())
@@ -181,6 +182,9 @@ fn main() {
             use tauri::Manager;
             #[cfg(windows)]
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    window.state::<nearby::sender::Controller>().stop();
+                }
                 if window.label() == "main"
                     && window.app_handle().tray_by_id("kava-chrome").is_some()
                     && window.hide().is_ok()
@@ -207,11 +211,14 @@ fn main() {
             #[cfg(windows)]
             chrome::chrome_test,
             #[cfg(windows)]
+            chrome::chrome_status,
+            #[cfg(windows)]
             chrome::chrome_quality,
             instagram::instagram_connected,
             nearby::nearby_status,
             nearby::nearby_control,
             nearby::nearby_bookmarks,
+            nearby::sender::desktop_cast,
             instagram::instagram_login,
             instagram::instagram_disconnect,
             artwork::media_thumbnail,
@@ -345,6 +352,7 @@ fn main() {
         .run(move |app, event| {
             use tauri::Manager;
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<nearby::sender::Controller>().stop();
                 app.state::<nearby::Nearby>().shutdown();
             }
             if matches!(event, tauri::RunEvent::Exit)

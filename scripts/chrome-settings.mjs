@@ -25,7 +25,7 @@ for (const [code, labelsForLanguage] of labels) {
   );
 }
 const { output } = await build({
-  cacheDir: 'target/chrome-tests/vite-cache',
+  cacheDir: dir + '/vite-cache',
   build: {
     write: false,
     copyPublicDir: false,
@@ -48,7 +48,9 @@ const { output } = await build({
             "import {setAppLanguage} from '/src/lib/i18n.ts'",
             "import {ChromeConnection} from '/src/components/ChromeConnection.tsx'",
             'window.lang=setAppLanguage',
-            "createRoot(document.getElementById('root')).render(React.createElement(ChromeConnection))"
+            "const root = createRoot(document.getElementById('root'))",
+            'window.settings = key => root.render(React.createElement(ChromeConnection, {key}))',
+            'window.settings(0)'
           ].join('\n');
       }
     }
@@ -101,23 +103,27 @@ try {
     async (entry) => {
       window.isTauri = true;
       window.calls = [];
-      window.bridgeState = 'host';
+      window.bridgeState = 'copy';
       window.__TAURI_INTERNALS__ = {
         invoke: async (name, args = {}) => {
           window.calls.push([name, args]);
+          if (name === 'chrome_status')
+            return { status: window.bridgeState, path: 'C:/Demo/Kava.exe' };
           if (name === 'chrome_connect') {
+            if (args.operation === 'link' && window.previousRunning)
+              throw 'offline';
             if (args.operation === 'link') window.bridgeState = 'absent';
             if (args.operation === 'unlink') window.bridgeState = 'host';
           }
           return {
             status: window.bridgeState,
-            app: '0.5.0',
-            supported: '1.2.0',
+            app: '0.5.1',
+            supported: '1.2.1',
             extension:
               window.bridgeState === 'legacy'
                 ? '1.1.1'
                 : window.bridgeState === 'ready'
-                  ? '1.2.0'
+                  ? '1.2.1'
                   : null,
             ytDlp: '2026.12.01',
             ffmpeg: '8.0',
@@ -132,6 +138,65 @@ try {
   );
   const fr = labels.get('fr');
   const button = (name) => page.getByRole('button', { name, exact: true });
+  await page.getByRole('region', { name: 'Chrome' }).waitFor();
+  await page.waitForFunction(() => window.calls.length > 0, null, {
+    timeout: 2500
+  });
+  const chromeCalls = () =>
+    page.evaluate(() =>
+      window.calls
+        .filter(([name]) => name.startsWith('chrome_'))
+        .map(([name]) => name)
+    );
+  assert.deepEqual(await chromeCalls(), ['chrome_status']);
+  await page.getByText(fr.copy, { exact: true }).waitFor();
+  await button(fr.relink).waitFor();
+  await page.getByText('C:/Demo/Kava.exe', { exact: true }).waitFor();
+  assert.equal(await button(fr.unlink).count(), 0);
+  assert.equal(await button(fr.folder).count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /FFprobe|yt-dlp/);
+  for (const [code, translation] of labels) {
+    await page.evaluate((lang) => window.lang(lang), code);
+    await button(translation.relink).waitFor();
+    await page.getByText(translation.copy, { exact: true }).waitFor();
+    assert.ok(
+      !(await page.evaluate(() => document.body.scrollWidth > innerWidth)),
+      code
+    );
+    if (code === 'fr' || code === 'ar')
+      await page.screenshot({ path: dir + '/autre-copie-' + code + '.png' });
+  }
+  await page.evaluate(() => window.lang('fr'));
+  assert.deepEqual(await chromeCalls(), ['chrome_status']);
+  await page.evaluate(() => (window.previousRunning = true));
+  await button(fr.relink).click();
+  await page.getByText(fr.offline, { exact: true }).waitFor();
+  await page.evaluate(() => (window.previousRunning = false));
+  await button(fr.relink).click();
+  await page.getByText(fr.retry, { exact: true }).waitFor();
+  assert.equal(await page.getByText(fr.install, { exact: true }).count(), 0);
+  assert.deepEqual(await chromeCalls(), [
+    'chrome_status',
+    'chrome_connect',
+    'chrome_connect'
+  ]);
+  const reopen = async (state) => {
+    await page.evaluate((state) => {
+      window.calls = [];
+      window.bridgeState = state;
+      window.settings(state);
+    }, state);
+    await page.getByText(fr[state], { exact: true }).waitFor();
+    assert.deepEqual(await chromeCalls(), ['chrome_status']);
+  };
+  await reopen('other');
+  assert.equal(await page.getByText(fr.help, { exact: true }).count(), 0);
+  for (const label of [fr.link, fr.relink, fr.unlink, fr.folder])
+    assert.equal(await button(label).count(), 0);
+  await reopen('linked');
+  await button(fr.unlink).waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /FFprobe|yt-dlp/);
+  await reopen('host');
   await button(fr.link).waitFor();
   assert.deepEqual(
     await page.evaluate(() =>
@@ -143,13 +208,20 @@ try {
   await page.getByText(fr.host, { exact: true }).waitFor();
   await button(fr.link).click();
   await page.getByText(fr.absent, { exact: true }).waitFor();
-  for (const status of ['offline', 'other', 'legacy', 'engine', 'ready']) {
+  for (const status of [
+    'offline',
+    'copy',
+    'other',
+    'legacy',
+    'engine',
+    'ready'
+  ]) {
     await page.evaluate((value) => (window.bridgeState = value), status);
     await button(fr.test).click();
     await page.getByText(fr[status], { exact: true }).waitFor();
   }
-  assert.match(await page.locator('body').innerText(), /Kava.*0\.5\.0/);
-  assert.match(await page.locator('body').innerText(), /1\.2\.0/);
+  assert.match(await page.locator('body').innerText(), /Kava.*0\.5\.1/);
+  assert.match(await page.locator('body').innerText(), /1\.2\.1/);
   await button(fr.folder).click();
   await button(fr.unlink).click();
   await page.getByText(fr.confirm, { exact: true }).waitFor();

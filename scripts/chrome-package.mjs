@@ -128,6 +128,7 @@ try {
     });
   if (!process.argv.includes('--package-only')) {
     replay('chrome-connector');
+    replay('chrome-app');
     replay('chrome-smoke');
     replay('chrome-smoke', '--native-isolated');
   }

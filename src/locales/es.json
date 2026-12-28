@@ -15,6 +15,7 @@
     "unknown": "Espacio disponible desconocido. Comprueba las carpetas de destino."
   },
   "chrome": {
+    "current": "Copia abierta",
     "link": "Vincular",
     "test": "Probar",
     "folder": "Carpeta de la extensión",
@@ -24,7 +25,11 @@
     "busy": "Comprobando…",
     "help": "Vincula esta instalación al panel de Chrome. Solo se analiza la pestaña que elijas.",
     "host": "No se encuentra el conector. Selecciona Vincular en este PC.",
-    "other": "Hay otra instalación registrada. Ciérrala antes de vincular esta.",
+    "relink": "Vincular esta copia",
+    "copy": "Chrome apunta a otra copia de Kava. Ciérrala si está abierta. Kava guardará la configuración actual antes de vincular esta copia.",
+    "other": "Hay otro conector registrado. Kava no lo sustituirá.",
+    "linked": "Chrome está configurado para esta copia de Kava. Pulsa Probar para comprobar la conexión.",
+    "retry": "Se ha guardado la configuración anterior. En el panel de Kava en Chrome, pulsa «Réessayer» (Reintentar).",
     "absent": "Panel no detectado. Carga la extensión y pulsa Kava en una pestaña web.",
     "legacy": "Las versiones difieren. Vuelve a cargar el panel que incluye esta instalación.",
     "engine": "El motor de transferencias está incompleto. Revisa las herramientas en Mantenimiento.",

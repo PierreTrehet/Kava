@@ -1,12 +1,12 @@
-# Kava 0.5.0 pour Windows et Android, avec Chrome 1.2.0
+# Kava 0.5.1 pour Windows et Android, avec Chrome 1.2.1
 
 Cette version réunit les quatre livraisons. Les numéros correspondent aux 80 propositions de l’étude. La colonne « Où » indique les applications qui interviennent. L’extension fonctionne dans Chrome sur un PC Windows. Sur Android, utilisez **Partager → Kava** ou collez un lien.
 
 ## Par où commencer
 
-- **Du Web à la bibliothèque.** Sur le PC, ouvrez **Réglages → Chrome → Relier**, chargez le panneau dans Chrome, puis ouvrez une page et cliquez sur la feuille. Vérifiez la piste et choisissez entre garder le lien, télécharger ou préparer la réception mobile. [Installation et commandes du panneau](chrome.md)
+- **Du Web à la bibliothèque.** Sur le PC, ouvrez **Réglages → Transferts → Chrome → Relier**, chargez le panneau dans Chrome, puis ouvrez une page et cliquez sur la feuille. Vérifiez la piste et choisissez entre garder le lien, télécharger ou préparer la réception mobile. [Installation et commandes du panneau](chrome.md)
 - **Du PC au téléphone.** Activez **Réglages → Mes appareils** sur le PC. Sur Android, ouvrez **Réglages → Mon PC → Liaison**. Scannez le QR et vérifiez le code sur les deux écrans. Au départ, rien n’est partagé. [Liaison, envoi et choix de synchronisation](appareils.md)
-- **Du téléphone à la télévision.** Sur le même réseau, ouvrez le lecteur et choisissez le téléviseur compatible Google Cast. Pour une vidéo qui se trouve sur le PC, choisissez si elle doit transiter par le téléphone ou aller directement vers la TV. [Diffusion, accès temporaires et arrêt](cast.md)
+- **Vers la télévision.** Depuis le lecteur Windows, choisissez un fichier local et sélectionnez la TV dans Chrome. Sur Android, ouvrez le sélecteur Google Cast du lecteur. Pour une vidéo partagée par le PC, le téléphone peut servir de relais ou de télécommande. [Diffusion, accès temporaires et arrêt](cast.md)
 - **Avant un trajet.** Vérifiez les copies terminées et ouvrez la playlist hors connexion. Une fiche en ligne ou un titre indiqué « Sur le PC » n’est pas une copie sur le téléphone. [Guide Android](android.md)
 
 | Ce que vous avez gardé | Lecture sans Internet | Lecture si le PC est éteint |
@@ -33,9 +33,9 @@ Utilisez uniquement les contenus que vous avez le droit de lire, copier ou parta
 | 05 | PC · Android · Chrome | **Réutiliser un média déjà présent**. **Lire ma copie** et **Classer la copie** réutilisent le fichier, même après nettoyage de l’historique. Choisissez **Autre version** pour créer un autre fichier. Chaque vidéo d’une publication reste distincte de son édition audio. |
 | 04 | PC · Android · Chrome | **Afficher la qualité réellement retenue**. Comparez la cible à la piste annoncée, puis au fichier contrôlé après réception. Un écart de résolution, une piste muette ou une valeur encore à vérifier restent visibles, y compris dans le bilan d’un lot. |
 | 73 | Chrome · PC | **Repérer le lecteur sur les sites génériques**. Faites un clic droit sur le média ou le lien, puis **Ajouter à Kava…**. Le panneau distingue lecteurs, variantes et suggestions de la page. Il repère les ajouts tardifs et propose de garder la page entière si aucune piste ne peut être isolée. |
-| 61 | PC | **Lire un lien directement sur PC**. Sur PC, ouvrez un lien compatible dans le lecteur puis changez de vue sans perdre la file. Le tampon temporaire de lecture directe est limité à 32 Mio. Sa réutilisation exige la même version vérifiable, sans conversion. Fermer le lecteur laisse continuer une copie demandée. |
-| 59 | PC · Android | **Associer par QR code et envoyer en Wi-Fi**. Dans **Mes appareils**, créez le QR à usage unique, valable deux minutes. Scannez-le dans **Mon PC** et comparez les huit caractères sur les deux écrans. Choisissez les titres à envoyer et vérifiez le volume restant sur Android. Une copie terminée et contrôlée se lit PC éteint. |
-| 56 | Android · PC | **Diffuser du téléphone vers la TV avec Google Cast**. Sur Android, choisissez la TV depuis le lecteur. Pilotez la position et la file, puis revenez au téléphone ou arrêtez la diffusion. Pour une vidéo sur le PC, le trajet direct vers la TV demande une autorisation distincte. Les formats acceptés dépendent du récepteur. |
+| 61 | PC | **Lire un lien directement sur PC**. Ouvrez la fiche dans le lecteur. Kava peut réunir le son et l’image de pistes séparées compatibles en streaming. Le tampon des fichiers directs est limité à 32 Mio par piste. La réutilisation exige la même version vérifiable, sans conversion. Fermer le lecteur laisse continuer une copie demandée. |
+| 59 | PC · Android | **Associer par QR code et envoyer en Wi-Fi**. Dans **Mes appareils**, vérifiez le réseau Wi-Fi ou Ethernet proposé et créez le QR à usage unique, valable deux minutes. Scannez-le dans **Mon PC** et comparez les huit caractères sur les deux écrans. Choisissez les titres à envoyer et vérifiez le volume restant sur Android. Une copie terminée et contrôlée se lit PC éteint. |
+| 56 | Android · PC | **Diffuser sur la TV avec Google Cast**. Depuis Windows, pilotez un fichier local dans Chrome. Depuis Android, pilotez la file ou revenez au téléphone. Pour commander depuis le téléphone l’envoi direct d’une vidéo partagée par le PC, accordez une autorisation distincte. Les formats acceptés dépendent du récepteur. |
 
 <a id="lot2"></a>
 

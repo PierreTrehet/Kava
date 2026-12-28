@@ -372,7 +372,7 @@ export async function verifyLibrary({
   assert.deepEqual(settings.folders, []);
   assert.deepEqual(settings.playlists, []);
   const versions = await send({ action: 'versions' });
-  assert.equal(versions.supported, '1.2.0');
+  assert.equal(versions.supported, '1.2.1');
   for (const key of ['ytDlp', 'ffmpeg', 'ffprobe', 'app'])
     assert.match(versions[key], /^\d[\d.]+$/);
   const output = path.join(data, 'test-video');

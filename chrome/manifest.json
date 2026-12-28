@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Kava pour Chrome",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "minimum_chrome_version": "116",
   "description": "Repérez les vidéos et pistes audio de cet onglet. Gardez leurs liens ou téléchargez la sélection dans Kava pour Windows.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyWEtXJHI8nMHu5DH2kUQlAt1gpGmXJWXiL9Q+YMEcA1oIeSVpDcbu6MsuJPnxYrrbQLHGcVCydGDy7bdxJ6S46kTzVrw0tnbWubbxUQ7VItVhOGb7HobcYhNv00sJKeV5LgGiX3tNz3Q1gy6gblJcDz47hKfEIZW7apvF437X+8YfV0EuNjKHQhwfg9skkF60N79c8UegM1lOCiuY1Jr9tpJKzynOnokhgWYsz0GfVRqZ6fa7zG2hV46KeiFEJrxaimvy7ZVmjN3pUiWlWltCHsOTcyLIqnqEF3D0/2Gfvqc/a51vDdOr69TqpL+SP81kbVyNj366PEtUAjaNzeDHwIDAQAB",

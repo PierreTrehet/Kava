@@ -15,6 +15,7 @@
     "unknown": "Espaço disponível desconhecido. Verifique as pastas de destino."
   },
   "chrome": {
+    "current": "Cópia aberta",
     "link": "Vincular",
     "test": "Testar",
     "folder": "Pasta da extensão",
@@ -24,7 +25,11 @@
     "busy": "Verificando…",
     "help": "Vincule esta instalação ao painel do Chrome. Somente a guia escolhida será analisada.",
     "host": "Conector não encontrado. Selecione Vincular neste PC.",
-    "other": "Há outra instalação registrada. Feche-a antes de vincular esta.",
+    "relink": "Vincular esta cópia",
+    "copy": "O Chrome aponta para outra cópia do Kava. Feche-a se estiver aberta. O Kava salvará a configuração atual antes de vincular esta cópia.",
+    "other": "Outro conector está registrado. O Kava não vai substituí-lo.",
+    "linked": "O Chrome está configurado para esta cópia do Kava. Selecione Testar para verificar a conexão.",
+    "retry": "A configuração anterior foi salva. No painel do Kava no Chrome, clique em “Réessayer” (Tentar novamente).",
     "absent": "Painel não detectado. Carregue a extensão e clique em Kava em uma guia da Web.",
     "legacy": "As versões são diferentes. Recarregue o painel incluído nesta instalação.",
     "engine": "O mecanismo de transferência está incompleto. Verifique as ferramentas em Manutenção.",

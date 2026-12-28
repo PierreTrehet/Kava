@@ -8,17 +8,19 @@ l'image API 36 google_apis_playstore x86_64 et le paquet universel dans output/a
 Le PC écoute uniquement en boucle locale. Par défaut le catalogue est vide.
 -Desktop utilise la fenêtre de test et envoie une vidéo synthétique sur deux.
 Le profil Android du laboratoire est isolé et lancé en lecture seule.
+-MobileVersion permet de vérifier un ancien APK local avec le PC actuel.
 #>
 [CmdletBinding()]
 param(
     [string]$Sdk = $env:ANDROID_HOME,
     [ValidateRange(5554,5680)][int]$Port = 5668,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$MobileVersion,
     [switch]$Desktop
 )
 $ErrorActionPreference = 'Stop'
 if ($Port % 2 -or !$IsWindows -or !$Sdk) { throw 'Windows, SDK et port pair requis.' }
 $repo = (Get-Location).Path
-$version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+$version = $MobileVersion ? $MobileVersion : (Get-Content package.json -Raw | ConvertFrom-Json).version
 $apk = (Resolve-Path -LiteralPath "output/android/Kava-$version-universal.apk").Path
 $adb = (Resolve-Path -LiteralPath "$Sdk/platform-tools/adb.exe").Path
 $manager = (Resolve-Path -LiteralPath "$Sdk/cmdline-tools/latest/bin/avdmanager.bat").Path

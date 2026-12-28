@@ -1,6 +1,7 @@
 package com.kava.mobile
 
 import java.io.InputStream
+import java.net.InetAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
@@ -45,6 +46,8 @@ internal fun InputStream.nearbyHash(check: () -> Unit = {}): String {
 
 // Parse a canonical, private IPv4 literal. Never resolve a QR-provided host via DNS.
 internal data class NearbyAddress(val host: String, val port: Int) {
+    val ip: InetAddress
+
     init {
         val octets = host.split('.').map { value ->
             val n = value.toIntOrNull() ?: -1
@@ -58,6 +61,7 @@ internal data class NearbyAddress(val host: String, val port: Int) {
                 (octets[0] == 172 && octets[1] in 16..31)
         )
         require(port in 1024..65535)
+        ip = InetAddress.getByAddress(ByteArray(4) { octets[it].toByte() })
     }
 
     override fun toString() = "$host:$port"

@@ -39,6 +39,7 @@ function host(sendNativeMessage = async () => ({ error: 'host' })) {
         runtime: {
           id: 'kava-unit',
           getURL: (file) => 'chrome-extension://kava-unit/' + file,
+          getContexts: async () => [],
           onInstalled: event(),
           onConnect,
           onMessage,
@@ -129,6 +130,26 @@ test('closing the panel mid-flight preserves only the receipt in its window unti
     'receipts-7': [{ id: 'opaque-a', kind: 'mobile', count: 1 }]
   });
   worker.restart();
+  await worker.closeWindow(7);
+  assert.deepEqual(worker.stored, {});
+});
+test('detached receipts require the exact Kava view and original window', async () => {
+  let sent = 0;
+  const worker = host(async () => {
+    sent++;
+    return { results: ['queued'], receipt: 'selected' };
+  });
+  const request = { action: 'queue', items: [{ ticket: 'one' }] };
+  const view = 'chrome-extension://kava-unit/panel.html?source=';
+  await worker.submit(request, undefined, view + '8');
+  await worker.submit(request, undefined, view + '7&tab=2');
+  await worker.submit(request, undefined, view + '7#other');
+  assert.equal(sent, 0);
+  await new Promise((resolve) => worker.submit(request, resolve, view + '7'));
+  assert.equal(sent, 1);
+  assert.equal(worker.stored['receipts-7']?.[0].id, 'selected');
+  await worker.closeWindow(8);
+  assert.equal(worker.stored['receipts-7']?.length, 1);
   await worker.closeWindow(7);
   assert.deepEqual(worker.stored, {});
 });

@@ -11,7 +11,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.CastDevice
+import com.google.android.gms.cast.CastStatusCodes
 import com.google.android.gms.cast.framework.CastContext
+import com.google.android.gms.cast.framework.CastReasonCodes
 import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.SessionManagerListener
 import com.google.android.gms.common.ConnectionResult
@@ -20,8 +22,12 @@ import java.net.InetAddress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 internal data class CastTarget(val route: String, val name: String, val model: String)
@@ -69,13 +75,21 @@ internal fun CastDevice.singleVideoReceiver() =
 /** Discovery runs while the user chooses an output. Never join or feed a receiver implicitly. */
 internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSession> {
     val active = MutableStateFlow(false)
-    val status = MutableStateFlow(CastStatus())
+    private val ui = MutableStateFlow(CastStatus())
+    val status = ui.asStateFlow()
+    private val events =
+        MutableSharedFlow<String>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+    val notices = events.asSharedFlow()
     private var player: CastPlayer? = null
     private var cast: CastContext? = null
     private var visible = false
     private var monitoring = false
     private var timeout: Job? = null
     private var pending: Destination? = null
+    private var joining: CastSession? = null
     private var connected: CastSession? = null
     private var link: CastNetwork? = null
     private val router by lazy { MediaRouter.getInstance(app) }
@@ -96,12 +110,12 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
                                 (!status.value.direct || it.prefixLength == current.prefix)
                         }
                 )
-                    player?.remote?.interrupted(LOST)
+                    player?.remote?.connectionLost(LOST)
             }
 
             override fun onLost(network: Network) {
                 wifi.remove(network)
-                if (link?.wifi == network) player?.remote?.interrupted(LOST)
+                if (link?.wifi == network) player?.remote?.connectionLost(LOST)
             }
         }
     private val routes =
@@ -115,6 +129,20 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
                 refresh()
         }
 
+    // Keep inline errors only while the sheet is visible. Outside the sheet a notice is a
+    // one-off event, never part of the state restored by a new player or activity.
+    private fun display(next: CastStatus) {
+        val offer = next.offerRelay && !ui.value.offerRelay
+        ui.value = if (visible || next.problem.isEmpty()) next else next.copy(problem = "")
+        if (visible) return
+        if (offer) events.tryEmit("Direct indisponible. Ouvre Google Cast pour choisir le relais.")
+        else if (next.problem.isNotBlank()) events.tryEmit(next.problem)
+    }
+
+    fun publish(session: CastSession, next: CastStatus) {
+        if (connected === session) display(next)
+    }
+
     fun attach(owner: CastPlayer) {
         player = owner
     }
@@ -124,29 +152,29 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
         owner.remote?.interrupted("")
         if (pending != null) cancel("")
         player = null
-        visible = false
-        stopDiscovery()
+        hide()
     }
 
     fun show() {
         visible = true
         if (connected != null || pending != null || status.value.scanning) return
-        status.value = CastStatus(scanning = true)
+        val scan = CastStatus(scanning = true)
+        ui.value = scan
         runCatching {
                 if (
                     GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(app) !=
                         ConnectionResult.SUCCESS
                 ) {
-                    status.value = CastStatus(problem = NO_CAST)
+                    ui.value = CastStatus(problem = NO_CAST)
                     return
                 }
                 CastContext.getSharedInstance(app, Dispatchers.IO.asExecutor())
                     .addOnSuccessListener { context ->
-                        if (visible && pending == null && connected == null) {
+                        if (ui.value === scan) {
                             runCatching { discover(context) }.onFailure { cancel(NO_CAST) }
                         }
                     }
-                    .addOnFailureListener { if (!active.value) cancel(NO_CAST) }
+                    .addOnFailureListener { if (ui.value === scan) cancel(NO_CAST) }
             }
             .onFailure { cancel(NO_CAST) }
     }
@@ -184,18 +212,19 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
                     CastTarget(route.id, route.name.take(80), device?.modelName.orEmpty().take(80))
                 }
                 .sortedBy { it.name.lowercase() }
-        status.value = status.value.copy(devices = targets)
+        ui.value = status.value.copy(devices = targets)
     }
 
     fun hide() {
         visible = false
+        if (ui.value.problem.isNotEmpty()) ui.value = ui.value.copy(problem = "")
         stopDiscovery()
     }
 
     private fun stopDiscovery() {
         if (monitoring) runCatching { router.removeCallback(routes) }
         if (status.value.scanning)
-            status.value = status.value.copy(scanning = false, devices = emptyList())
+            ui.value = status.value.copy(scanning = false, devices = emptyList())
         if (connected != null || pending != null || !monitoring) return
         monitoring = false
         runCatching { connectivity.unregisterNetworkCallback(networks) }
@@ -225,7 +254,7 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
                 CastDirectSelection.choose(item, device.deviceId, device.inetAddress)
                     ?: return cancel(PRIVATE_TV)
             } else null
-        pending =
+        val request =
             Destination(
                 item.id,
                 device?.deviceId,
@@ -235,12 +264,13 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
                 captions,
                 approved,
             )
-        status.value = CastStatus(name = target.name, connecting = true)
+        pending = request
+        ui.value = CastStatus(name = target.name, connecting = true)
         stopDiscovery()
         timeout =
             app.scope.launch {
                 delay(25_000)
-                if (pending != null)
+                if (pending === request)
                     cancel("La TV ne répond pas. Vérifie le réseau, puis réessaie.")
             }
         runCatching {
@@ -256,8 +286,9 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
         if (connected != null) return
         val request = pending
         pending = null
+        joining = null
         timeout?.cancel()
-        status.value = CastStatus(problem = problem)
+        display(CastStatus(problem = problem))
         if (request != null && router.selectedRoute.id == request.route)
             runCatching { cast?.sessionManager?.endCurrentSession(false) }
         stopDiscovery()
@@ -278,6 +309,7 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
 
     private fun start(session: CastSession) {
         val request = pending ?: return
+        if ((joining ?: cast?.sessionManager?.currentCastSession) !== session) return
         val owner = player
         if (owner == null || owner.currentMediaItem?.mediaId != request.mediaId)
             return cancel("Le titre a changé. Choisis à nouveau la TV.")
@@ -311,10 +343,11 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
         if (session.remoteMediaClient == null) return cancel(NO_CAST)
         timeout?.cancel()
         pending = null
+        joining = null
         connected = session
         link = network
         active.value = true
-        status.value =
+        ui.value =
             CastStatus(
                 name = device.friendlyName.take(80),
                 phase = CastPhase.LOADING,
@@ -334,7 +367,7 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
         connected = null
         link = null
         active.value = false
-        status.value = CastStatus(problem = problem)
+        display(CastStatus(problem = problem))
         runCatching {
             val manager = cast?.sessionManager
             if (manager?.currentCastSession === session) manager.endCurrentSession(endReceiver)
@@ -358,32 +391,48 @@ internal class CastOutput(private val app: Kava) : SessionManagerListener<CastSe
         player?.remote?.text(id)
     }
 
-    override fun onSessionStarting(session: CastSession) {}
+    private fun stopped(code: Int): Boolean {
+        if (code == CastStatusCodes.SUCCESS || code == CastStatusCodes.CANCELED) return true
+        // CAF can report a private status. It is not itself a CastReasonCodes value.
+        val reason = runCatching { cast?.getCastReasonCodeForCastStatusCode(code) }.getOrNull()
+        return reason == CastReasonCodes.CASTING_STOPPED || reason == CastReasonCodes.CAST_CANCELLED
+    }
+
+    override fun onSessionStarting(session: CastSession) {
+        if (pending != null) joining = session
+    }
 
     override fun onSessionStarted(session: CastSession, id: String) = start(session)
 
     override fun onSessionStartFailed(session: CastSession, code: Int) {
-        if (pending != null) cancel("La TV a refusé la connexion. Vérifie Google Cast et le Wi-Fi.")
+        if (joining === session)
+            cancel(
+                if (stopped(code)) ""
+                else "La TV a refusé la connexion. Vérifie Google Cast et le Wi-Fi."
+            )
     }
 
     override fun onSessionEnding(session: CastSession) {
-        if (connected === session && status.value.direct)
-            player?.remote?.interrupted(LOST, endReceiver = false)
+        if (connected === session) player?.remote?.ending()
     }
 
     override fun onSessionEnded(session: CastSession, code: Int) {
-        if (connected === session) player?.remote?.interrupted(LOST, endReceiver = false)
+        if (connected === session)
+            player?.remote?.interrupted(if (stopped(code)) "" else LOST, endReceiver = false)
     }
 
-    override fun onSessionResuming(session: CastSession, id: String) {}
+    override fun onSessionResuming(session: CastSession, id: String) = onSessionStarting(session)
 
     override fun onSessionResumed(session: CastSession, suspended: Boolean) = start(session)
 
     override fun onSessionResumeFailed(session: CastSession, code: Int) {
-        if (pending != null) cancel(LOST)
+        if (joining === session)
+            cancel(if (stopped(code)) "" else "La reconnexion à la TV a échoué. Vérifie le Wi-Fi.")
     }
 
     override fun onSessionSuspended(session: CastSession, reason: Int) {
-        if (connected === session) player?.remote?.interrupted(LOST)
+        if (connected !== session) return
+        if (stopped(reason)) player?.remote?.interrupted("", endReceiver = false)
+        else player?.remote?.connectionLost(LOST)
     }
 }

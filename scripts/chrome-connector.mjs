@@ -45,7 +45,9 @@ assert.doesNotMatch(
   script,
   /HKCU|HKEY_|registry::|nativeMessagingHosts|Microsoft\.Win32|reg\.exe/i
 );
-const parent = path.resolve('target/chrome-tests');
+const parent = path.resolve(
+  process.env.KAVA_CHROME_TEST_OUTPUT || 'target/chrome-tests'
+);
 mkdirSync(parent, { recursive: true });
 const root = mkdtempSync(path.join(parent, 'manual-'));
 const test = path.join(root, 'fixture.ps1');
@@ -78,7 +80,12 @@ const execute = (...args) =>
 execute('-KavaExe', first);
 assert.equal(read().path, first);
 assert.equal(readFileSync(registry, 'utf8'), host);
+// Kava 0.5.0 used join("Kava/Chrome") on Windows. The fallback must accept
+// that exact host with mixed separators and rewrite it on an explicit link.
+const legacyHost = path.join(root, 'Kava') + '/Chrome\\host.json';
+writeFileSync(registry, legacyHost);
 execute('-KavaExe', second);
+assert.equal(readFileSync(registry, 'utf8'), host);
 execute('-KavaExe', second);
 assert.equal(read().path, second);
 assert.equal(JSON.parse(readFileSync(previous, 'utf8')).path, first);
@@ -86,6 +93,7 @@ execute('-Disconnect');
 assert.equal(read().path, first);
 assert.equal(readFileSync(registry, 'utf8'), host);
 assert.ok(!existsSync(previous));
+writeFileSync(registry, legacyHost);
 execute('-Disconnect');
 assert.ok(!existsSync(host));
 assert.ok(!existsSync(registry));
@@ -106,6 +114,7 @@ writeFileSync(
   })
 );
 assert.throws(() => execute('-Disconnect'));
+assert.throws(() => execute('-KavaExe', second));
 assert.equal(read().name, 'different');
 console.log(
   'Kava · Enregistrement manuel, déplacement et restauration testés sur registre de substitution.'

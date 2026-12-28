@@ -94,10 +94,14 @@ internal fun NearbyNotice(text: String, warning: Boolean, close: () -> Unit) {
         Modifier.fillMaxWidth().background(if (warning) Color(0xffffeade) else Soft)
             .padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text, Modifier.weight(1f).padding(vertical = 8.dp), style = type(13, 650),
-            color = if (warning) Danger else Ink, maxLines = 4, overflow = TextOverflow.Ellipsis
-        )
+        key(text) {
+            Text(
+                text,
+                Modifier.weight(1f).heightIn(max = 184.dp).verticalScroll(rememberScrollState())
+                    .padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = type(13, 650), color = if (warning) Danger else Ink,
+            )
+        }
         ActionIcon(Icons.Outlined.Close, "Masquer le message", onClick = close)
     }
 }

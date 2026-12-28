@@ -48,14 +48,15 @@ pub(super) async fn serve(tcp: TcpListener, lease: Arc<Lease>, mut canceled: wat
             incoming = tcp.accept() => {
                 let Ok((socket, peer)) = incoming else { break };
                 if !lease.live() { break; }
-                if peer.ip() != lease.receiver || readers.len() >= 4 { continue; }
+                let std::net::IpAddr::V4(ip)=peer.ip() else {continue;};
+                if !lease.accepts(ip) || readers.len() >= 4 { continue; }
                 let current = lease.clone();
                 let capacity = slots.clone();
                 readers.spawn(async move {
                     let handler = service_fn(move |request| {
                         let item = current.clone();
                         let slots = capacity.clone();
-                        async move { Ok::<_,Infallible>(reply(item,slots,request).await) }
+                        async move { Ok::<_,Infallible>(reply(item,slots,ip,request).await) }
                     });
                     // Never log a request URI, header, token or client error.
                     let _ = http1::Builder::new()
@@ -121,6 +122,7 @@ fn empty(builder: hyper::http::response::Builder) -> Response<Stream> {
 async fn reply(
     lease: Arc<Lease>,
     slots: Arc<Semaphore>,
+    peer: std::net::Ipv4Addr,
     req: Request<Incoming>,
 ) -> Response<Stream> {
     let (parts, _) = req.into_parts();
@@ -162,6 +164,9 @@ async fn reply(
     };
     if lease.check().await.is_err() {
         return empty(headers(410));
+    }
+    if !lease.claim(peer) {
+        return empty(headers(404));
     }
     let builder = if range.is_some() {
         headers(206).header("Content-Range", format!("bytes {first}-{last}/{size}"))

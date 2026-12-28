@@ -1,19 +1,20 @@
 # Kava pour Chrome sur Windows x64
 
-Ce guide décrit le panneau **1.2.0** et **Kava Windows 0.5.0**. Il faut Chrome 116 ou ultérieur. Le connecteur s’installe sur PC. Le téléphone Android peut recevoir une sélection préparée sur ce PC.
+Ce guide décrit le panneau **1.2.1** et **Kava Windows 0.5.1**. Il faut Chrome 116 ou ultérieur. Le connecteur s’installe sur PC. Le téléphone Android peut recevoir une sélection préparée sur ce PC.
 
-Les paquets publiés sont indiqués dans les [versions de Kava](https://github.com/PierreTrehet/Kava/releases). Le [ZIP 1.1.1 de la version 0.4.11](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) correspond à l’ancienne édition. Pour le panneau 1.2.0, utiliser **Dossier de l’extension** après avoir cliqué sur **Relier** dans Kava 0.5.0. L’archive `Kava-Chrome-1.2.0.zip` fournit le même panneau dans le dossier `chrome`, un guide de démarrage `INSTALLATION.txt` et le script de dépannage. Charger un seul dossier contenant `manifest.json`. Pour une mise à jour au même emplacement, actualiser l’extension dans `chrome://extensions`.
+Les paquets publiés sont indiqués dans les [versions de Kava](https://github.com/PierreTrehet/Kava/releases). Le [ZIP 1.1.1 de la version 0.4.11](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) correspond à l’ancienne édition. Pour le panneau 1.2.1, utiliser **Dossier de l’extension** après avoir cliqué sur **Relier** dans Kava 0.5.1. L’archive `Kava-Chrome-1.2.1.zip` fournit le même panneau dans le dossier `chrome`, un guide de démarrage `INSTALLATION.txt` et le script de dépannage. Charger un seul dossier contenant `manifest.json`. Pour une mise à jour au même emplacement, actualiser l’extension dans `chrome://extensions`.
 
 ## Installation du connecteur et dépannage
 
-1. Ouvrir la copie de Kava à utiliser sur ce PC. Dans **Réglages → Chrome**, cliquer sur **Relier**. Le connecteur et le dossier du panneau sont préparés pour l’utilisateur Windows actuel. Aucune commande PowerShell n’est nécessaire.
+1. Ouvrir la copie de Kava à utiliser sur ce PC. Dans **Réglages → Transferts → Chrome**, cliquer sur **Relier**. Le connecteur et le dossier du panneau sont préparés pour l’utilisateur Windows actuel. Aucune commande PowerShell n’est nécessaire.
 2. Cliquer sur **Dossier de l’extension**. Dans Chrome, ouvrir `chrome://extensions`, activer le **Mode développeur**, choisir **Charger l’extension non empaquetée** et indiquer le dossier ouvert par Kava. Il contient `manifest.json`. Le conserver en place. Épingler Kava depuis le menu Extensions.
-3. Ouvrir une page Web puis cliquer sur la feuille Kava. Revenir à **Réglages → Chrome → Tester**. Le bilan montre le chemin de cette installation, les versions de Kava, du panneau détecté, du paquet inclus et des outils yt-dlp, FFmpeg et FFprobe.
+3. Ouvrir une page Web puis cliquer sur la feuille Kava. Revenir à **Réglages → Transferts → Chrome → Tester**. Le bilan montre le chemin de cette installation, les versions de Kava, du panneau détecté, du paquet inclus et des outils yt-dlp, FFmpeg et FFprobe.
 
 | Message | Action |
 | --- | --- |
 | Connecteur introuvable | Choisir **Relier** dans l’installation Windows voulue. |
-| Autre installation ou connecteur sans réponse | Quitter l’ancienne copie via la feuille près de l’horloge. Relier le nouvel emplacement, puis réessayer. Un connecteur étranger reste intact. |
+| Chrome pointe vers une autre copie de Kava | Vérifier le chemin de la copie ouverte puis cliquer sur **Relier cette copie**. Kava sauvegarde la liaison précédente. Dans Chrome, cliquer sur **Réessayer**. Si l’ancienne copie est toujours ouverte et occupe le connecteur, la quitter depuis la feuille près de l’horloge. |
+| Un autre connecteur est enregistré | Kava laisse sa configuration intacte. Vérifier l’installation utilisée. |
 | Panneau non détecté | Charger ou recharger l’extension, cliquer sur la feuille dans un onglet Web puis tester de nouveau. Kava repère un contact récent sans lire le profil Chrome. |
 | Versions différentes ou mode limité | Mettre à jour Kava avec le même type d’installateur, EXE ou MSI. Choisir **Relier**, puis recharger le panneau dans Chrome. Si le dossier a changé, charger celui fourni par la nouvelle copie de Kava. |
 | Moteur incomplet | Vérifier les outils dans les réglages de maintenance de Kava. La mise à jour du moteur et celle de l’application sont distinctes. |
@@ -40,6 +41,10 @@ Si nécessaire, reprendre le chemin de `Kava.exe` dans les propriétés du racco
 
 ## Utiliser Kava depuis Chrome
 
+Dans **X installé comme application Chrome**, ouvrir le menu des extensions et cliquer sur **Kava pour Chrome**. Si la fenêtre ne prend pas en charge le panneau latéral, une fenêtre Kava séparée propose les mêmes commandes. Un deuxième clic la remet au premier plan, même si elle était réduite. Le fil reste dans sa fenêtre d’origine.
+
+L’analyse porte sur la page où le clic a eu lieu. Un changement de page la suspend. Fermer la fenêtre Kava conserve le suivi des envois pour cette fenêtre source. Fermer l’onglet d’origine ferme aussi la fenêtre Kava. Les titres déjà envoyés au PC sont conservés. Dans un onglet Chrome classique, Kava continue à privilégier le panneau latéral.
+
 - Cliquer sur la feuille pour examiner l’onglet actif, ou faire un clic droit sur une vidéo, un audio ou un lien et choisir **Ajouter à Kava…**. Le résultat ciblé est signalé quand Chrome le rend accessible. Le clic ne lance aucun transfert.
 - Si Kava est fermé, cette action peut démarrer le moteur Windows en arrière-plan. **Kava connecté**, la feuille près de l’horloge et le raccourci de l’installation reliée ouvrent la même file de transferts.
 - Après un lancement par Chrome, fermer la fenêtre la masque. Fermer Chrome laisse les transferts continuer. Pour arrêter le moteur, faire un clic droit sur la feuille près de l’horloge et choisir **Quitter Kava**. Une confirmation apparaît si un transfert ou une conversion est en cours. Un lancement classique depuis le raccourci conserve la fermeture habituelle.
@@ -61,6 +66,7 @@ Pour les manifestes compatibles, le PC distingue HLS, DASH, direct et source pro
 
 ### Télécharger depuis un fil
 
+- Sur X, le menu **Ajouter à Kava…** d’un lien ou d’un lecteur identifiable marque la publication ciblée par **Clic droit**. Les vidéos du même post restent sélectionnables séparément.
 - Sur X, choisir **Cette publication**, **Même auteur**, **Fil chargé** ou **Tout ce qui est détecté**. Les suggestions sont repérées séparément. Un auteur incertain ne rejoint pas automatiquement le filtre par auteur. Déplier les réponses voulues sur le site, puis actualiser.
 - **Parcourir le fil** démarre le défilement. Le panneau conserve les publications déjà vues même quand le site les retire de la page. **Arrêter** conserve la position courante. À la fin du parcours automatique, Kava tente de rétablir la position initiale. La recherche s’arrête après 100 déplacements, 300 liens distincts ou plusieurs passages en bas de page.
 - Les vidéos d’une même publication ont chacune leur case et leur numéro. **Aperçu muet** demande au PC un court extrait compatible. Il apparaît près du titre. Fermer l’aperçu ramène au même endroit. Aucun chargement de vidéo au survol et aucun ajout à la bibliothèque.
@@ -95,6 +101,8 @@ Le menu de langue affiche le nom de la piste et son code, par exemple **Espagnol
 
 Une fois la sélection prise en charge sur Windows, fermer le panneau ne l’annule pas. Pour la retrouver après fermeture complète de Chrome, consulter **Mes appareils → Échanges** dans Kava. Au redémarrage de Windows, réactiver le partage local. Sur Android, les numéros aident à distinguer les titres identiques. Le menu d’une ligne reste associé à l’envoi initial. Choisir **Recevoir 1 sur 2** clôt cet envoi après la réception d’un seul titre. Préparer un nouvel envoi pour le titre restant.
 
+Pour lire un lien enregistré, ouvrir sa fiche dans la bibliothèque Windows. Kava recherche les pistes à chaque lecture. Il peut synchroniser le son et l’image fournis séparément par une vidéo à la demande compatible. La mise en mémoire tampon reste temporaire. Si la fiche existe déjà, il suffit de la rouvrir après la mise à jour du PC.
+
 Après un téléchargement sur PC, choisir **Ajouter à ma liste mobile** ou **Ajouter à la bibliothèque**, puis cocher de nouveau le titre et confirmer l’envoi. Dans **Télécharger**, la case de la version déjà envoyée reste désactivée. Pour télécharger une autre qualité une fois la copie disponible, cliquer sur **Autre version** puis vérifier la qualité et la langue. Le choix audio ou vidéo reste indépendant.
 
 Le service d’arrière-plan de l’extension transmet le lot au PC et mémorise le reçu, même si le panneau se ferme pendant la réponse. Rouvrez Kava depuis la feuille dans la même fenêtre Chrome pour le retrouver sans répéter l’envoi. Les six derniers identifiants, leur type et leur nombre de titres restent en mémoire pendant cette session de fenêtre. Fermer la fenêtre retire ces raccourcis. Les transferts acceptés continuent sur le PC, qui conserve jusqu’à 24 reçus. Les propositions au téléphone restent accessibles dans **Mes appareils → Échanges**. Retirer, remplacer ou masquer une page sur le PC annule la proposition encore en cours. Pour la renouveler, sélectionner les titres de nouveau.
@@ -111,7 +119,7 @@ Les miniatures publiques proviennent de serveurs d’images reconnus, en HTTPS, 
 
 ## Déconnexion avant désinstallation
 
-Avant de supprimer ou de déplacer cette copie de Kava, attendre la fin des transferts puis choisir **Réglages → Chrome → Déconnecter**. Confirmer le retrait. La liaison précédente est rétablie si elle appartient au même connecteur et si son exécutable existe encore. En installation manuelle, quitter Kava puis exécuter `.\scripts\connect-chrome.ps1 -Disconnect`.
+Avant de supprimer ou de déplacer cette copie de Kava, attendre la fin des transferts puis choisir **Réglages → Transferts → Chrome → Déconnecter**. Confirmer le retrait. La liaison précédente est rétablie si elle appartient au même connecteur et si son exécutable existe encore. En installation manuelle, quitter Kava puis exécuter `.\scripts\connect-chrome.ps1 -Disconnect`.
 
 La liaison concerne uniquement l’utilisateur Windows courant, la valeur du connecteur `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.kava.desktop` et ses fichiers sous `%LOCALAPPDATA%\Kava\Chrome`. Les dossiers de médias, la bibliothèque et le profil Chrome sont conservés. Pour supprimer aussi le panneau, le retirer dans `chrome://extensions`. Le programme de désinstallation Windows n’exécute pas ce détachement à votre place.
 
@@ -126,6 +134,7 @@ node --test scripts/chrome-selection.test.mjs
 node scripts/chrome-connector.mjs
 node scripts/chrome-settings.mjs
 node scripts/chrome-smoke.mjs
+node scripts/chrome-app.mjs
 cargo test --locked --manifest-path src-tauri/Cargo.toml chrome::
 cargo test --locked --manifest-path src-tauri/Cargo.toml online::
 cargo build --locked --manifest-path src-tauri/Cargo.toml

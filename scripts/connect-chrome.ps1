@@ -62,7 +62,9 @@ function Write-KavaManifest([string]$file, $manifest) {
 }
 
 $registration = Read-KavaRegistration
-if ($registration -and $registration -ne $hostFile) {
+# Older Windows builds wrote Kava/Chrome\host.json. Accept either separator
+# for this exact path only. Never follow a different registration.
+if ($registration -and ($registration -isnot [string] -or $registration.Replace('/', '\') -ne $hostFile)) {
     throw 'Another Kava host is registered. No changes made.'
 }
 foreach ($item in @($dir, $hostFile, $bridge, $backup)) {

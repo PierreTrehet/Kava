@@ -145,7 +145,10 @@ try {
     assert.ok(bytes.equals(await readFile(audio)));
     console.log(
       'PASS',
-      boot ? 'restart' : '0.4.11 → 0.5.0',
+      boot
+        ? 'restart'
+        : '0.4.11 → ' +
+            JSON.parse(await readFile('package.json', 'utf8')).version,
       'one checked backup, prefs, original plays, playlist, paused job and favorite intact'
     );
   }

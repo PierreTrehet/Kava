@@ -175,6 +175,7 @@ export function inspectPage(expected, move = false, options = {}) {
       )
         existing.label = label;
       if (covers.length && !existing.covers?.length) existing.covers = covers;
+      if (existing.post && info.focused) existing.focused = true;
       // The same public file can be present in several players. Keep a
       // single transfer choice and show every player that can use it.
       if (info.player && existing.player) {
@@ -352,7 +353,15 @@ export function inspectPage(expected, move = false, options = {}) {
       text(post.querySelector('[data-testid="tweetText"],h1,h2')) || text(post),
       true,
       posters,
-      { suggestion: !!post.closest('aside,[data-testid="sidebarColumn"]') }
+      {
+        suggestion: !!post.closest('aside,[data-testid="sidebarColumn"]'),
+        focused: !!(
+          currentX &&
+          point?.media &&
+          focused &&
+          post.contains(focused)
+        )
+      }
     );
     if (!matched && (currentIg || thread) && !post.closest('aside'))
       match(location.href, document.title, true, posters);
@@ -514,7 +523,7 @@ export function inspectPage(expected, move = false, options = {}) {
       const matched = match(
         a.href || a.src,
         a.title || text(a),
-        !!evidence,
+        !!evidence || (currentX && focused === a),
         images(a.querySelectorAll('video[poster],img[src]')),
         {
           suggestion: !!a.closest('aside,[data-testid="sidebarColumn"]'),

@@ -78,10 +78,15 @@ export type Incoming = Batch & {
   queue: string[];
   playlist: string | null;
 };
+export type NetworkAdapter = {
+  address: string;
+  name: string;
+  kind: 'wifi' | 'ethernet' | 'virtual' | 'other';
+};
 export type Status = {
   time: number;
   live: Live | null;
-  interfaces: string[] | null;
+  interfaces: NetworkAdapter[] | null;
   peers: Peer[];
   incoming: Incoming[];
   outgoing: Outgoing[];

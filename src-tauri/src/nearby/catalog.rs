@@ -328,6 +328,10 @@ pub(super) struct Resource {
 }
 
 impl Resource {
+    pub(super) fn for_desktop_cast(local: LocalMedia) -> Self {
+        Self::new(local, false, false, false)
+    }
+
     fn new(local: LocalMedia, shared: bool, direct: bool, handoff: bool) -> Self {
         let mut format = String::new();
         let (version, size) = local

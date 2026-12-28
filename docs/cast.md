@@ -1,15 +1,28 @@
-# Diffuser avec Google Cast depuis Kava Android
+# Diffuser avec Google Cast depuis Kava
+
+## Depuis Windows
+
+1. Connecte le PC et la TV au même réseau privé de confiance. Ouvre dans la bibliothèque un fichier audio ou vidéo terminé, par exemple un MP3 ou un MP4 avec vidéo H.264 et son AAC.
+2. Dans le lecteur, clique sur **Diffuser avec Google Cast**. Vérifie le Wi-Fi ou l’Ethernet proposé, puis clique sur **Choisir la TV dans Chrome**.
+3. Dans l’onglet ouvert par Kava, clique sur **Choisir le téléviseur** et sélectionne le récepteur. Annuler ce choix laisse la lecture du PC intacte. Une fois la TV choisie, Kava met le PC en pause avant de transmettre le fichier à la position courante.
+4. Garde l’onglet ouvert pour mettre en pause, reprendre ou changer de position. Choisis **Arrêter et revenir au PC** dans Chrome ou **Arrêter la diffusion** dans Kava. Le titre reste en pause sur le PC à la dernière position connue.
+
+Google Chrome doit être installé et avoir accès à Internet pour charger le [lecteur émetteur de Google Cast](https://developers.google.com/cast/docs/web_sender/integrate). L’extension Kava et le téléphone sont facultatifs. Cette commande concerne un seul fichier local compatible. Un lien seul, une copie en cours et les sous-titres externes du PC ne sont pas proposés. Le changement de titre met fin au partage.
+
+L’onglet de commande communique avec Kava sur le PC. La TV reçoit une adresse HTTP temporaire sur le réseau privé. Le [SDK Web de Google](https://developers.google.com/cast/docs/reference/web_sender/chrome.cast.Receiver) ne communique pas l’adresse IP du téléviseur. Kava limite donc la lecture au premier appareil du sous-réseau qui présente une requête de média valide pour cette adresse. À la fermeture de l’onglet ou si sa connexion est perdue, l’accès est coupé à l’arrêt de la séance ou à l’expiration de son délai de renouvellement.
+
+## Depuis Android
 
 Ouvre un titre audio ou vidéo, puis touche l’icône **Diffuser avec Google Cast** dans le lecteur. Sélectionne la TV affichée par son nom. Si la BRAVIA apparaît, choisis-la comme tout autre récepteur. Sa présence et les formats lisibles dépendent du modèle, du micrologiciel et du réseau.
 
-## Préparer la séance
+### Préparer la séance
 
 - Connecte le téléphone et le récepteur au même réseau Wi-Fi privé de confiance, avec les échanges entre appareils autorisés. Active Google Cast sur la TV et vérifie les services Google Play du téléphone.
 - Dans une file de plusieurs titres, **Continuer avec la file** autorise l’enchaînement. Décoche cette option pour t’arrêter à la fin du titre. L’ordre, les déplacements, le mode aléatoire et la répétition restent pilotés sur le téléphone.
 - Pour un fichier SRT ou VTT déjà actif dans le lecteur, coche **Inclure les sous-titres actifs** avant de choisir la TV. Kava envoie le texte recalé au format WebVTT. Le style d’affichage dépend du récepteur. Les pistes fournies par celui-ci se choisissent aussi dans le panneau Cast.
 - Le mode discret masque le titre et l’artiste envoyés à la TV. Il laisse le contenu visible et audible. Un récepteur qui lit un lien public en connaît l’adresse.
 
-## Lire une vidéo du PC directement sur la TV
+### Lire une vidéo du PC directement sur la TV
 
 Par défaut, le téléphone reçoit le média du PC et le transmet à la TV. Pour qu’une vidéo aille directement du PC à la TV, il faut deux autorisations. Laisse le PC et le téléphone connectés au réseau de la TV pendant toute la séance.
 
@@ -24,13 +37,13 @@ Si le direct est refusé au démarrage, **Passer par ce téléphone** permet de 
 
 **Couper l’accès TV** sur le PC révoque le direct pour ce téléphone. La lecture depuis le PC garde son autorisation distincte. Le téléphone renouvelle l’accès à la vidéo environ toutes les cinq secondes, y compris pendant une courte pause. Sans renouvellement, le PC coupe l’accès au bout de 16 secondes au plus après le dernier accord. Un arrêt normal demande la fermeture immédiate. Une suspension de la session Cast, une perte de Wi-Fi ou 15 minutes de pause interrompent aussi la diffusion.
 
-## Piloter et revenir au téléphone
+### Piloter et revenir au téléphone
 
 Le lecteur local se tait avant que Kava ne demande à la TV de prendre le relais. Le titre démarre à la position courante ou reste en pause. Utilise les commandes du lecteur, du mini-lecteur ou de la session multimédia Android. Le panneau Cast affiche la sortie et son volume si le récepteur le communique.
 
-**Revenir au téléphone** coupe le partage temporaire. Kava reprend sur le téléphone après confirmation de l’arrêt par la TV, en conservant la file et l’état de pause. **Arrêter la diffusion** laisse le lecteur en pause. Après une interruption ou si la TV ne répond plus, vérifie le son sur la TV avant de relancer. Le récepteur peut encore disposer de données en mémoire tampon ou continuer à lire un lien public.
+**Revenir au téléphone** coupe le partage temporaire. Kava reprend sur le téléphone après confirmation de l’arrêt par la TV, en conservant la file et l’état de pause. **Arrêter la diffusion** laisse le lecteur en pause. Un arrêt volontaire ne déclenche aucune alerte de coupure. Si la connexion est réellement interrompue, le message apparaît une fois et ne revient plus au changement de titre. Après une interruption ou si la TV ne répond plus, vérifie le son sur la TV avant de relancer. Le récepteur peut encore disposer de données en mémoire tampon ou continuer à lire un lien public.
 
-## Sources et limites
+## Sources et limites sur Android
 
 | Source | Ce que reçoit la TV |
 | --- | --- |
@@ -46,7 +59,15 @@ Un échec de lecture peut venir du codec, du débit, du réseau, des règles d�
 
 ## Vérifications
 
-Depuis la racine, avec l’environnement Android de test configuré, exécuter les tests de logique et compiler l’instrumentation.
+Sur Windows, depuis la racine, préparer les outils comme dans le [guide de compilation](../README.md), puis lancer les tests du lecteur et du contrôleur. Le récepteur est simulé et les fichiers de test sont servis sur la boucle locale.
+
+```powershell
+npm.cmd run build
+cargo build --locked --manifest-path src-tauri/Cargo.toml
+npm.cmd run test:cast
+```
+
+Avec l’environnement Android de test configuré, exécuter les tests de logique et compiler l’instrumentation.
 
 ```powershell
 .\android\gradlew.bat -p android :app:testDebugUnitTest --tests "com.kava.mobile.Cast*" :app:compileDebugAndroidTestKotlin :app:lintDebug
@@ -75,7 +96,8 @@ Pour contrôler le serveur Windows et le client Android ensemble, suis la [proc�
 5. Lire depuis un PC associé via le téléphone. Essayer ensuite le direct avec l’autorisation TV désactivée sur le PC. Vérifier que rien ne se lance avant l’accord sur **Passer par ce téléphone**, puis essayer **Annuler**.
 6. Activer l’autorisation sur le PC. Diffuser directement une vidéo avec ses sous-titres depuis une position intermédiaire, puis tester une avance, une pause et une reprise écran verrouillé. Changer de titre et vérifier que la vidéo suivante n’est pas transmise.
 7. Refaire la lecture directe et choisir **Couper l’accès TV** sur le PC. Lors d’une autre séance, couper le Wi-Fi du téléphone. Vérifier l’arrêt du partage temporaire, la position retenue et l’absence de reprise automatique sur le téléphone.
-8. Terminer avec **Arrêter la diffusion** puis fermer le lecteur. Vérifier que les adresses de la séance précédente sont inutilisables.
+8. Terminer avec **Arrêter la diffusion**. Lire plusieurs titres sur le téléphone et rouvrir le lecteur. Vérifier l’absence d’alerte de coupure et la révocation des adresses de la séance.
+9. Depuis Windows, tester un MP4 et un MP3 via Chrome. Annuler une première sélection, puis choisir la TV. Contrôler le silence du PC, les recherches, le retour en pause et la fin du partage après fermeture de l’onglet.
 
 ### Repères techniques
 
