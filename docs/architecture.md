@@ -1,105 +1,155 @@
-# Architecture de Kava
+# Kava architecture
 
-L’interface React et le service Rust communiquent dans une application Tauri 2. Le serveur de développement Vite écoute uniquement sur la boucle locale. Le client distribué lit ses ressources embarquées.
+The Windows app runs a React interface and a Rust service inside Tauri 2. Vite listens on the loopback interface during development. The packaged client loads its bundled resources. [Android](android.md) builds separately with Kotlin, Jetpack Compose, Room and Media3. The two apps can share media over an authenticated local connection.
 
-## Repères dans le dépôt
+## Code map
 
-| Composant | Fichiers actifs | Responsabilité |
+Short Rust paths in this guide are relative to `src-tauri/src/`. Start with `src/App.tsx` and the commands registered in `main.rs`. Several components in `src/features/` and the older `LibraryPlayerPane` are inactive. The format selection helpers in `src/features/analysis/` remain in use.
+
+| Area | Active files | Responsibilities |
 | --- | --- | --- |
-| Interface | `src/main.tsx`, `src/App.tsx`, `src/components/layout` | Navigation réductible, largeur mémorisée, ouverture maximisée et mini-lecteur |
-| Téléchargements | `src/pages/Downloads`, `src/store/queueStore.ts`, `src-tauri/src/worker.rs` | Analyse, choix des flux, suivi et contrôle des tâches |
-| Bibliothèque | `src/pages/Library`, `src/store/libraryNavigation.ts`, `src/store/libraryStore.ts`, `src-tauri/src/commands/mod.rs` | Recherche, listes virtualisées, dossiers et synchronisation |
-| Lecture | `src/components/player`, `src/lib/audioPlayback.ts`, `player.rs`, `player/transport.rs`, `video.rs` | Audio mpv ou HTML, vidéo directe ou adaptée, commandes multimédias |
-| Données | `db.rs`, `state.rs`, `artwork.rs`, `media/mod.rs` | SQLite, état actif, pochettes, métadonnées et formats |
-| Conversion | `src/components/conversion`, `src/lib/conversionPicker.ts`, `src/lib/conversion.ts`, `conversion.rs`, `conversion_plan.rs` | Validation, exécution FFmpeg et historique |
-| Réglages | `src/pages/Settings`, `src/store/runtimeHealthStore.ts`, `runtime.rs`, `runtime/`, `diagnostics.rs` | Préférences, contrôle des outils et mises à jour |
-| Frontière native | `main.rs`, `commands/mod.rs`, `process.rs`, `path_utils.rs`, `recycle.rs` | Commandes, validation des chemins, processus enfants et Corbeille |
+| Interface | `src/main.tsx`, `src/App.tsx`, `src/components/layout/` | Collapsible navigation, saved width, maximized startup and compact player |
+| Transfers | `src/pages/Downloads/`, `src/store/queueStore.ts`, `worker.rs` | Link analysis, stream selection, progress and task control |
+| Library | `src/pages/Library/`, `src/store/libraryNavigation.ts`, `src/store/libraryStore.ts`, `commands/mod.rs`, `commands/index.rs` | Search, virtualized lists, folders and synchronization |
+| Playback | `src/components/player/`, `src/lib/audioPlayback.ts`, `player.rs`, `player/transport.rs`, `video.rs` | mpv and HTML audio, direct and adapted video, media controls |
+| Storage | `db.rs`, `state.rs`, `artwork.rs`, `media/mod.rs` | SQLite, active state, artwork, metadata and formats |
+| Conversion | `src/components/conversion/`, `src/lib/conversionPicker.ts`, `src/lib/conversion.ts`, `conversion.rs`, `conversion_plan.rs` | Validation, FFmpeg jobs and history |
+| Devices | `src/components/nearby/`, `src/store/phoneStreams.ts`, `nearby.rs`, `nearby/` | Pairing, per-device permissions, catalogs and streaming |
+| Settings | `src/pages/Settings/`, `src/store/runtimeHealthStore.ts`, `runtime.rs`, `runtime/`, `diagnostics.rs` | Preferences, tool checks and updates |
+| Native commands | `main.rs`, `commands/mod.rs`, `process.rs`, `path_utils.rs`, `recycle.rs` | Command dispatch, path validation, child processes and the Recycle Bin |
 
-Les chemins Rust courts sont relatifs à `src-tauri/src`. Plusieurs composants de `src/features` et l’ancien `LibraryPlayerPane` ne sont pas montés. Les utilitaires de choix des formats de `src/features/analysis` restent utilisés.
+## Download lifecycle
 
-## Parcours d’un téléchargement
+1. The interface submits an HTTP or HTTPS URL. Rust rejects embedded credentials, control characters and excessively long input. It strips YouTube radio context from individual video links and preserves explicit playlist selections.
+2. yt-dlp returns metadata and available streams. The interface offers standard settings and Expert mode. It reuses existing analysis when it already has the required information.
+3. SQLite records the job. The scheduler allows one to four concurrent downloads, with two by default. A resumed job reuses its previous filename prefix. Audio extraction checks the conversion tools first.
+4. Rust starts yt-dlp with separate arguments and reads progress and errors concurrently. It persists state transitions immediately and spaces intermediate writes roughly two seconds apart. Some transient errors allow a second attempt.
+5. The `after_move` event must identify a nonempty file of an allowed format in the expected directory for this job. A temporary file or 100% progress alone cannot establish success. For playlists, every selected item must exist before renaming starts.
+6. Kava chooses a final name without overwriting existing files. Removing a completed task from the queue can leave its media in the library. On restart, Kava identifies interrupted jobs and lets the user restart them.
 
-1. L’interface analyse une URL HTTP ou HTTPS. Le service refuse les identifiants intégrés, les caractères de contrôle et les entrées trop longues. Il normalise la radio YouTube pour une vidéo seule, tout en préservant les sélections explicites de playlist.
-2. yt-dlp retourne les métadonnées et les flux disponibles. L’interface propose les réglages courants ou un choix détaillé. L’analyse évite un deuxième appel lorsqu’elle dispose déjà des informations requises.
-3. SQLite conserve la tâche. Le planificateur réserve de un à quatre emplacements, deux par défaut. Une reprise réutilise le préfixe du travail précédent et vérifie les outils de conversion avant une extraction audio.
-4. Le service lance yt-dlp avec des arguments séparés et lit simultanément la progression et les erreurs. Les transitions sont enregistrées immédiatement. Les écritures intermédiaires sont espacées d’environ deux secondes. Certaines erreurs transitoires permettent une seconde tentative.
-5. La sortie définitive doit être signalée par `after_move`, correspondre au travail et au dossier attendus, avoir un format admissible et contenir des données. La présence d’un fichier temporaire ne suffit jamais. Pour une playlist, tous les éléments sélectionnés doivent être présents avant le renommage.
-6. Le nom final est choisi sans écraser de fichier existant. Une tâche réussie peut disparaître de la file tout en restant dans la bibliothèque. Au redémarrage, les tâches interrompues sont signalées et peuvent être relancées explicitement.
+Downloads and conversions share `src/store/jobFeed.ts`. The first fetch establishes history. The store replays events received during a fetch against the response, including removals. Progress updates preserve completed jobs. To file items in a playlist, the client sends an ordered set of IDs. The service verifies the selection, commits a transaction and reports queue changes in a single event.
 
-Les téléchargements et les conversions utilisent `src/store/jobFeed.ts`. Le premier chargement établit un historique. Les changements reçus pendant une lecture sont rejoués sur la réponse, même en cas de suppression. Les mises à jour de progression conservent la liste des tâches terminées. Un classement en playlist transmet un ensemble ordonné d’identifiants, vérifie la sélection, applique une transaction et renvoie les changements de la file dans un seul événement.
+## Platform status
 
-## État des plateformes
+`src/data/platformIndex.ts` groups catalog extractors into services and maps hostname aliases. The internal registry selects an image from `public/platforms/`. A pasted URL cannot choose an icon path.
 
-Le [guide des états](plateformes.md) précise leur interprétation. `src/data/platformIndex.ts` regroupe les extracteurs du catalogue en services et associe les alias aux noms d’hôtes. Les images proviennent du dossier local `public/platforms`. Le choix du fichier repose sur le registre interne. Une URL collée ne peut pas imposer le chemin de l’icône.
+At startup and on demand, `system_check_platforms` runs `yt-dlp --list-extractors --batch-file`. It builds a temporary file from `runtime/platform-cases.json`, embedded at compile time. The expected extractor must match each sample. A generic match alone fails this check. For embedded players with no standalone URL pattern, Kava checks whether the extractor exists.
 
-Au démarrage et sur demande, `system_check_platforms` exécute `yt-dlp --list-extractors --batch-file`. Le fichier temporaire provient de `src-tauri/src/runtime/platform-cases.json`, embarqué dans Kava à la compilation. Chaque exemple doit être reconnu par le gestionnaire attendu. Une correspondance avec le seul gestionnaire générique est insuffisante. Pour un lecteur intégré dépourvu de motif d’adresse, le contrôle porte sur sa présence. Le relevé est complété par les incidents publiés par yt-dlp lorsque leur consultation est activée. Les deux contrôles ont chacun une limite de temps. Le résultat d’un contrôle valide reste utilisable si l’autre échoue. `system_probe_platforms` est une vérification distincte, réservée aux trois liens publics fixes et déclenchée sur action ou après activation de l’option quotidienne.
+When enabled, a separate request retrieves issues published by yt-dlp. Each check has its own timeout. If one fails, Kava can still use the other result. `system_probe_platforms` checks three fixed public posts on request or through the optional daily test.
 
-`src/lib/platformChecks.ts` charge le suivi de manière différée. `src/store/platformHealthStore.ts` associe les observations récentes au type de lien, quand il peut l’identifier. Les réalisations précédentes sont datées à partir de la création de la tâche, car le classement d’un fichier peut modifier la date de sa dernière édition. La file ne signale que les transitions réelles vers une réussite ou une erreur de service. `src/lib/platformHealth.ts` calcule les statuts pour le catalogue, la saisie et les formulaires de téléchargement. Les trois catégories de compatibilité couvrent tous les services. Un filtre distinct rassemble les réussites locales. Un succès sur une vidéo ne lève pas une alerte sur une playlist.
+`src/lib/platformChecks.ts` loads the status tracker on demand. `src/store/platformHealthStore.ts` associates observations with the relevant link type whenever possible. It dates previous successes by the job’s creation time because filing a completed download can change its last edit time. The queue records only actual transitions to success or service failure.
 
-## Bibliothèque et stockage
+`src/lib/platformHealth.ts` supplies the directory, pasted-link field and download forms. Each service has one of three compatibility statuses. A separate filter shows recent local successes. A successful video download cannot clear a playlist warning. See [supported platforms](platforms.md) for the status rules and test coverage.
 
-La gestion des playlists utilise un état commun aux téléchargements et à la bibliothèque. L’initialisation et les écritures passent par `src/store/playlistStore.ts`. La commande `library_edit_playlist` reçoit la seule opération demandée. Le moteur relit ses données sous verrou, applique une transaction, renvoie l’identifiant, le libellé et la date, puis l’interface actualise les éléments concernés. Une erreur conserve la collection précédente et la saisie en cours. Les identifiants ordonnés de chaque playlist déterminent les appartenances. Une même fiche peut figurer dans plusieurs listes. `PlaylistEdit::Classify` applique les ajouts et retraits demandés dans une transaction. La colonne de playlist du fichier reste un repère pour les anciennes vues. La destination choisie avant la fin d’un transfert reste séparée du classement des fichiers disponibles.
+## Library and storage
 
-Le schéma SQLite 2 complète `downloads`, `download_meta`, `library_cache`, `library_favorites`, `library_folders`, `library_playlists`, `prefs` et `conversions`. La [migration de la version 0.4.11](windows-packaging.md#données-et-récupération) crée une sauvegarde vérifiée. Les tables `saved_links`, `collection_sources` et `collection_entries` enregistrent les références durables et l’ordre de la source. `media_tags`, `library_details`, `missing_media`, `transfer_destinations` et `library_options` séparent les données lues, les corrections et les décisions de classement. L’index des sous-titres et chapitres s’active à la demande. Les abonnements sont locaux.
+### Playlists
 
-- Le premier affichage lit les téléchargements et l’index SQLite avant de parcourir le disque. Les vues déjà visitées conservent leur état de recherche et de défilement.
-- `library_sync` reçoit le dernier identifiant de révision. Une réponse sans champ `items` conserve les données locales. Une liste vide explicite les efface. Un changement local pendant la requête invalide la réponse obsolète.
-- L’énumération du disque utilise un thread de travail distinct. Aucune limite arbitraire de profondeur n’est imposée. Les fichiers de préparation et les liens symboliques sont écartés. Les dossiers qui se chevauchent ne créent pas de doublons de chemin.
-- Symphonia lit les métadonnées courantes dans le processus. FFprobe complète les conteneurs où ces informations sont manquantes. Les lectures sont limitées à trois en parallèle. Un passage sur des fichiers inchangés évite de réécrire leurs lignes.
-- Les images intégrées sont dédupliquées dans `artwork`. L’index des images voisines est construit une fois par dossier. Les vidéos visibles sans image exploitable utilisent une image extraite avec FFmpeg, y compris pour les clips de moins de 1,5 seconde. Deux extractions au maximum peuvent se dérouler simultanément. L’échantillonnage cherche un cadre non noir pendant cinq secondes au plus, puis essaie le début du clip. La matrice de rotation et la forme des pixels sont prises en compte.
-- Les favoris sont locaux. Une playlist conserve une liste ordonnée d’identifiants. Les modifications d’association, les retraits groupés et les changements de dossier utilisent des transactions. Le système de fichiers et SQLite restent deux systèmes distincts. Une annulation de Windows après un déplacement partiel peut nécessiter une nouvelle analyse et une restauration depuis la Corbeille.
-- La migration d’une base historique crée une copie SQLite et la contrôle avant de modifier le schéma. Une base d’une version ultérieure est refusée.
+Transfers and Library share `src/store/playlistStore.ts` for initialization and writes. The client sends only the requested operation to `library_edit_playlist`. The service rereads the data under a lock, applies a transaction and returns the ID, label and date. The interface refreshes the affected items. On failure, it keeps the previous collection and the user’s input.
 
-## Liens, réseau local et appareils
+Each playlist owns an ordered list of IDs. One item can belong to several playlists. `PlaylistEdit::Classify` applies requested additions and removals in one transaction. The playlist column on the file record stays available to older views. Pending transfer destinations remain separate from the classification of completed files.
 
-`src-tauri/src/online.rs` valide la page durable et l’identité du média. Le lecteur demande une session au moment de l’ouverture. `online/streams.rs` résout les pistes et conserve les données de lecture en mémoire. En l’absence de piste vidéo avec son intégré, `online/streams/split.rs` cherche des pistes audio et vidéo compatibles du même média. Il privilégie une variante HLS avec son groupe audio et peut construire un manifeste DASH à partir des index MP4. Les adresses temporaires sont représentées par des identifiants de session. Le protocole `kavastream` sert les plages demandées à WebView2. Pour HLS et DASH, Shaka Player décode le manifeste et utilise le même intermédiaire Rust pour les requêtes réseau autorisées. Le lecteur ferme la session quand l’utilisateur change de titre. Il garde sa session si une copie est enregistrée pendant la lecture. Un identifiant de transfert ne suffit pas pour réutiliser des octets après réparation d’un lien.
+### SQLite schema
 
-Le [connecteur Chrome](chrome.md) reçoit une sélection explicite sur le PC. Dans une application Web installée où Chrome n’affiche pas le panneau, `chrome/worker.js` ouvre une fenêtre du panneau liée à l’onglet d’origine. Un changement de page invalide l’analyse.
+Schema 2 extends `downloads`, `download_meta`, `library_cache`, `library_favorites`, `library_folders`, `library_playlists`, `prefs` and `conversions`. The [migration from 0.4.11](windows-packaging.md#data-and-recovery) creates and verifies a SQLite backup before changing the schema. Kava refuses to open a database from a newer schema.
 
-Le [service de liaison](appareils.md) utilise un serveur HTTPS distinct, une invitation à usage unique, une comparaison sur les deux écrans et des droits séparés par appareil. `nearby/adapters.rs` privilégie les interfaces physiques actives du PC. Android utilise le réseau local qui correspond à l’adresse proposée. Les décisions d’import, les conflits et la révocation s’appliquent au destinataire.
+`saved_links`, `collection_sources` and `collection_entries` store durable references and source order. `media_tags`, `library_details`, `missing_media`, `transfer_destinations` and `library_options` keep extracted data, personal edits and filing decisions separate. Users can enable the subtitle and chapter index on demand. Subscriptions stay local.
 
-**Démarrage Windows.** Seule l’ouverture de la fenêtre principale monte `NearbyHost`. La commande `Resume` vérifie sous le même verrou que l’arrêt et la révocation la présence d’un téléphone mémorisé, la préférence de démarrage et l’identité HTTPS existante. Le registre local conserve l’adresse, le port et une empreinte du profil réseau et de la carte. Sans préférence réseau antérieure, Kava retient une interface physique identifiée avec une IPv4 privée. Une nouvelle adresse DHCP reste admissible sur le même réseau et la même carte. Le service attend si le réseau manque. Il conserve les droits par téléphone et ne crée aucune invitation. Un arrêt volontaire inhibe le démarrage automatique.
+### Index and artwork
 
-**Lecture locale entre appareils.** `nearby/catalog.rs` projette séparément les droits de lecture et de copie pour chaque appareil. Android lit le catalogue fiche par fiche avec `NearbyCatalogReader.kt`. Une fois la liaison mémorisée, seul un catalogue complet et valide remplace la dernière version conservée. Media3 utilise des plages HTTPS après vérification de la version et des droits. Dans le sens inverse, `NearbyPhoneService.kt` conserve un partage explicite en arrière-plan. Le téléphone ouvre lui-même les connexions HTTPS au PC, annonce la sélection et attend les demandes de plages ou de miniatures. `nearby/phone.rs` limite la session à ce téléphone et à ce point d’écoute. Il ne crée ni fichier multimédia ni tâche de transfert. WebView2 n’obtient que des identifiants temporaires pour les images et les lecteurs. Chaque modification invalide les titres retirés ou remplacés. Une demande déjà envoyée pour un fichier conservé reçoit un nouvel identifiant. Le serveur expire un partage sans activité après 25 secondes.
+- **Initial view.** Kava reads downloads and the SQLite index before scanning the disk. Previously visited views retain search and scroll state.
+- **Refresh.** `library_sync` receives the last revision ID. A response without `items` preserves local data. An explicit empty list clears it. A local change during a pending request invalidates the stale response.
+- **Disk scan.** A separate worker walks folders without an arbitrary depth limit. It skips staging files and symbolic links. Overlapping folders do not create duplicate paths. Files dropped from Explorer have [separate limits](conversion.md#drop-files-from-explorer).
+- **Metadata.** Symphonia reads common metadata in process. FFprobe fills gaps for other containers. The scanner performs at most three reads concurrently and skips database writes for unchanged files.
+- **Artwork.** Kava deduplicates embedded images under `artwork` and indexes neighboring images once per folder. For visible videos without a usable image, FFmpeg extracts a frame even for clips shorter than 1.5 seconds. Up to two extractions run at once. Sampling looks for a nonblack frame for up to five seconds, then tries the beginning of the clip. It accounts for rotation and pixel aspect ratio.
+- **File changes.** Favorites are local. Membership edits, bulk removals and folder changes use transactions. SQLite and the file system commit changes separately. If Windows cancels a move partway through, recovery may require a rescan and restoration from the Recycle Bin.
 
-**Bibliothèque automatique.** Une autorisation par appareil suit les fichiers locaux et les liens publics compatibles, en conservant les exclusions. Windows recalcule le catalogue lors des requêtes conditionnelles. Android observe Room et publie les fichiers vérifiés par groupes pendant la session explicite. Les deux extrémités recontrôlent l’accès et l’identité du fichier lors des lectures. Une ancienne sélection reste manuelle.
+## Saved links and Chrome
 
-**Liens en streaming.** La capacité `webStreaming` du PC et l’en-tête Android `X-Kava-Web-Streaming` préservent les échanges de fichiers avec une ancienne version. La carte `webStream` contient la page publique et les identifiants nécessaires au lecteur choisi. Elle reste indépendante de `link`, qui autorise la conservation d’une page. Android retire `webStream` du catalogue hors connexion. Les deux applications valident la page et les droits, puis résolvent la source à la lecture avec leur propre accès Internet. Un retrait invalide la lecture distante. Un fichier inaccessible ne devient jamais un lien partagé par défaut.
+`online.rs` validates the durable page and media identity. When playback starts, `online/streams.rs` resolves the tracks and holds playback details in memory. If the video lacks embedded audio, `online/streams/split.rs` looks for compatible video and audio tracks from the same item. It favors an HLS variant with its audio group and can build a DASH manifest from MP4 indexes.
 
-**Images distantes.** Une révision de pochette est indépendante de l’identifiant de lecture. Les profils mémorisés réutilisent leurs images après validation du catalogue actif. Windows utilise une base SQLite privée dans `nearby/posters.rs`. Android utilise `NearbyArtworkCache.kt` dans le cache de l’application. Les clés sont propres à chaque association et ne permettent pas de lire un fichier. Les caches sont limités en taille et en nombre d’images. Le téléphone sert une image locale ou une image déjà en cache, sans communiquer le chemin, l’URL ou la session de la source.
+Session IDs stand in for temporary URLs. The `kavastream` protocol serves requested ranges to WebView2. For HLS and DASH, Shaka Player reads the manifest and uses the same Rust intermediary for authorized network requests. Changing tracks closes the session. Saving a copy during playback leaves the session running. After repairing a link, a transfer ID alone cannot establish that previously fetched bytes are reusable.
 
-La [diffusion Cast](cast.md) part d’Android ou de Windows. Android pilote directement le récepteur et peut lui fournir un lien public compatible ou un accès au média et à ses sous-titres. La commande depuis Windows passe par le Web Sender dans Chrome. `nearby/sender.rs` isole les commandes sur la boucle locale. `nearby/cast/desktop.rs` limite l’accès réseau à un seul fichier de la bibliothèque après mise en pause du PC. La TV ne reçoit aucun accès au catalogue.
+The [Chrome connector](chrome.md) receives an explicit selection on the PC. When Chrome hides the panel in an installed web app, `chrome/worker.js` opens a separate panel window tied to the source tab. Navigating away invalidates the analysis.
 
-## Lecteurs et conversion
+## Local network and devices
 
-Le lecteur audio garde un seul processus mpv sous Windows. Un thread dédié communique par un canal nommé, regroupe les propriétés et limite le délai de réponse. La lecture HTML sert de secours et prend en charge les liens. Les réglages de niveau et de vitesse sont appliqués au décodeur en cours. Pour la musique locale, mpv peut préparer le titre suivant. La première piste baisse puis la suivante remonte quand un fondu est demandé. Les albums lus dans l’ordre peuvent rester continus. Les contrôles clavier et système, la barre du lecteur et le mini-lecteur partagent la même file. L’ordre aléatoire est calculé à l’avance. Lors d’une recherche en pause, le lecteur conserve la position demandée jusqu’à la reprise pour éviter un décalage lié au tampon audio.
+The [device service](devices.md) runs a separate HTTPS server. It uses single-use invitations, a code comparison on both screens and separate permissions for each paired device. `nearby/adapters.rs` favors active physical network interfaces on the PC. Android selects the local network that matches the offered address. Import decisions, conflicts and revocation apply per recipient.
 
-La vidéo privilégie la lecture directe depuis un chemin local autorisé. En cas d’incompatibilité, FFmpeg produit du MP4 fragmenté H.264 et AAC si une piste son existe. Le lecteur WebView2 demande des blocs de 256 Kio au maximum et limite son avance de lecture. Le mode adapté vise au plus 1 920 × 1 080, sans modifier le fichier. Si la lecture directe ne décode que le son malgré la présence d’une piste vidéo, le lecteur bascule vers ce flux adapté. Une recherche hors tampon ouvre une nouvelle session. Les sous-titres texte intégrés compatibles sont fournis en WebVTT.
+### Windows startup
 
-Les positions vidéo et celles des audios longs sont stockées dans le profil du lecteur, avec un maximum de 200 entrées. La reprise audio est proposée pour les enregistrements de dix minutes ou plus. La lecture normale d’une nouvelle piste commence au début.
+Opening the main window mounts `NearbyHost`. A Chrome background launch waits for that window. The `Resume` command checks for a remembered phone, the startup preference and the existing HTTPS identity under the same lock used for stop and revocation.
 
-Le sélecteur de conversion réutilise la bibliothèque déjà chargée et son index de recherche. Le détail des pistes est demandé pour le seul fichier choisi. Les choix de playlist, de dossier et de source reposent sur leurs identifiants. En un passage sur les résultats de recherche, chaque compteur applique tous les autres filtres. Une liste virtuelle limite les vignettes aux lignes affichées. Les filtres de la conversion courante sont transmis au sélecteur lors d’un changement de média, puis oubliés à la sortie de l’éditeur.
+The local registry stores the address, port and a fingerprint of the network profile and adapter. Without a previous network choice, Kava looks for a recognized physical interface with a private IPv4 address. A DHCP address change on the same network and adapter is acceptable. If the network is unavailable, the service waits. It retains each phone’s permissions and creates no invitation. A deliberate stop disables [automatic startup](devices.md#resume-sharing-when-kava-opens).
 
-FFprobe identifie les pistes, la pochette, les chapitres et les formats possibles. L’interface distingue le réencodage vidéo, la conversion audio et le changement de conteneur. Rust valide à nouveau les choix à l’exécution. La file traite les travaux en série. La sortie reste temporaire jusqu’à la réussite de FFmpeg, avec protection du chemin source et numérotation des doublons par défaut. La lecture depuis l’historique se fonde sur le chemin de sortie définitif après indexation.
+### File streaming
 
-Les listes de choix conservent le comportement clavier du contrôle HTML. Le style commun de `src/styles/choices.css` s’applique au menu ouvert sur les versions de WebView2 compatibles avec `appearance: base-select`. Sur les versions plus anciennes, le menu système reste disponible.
+`nearby/catalog.rs` computes playback and copy permissions independently for each device. Android parses the catalog one item at a time in `NearbyCatalogReader.kt`. For a remembered pairing, only a complete and valid catalog replaces the saved version. Media3 reads HTTPS ranges after Kava checks the version and permissions.
 
-## Navigation et lecture
+In the other direction, `NearbyPhoneService.kt` keeps an explicitly started share active in the background. The phone initiates HTTPS connections to the PC, publishes the selection and waits for requests for file ranges or artwork. `nearby/phone.rs` binds a session to the phone and the listening service. Playback creates no media file or transfer job. WebView2 receives temporary IDs for images and players.
 
-La vue de la bibliothèque conserve ses filtres, la sélection et le repère de défilement. Le panneau gauche accepte le glissement, les flèches, Début et Fin. Entrée et le double-clic rétablissent la largeur automatique. Sous 761 px, l’ouverture se fait par-dessus le contenu. Les listes longues utilisent des lignes virtualisées. L’écran de lecture vidéo occupe l’espace central et conserve la navigation. Dans la file de lecture, faire glisser la poignée d’un titre à venir ou placer le focus sur son titre et utiliser Alt + haut ou Alt + bas. La croix retire le titre de la file.
+Selection changes invalidate removed or replaced entries. An outstanding request for a retained file gets a new ID. An inactive phone share expires on the server after 25 seconds. Both endpoints recheck access and file identity during reads.
 
-La fenêtre principale utilise [le glisser-déposer HTML de Tauri](https://v2.tauri.app/reference/config/#dragdropenabled). Le point d’entrée bloque la navigation involontaire vers les fichiers déposés. Les liens restent acceptés dans le champ prévu. Le mini-lecteur peut être activé manuellement. En lecture audio, sa bascule automatique intervient sous 640 px de largeur ou 420 px de hauteur, sauf si l’utilisateur vient de la refuser.
+### Whole-library sharing
 
-## Maintenance en arrière-plan
+For a new share, **Entire library** requires confirmation for that device. It follows changes to local files and supported public links while honoring exclusions. Windows recomputes the catalog on conditional requests. Android observes Room and publishes verified files in batches during the active sharing session. Existing manual selections stay manual.
 
-1. Une fois les préférences chargées, `App.tsx` laisse 4,5 secondes à l’ouverture, puis appelle `system_maintenance`. Sans autorisation automatique, seul le dernier état local est consulté. Une échéance permet aussi de vérifier une application qui reste ouverte.
-2. `runtime/maintenance.rs` relit l’état sur disque et sérialise les changements. `automatic` respecte le calendrier, `status` lit le cache, `check` interroge les sources sans installer et `install` force le contrôle et l’actualisation. Le service lit l’option enregistrée en base. Un canal Tauri transmet la progression sans boucle d’interrogation.
-3. `runtime/release.rs` limite les origines, les noms, les architectures, les volumes transférés et les durées. Une archive validée fournit seulement les exécutables attendus, extraits via la sortie standard du tar Windows. FFmpeg et FFprobe sont vérifiés ensemble. Le catalogue livré est issu de `yt-dlp --list-extractors`. Il peut différer d’un yt-dlp actualisé depuis.
-4. `runtime/managed.rs` publie un jeu validé par remplacement atomique du fichier de sélection. Les anciennes tâches conservent leurs chemins. Une paire incomplète est écartée en entier. `runtime/install.rs` traite séparément les installateurs signés de Kava et leur nouvelle vérification à la fermeture. Voir les [limites et conditions de distribution](windows-packaging.md).
-5. La mise à jour des outils conserve une chaîne de confiance fondée sur les dépôts amont et les empreintes publiées sur GitHub. Les installateurs automatiques de Kava exigent en plus une signature liée au nom et à la version.
+### Streaming a public link
 
-## Contrôles de sécurité
+The PC advertises `webStreaming` and Android sends the `X-Kava-Web-Streaming` header. Older versions can continue to exchange files. A `webStream` entry contains a public HTTPS page and identifiers for the selected player. Temporary, private and masked addresses are excluded. The independent `link` permission controls whether the recipient can save the page.
 
-Les autorisations de la fenêtre sont définies dans `src-tauri/capabilities/main.json`. La [configuration Tauri](https://v2.tauri.app/security/capabilities/) et la [politique de contenu](https://v2.tauri.app/security/csp/) complètent les validations Rust. Les ressources locales sont autorisées à la demande, avec une portée distincte pour le cache d’images. Les médias locaux traités par FFmpeg utilisent des protocoles limités. Les services distants peuvent encore recevoir une requête pour une vignette HTTPS.
+Android removes `webStream` from the offline catalog. Both apps check the page and permissions. The receiving app resolves the source when the listener starts playback, using its own internet connection. Revocation invalidates remote playback. An inaccessible file never becomes a shared link automatically. See [playing a saved link from the other device](devices.md#play-a-saved-link-from-the-other-device).
 
-Les URL des téléchargements et les chemins des médias restent inscrits dans la base locale. Éviter de partager les bases, les sauvegardes ou les journaux sans relecture. Les bibliothèques de développement et les moteurs externes ont des cycles de mise à jour distincts. Voir le [guide de livraison](windows-packaging.md).
+### Remote artwork
+
+Cover revisions are independent of playback IDs. Remembered profiles can reuse cached images after validating the active catalog. On Windows, `nearby/posters.rs` manages a private SQLite database, `nearby-thumbnails.db`, capped at 2,048 images and 64 MiB. On Android, `NearbyArtworkCache.kt` caps the app’s remote artwork cache at 512 images and 32 MiB. Each key belongs to one pairing and grants no file access.
+
+The phone serves a local or cached image without exposing its file path, source URL or session. The PC can retrieve a public link’s thumbnail on demand through `nearby/web_artwork.rs`. Updating an image leaves playback running. See [artwork and thumbnails](devices.md#artwork-and-thumbnails).
+
+### Google Cast
+
+[Cast](cast.md) can start on Android or Windows. Android controls the receiver directly and can provide a compatible public link or scoped access to the chosen media and subtitles. Windows uses the Web Sender in Chrome. `nearby/sender.rs` restricts commands to loopback. Once playback pauses on the PC, `nearby/cast/desktop.rs` limits network access to a single library file. The TV has no catalog access.
+
+## Playback and conversion
+
+### Audio
+
+Windows keeps one mpv process. A dedicated thread exchanges commands over a named pipe, groups property changes and enforces timeouts. The HTML player handles online links and audio streamed from a phone. It also provides a fallback for local audio. Volume and speed settings apply to the active decoder.
+
+For local music, mpv can prepare the next track. A requested fade lowers the current track and raises the next. Albums played in order can remain gapless. Keyboard shortcuts, system controls, the player bar and the compact player all use the same queue. Kava computes shuffle order in advance. When seeking while paused, it keeps the requested position until playback resumes to avoid drift from the audio buffer.
+
+### Video and resume points
+
+WebView2 first tries direct playback from an authorized local path. If the format is incompatible or only the audio decodes despite a video track, FFmpeg produces fragmented MP4 with H.264 video and AAC audio when present. The adapted stream stays within 1,920 × 1,080 and leaves the original intact. WebView2 requests chunks of at most 256 KiB and limits read-ahead. Seeking outside the buffer starts a new session. Compatible embedded text subtitles are served as WebVTT.
+
+The player profile stores up to 200 resume points for videos and long audio. Audio recordings of ten minutes or more qualify for resume. Normal playback of a new track starts at the beginning.
+
+### Conversion
+
+The [conversion picker](conversion.md) reuses the loaded library and search index. It requests detailed tracks for the selected file only. Playlist, folder and source filters use IDs. In one pass over the search results, each counter applies all the other filters. The virtualized list loads thumbnails only for visible rows. Switching media in the editor preserves the current filters until the user exits.
+
+FFprobe identifies tracks, artwork and chapters. Kava offers compatible video encoding, audio conversion and container changes. Rust validates the choices again at execution. The queue processes jobs serially. Output remains temporary until FFmpeg succeeds. Kava protects the source path and numbers duplicate filenames by default. Once indexing finishes, playback from history uses the final output path. When testing MP4 chapter preservation, check the QuickTime chapter track as well as the chapter list.
+
+## Navigation and window behavior
+
+The library retains filters, selection and scroll position. Drag the sidebar or use the arrow keys, Home and End to adjust its width. Enter or a double-click restores automatic width. At 760 px or below, the sidebar overlays the content. Long lists use virtualized rows.
+
+The video player occupies the center of the window and keeps navigation accessible. Leaving that view moves the playing video to the bottom bar with its position, pause state and mixed audio and video queue intact. Drag an upcoming item by its handle or focus its title and press Alt + ↑ or Alt + ↓ to move it. The close button removes the item from the queue.
+
+The compact audio player reuses the main window. Users can activate it manually. With audio loaded, it can open automatically below 640 px wide or 420 px high unless the user just dismissed it. Video picture-in-picture is separate.
+
+The main window uses [HTML drag and drop in Tauri](https://v2.tauri.app/reference/config/#dragdropenabled). The entry point blocks unintended navigation to dropped files. The URL field still accepts links. Select controls retain native keyboard behavior. `src/styles/choices.css` styles open menus on WebView2 versions that support `appearance: base-select`. Older versions use the system menu.
+
+## Background maintenance
+
+1. Once preferences load, `App.tsx` waits 4.5 seconds before calling `system_maintenance`. With automation disabled, Kava reads only the saved status. A timer also handles checks that become due while Kava stays open.
+2. `runtime/maintenance.rs` rereads the on-disk state, serializes changes and checks the preference stored in the database. The `automatic` mode follows the schedule, `status` reads the cache, `check` contacts sources without installing, and `install` requests an immediate check and update. Progress travels through a Tauri channel without polling.
+3. `runtime/release.rs` restricts origins, filenames, architectures, transfer sizes and durations. Windows `tar.exe` writes only expected executables from a verified archive to standard output. Kava checks FFmpeg and FFprobe together. The bundled platform directory comes from `yt-dlp --list-extractors` and can differ from a subsequently updated engine.
+4. `runtime/managed.rs` activates a verified set by atomically replacing the file that selects the active versions. Existing jobs keep their original paths. Kava rejects an incomplete pair as a unit.
+5. Tool updates rely on upstream repositories and published GitHub digests. `runtime/install.rs` handles Kava installers separately. Automatic installation also requires a signature that binds the filename and version. Kava checks it again on exit. See [Windows packaging and updates](windows-packaging.md) for manual upgrades and signing requirements.
+
+## Access controls and privacy
+
+`src-tauri/capabilities/main.json` defines window permissions. [Tauri capabilities](https://v2.tauri.app/security/capabilities/) and the [content security policy](https://v2.tauri.app/security/csp/) complement Rust validation. Kava grants access to local resources on demand and scopes the image cache separately. FFmpeg uses restricted protocols for local media. Fetching a thumbnail can still send an HTTPS request to its source.
+
+The local database contains download URLs and media paths. Review databases, backups and logs before sharing them. App dependencies and external media engines follow [separate update schedules](windows-packaging.md#update-schedule-and-media-tools).

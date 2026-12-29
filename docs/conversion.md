@@ -1,45 +1,58 @@
-# Convertir ou déposer des médias sur Windows
+# Convert media and drop files on Windows
 
-## À partir de la bibliothèque
+Use **Convert a batch** to make local copies for another device or extract audio from several files. Conversion runs on the PC and leaves the originals in place. Android has its own format options when you [save a download](android.md). Converting a file does not start a transfer or sync.
 
-Dans Bibliothèque, sélectionnez des titres et choisissez **Convertir un lot**. Depuis **Conversions**, le même bouton ouvre la sélection de médias. Une piste classée dans plusieurs playlists apparaît dans chacune et se compte une seule fois dans le lot. La recherche accepte les mots du titre et des noms de ces playlists. Les filtres et la recherche conservent les cases déjà cochées. Au clavier, depuis la recherche, appuyez sur ↓ pour rejoindre les titres, puis sur Espace pour en sélectionner un. Les liens sans copie locale ne peuvent pas être convertis.
+## Convert a batch from the library
 
-Ouvrez **Profils et taille cible**. Kava vérifie les pistes de chaque fichier avec FFprobe avant le lancement. Contrôlez les noms, les destinations, les tailles estimées et les éventuelles lignes exclues.
+1. In **Library**, select the items you want and choose **Convert a batch**. You can also start in **Conversions** and use the same button to open the media picker.
+2. Search by title or playlist name. Changing the search or filters keeps your selection. A track can appear in several playlists but counts once in the batch. From the search field, press ↓ to move to the results and Space to select an item. Each item needs a local file.
+3. Open **Profiles and target size**. Kava uses FFprobe to inspect each file. Choose a profile, then review filenames, destinations, size estimates and any items Kava will skip.
+4. Select **Convert**. The button shows how many output files Kava can create. If a source is unavailable, the other files can still proceed.
 
-- **Pour téléphone** produit une vidéo MP4 H.264 jusqu’à 720p ou un fichier audio M4A, avec une piste AAC lorsqu’il y a du son. La vidéo muette reste muette. La compatibilité dépend du lecteur de destination.
-- **Audio seul** extrait la piste audio par défaut en MP3 à 192 kb/s. La ligne d’une vidéo sans piste audio indique pourquoi elle sera ignorée.
-- **Personnaliser le profil** permet de définir le format, la hauteur maximale et le débit audio. Nommez et enregistrez jusqu’à 24 profils sur ce PC. Le mode de conversion individuelle reste disponible pour changer de conteneur ou choisir d’autres paramètres.
-
-Le bouton **Convertir** indique le nombre de sorties possibles. Les fichiers compatibles avancent même si une autre source est indisponible. Un refus à la mise en file laisse la ligne concernée visible. Rétablissez l’accès et utilisez **Réessayer les échecs**. Après le lancement, ouvrez l’historique et utilisez **Réessayer** sur le seul titre en échec. Si la source venait d’un dépôt externe, déposez de nouveau le fichier pour lui accorder l’accès.
-
-La file transcode un fichier à la fois et conserve un historique. Vous pouvez annuler. La pause et la reprise d’un encodage interrompu ne sont pas disponibles. Les lots créent des copies. En cas de collision de noms, Kava ajoute un numéro au nouveau fichier et conserve les originaux et les sorties antérieures.
-
-## Viser une taille maximale
-
-Cochez **Taille maximale par fichier** puis indiquez une valeur de 0,1 à 100 000 Mo. Par exemple, 100 Mo correspondent à 100 000 000 octets **par fichier**. L’estimation s’appuie sur la durée et les débits. Kava prévoit une marge de 6 % et 64 Kio pour le conteneur et les métadonnées, ainsi qu’une demi-seconde pour l’arrondi de la durée. Une cible plus petite réduit le débit ou la définition. Certains enregistrements longs nécessitent d’augmenter la taille demandée. Sans durée connue, retirez la limite.
-
-Quand une cible est fixée, FFmpeg encode la vidéo en [deux passes](https://ffmpeg.org/ffmpeg.html). La taille reste indicative, en particulier si le média contient une grande pochette, des sous-titres ou d’autres métadonnées. Kava mesure le fichier terminé. Un dépassement déclenche une alerte et reste indiqué dans l’historique. Avant de partager une copie reconnue depuis Kava, vérifiez la taille réelle dans le récapitulatif. Le téléphone ne reçoit aucun paramètre de conversion.
-
-## Déposer depuis l’Explorateur
-
-Utilisez la fenêtre principale de Kava avec WebView2 à jour. Fermez les boîtes de dialogue. Déposez les fichiers ou un dossier sur la fenêtre. Un dossier, les fichiers déjà connus, les doublons et les éléments ignorés sont signalés séparément. Décochez les titres à écarter puis choisissez l’action.
-
-| Action | Effet |
+| Profile | Output |
 | --- | --- |
-| **Lire sans importer** | Remplace la file de lecture par la sélection temporaire. Les médias restent à leur emplacement. Le glisser interne et Alt + ↑ ou Alt + ↓ continuent de déplacer un titre à venir. |
-| **Ajouter à la bibliothèque** | Copie les nouveaux fichiers dans les dossiers audio et vidéo configurés sur le PC. Vérifiez le poids et les chemins avant de confirmer. Kava contrôle l’espace disponible puis la copie. |
-| **Convertir** | Ouvre la préparation du lot. Seules les copies demandées rejoignent les dossiers de Kava. |
-| **Annuler** | Ferme l’aperçu sans importer de fichier ni lancer de tâche. |
+| **For phone** | H.264 video in an MP4 file up to 720p, or an M4A file for audio. Kava uses AAC when sound is present and leaves silent video silent. Check that the receiving player supports the format. |
+| **Audio only** | An MP3 of the default audio track at up to 192 kb/s. Kava explains why it skips a video with no audio track. |
+| **Customize profile** | Choose the format, maximum height and audio bitrate. Name and save up to 24 profiles on this PC. |
 
-Un dépôt se limite à 200 entrées initiales et 200 médias candidats, à huit niveaux de profondeur et à 5 000 entrées parcourues. Scindez un grand dossier si Kava indique une sélection tronquée. Les chemins réseau ou virtuels, les renvois vers d’autres dossiers, les fichiers à récupérer depuis le nuage, les playlists et les fichiers dont les pistes ne sont pas reconnues sont exclus.
+Batch profiles use the default audio track with up to two channels. To change the container or select other tracks and settings, open **Convert media** for a single file.
 
-L’application conserve le glisser HTML de la file. Pour les dépôts, elle s’appuie sur les [objets fournis par WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2webmessagereceivedeventargs2) et leurs [chemins de fichiers](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2file). Le dialogue ne peut autoriser que des identifiants de la sélection vérifiée. Aucun chemin tapé ni dossier entier ne devient une autorisation de lecture. Un aperçu ou une préparation de lot en attente expire après 20 minutes. La lecture garde les sources nécessaires à la file. Une conversion lancée garde son fichier ouvert jusqu’à la fin de la tâche. Comme pour les autres titres, WebView2 peut lire le chemin exact d’un média ouvert jusqu’à la fermeture de l’application.
+### Retry or cancel a conversion
 
-## Vérifier localement
+If Kava cannot queue an item, its row stays visible. Restore access and select **Retry failed**. If a queued job fails, open the conversion history and select **Retry** on that item. Drop a file from Explorer again if Kava needs fresh access.
 
-Ces parcours concernent l’outil de conversion Windows. Android utilise ses propres options d’enregistrement à l’étape du transfert. Aucune synchronisation n’est déclenchée par la conversion.
+The queue processes one file at a time and keeps a history. You can cancel a job, but you can’t pause and resume an encode. A canceled job must start over. Batch conversion creates new copies and adds a number to a filename when needed to protect originals and earlier outputs.
 
-Depuis le dépôt sur Windows, préparez les outils indiqués dans [AGENTS.md](../AGENTS.md), puis exécutez les commandes suivantes. Les essais WebView2 utilisent exclusivement un exécutable de débogage récent, une base isolée et des médias de synthèse. Ils simulent le dépôt via Chromium et ne déplacent aucun fichier personnel.
+## Set a target size
+
+Select **Maximum size per file** and enter a value from 0.1 to 100,000 MB. A target of 100 MB gives each file a budget of 100,000,000 bytes.
+
+Kava uses duration and bitrates to estimate size. It reserves 6% plus 64 KiB for the container and metadata and allows half a second for duration rounding. A smaller target can reduce bitrate or resolution. For long recordings, increase the target if Kava cannot find a suitable bitrate. If the duration is unknown, remove the limit.
+
+When you set a target, FFmpeg encodes video in [two passes](https://ffmpeg.org/ffmpeg.html). The final size can exceed the estimate, especially with large cover images, subtitles or other metadata. Kava measures the completed file and flags any overrun in the summary and history. Check the actual size before sharing. Conversion settings stay on the PC. If you want a copy on your phone, [send the finished file](devices.md#send-a-selection).
+
+## Drop files from Explorer
+
+Use the main Kava window with an up-to-date WebView2 runtime. Close any dialogs, then drag files or a folder onto the window. Review the folders, files already in your library, duplicates and skipped items. Clear any items you want to exclude, then choose an action.
+
+| Action | What happens |
+| --- | --- |
+| **Play without importing** | The temporary selection replaces the playback queue. Files stay in place. Drag a handle or use Alt + ↑ or Alt + ↓ to reorder upcoming items. |
+| **Add to library** | Kava copies new files to the configured audio and video folders. Check the size and paths before confirming. Kava checks available space and verifies the copies. |
+| **Convert** | The batch editor opens. Only the output files you request go into Kava’s folders. |
+| **Cancel** | The preview closes without importing files or starting a job. |
+
+A drop can contain up to 200 initial entries. Kava scans up to eight folder levels and 5,000 entries for up to 200 candidate media files. If the preview is incomplete, split the folder into smaller groups. Kava skips network and virtual paths, redirected folders, cloud files that need to be retrieved, playlists and files without recognized tracks.
+
+### How file access works
+
+The queue still supports HTML drag and drop. For files from Explorer, Kava uses [objects from WebView2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2webmessagereceivedeventargs2) and their [file paths](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2file). The dialog can authorize only the IDs of checked items in the reviewed selection. Typing a path or dropping a folder grants no general access to that folder.
+
+A pending preview or batch expires after 20 minutes. Playback keeps the sources the queue needs. A running conversion holds its source file open until the job finishes. As with other opened media, WebView2 can read the specific media path until Kava closes.
+
+## Verify locally
+
+Follow the [Windows setup instructions](windows-packaging.md#prepare-the-tools). Run these commands from the repository root in PowerShell. The WebView2 tests require a current debug executable and use an isolated database and synthetic media. They simulate a drop through Chromium and leave personal files untouched.
 
 ```powershell
 node --test scripts/conversion-batch.test.mjs scripts/conversion-drop.test.mjs

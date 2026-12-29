@@ -1,4 +1,4 @@
-service,domaine,fichier,origine,ressource,sha256
+service,domain,filename,source,resource,sha256
 10 Play,10.com.au,10.com.au.jpg,https://apps.apple.com/au/app/10/id409289742,https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/b6/d4/77/b6d477a1-232d-d9bc-7a72-ba3d8d37dcf8/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/60x60bb.jpg,fab5c4ff4e6d062a01684f80171cd9d65aa5e95baf7065344fce2bef2f630432
 Netease,163.com,163.com.ico,https://music.163.com/favicon.ico,https://music.163.com/favicon.ico,90d4c1e2dcc6f2728a2627a6a625879e8305821bf1bb297a1041e6ccca0d13b1
 17LIVE,17.live,17.live.jpg,https://apps.apple.com/us/app/17live-live-streaming-chat/id988259048,https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/13/2a/7c/132a7ca1-3ea3-554c-680c-fc86a940ed94/AppIcon-0-0-1x_U007ephone-0-1-0-sRGB-85-220.png/60x60bb.jpg,27573eb787d15e2d7fbd2ec00c7bb17e214fb723e70faa5d3a04ffd5d73a1a6e

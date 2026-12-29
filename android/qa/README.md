@@ -1,25 +1,60 @@
-# Essais locaux du lecteur Android
+# Android playback and library tests
 
-Employer un émulateur jetable et une application debug. Les commandes supposent que la variable `ANDROID_SERIAL` désigne cet émulateur et que les deux APK debug de la même révision sont installés. Vérifier son nom avant toute écriture. La procédure générale se trouve dans le [guide Android](../../docs/android.md).
+Use disposable emulators and synthetic media for these checks. The tests write to the debug database, publish files through MediaStore and change playback state. Keep the test emulator separate from personal devices and any emulator in use for manual checks. Report emulator results separately from physical phone, TV or car tests.
 
-## Lecture et copies hors connexion
+For build prerequisites, smoke tests, signed in-place upgrades and optional network checks, see the [Android guide](../../docs/android.md#test-on-an-emulator). Kava's Android interface is in French. Control names in this guide are English translations.
 
-Depuis la racine du dépôt, lancer `node android/qa/playback-fixture.mjs` dans un terminal. Le script génère une mire de dix secondes avec une piste AAC silencieuse, puis ses variantes HLS et DASH et une édition de huit secondes pour les essais de changement de source. Il utilise FFmpeg pour Windows fourni par le projet, ou l’exécutable indiqué dans `KAVA_FFMPEG`. Il sert uniquement ces fichiers temporaires sur l’adresse de boucle locale. L’option `--check` vérifie une lecture partielle, arrête le serveur et efface les fichiers temporaires.
+## Prepare a test emulator
 
-Dans un deuxième terminal PowerShell, remplacer le numéro de port et le chemin par les valeurs affichées.
+Run commands from the repository root in PowerShell 7 with `ANDROID_HOME` configured and `adb` on your path. Set `ANDROID_SERIAL` to the dedicated emulator's serial. Replace the placeholder with the exact name of the test profile you created. Keep this PowerShell session open for subsequent steps. If you change profiles, repeat the checks before writing anything.
 
 ```powershell
 $serial = $env:ANDROID_SERIAL
-if (-not $serial -or $serial -notmatch '^emulator-\d+$') { throw "Émulateur de test requis" }
-adb -s $serial emu avd name
-$port = 12345
-$video = '<chemin fourni pour video.mp4>'
+$avdName = '<exact disposable AVD name>'
+function Assert-KavaTestEmulator {
+    if ($serial -notmatch '^emulator-\d+$') { throw 'A dedicated emulator is required' }
+    if ((adb -s $serial shell getprop ro.kernel.qemu) -ne '1') { throw 'Expected a virtual device' }
+    if ((adb -s $serial emu avd name | Select-Object -First 1) -cne $avdName) { throw 'Wrong test profile' }
+}
+Assert-KavaTestEmulator
+$pkg = 'com.kava.mobile.debug'
 $tests = 'com.kava.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner'
-$folder = '/sdcard/Android/data/com.kava.mobile.debug/files'
+$folder = "/sdcard/Android/data/$pkg/files"
+```
+
+Install the debug app and its instrumentation APK from the same revision. Skip this step if both are already installed on the chosen emulator. The [automotive test](#automotive-catalog) uses a separate build.
+
+```powershell
+.\android\gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest
+if ($LASTEXITCODE) { throw 'Debug build failed' }
+Assert-KavaTestEmulator
+$apk = 'android/app/build/outputs/apk'
+adb -s $serial install -r "$apk/debug/app-debug.apk"
+if ($LASTEXITCODE) { throw 'Debug app installation failed' }
+adb -s $serial install -r "$apk/androidTest/debug/app-debug-androidTest.apk"
+if ($LASTEXITCODE) { throw 'Test APK installation failed' }
+```
+
+For each instrumentation command, review the runner's output for failures and skipped assumptions. A successful ADB call alone does not establish that the intended case ran.
+
+## Playback and offline copies
+
+In a separate terminal, run `node android/qa/playback-fixture.mjs`. The script generates a ten-second test pattern with silent AAC, HLS and DASH variants and an eight-second edit for source replacement. It uses the project's Windows FFmpeg or the executable specified by `KAVA_FFMPEG`. The server exposes only those temporary files over loopback.
+
+For a quick server check without an emulator, run `node android/qa/playback-fixture.mjs --check`. It requests the first 16 bytes, checks for HTTP 206, stops the server and removes the temporary files. Run again without `--check` to keep the server available during instrumentation.
+
+In the prepared PowerShell session, replace the example port and path with the values printed by the running server.
+
+```powershell
+Assert-KavaTestEmulator
+$port = 12345
+$video = '<printed path to video.mp4>'
 adb -s $serial shell mkdir -p $folder
+if ($LASTEXITCODE) { throw 'Cannot create fixture folder' }
 adb -s $serial push $video "$folder/window-fixture.mp4"
+if ($LASTEXITCODE) { throw 'Cannot copy video fixture' }
 adb -s $serial reverse --no-rebind "tcp:$port" "tcp:$port"
-if ($LASTEXITCODE) { throw "Port non redirigé" }
+if ($LASTEXITCODE) { throw 'Cannot forward the fixture port' }
 try {
     adb -s $serial shell am instrument -w -e kavaAdaptiveHost "http://127.0.0.1:$port" -e kavaWindow yes -e kavaPlayback yes -e kavaLevels yes $tests
 } finally {
@@ -27,112 +62,161 @@ try {
 }
 ```
 
-Arrêter le premier terminal avec Ctrl+C. Tous les liens de test utilisent l’hôte local. Les fiches de la bibliothèque prennent une identité fictive sous `example.org`, jamais contactée. Le test injecte le plan résolu depuis la mire locale. Il vérifie le décodage d’images et d’échantillons audio, le saut, la publication MediaStore, la reprise locale et le retrait de la copie. Le son est coupé sur le décodeur d’essai. Les deux références de niveau mesurées par FFmpeg restent en pause.
+Stop the fixture server with **Ctrl+C**. The copy of `window-fixture.mp4` on the emulator is needed for the next section. The playback tests inject a plan resolved from the local test pattern. Library entries use fictitious `example.org` identities and never contact that domain.
 
-## File mixte et gestes
+Check frame and audio sample decoding, seeking, MediaStore publication, local resumption and removal of the offline copy. Replacing an attached source must invalidate its previous playback cache. The test decoder is muted and the two FFmpeg level references stay paused.
 
-Le scénario suivant crée trois fiches et une playlist persistantes dans le profil de test. Réserve-le à un émulateur jetable, distinct d’une bibliothèque personnelle ou d’une recette qui exige une base vide. Installe les deux APK de débogage, confirme le nom de cet émulateur et copie la mire `window-fixture.mp4` comme ci-dessus.
+## Mixed queue and gestures
+
+These tests leave three entries and a playlist in the debug profile. Use a dedicated profile separate from tests that require an empty database. Confirm the profile and copy `window-fixture.mp4` as described above. The marker below opts this disposable profile into the synthetic tests.
 
 ```powershell
-$serial = $env:ANDROID_SERIAL
-if (-not $serial -or $serial -notmatch '^emulator-\d+$') { throw "Émulateur de test requis" }
-$nom = '<nom exact du profil de test créé pour cette recette>'
-if ((adb -s $serial emu avd name | Select-Object -First 1) -ne $nom) { throw "Profil différent" }
-$tests = 'com.kava.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner'
-adb -s $serial shell run-as com.kava.mobile.debug mkdir -p files
-adb -s $serial shell run-as com.kava.mobile.debug touch files/.kava-mobile-synthetic
+Assert-KavaTestEmulator
+adb -s $serial shell run-as $pkg mkdir -p files
+adb -s $serial shell run-as $pkg touch files/.kava-mobile-synthetic
+if ($LASTEXITCODE) { throw 'Could not mark the disposable profile' }
 adb -s $serial shell am instrument -w -e class com.kava.mobile.MixedQueueDeviceTest -e kavaMixedQueue yes $tests
 adb -s $serial shell am instrument -w -e class com.kava.mobile.PlayerGestureTest -e kavaGestures yes $tests
+adb -s $serial shell am instrument -w -e class 'com.kava.mobile.PlaybackDeviceTest#cleaningStorageKeepsImportedOriginalAndPausedFragments' -e kavaPlayback yes -e kavaStorage yes $tests
 ```
 
-La file audio, vidéo, audio est déplacée en pause, restaurée depuis sa sauvegarde puis vidée. La position tolère un écart de 30 ms. Une fois le lecteur vidé, « Repartir du début » et « Marquer terminé » remettent à zéro la position enregistrée dans la dernière session, uniquement si elle concerne ce titre. La file et le mode de lecture restent intacts. Un autre essai remplace un enregistrement de 24 secondes par un fichier de 36 secondes, conserve le titre et sa position dans le lecteur et vérifie la nouvelle durée. Les actions d’accessibilité testent le réordonnancement, le verrouillage, la rotation et les gestes activés puis désactivés. L’essai `-e kavaPlayback yes -e kavaStorage yes` vérifie sur ce même profil que le nettoyage laisse intacts l’original et un transfert interrompu.
+Check the following outcomes.
 
-Le test `node --test scripts/windows-transcript.test.mjs` compare l’asset VTT livré dans l’APK de test à l’export réel du lecteur Windows. L’essai Android `PlaybackDeviceTest` relit cet asset et vérifie temps, langue, caractères spéciaux et recherche après indexation.
+- The paused audio → video → audio queue can be reordered, restored from the saved session and emptied. Playback position stays within 30 ms of the original.
+- After clearing the player, **Start over** and **Mark finished** reset the saved position only if the last session concerns that item. The queue and playback mode remain intact.
+- Replacing a 24-second recording with a 36-second file preserves the title and paused position while updating the duration.
+- Accessibility actions reorder items. Check locking, rotation and gestures with the controls enabled, then disabled.
+- Storage cleanup leaves the imported original and the interrupted transfer's fragments intact.
 
-## Publication modifiée et original importé
+Run `node --test scripts/windows-transcript.test.mjs` to compare the VTT asset bundled in the test APK with the Windows player's actual export. Android's `PlaybackDeviceTest` reads the asset and checks timestamps, language, special characters and search after indexing.
 
-Sur le même profil jetable, `EngineDeviceTest#movedEpisodeCannotReplaceTheRequestedOneAtItsOldIndex` démarre un podcast avec deux enregistrements sur l’adresse de boucle locale. Les signaux audio sont identiques. Seul l’identifiant permet de distinguer les épisodes. Kava doit refuser l’analyse et le téléchargement de B à une position maintenant occupée par A. Les deux opérations doivent réussir à la nouvelle position de B. `MixedQueueDeviceTest` vérifie également que réparer un lien après cet échec conserve le titre choisi, la pochette, la position, le favori et la playlist, puis retire uniquement le fragment obsolète.
+## Changed sources and imported originals
 
-Le test `Html5DeviceTest` utilise le même MP4 silencieux et le même marqueur de profil que l’essai de file mixte. Il propose deux lecteurs sur une page locale, change leurs adresses temporaires et inverse leur ordre en gardant les mêmes numéros. Le second MP4 porte un bloc `free` pour rendre les octets distincts. Les contrôles portent sur l’URL utilisée en mémoire, l’égalité exacte de la copie, les requêtes émises et le refus des sélections ambiguës, périmées ou disparues. Une réponse HTTP 403 du serveur de fichiers ne doit provoquer aucune réouverture automatique de la page.
+### Reordered players and podcast episodes
+
+Use the same disposable profile, marker and silent MP4 as for the mixed queue. `Html5DeviceTest` serves two players on a local page. It changes their temporary URLs and reverses their order while keeping the same player numbers. A `free` box makes the second MP4 byte-distinct.
 
 ```powershell
-if ((adb -s $serial emu avd name | Select-Object -First 1) -ne $nom) { throw "Profil différent" }
+Assert-KavaTestEmulator
 adb -s $serial shell am instrument -w -e class com.kava.mobile.Html5DeviceTest -e kavaMixedQueue yes $tests
+adb -s $serial shell am instrument -w -e class 'com.kava.mobile.EngineDeviceTest#movedEpisodeCannotReplaceTheRequestedOneAtItsOldIndex' $tests
 ```
 
-Les [cas de normalisation communs](../../shared/kava-html5.fixture.json) contiennent des adresses fictives. `Html5SelectionTest` vérifie les mêmes identifiants que Windows, y compris plusieurs formats et un manifeste, puis une permutation au-delà de la page d’aperçu. `HybridLibraryTest` contrôle l’ordre manuel après réparation, les références de sauvegarde, le refus des pages temporaires et le retour ultérieur de la source remplacée.
+The HTML5 checks cover the in-memory address, the exact downloaded bytes and the requests sent. Kava must reject ambiguous, stale and missing selections. An HTTP 403 from the file server must not trigger an automatic page reload.
 
-Pour vérifier les fichiers, autorise uniquement les deux dossiers synthétiques `Music/Kava` et `Movies/Kava` avec **Retrouver mes médias**. Dans le répertoire privé `cache/` de l’application debug, prépare une mire vidéo MP4 et un enregistrement MP3 de test, entre 1 000 et 5 000 000 octets chacun, nommés `recovery-fixture.mp4` et `recovery-fixture.mp3`. Exécute ensuite les commandes suivantes en conservant les variables et le contrôle de profil de la section précédente.
+The podcast case serves two episodes with identical audio over loopback. Only the episode IDs distinguish them. After A takes B's old position, Kava must refuse to analyze or download B at that position. Both actions must succeed at B's new position. Expect `OK (1 test)` for the podcast command. `MixedQueueDeviceTest` also checks that repairing a failed link preserves the custom title, artwork, position, favorite and playlist, removing only the obsolete fragment.
+
+The [shared normalization cases](../../shared/kava-html5.fixture.json) use fictitious addresses. `Html5SelectionTest` checks that Windows and Android derive the same identifiers for multiple formats and a manifest, then tests reordering beyond the preview page. `HybridLibraryTest` checks manual order after repair, backup references, rejection of temporary pages and the later return of a replaced source.
+
+### Folder recovery
+
+On this test profile, grant access only to the synthetic `Music/Kava` and `Movies/Kava` folders through **Find my media**. In the debug app's private `cache/` directory, provide a synthetic video named `recovery-fixture.mp4` and audio named `recovery-fixture.mp3`. Each file must be between 1,000 and 5,000,000 bytes.
 
 ```powershell
-if ((adb -s $serial emu avd name | Select-Object -First 1) -ne $nom) { throw "Profil différent" }
-adb -s $serial shell am instrument -w -e class 'com.kava.mobile.EngineDeviceTest#movedEpisodeCannotReplaceTheRequestedOneAtItsOldIndex' $tests
+Assert-KavaTestEmulator
 adb -s $serial shell am instrument -w -e class 'com.kava.mobile.LibraryDeviceTest#restoringBothFoldersKeepsEachPhysicalDownloadOnlyOnce' -e kavaRecovery yes $tests
 ```
 
-Le second essai publie deux fichiers synthétiques, retire leurs références de la base de test puis les retrouve par le sélecteur de dossiers. Il contrôle le dédoublonnage, l’empreinte et les liens de playlist avant et après déplacement. Une fiche reliée à un original importé doit refuser le retrait de copie, même si un lien est enregistré. Les deux commandes doivent afficher `OK (1 test)`.
+Expect `OK (1 test)`. The test publishes two synthetic files, removes their database references and recovers them through the authorized folders. It checks deduplication, file fingerprints and playlist membership before and after moving the files. An entry relinked to an imported original must reject removal of its local copy even when it also has a saved link.
 
-## Contrôles séparés
+## Additional checks
 
-- `-e kavaScale yes` active `LibraryScaleDeviceTest`. Les sorties `KAVA_SCALE` donnent les temps en microsecondes pour 5 000 et 25 000 fiches. Un premier passage précède trois répétitions dont la médiane est affichée. Les données sont générées en mémoire. Le test couvre le filtrage, le tri A–Z, la sélection, la recherche de playlist, le retour au titre et le décodeur Media3. Il ne mesure pas la fréquence d’affichage.
-- `-e kavaPortable yes` active `PortableDeviceTest`. Placer dans les fichiers externes du paquet debug le fichier `portable-windows.zip` de l’essai croisé, deux playlists Portable A et Portable B partageant un seul WAV de trois secondes intitulé Silence. Le test Android exporte son propre fichier `portable-android.zip` dans ce même répertoire.
-- `-e kavaPortableParts yes` active `PortableDeviceTest#volumesWindowsRoundTrip`. Le test refuse le dernier volume altéré avant toute écriture, importe deux fois les mêmes listes puis prépare les volumes Android pour leur relecture sur le PC. La procédure ci-dessous prépare les données.
-- `AccessibleControlsTest` vérifie dans l’arbre d’accessibilité Android les noms, états, actions et champs désactivés de trois interrupteurs. `QueueHandoffDeviceTest` vérifie avec une session Media3 locale l’ordre des prochains titres en lecture aléatoire. Lancer ces deux tests avec `adb -s $serial shell am instrument -w -e class 'com.kava.mobile.AccessibleControlsTest,com.kava.mobile.QueueHandoffDeviceTest' $tests` et vérifier `OK (2 tests)`.
-- Pour tester le QR de l’APK signé et les transferts via le panneau Chromium, consulter [les essais entre appareils](../../docs/appareils.md). Pour les commandes à distance sans téléviseur, consulter [le guide Cast](../../docs/cast.md).
-- `CarLibraryDeviceTest` contrôle les deux connexions au service Kava, celle de Media3 et celle du navigateur multimédia système. La seconde commence avec l’identité provisoire du service. L’accès au catalogue dépend ensuite de l’identité réelle du demandeur.
-- Les mesures `KAVA_AUDIO` comprennent l’écart de niveau calculé à partir du signal et du gain Media3, le nombre de remises en mémoire tampon à la jonction, la mémoire proportionnelle du processus et le compteur de charge. La batterie émulée ne donne aucune estimation de l’autonomie d’un téléphone.
-
-### Contrôle des archives fractionnées
-
-Le test utilise des volumes de 521 octets pour exercer les coupures au milieu d’une entrée ZIP sans nécessiter plusieurs gigaoctets. Utiliser PowerShell 7.4 ou plus récent pour le transfert binaire, depuis la racine du dépôt avec Rust, les outils Windows de Kava et un émulateur de test neuf. Les deux APK de débogage doivent être installés. Les fichiers restent dans le profil jetable et le répertoire de vérification local.
+- **Scale.** Run `LibraryScaleDeviceTest` with `-e kavaScale yes`. The `KAVA_SCALE` output records microseconds for 5,000 and 25,000 in-memory entries. One warm-up precedes three measured runs. The reported median covers filtering, A–Z sorting, selection, playlist search, return to a track and the Media3 decoder. These measurements do not include frame rate.
+- **Accessibility and shuffle.** `AccessibleControlsTest` checks names, states, actions and disabled fields for three switches in the Android accessibility tree. `QueueHandoffDeviceTest` verifies upcoming shuffled items through a local Media3 session. The command below should report `OK (2 tests)`.
+- **Device pairing and TV controls.** See the [device tests](../../docs/devices.md#test-device-pairing) for signed APK QR pairing and transfers from the desktop Chrome panel. The [Cast guide](../../docs/cast.md) covers remote controls without a physical TV.
+- **Car browsing.** `CarLibraryDeviceTest` checks Media3 and Android's system media browser connections to Kava's service. The latter initially uses the service's provisional identity. Catalog access then depends on the actual caller's identity.
+- **Audio measurements.** `KAVA_AUDIO` reports the level difference calculated from the signal and Media3 gain, rebuffering at transitions, process proportional set size and battery charge counter. An emulator's battery readings cannot predict battery life on a phone.
 
 ```powershell
-$serial = $env:ANDROID_SERIAL
-if ($serial -notmatch '^emulator-\d+$' -or (adb -s $serial shell getprop ro.kernel.qemu) -ne '1') { throw 'Émulateur dédié requis' }
-adb -s $serial emu avd name
-$pkg = 'com.kava.mobile.debug'
-$tests = 'com.kava.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner'
-$case = 'com.kava.mobile.PortableDeviceTest#volumesWindowsRoundTrip'
-$root = Join-Path $PWD ('target/parts-qa-' + [guid]::NewGuid().ToString('N'))
-git check-ignore -q -- $root
-if ($LASTEXITCODE) { throw 'Sortie de test non ignorée' }
-$null = New-Item -ItemType Directory -Path $root
-$env:KAVA_PORTABLE_TEST_EXPORT = Join-Path $root 'portable-windows-parts'
-$env:KAVA_PORTABLE_TEST_IMPORT = Join-Path $root 'portable-android-parts'
-$env:KAVA_PORTABLE_TEST_FFPROBE = (Resolve-Path 'src-tauri/resources/bin/win-x64/ffprobe.exe').Path
-cargo test --locked --manifest-path src-tauri/Cargo.toml write_android_sample -- --ignored
-if ($LASTEXITCODE) { throw 'Export Windows en échec' }
-adb -s $serial shell run-as $pkg mkdir -p files
-adb -s $serial shell run-as $pkg test -e files/portable-windows-parts
-if (!$LASTEXITCODE) { throw 'Utiliser un profil neuf' }
-tar.exe -cf - -C $root portable-windows-parts | adb -s $serial shell -T run-as $pkg tar -xf - -C files
-if ($LASTEXITCODE) { throw 'Copie interrompue' }
-$result = adb -s $serial shell am instrument -w -e class $case -e kavaPortableParts yes $tests
-if (($result -join ' ') -notmatch 'OK \(1 test\)') { throw ($result -join ' ') }
-adb -s $serial pull "/sdcard/Android/data/$pkg/files/portable-android-parts" $env:KAVA_PORTABLE_TEST_IMPORT
-if ($LASTEXITCODE) { throw "Lecture de l’export Android en échec" }
-cargo test --locked --manifest-path src-tauri/Cargo.toml android_sample -- --ignored --skip write_android_sample
+Assert-KavaTestEmulator
+adb -s $serial shell am instrument -w -e class 'com.kava.mobile.AccessibleControlsTest,com.kava.mobile.QueueHandoffDeviceTest' $tests
 ```
 
-L’essai Rust facultatif `real_zip64_preview_and_one_gib_volumes` utilise de vrais volumes de 1 Gio. Définir `KAVA_PORTABLE_LARGE_DIR` avec un répertoire temporaire local acceptant les fichiers creux et disposant de plus de 10 Gio libres.
+## Portable archive round trips
 
-## Catalogue automobile
+Use a fresh disposable profile for each format. Repeat [emulator setup](#prepare-a-test-emulator) with both debug APKs installed. Run PowerShell 7.4 or later for binary piping, with Rust and [Kava's Windows tools](../../docs/windows-packaging.md#prepare-the-tools) installed. The samples stay in the emulator and an ignored local test directory.
 
-L’APK Android habituel déclare Android Auto pour la projection depuis un téléphone. Le banc ci-dessous utilise un [émulateur Android Automotive OS](https://developer.android.com/training/cars/testing/emulator). Il teste le même service et la même médiathèque dans le lecteur système du véhicule. Le [manifeste de test](automotive/AndroidManifest.xml) remplace la déclaration de projection par celle du [lecteur embarqué](https://developer.android.com/training/cars/media/automotive-os) et retire le lanceur du téléphone. Ce manifeste et les données de test restent hors de l’APK de diffusion.
+Both tests use **Portable A** and **Portable B**, two playlists sharing a single three-second WAV titled **Silence**. The Windows exporter generates the input and Rust checks the Android export. The split test uses 521-byte parts to exercise boundaries inside ZIP entries without allocating gigabytes.
 
-Utiliser un profil neuf nommé `KavaAutoQA50`, avec l’image Android Automotive API 35 extension 15 x86-64 et le lecteur `com.android.car.media`. Terminer l’initialisation du profil conducteur. Sélectionner le numéro de série de cet émulateur et l’indiquer dans `ANDROID_SERIAL`. Sous PowerShell 7 depuis la racine, avec `ANDROID_HOME` configuré :
+### Prepare the Windows sample
+
+Set `$split` to `$true` for split volumes or `$false` for one ZIP. Use the same PowerShell session for the corresponding Android step and the final Windows check.
+
+```powershell
+Assert-KavaTestEmulator
+$split = $true
+$root = Join-Path $PWD ('target/parts-qa-' + [guid]::NewGuid().ToString('N'))
+git check-ignore -q -- $root
+if ($LASTEXITCODE) { throw 'Test output must be ignored by Git' }
+$null = New-Item -ItemType Directory -Path $root
+$suffix = if ($split) { '-parts' } else { '.zip' }
+$env:KAVA_PORTABLE_TEST_EXPORT = Join-Path $root "portable-windows$suffix"
+$env:KAVA_PORTABLE_TEST_IMPORT = Join-Path $root "portable-android$suffix"
+$env:KAVA_PORTABLE_TEST_FFPROBE = (Resolve-Path 'src-tauri/resources/bin/win-x64/ffprobe.exe').Path
+cargo test --locked --manifest-path src-tauri/Cargo.toml write_android_sample -- --ignored
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath $env:KAVA_PORTABLE_TEST_EXPORT)) { throw 'Windows export failed' }
+```
+
+### Import on Android and check the return trip
+
+With `-e kavaPortableParts yes`, `PortableDeviceTest#volumesWindowsRoundTrip` must reject a corrupted final volume before writing to the library. It imports the playlists twice and creates a new set of volumes. With `-e kavaPortable yes`, the single-ZIP cases read `portable-windows.zip` from the debug package's external files directory and write `portable-android.zip` there. Repeated imports must preserve one file shared by both playlists.
+
+```powershell
+Assert-KavaTestEmulator
+adb -s $serial shell mkdir -p $folder
+if ($LASTEXITCODE) { throw 'Cannot create the external files directory' }
+if ($split) {
+    $case = 'com.kava.mobile.PortableDeviceTest#volumesWindowsRoundTrip'
+    adb -s $serial shell run-as $pkg mkdir -p files
+    if ($LASTEXITCODE) { throw 'Cannot create the private files directory' }
+    adb -s $serial shell run-as $pkg test -e files/portable-windows-parts
+    if (!$LASTEXITCODE) { throw 'Use a fresh profile for this test' }
+    tar.exe -cf - -C $root portable-windows-parts | adb -s $serial shell -T run-as $pkg tar -xf - -C files
+    if ($LASTEXITCODE) { throw 'Volume transfer failed' }
+    $result = adb -s $serial shell am instrument -w -e class $case -e kavaPortableParts yes $tests
+    $expected = 'OK \(1 test\)'
+} else {
+    adb -s $serial push $env:KAVA_PORTABLE_TEST_EXPORT "$folder/portable-windows.zip"
+    if ($LASTEXITCODE) { throw 'ZIP transfer failed' }
+    $case = 'com.kava.mobile.PortableDeviceTest#exportTwoListsUsingOneSilentWav,com.kava.mobile.PortableDeviceTest#importWindowsArchiveTwiceKeepsOneFileInBothLists'
+    $result = adb -s $serial shell am instrument -w -e class $case -e kavaPortable yes $tests
+    $expected = 'OK \(2 tests\)'
+}
+if ($LASTEXITCODE -or ($result -join ' ') -notmatch $expected -or $result -match 'AssumptionViolated') {
+    throw ($result -join ' ')
+}
+adb -s $serial pull "$folder/portable-android$suffix" $env:KAVA_PORTABLE_TEST_IMPORT
+if ($LASTEXITCODE) { throw 'Cannot retrieve the Android export' }
+cargo test --locked --manifest-path src-tauri/Cargo.toml android_sample -- --ignored --skip write_android_sample
+if ($LASTEXITCODE) { throw 'Windows could not verify the Android sample' }
+```
+
+The optional Rust test `real_zip64_preview_and_one_gib_volumes` uses actual 1 GiB volumes. Set `KAVA_PORTABLE_LARGE_DIR` to a temporary local directory on a file system that supports sparse files and has more than 10 GiB free.
+
+## Automotive catalog
+
+The regular APK declares Android Auto projection from a phone. This test uses an [Android Automotive OS emulator](https://developer.android.com/training/cars/testing/emulator) to exercise the same service and catalog inside the vehicle's system player. The [test manifest](automotive/AndroidManifest.xml) replaces the projection declaration with an [embedded media app declaration](https://developer.android.com/training/cars/media/automotive-os) and removes the phone launcher. The release APK excludes that manifest and the test data.
+
+Create a fresh `KavaAutoQA50` profile with the Android Automotive API 35 extension 15 x86-64 image and the `com.android.car.media` player. Finish driver profile setup. Set `ANDROID_SERIAL` to that emulator. Run the following in a fresh PowerShell 7 session from the repository root with `ANDROID_HOME` configured.
 
 ```powershell
 $serial = $env:ANDROID_SERIAL
 $avdName = 'KavaAutoQA50'
-if ($serial -notmatch '^emulator-\d+$' -or (adb -s $serial emu avd name | Select-Object -First 1) -cne $avdName) { throw 'Émulateur inattendu' }
+if ($serial -notmatch '^emulator-\d+$' -or (adb -s $serial emu avd name | Select-Object -First 1) -cne $avdName) { throw 'Unexpected emulator' }
+git check-ignore -q -- target/qa-automotive/build/
+if ($LASTEXITCODE) { throw 'Automotive output must be ignored by Git' }
 .\android\gradlew.bat -p android -I qa/automotive.gradle -PkavaAbis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
-if ($LASTEXITCODE) { throw 'Compilation interrompue' }
+if ($LASTEXITCODE) { throw 'Automotive build failed' }
 $apk = 'target/qa-automotive/build/outputs/apk'
 $driver = (adb -s $serial shell am get-current-user).Trim()
+if ($driver -notmatch '^\d+$') { throw 'Driver profile unavailable' }
 adb -s $serial install --user $driver -r -g "$apk/debug/app-debug.apk"
+if ($LASTEXITCODE) { throw 'App installation failed' }
 adb -s $serial install --user $driver -r -g "$apk/androidTest/debug/app-debug-androidTest.apk"
+if ($LASTEXITCODE) { throw 'Test APK installation failed' }
 .\android\qa\automotive.ps1 -Serial $serial -AvdName $avdName
 ```
 
-Le [script](automotive.ps1) laisse les données synthétiques dans le profil jetable. Il crée deux WAV silencieux, une référence vidéo et un lien, puis ouvre le [lecteur système](https://developer.android.com/reference/android/car/media/CarMediaIntents). Il vérifie les onglets, l’ordre et l’absence de vidéo ou de lien. La reprise part à 42 secondes. Le script teste ensuite la pause, le redémarrage depuis la playlist et les commandes Suivant et Précédent. Pour éprouver la projection Android Auto, utiliser séparément [l’unité de bord de développement](https://developer.android.com/training/cars/testing/dhu) avec un téléphone configuré ou un véhicule compatible à l’arrêt.
+The [automotive script](automotive.ps1) leaves the synthetic data in this disposable profile. It creates two silent WAV files, a video reference and a link, then opens the [system media player](https://developer.android.com/reference/android/car/media/CarMediaIntents). Check the tabs, item order and exclusion of video and links. Playback should resume at 42 seconds. The script checks pause, restarting from the playlist and Next and Previous controls.
+
+Test Android Auto projection separately with the [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu) and a configured phone or a compatible parked vehicle.

@@ -1,65 +1,82 @@
-# Diffuser avec Google Cast depuis Kava
+# Play media on a TV with Google Cast
 
-## Depuis Windows
+Kava 0.5.4 supports casting from Windows and Android. Use a compatible receiver on a trusted private network. Local media and subtitle streams to the TV use **unencrypted HTTP**. Avoid public and guest networks.
 
-1. Connecte le PC et la TV au même réseau privé de confiance. Ouvre dans la bibliothèque un fichier audio ou vidéo terminé, par exemple un MP3 ou un MP4 avec vidéo H.264 et son AAC.
-2. Dans le lecteur, clique sur **Diffuser avec Google Cast**. Vérifie le Wi-Fi ou l’Ethernet proposé, puis clique sur **Choisir la TV dans Chrome**.
-3. Dans l’onglet ouvert par Kava, clique sur **Choisir le téléviseur** et sélectionne le récepteur. Annuler ce choix laisse la lecture du PC intacte. Une fois la TV choisie, Kava met le PC en pause avant de transmettre le fichier à la position courante.
-4. Garde l’onglet ouvert pour mettre en pause, reprendre ou changer de position. Choisis **Arrêter et revenir au PC** dans Chrome ou **Arrêter la diffusion** dans Kava. Le titre reste en pause sur le PC à la dernière position connue.
-
-Google Chrome doit être installé et avoir accès à Internet pour charger le [lecteur émetteur de Google Cast](https://developers.google.com/cast/docs/web_sender/integrate). L’extension Kava et le téléphone sont facultatifs. Cette commande concerne un seul fichier local compatible. Un lien seul, une copie en cours et les sous-titres externes du PC ne sont pas proposés. Le changement de titre met fin au partage.
-
-L’onglet de commande communique avec Kava sur le PC. La TV reçoit une adresse HTTP temporaire sur le réseau privé. Le [SDK Web de Google](https://developers.google.com/cast/docs/reference/web_sender/chrome.cast.Receiver) ne communique pas l’adresse IP du téléviseur. Kava limite donc la lecture au premier appareil du sous-réseau qui présente une requête de média valide pour cette adresse. À la fermeture de l’onglet ou si sa connexion est perdue, l’accès est coupé à l’arrêt de la séance ou à l’expiration de son délai de renouvellement.
-
-## Depuis Android
-
-Ouvre un titre audio ou vidéo, puis touche l’icône **Diffuser avec Google Cast** dans le lecteur. Sélectionne la TV affichée par son nom. Si la BRAVIA apparaît, choisis-la comme tout autre récepteur. Sa présence et les formats lisibles dépendent du modèle, du micrologiciel et du réseau.
-
-### Préparer la séance
-
-- Connecte le téléphone et le récepteur au même réseau Wi-Fi privé de confiance, avec les échanges entre appareils autorisés. Active Google Cast sur la TV et vérifie les services Google Play du téléphone.
-- Dans une file de plusieurs titres, **Continuer avec la file** autorise l’enchaînement. Décoche cette option pour t’arrêter à la fin du titre. L’ordre, les déplacements, le mode aléatoire et la répétition restent pilotés sur le téléphone.
-- Pour un fichier SRT ou VTT déjà actif dans le lecteur, coche **Inclure les sous-titres actifs** avant de choisir la TV. Kava envoie le texte recalé au format WebVTT. Le style d’affichage dépend du récepteur. Les pistes fournies par celui-ci se choisissent aussi dans le panneau Cast.
-- Le mode discret masque le titre et l’artiste envoyés à la TV. Il laisse le contenu visible et audible. Un récepteur qui lit un lien public en connaît l’adresse.
-
-### Lire une vidéo du PC directement sur la TV
-
-Par défaut, le téléphone reçoit le média du PC et le transmet à la TV. Pour qu’une vidéo aille directement du PC à la TV, il faut deux autorisations. Laisse le PC et le téléphone connectés au réseau de la TV pendant toute la séance.
-
-1. Dans Kava Windows, ouvre **Mes appareils → Accès**, partage les titres souhaités et active **Lecture depuis le PC**. Dans **Appareils**, choisis **Autoriser la TV** sur la fiche du téléphone associé. Cette autorisation dure jusqu’à sa révocation ou jusqu’à la modification ou l’arrêt du partage.
-2. Sur le téléphone, ouvre **Mes appareils → Mon PC**, sélectionne une vidéo partagée et choisis **Lire depuis mon PC**. Dans le lecteur, ouvre **Diffuser avec Google Cast** et active **Du PC directement à la TV**. Ce choix concerne une vidéo terminée au format MP4, M4V ou WebM. Les envois ponctuels et les pistes audio utilisent le relais du téléphone.
-3. Si besoin, touche **Choisir un SRT ou VTT pour la TV** et sélectionne sur le téléphone un fichier en UTF-8. Le téléphone en garde uniquement le texte horodaté pour la séance. Tu peux le retirer avant de choisir la TV. Cette action ne crée aucune fiche dans la bibliothèque du téléphone.
-4. Vérifie le nom du récepteur, puis touche-le. Le panneau indique si la vidéo vient directement du PC ou passe par le téléphone.
-
-Le PC sert uniquement la vidéo choisie à l’adresse IPv4 de cette TV, sur le même réseau privé. Le téléphone garde la télécommande, la file et le service des sous-titres externes. L’enchaînement et la répétition du titre entier sont suspendus pour cet envoi. À la fin de la vidéo ou au changement de titre, la diffusion s’arrête. Pour diffuser une autre vidéo, choisis-la de nouveau.
-
-Si le direct est refusé au démarrage, **Passer par ce téléphone** permet de relayer cette seule vidéo. Le téléphone attend ton accord pendant environ 45 secondes. **Annuler** laisse le lecteur en pause. Si une diffusion déjà commencée est interrompue, aucun relais ne démarre automatiquement.
-
-**Couper l’accès TV** sur le PC révoque le direct pour ce téléphone. La lecture depuis le PC garde son autorisation distincte. Le téléphone renouvelle l’accès à la vidéo environ toutes les cinq secondes, y compris pendant une courte pause. Sans renouvellement, le PC coupe l’accès au bout de 16 secondes au plus après le dernier accord. Un arrêt normal demande la fermeture immédiate. Une suspension de la session Cast, une perte de Wi-Fi ou 15 minutes de pause interrompent aussi la diffusion.
-
-### Piloter et revenir au téléphone
-
-Le lecteur local se tait avant que Kava ne demande à la TV de prendre le relais. Le titre démarre à la position courante ou reste en pause. Utilise les commandes du lecteur, du mini-lecteur ou de la session multimédia Android. Le panneau Cast affiche la sortie et son volume si le récepteur le communique.
-
-**Revenir au téléphone** coupe le partage temporaire. Kava reprend sur le téléphone après confirmation de l’arrêt par la TV, en conservant la file et l’état de pause. **Arrêter la diffusion** laisse le lecteur en pause. Un arrêt volontaire ne déclenche aucune alerte de coupure. Si la connexion est réellement interrompue, le message apparaît une fois et ne revient plus au changement de titre. Après une interruption ou si la TV ne répond plus, vérifie le son sur la TV avant de relancer. Le récepteur peut encore disposer de données en mémoire tampon ou continuer à lire un lien public.
-
-## Sources et limites sur Android
-
-| Source | Ce que reçoit la TV |
+| Starting point | What you need |
 | --- | --- |
-| Fichier du téléphone | Une adresse HTTP locale éphémère pour le seul titre courant. Les fichiers doivent être lisibles avec accès direct aux octets. |
-| PC associé, relais ordinaire | Le téléphone relaie uniquement le média partagé. Il continue à contrôler la liaison protégée avec Kava Windows. |
-| PC associé, vidéo directe autorisée | Le PC ouvre un accès local temporaire à cette seule vidéo, limité au récepteur choisi. La TV peut lire des plages d’octets pour avancer ou reculer. |
-| Média en ligne | Une adresse HTTPS directe, publique et stable. Les manifestes HLS et DASH à la demande sont vérifiés avant transmission. Les pages web, les adresses de session, les pistes nécessitant un assemblage, le direct et les flux protégés ne sont pas proposés comme flux Cast directs. |
-| Sous-titres externes autorisés | Une seconde adresse locale limitée au texte du titre sélectionné. |
+| [Windows player](#cast-from-windows) | A completed local file and Google Chrome. The Kava extension and a phone are optional. |
+| [Android player](#cast-from-android) | A supported phone file, public stream or shared PC item. The phone controls playback. |
+| [Android as a remote for a PC video](#send-a-pc-video-directly-to-the-tv) | A paired PC, two Windows permissions and a compatible local video. |
 
-**Les liaisons locales vers la TV utilisent HTTP sans chiffrement.** La TV connaît l’adresse locale du téléphone ou du PC qui la sert. Chaque ressource a une adresse aléatoire temporaire et n’accepte que le récepteur choisi. La TV ne reçoit ni accès au catalogue, ni chemin de fichier, ni cookie, ni secret d’association. Une autre personne sur un réseau non fiable pourrait observer les données. Évite les réseaux publics ou invités.
+Android and the optional Kava Chrome extension display French in this release. The control names below are in English.
 
-Un échec de lecture peut venir du codec, du débit, du réseau, des règles d’accès du site ou de la prise en charge des sous-titres. Essaie une copie locale en MP4 avec vidéo H.264 et audio AAC, ou un MP3. Les manifestes adaptatifs et les pistes texte imposent des règles CORS. [Formats pris en charge par Google Cast](https://developers.google.com/cast/docs/media) et [pistes multimédias et CORS](https://developers.google.com/cast/docs/android_sender/media_tracks).
+## Cast from Windows
 
-## Vérifications
+1. Connect the PC and TV to the same trusted private network. Open a completed audio or video file from the library. Try an MP3 or an MP4 with H.264 video and AAC audio.
+2. In the player, select **Play on TV with Google Cast**. Check the Wi-Fi or Ethernet network, then select **Choose a TV in Chrome**.
+3. In the new tab, select **Choose a TV** and pick the receiver. Canceling leaves PC playback unchanged. Once you select a TV, Kava confirms that the PC has paused before making the file available at the current position.
+4. Keep the tab open to pause, resume or seek. Select **Stop and return to PC** in Chrome or **Stop casting** in Kava. The PC stays paused at the last known position.
 
-Sur Windows, depuis la racine, préparer les outils comme dans le [guide de compilation](../README.md), puis lancer les tests du lecteur et du contrôleur. Le récepteur est simulé et les fichiers de test sont servis sur la boucle locale.
+Chrome needs Internet access to load the [Google Cast Web Sender](https://developers.google.com/cast/docs/web_sender/integrate). This mode shares one compatible local file at a time. Links without a local copy, unfinished transfers and external subtitles on the PC are unavailable. Switching items ends sharing.
+
+The control tab communicates locally with Kava. The TV receives a temporary HTTP URL on your private network. The [Google Web SDK](https://developers.google.com/cast/docs/reference/web_sender/chrome.cast.Receiver) does not provide the receiver’s IP address. Kava therefore restricts playback to the first device on that subnet to make a valid media request for the URL. If the tab closes or loses its connection, access ends when the session stops or its renewal period expires.
+
+## Cast from Android
+
+Connect the phone and receiver to the same trusted private Wi-Fi network with communication between devices enabled. Turn on Google Cast on the TV and check Google Play services on the phone. Open a track or video and tap **Google Cast** in the player.
+
+Before selecting the TV, review these choices.
+
+- **Continue with queue** enables the next item. Clear it to stop at the end of the current item. Manage order, moves, shuffle and repeat on the phone.
+- **Include active subtitles** sends the current SRT or VTT as WebVTT with the timing offset applied. The receiver controls subtitle styling. You can also choose tracks supplied by the receiver in the Cast panel.
+- **Discreet mode** hides the title and artist sent to the TV. Viewers can still see and hear the content. If the TV plays a public link, it receives that URL.
+
+Tap the receiver by name. A BRAVIA TV appears like any other compatible receiver. Discovery and playback support depend on its model, firmware and network.
+
+### Send a PC video directly to the TV
+
+By default, the phone receives the PC media and relays it to the TV. To send a video directly, keep the PC, phone and TV on the same private IPv4 subnet throughout the session. [Pair the phone](devices.md#pair-your-phone) first.
+
+1. On Windows, open **My devices → Access**. Share the video or playlist, enable **Play from the PC** and save. Under **Devices**, select **Allow TV access** on the paired phone’s card and confirm. Changing, moving or stopping sharing resets TV permission.
+2. On Android, open **My PC**, select the shared video and choose **Play from my PC**. In the Cast panel, turn on **Directly from PC to TV**. This option covers one completed MP4, M4V or WebM video. One-time offers and audio tracks use the phone relay.
+3. For external subtitles, tap **Choose an SRT or VTT for the TV** and select a UTF-8 file on the phone. Kava keeps only the timed text for this session. Remove it before selecting the receiver if needed. This creates no library entry on the phone.
+4. Check the receiver name and tap it. The panel shows whether playback is direct or relayed.
+
+The PC serves only the selected video to the TV’s IPv4 address. The phone controls playback and the queue and serves external subtitles. Direct mode suspends automatic queue advancement and whole-item repeat. Casting stops at the end of the video or when you switch items. Select another video to start a new session.
+
+If direct playback cannot start, **Use this phone** offers to relay that video. You have about 45 seconds to approve. **Cancel** leaves the player paused. If an active session is interrupted, the phone never starts relaying automatically.
+
+Select **Revoke TV access** on Windows to end direct access for that phone. Its separate permission to play from the PC stays intact. During a session, the phone renews video access about every five seconds, including during short pauses. Without renewal the PC cuts off access within 16 seconds of the last grant. A normal stop requests immediate closure. A suspended Cast session, lost Wi-Fi or 15 minutes on pause also ends casting.
+
+### Control playback and return to the phone
+
+Kava silences local playback before asking the TV to take over. Playback starts at the current position or stays paused. Use the player, mini-player or Android media controls. The Cast panel shows the active output and its volume when the receiver reports it.
+
+**Return to phone** closes temporary sharing. Once the TV confirms it has stopped, Kava restores playback on the phone with the same queue and pause state. **Stop casting** leaves the phone paused. Stopping intentionally produces no disconnect alert. A lost connection triggers one message that does not recur when you change items.
+
+If interrupted or the TV stops responding, check the TV’s audio before restarting playback on the phone. The receiver may have buffered media or may still be playing a public link.
+
+### Android sources and limits
+
+| Source | What the TV receives |
+| --- | --- |
+| Phone file | A temporary local HTTP URL for the current item only. The file must support access by byte range. |
+| Paired PC through the phone | The phone relays only the shared item and maintains the protected connection to Kava on Windows. |
+| Authorized direct PC video | Temporary access to one video, restricted to the selected receiver. The TV can request byte ranges to seek. |
+| Online media | A stable, public, direct HTTPS URL. Kava checks on-demand HLS and DASH manifests before sending them. Direct casting excludes web pages, session URLs, separate tracks requiring assembly, live streams and protected content. |
+| Approved external subtitles | A second local URL for the selected item’s timed text only. |
+
+For sessions started on Android, each local resource has a temporary random URL restricted to the chosen receiver. The TV sees the serving phone’s or PC’s local address. It gets no library access, file paths, cookies or pairing secrets. Other users on an untrusted network could observe the unencrypted stream.
+
+If playback fails, check the codec, bitrate, network, site permissions and subtitle support. Try a local H.264/AAC MP4 or an MP3. Adaptive manifests and text tracks must also meet cross-origin resource sharing (CORS) requirements. See [Google Cast media support](https://developers.google.com/cast/docs/media) and [media tracks and CORS](https://developers.google.com/cast/docs/android_sender/media_tracks).
+
+## Test from a source checkout
+
+These commands are for contributors. Run them from the repository root. The simulations below do not verify TV discovery, receiver behavior or playback on a physical TV.
+
+### Windows and Android simulations
+
+Prepare the [Windows build tools](windows-packaging.md), then run the player and controller tests. These use a simulated receiver and serve fixtures over loopback.
 
 ```powershell
 npm.cmd run build
@@ -67,40 +84,40 @@ cargo build --locked --manifest-path src-tauri/Cargo.toml
 npm.cmd run test:cast
 ```
 
-Avec l’environnement Android de test configuré, exécuter les tests de logique et compiler l’instrumentation.
+With the [Android development environment](android.md#build-on-windows) ready, run the Cast unit tests and compile the instrumentation tests.
 
 ```powershell
 .\android\gradlew.bat -p android :app:testDebugUnitTest --tests "com.kava.mobile.Cast*" :app:compileDebugAndroidTestKotlin :app:lintDebug
 ```
 
-Pour simuler le récepteur avec ExoPlayer sur Robolectric Android 15, charger le banc facultatif ci-dessous. Sa première exécution télécharge les dépendances de test. Les scénarios utilisent des fichiers de test et des connexions en boucle locale, sans association, contact d’une TV ni appareil Android. Le code du banc est dans `android/app/src/castTest/`.
+To simulate a receiver with ExoPlayer on Robolectric Android 15, load the optional suite in `android/app/src/castTest/`. The first run downloads test dependencies. This suite uses fixtures and loopback connections without pairing, a TV or an Android device.
 
 ```powershell
 .\android\gradlew.bat -p android -I "$PWD/android/cast-tests.gradle" :app:testDebugUnitTest --tests "com.kava.mobile.CastSimulationTest"
 ```
 
-Sur un appareil de test dédié, le test instrumenté vérifie la configuration du récepteur, les métadonnées discrètes, une plage d’octets via un fichier temporaire et la révocation en boucle locale. Un second envoi simule la vidéo du PC et vérifie que le téléphone ne partage que les sous-titres sélectionnés.
+On a dedicated test device, the instrumentation test checks receiver configuration, hidden metadata, a byte range from a temporary file and loopback revocation. A second session simulates PC video and checks that the phone serves only the chosen subtitles.
 
 ```powershell
 .\android\gradlew.bat -p android :app:connectedDebugAndroidTest "-Pandroid.testInstrumentationRunnerArguments.class=com.kava.mobile.CastHostTest"
 ```
 
-Pour contrôler le serveur Windows et le client Android ensemble, suis la [procédure d’interopérabilité](appareils.md#vérifier-la-liaison-en-développement) avec l’option `-Cast` seule. L’émulateur dédié joue le rôle du téléphone et du récepteur. Il vérifie les plages d’octets, le contenu de la vidéo entière, le renouvellement et la révocation.
+To test the Windows server with the Android client, follow the [pairing test](devices.md#test-device-pairing) with `-Cast` alone. The dedicated emulator acts as both phone and receiver. It checks byte ranges, full video contents, renewal and revocation.
 
-### Recette sur une TV physique
+### Physical TV checklist
 
-1. Vérifier la découverte du récepteur et relever son nom et son modèle. Annuler une première sélection et vérifier que le téléphone continue la lecture.
-2. Essayer une vidéo MP4 puis un MP3 autorisés en partant d’une position intermédiaire. Vérifier pause, reprise, avance, volume, verrouillage du téléphone et notification unique.
-3. Essayer une file mixte, modifier son ordre, avancer et revenir. Décocher ensuite l’enchaînement. Contrôler le minuteur, une boucle A–B et la fin du dernier titre.
-4. Tester une vidéo publique HLS à la demande puis un fichier avec sous-titres externes activés. Vérifier le décalage, la désactivation et le retour sur le téléphone sans double son.
-5. Lire depuis un PC associé via le téléphone. Essayer ensuite le direct avec l’autorisation TV désactivée sur le PC. Vérifier que rien ne se lance avant l’accord sur **Passer par ce téléphone**, puis essayer **Annuler**.
-6. Activer l’autorisation sur le PC. Diffuser directement une vidéo avec ses sous-titres depuis une position intermédiaire, puis tester une avance, une pause et une reprise écran verrouillé. Changer de titre et vérifier que la vidéo suivante n’est pas transmise.
-7. Refaire la lecture directe et choisir **Couper l’accès TV** sur le PC. Lors d’une autre séance, couper le Wi-Fi du téléphone. Vérifier l’arrêt du partage temporaire, la position retenue et l’absence de reprise automatique sur le téléphone.
-8. Terminer avec **Arrêter la diffusion**. Lire plusieurs titres sur le téléphone et rouvrir le lecteur. Vérifier l’absence d’alerte de coupure et la révocation des adresses de la séance.
-9. Depuis Windows, tester un MP4 et un MP3 via Chrome. Annuler une première sélection, puis choisir la TV. Contrôler le silence du PC, les recherches, le retour en pause et la fin du partage après fermeture de l’onglet.
+1. Confirm receiver discovery and record the TV name and model. Cancel the first selection and check that the phone keeps playing.
+2. Start an authorized MP4 and then an MP3 partway through. Check pause, resume, seek, volume, phone lock and a single notification.
+3. Try a mixed queue. Reorder items, skip forward and back, then disable queue continuation. Check the sleep timer, A–B loop and end of the last item.
+4. Play a public on-demand HLS video and then a file with external subtitles. Check subtitle timing, disabling subtitles and returning to the phone without overlapping audio.
+5. Play from a paired PC through the phone. Try direct mode with TV permission disabled on the PC. Check that relay waits for approval. Test **Cancel** separately.
+6. Grant TV permission on the PC. Cast a video directly with subtitles from a position midway through it. Seek, pause and resume with the phone locked. Change items and check that the next video stays off the TV.
+7. Repeat direct playback, then revoke TV access on Windows. In another session, turn off Wi-Fi on the phone. Check that temporary sharing ends, the last position is retained and playback does not restart on the phone automatically.
+8. Select **Stop casting**. Play several items on the phone and reopen the player. Check that no disconnect alert appears and all session URLs are revoked.
+9. From Windows, try an MP4 and MP3 through Chrome. Cancel once, then select the TV. Check that the PC goes quiet, seeking works, playback returns paused and sharing ends after closing the tab.
 
-### Repères techniques
+### Implementation notes
 
-L’application utilise le SDK Android Google Cast, le Default Media Receiver de Google et un sélecteur Compose connecté à MediaRouter. La session Media3 de Kava conserve la file. Voir [l’intégration Android](https://developers.google.com/cast/docs/android_sender/integrate), [le choix du récepteur](https://developers.google.com/cast/docs/web_receiver) et [la gestion d’une sélection personnalisée](https://developers.google.com/android/reference/com/google/android/gms/cast/framework/SessionManager).
+Kava uses the Android Cast SDK, Google’s Default Media Receiver and a Compose picker connected to MediaRouter. The Media3 session owns the queue. See [Android integration](https://developers.google.com/cast/docs/android_sender/integrate), [receiver options](https://developers.google.com/cast/docs/web_receiver) and [custom selection with SessionManager](https://developers.google.com/android/reference/com/google/android/gms/cast/framework/SessionManager).
 
-La version du SDK Cast est alignée sur la compilation Android 36. Avant une migration vers le SDK 37, revoir la dépendance MediaRouter et les autorisations du réseau local. [Notes de version Cast](https://developers.google.com/cast/docs/release-notes) et [accès au réseau local sous Android](https://developer.android.com/privacy-and-security/local-network-permission).
+The Cast dependency targets the current Android SDK 36 build. Before moving to SDK 37, review the MediaRouter dependency and local network permissions. See [Cast release notes](https://developers.google.com/cast/docs/release-notes) and [Android local network access](https://developer.android.com/privacy-and-security/local-network-permission).

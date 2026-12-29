@@ -1,58 +1,112 @@
 # Wi-Fi streaming implementation plan
 
-> **For agentic workers:** Use superpowers:subagent-driven-development or superpowers:executing-plans. Steps use checkbox syntax for tracking.
+**December 28, 2026 · Historical plan**
 
-**Goal** — Play explicitly selected phone and PC media on the other device from the library, without importing a file.
+This checklist records the first implementation of [file selection and library filters](../specs/2026-12-28-streaming-wifi.md). The interfaces below describe that revision. The [current device guide](../../devices.md#stream-from-the-other-device) and [architecture](../../architecture.md) cover later changes, including whole-library sharing and public links.
 
-**Architecture** — Extend the authenticated Nearby connection. The PC grants a separate streaming selection. Android publishes a scoped ephemeral catalogue and answers bounded reads by long polling the PC over the same HTTPS connection.
+## Goal and design
 
-**Tech stack** — Rust and Tauri 2, React with WebView2, Kotlin, Jetpack Compose, Media3 and OkHttp.
+Play selected media from a paired PC or phone in the other device’s library without importing a file. Extend the authenticated Nearby connection with a separate streaming selection on the PC. Android publishes a temporary catalog for that pairing and answers bounded read requests by long polling the PC over the same HTTPS connection.
 
-**Spec** — [Selected libraries and filters](../specs/2026-12-28-streaming-wifi.md)
+The Windows x64 client uses Rust, Tauri 2, React and WebView2. Android 10 and later use Kotlin, Jetpack Compose, Media3 and OkHttp.
 
-## Global constraints
+Use private profiles, scoped IDs, the existing pinned TLS connection and in-memory byte ranges. Keep permissions for copying, playback, synchronization, online links and Cast independent. Use an emulator for Android tests. Update `AGENTS.md` in the same commit as the implementation.
 
-Use private profiles, scoped IDs, HTTP over existing pinned TLS and in-memory byte ranges only. Keep copies, playback, synchronization, online links and Cast grants independent. No real device operations. Keep AGENTS.md current in the integrated commit. Windows x64 and Android 10+.
+## Review criteria
 
-## Review focus
+- Ending a streaming selection must preserve any independent copy grant.
+- Revoking access while a read is pending must prevent any subsequent delivery of those bytes.
+- One paired phone must never complete another phone’s read.
+- Disconnecting must reset a remote-only filter and leave local playback working.
+- A matching title, duration or size alone cannot justify hiding an unrelated entry.
 
-- An unrelated copy grant must survive ending a streaming selection.
-- Removal during a pending read cannot return bytes after revocation.
-- Two paired phones cannot complete one another’s reads.
-- A remote-only filter must reset on disconnect without breaking local playback.
-- Same title, length or size cannot justify suppressing an unrelated entry.
+## Original interfaces
 
-## Interfaces shared across tasks
+### PC selection
 
-- PC controls in `nearby_control` accept `{type:'streaming',peer,selection:{ids,playlistIds,excludedIds?}}`. The same selection is returned as `peer.streaming`. A catalogue card selected in this section has `streaming:true` and, if playable, `stream:true`. Its original `shared` flag retains its meaning. Its presence alone is insufficient for a copy or a Cast grant.
-- `GET hello` includes `phoneStreaming:1`. A phone with a valid paired session may `POST phone/publish` with `{session,items:[{id,version,title,creator,kind,format,seconds,size,pcId?,pcVersion?}]}`. Session, item, request and pcId are lowercase 32-hex strings, version and pcVersion 64-hex. Kind is audio or video. PC references only identify a verified local copy for this pairing. Match the original on Windows even after a one-off offer expires, without restoring any grants. Maximum 12,000 entries, 128 GiB per file.
-- `POST phone/wait` with `{session}` holds up to 6 s for `{request,id,version,start,end}` or returns `{}`. End is inclusive, maximum 2 MiB. Reply via `PUT phone/{session}/{request}` with octet-stream, Content-Range and quoted If-Range version, or `POST phone/fail` with `{session,request}`. `POST phone/stop` with `{session}` revokes immediately. Successful commands return JSON. Expired sessions get HTTP 410. No file paths or media URLs on this interface.
-- Cover requests from `phone/wait` have `{request,id,version,artwork:true}` instead of byte offsets. Return a JPEG (up to 512 KiB, 512 pixels per side) with quoted If-Range, no Content-Range, or report a failure. Fetch from an opaque `phone-art-` URI on demand. Retire the memory cache with its grant. For the reverse direction use the existing authenticated PC artwork route for streaming as well as shared items.
-- Tauri command `nearby_phone_catalog({since: string|null})` returns `{revision:string, phones: null | Array<{peer:string,name:string,items:Array<{id:string,title:string,creator:string,kind:'audio'|'video',seconds:number,size:number,format:string,artwork:string,localId?:string|null}>}>}`. Null phones means unchanged. Opaque track IDs start with `preview-phone-`. `nearby_phone_open({id})` returns the existing direct session shape for `kavastream`. `online_close` closes it. Poll only for a running local share, including when the devices dialog is closed.
+`nearby_control` accepts `{type:'streaming',peer,selection:{ids,playlistIds,excludedIds?}}` and returns the selection as `peer.streaming`. A selected catalog entry has `streaming:true` and, when playable, `stream:true`. The existing `shared` flag keeps its original meaning. Appearance in the catalog grants neither copy nor Cast permission.
 
-### Task 1 — Grants and reverse transport
+### Phone publication
 
-- [x] Test `streaming_selection` and `phone_stream` in `src-tauri/src/nearby/` with Rust. Verify a revoked or cross-phone range fails and stream-only access denies copy.
-- [x] Implement `nearby.rs`, `nearby/{catalog,registry,server,phone}.rs`, `online/streams.rs` and `main.rs` to expose the above contract. Tie active sessions to the listening service. Recheck grants on requests and expiry.
-- [x] Run `cargo test --locked --manifest-path src-tauri/Cargo.toml` and the TLS interoperability lab.
+`GET hello` advertises `phoneStreaming:1`. A phone with a valid paired session sends `POST phone/publish` with the following payload shape.
 
-### Task 2 — Android phone as source
+```text
+{session,items:[{id,version,title,creator,kind,format,seconds,size,pcId?,pcVersion?}]}
+```
 
-- [x] Write failing tests for selected files and playlists, ranges and replacement. Add `NearbyPhone*.kt`, update `Nearby.kt`, `NearbyTransport.kt`, `NearbyStore.kt`, `NearbyScreen.kt`, the manifest and a separate Android instrumentation test.
-- [x] Provide an editable Streaming page, explicit publication and stop from the phone. Persist selection privately. Check content identity and seek via Android descriptors. Handle disconnection and app background. Never transmit an unselected item.
-- [x] Run scoped Gradle JVM tests and an emulator-to-PC range test.
+Session, item, request and `pcId` values contain 32 lowercase hexadecimal characters. Versions and `pcVersion` contain 64 hexadecimal characters. The media kind is `audio` or `video`. The original limits were 12,000 entries and 128 GiB per file.
 
-### Task 3 — Android library as receiver
+PC references identify only a verified local copy for this pairing. Windows can still match the original after a one-time offer expires, without reinstating any grants.
 
-- [x] Pin connected, offline, matched and unrelated rows in Kotlin tests. Parse `streaming` in `NearbyCatalog.kt`. Update `Library.kt`, `NearbyBrowse.kt` and playback helpers. Use the existing remote Media3 source and temporary queue, never create a Room item.
-- [x] Verify the three location choices with search, audio, video, verified local copies, disconnection and the mini-player on a dedicated emulator.
+### Reads and revocation
 
-### Task 4 — Windows library and controls
+| Request | Behavior |
+| --- | --- |
+| `POST phone/wait` with `{session}` | Wait up to six seconds for `{request,id,version,start,end}` or return `{}`. The end offset is inclusive. A read is limited to 2 MiB. |
+| `PUT phone/{session}/{request}` | Return the requested bytes as `application/octet-stream` with `Content-Range` and the quoted version in `If-Range`. |
+| `POST phone/fail` with `{session,request}` | Report an unsuccessful read. |
+| `POST phone/stop` with `{session}` | Revoke the session immediately. |
 
-- [x] Exercise filters, disconnection and queue behavior on a fixture before implementation. Add the Streaming page and entry points under `src/components/nearby/`. Update `src/pages/Library/`, `src/store/`, `src/lib/{hybrid,networkPlayback}.ts`, player UI and locales.
-- [x] Use the IPC above, native file ranges and temporary rows in the shared player. Exclude remote items from destructive operations and persistence. Verify the UI at multiple sizes and in ten languages, plus a native WebView2 run.
+Successful commands return JSON. Expired sessions receive HTTP 410. The interface carries no file paths or media URLs.
 
-### Task 5 — End-to-end verification and local delivery
+### Cover art
 
-- [x] Combine an isolated Android sender and a native Windows player. Check byte ranges, seek, withdrawal, no imports or transfers and a signed upgrade. Recheck current Chrome and Cast integration. Review the full diff and all tests.
-- [x] Align Windows and Android versions, update `docs/appareils.md`, `AGENTS.md` and release guides. Build and verify local packages and checksums. Commit source only. Publishing requires separate approval.
+A cover request from `phone/wait` has the shape `{request,id,version,artwork:true}`. Return a JPEG up to 512 KiB and 512 pixels per side with a quoted `If-Range` value. Omit `Content-Range`. Report a failure if the image is unavailable.
+
+Load artwork through an opaque `phone-art-` URI on demand. Discard the in-memory cache when the grant ends. In the other direction, use the existing authenticated PC artwork route for both shared and streaming items.
+
+### Windows player
+
+The Tauri command `nearby_phone_catalog({since: string|null})` returns the following result shape.
+
+```typescript
+type PhoneCatalog = {
+  revision: string,
+  phones: null | Array<{
+    peer: string,
+    name: string,
+    items: Array<{
+      id: string,
+      title: string,
+      creator: string,
+      kind: 'audio' | 'video',
+      seconds: number,
+      size: number,
+      format: string,
+      artwork: string,
+      localId?: string | null
+    }>
+  }>
+}
+```
+
+A null `phones` value means the catalog is unchanged. Opaque track IDs start with `preview-phone-`. The `nearby_phone_open({id})` command returns a direct `kavastream` session. Use `online_close` to close it. Poll only while local sharing is running, even when the devices dialog is closed.
+
+## Implementation checklist
+
+### 1. Permissions and reverse transport
+
+- [x] Test `streaming_selection` and `phone_stream` under `src-tauri/src/nearby/`. Check that revoked and cross-phone reads fail and streaming access alone denies copying.
+- [x] Implement the contract in `nearby.rs`, `nearby/{catalog,registry,server,phone}.rs`, `online/streams.rs` and `main.rs`. Tie active sessions to the listening service and recheck grants on requests and expiry.
+- [x] Run `cargo test --locked --manifest-path src-tauri/Cargo.toml` and the TLS interoperability tests.
+
+### 2. Android as the source
+
+- [x] Start with failing tests for selected files and playlists, byte ranges and file replacement. Add `NearbyPhone*.kt` and an Android instrumentation test. Update `Nearby.kt`, `NearbyTransport.kt`, `NearbyStore.kt`, `NearbyScreen.kt` and the manifest.
+- [x] Let the phone owner edit, publish and stop a selection in **Streaming**. Store it privately. Verify file identity and seek using Android file descriptors. Handle disconnection and background operation. Never transmit unselected items.
+- [x] Run focused Gradle JVM tests and an emulator-to-PC range test.
+
+### 3. Android as the receiver
+
+- [x] Cover connected, offline, matched and unrelated entries in Kotlin tests. Parse `streaming` in `NearbyCatalog.kt`. Update `Library.kt`, `NearbyBrowse.kt` and playback helpers. Use the remote Media3 source and a temporary queue without creating a Room entry.
+- [x] Test all three location filters with search, audio, video, verified local copies, disconnection and the mini-player on a dedicated emulator.
+
+### 4. Windows library and controls
+
+- [x] Test filters, disconnection and queue behavior on a fixture. Add **Streaming** and its entry points under `src/components/nearby/`. Update `src/pages/Library/`, `src/store/`, `src/lib/{hybrid,networkPlayback}.ts`, player controls and translations.
+- [x] Connect the Tauri commands and native range reads to temporary entries in the shared player. Exclude remote items from destructive operations and persistent storage. Verify several window sizes, ten languages and native WebView2 playback.
+
+### 5. End-to-end verification and local packaging
+
+- [x] Connect an isolated Android sender to a native Windows player. Check ranges, seeking, revocation, the absence of imports and transfers, and a signed upgrade. Recheck Chrome and Cast integration. Review the full diff and test results.
+- [x] Align Windows and Android versions. Update the [device guide](../../devices.md), `AGENTS.md` and release guides. Build and verify local packages and checksums. Commit source only. Publication at this stage required separate approval.

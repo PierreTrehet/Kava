@@ -1,23 +1,33 @@
-# Écouter et regarder sur le réseau local
+# Local network streaming design
 
-## Choix validé
+**December 28, 2026 · Historical specification**
 
-Dans **Mes appareils → Streaming**, chaque appareil choisit les titres et playlists qu’il rend lisibles sur son correspondant associé. La sélection est modifiable et révocable. L’autre appareil parcourt les titres autorisés dans sa bibliothèque et choisit quand démarrer. Il n’y a ni téléchargement enregistré, ni démarrage automatique.
+This document records the approved design for the first file streaming implementation. See the [original implementation plan](../plans/2026-12-28-streaming-wifi.md) for the protocol and [the current device guide](../../devices.md#stream-from-the-other-device) for whole-library sharing, exclusions and supported public links.
 
-Dans la bibliothèque du téléphone, la connexion fait apparaître **Tout**, **Sur ce téléphone** et **PC uniquement**. Sur Windows les filtres symétriques distinguent les titres du PC et du téléphone. La provenance reste visible. Les miniatures des vidéos et pochettes disponibles se chargent à la demande, y compris avant la lecture. Elles restent limitées à la sélection autorisée. Un fichier déjà présent et identifié de façon fiable est lu localement. Un simple lien internet et deux fichiers homonymes ne suffisent pas à identifier une copie. Déconnecter l’appareil retire ses titres de la vue et rend la bibliothèque locale immédiatement utilisable.
+## Approved interaction
 
-## Approches
+In **My devices → Streaming**, each device chooses which tracks and playlists the paired device can play. The owner can change or revoke the selection. The listener browses the available titles in their own library and decides when to play. Opening the library should neither start playback nor save a download.
 
-L’envoi ponctuel actuel sert aux copies ou au passage de la file. Il ne répond pas au besoin d’un catalogue disponible à la demande. L’ouverture permanente de toute la bibliothèque exposerait des médias non choisis. La sélection explicite retenue combine accès immédiat et maîtrise des titres visibles.
+On connection, the phone library should offer **All**, **On this phone** and **PC only**. Windows should offer the equivalent filters for the PC and phone. Show where each item comes from. Load video thumbnails and cover art on demand, even before playback starts, within the authorized selection.
 
-## Comportements à préserver
+Prefer a verified local copy. A shared web link or a matching filename alone cannot establish that two items are copies. When the connection ends, remove remote items from the current view and leave the local library immediately usable.
 
-La section **Envoyer** et les règles existantes d’**Accès** restent indépendantes. La nouvelle sélection de streaming seule n’autorise aucune copie proposée par Kava, synchronisation, écriture ou diffusion directe PC → TV. Les fichiers restent sur leur appareil d’origine. Les deux applications doivent être joignables sur le même réseau privé. La lecture sollicite des plages d’octets et un tampon en mémoire. Les formats dépendent du décodeur du destinataire. Conserver la recherche, les filtres audio et vidéo, la file et les lecteurs réduits. Toute interruption ou révocation doit empêcher de continuer à demander le fichier. Les informations nécessaires à la lecture ne doivent pas être exportées comme des médias locaux.
+## Why the design used a selection
 
-## Mise en œuvre
+A one-time send could copy files or hand off the playback queue. Browsing on demand required a catalog that stayed available between requests. Automatically exposing the entire library would have included media the owner had never selected. The first design therefore required an explicit choice of items or playlists.
 
-Réutiliser la liaison HTTPS avec authentification par appareil et certificat du PC déjà vérifié. La lecture d’un fichier sur le téléphone passe par les requêtes du téléphone vers le PC. Aucun serveur public, nouvel accès Internet ou ouverture de port sur le téléphone. Limiter les références distantes à l’appareil et à la version du média. Garder le choix du téléphone dans son profil privé. Le téléphone garde la maîtrise de la disponibilité et de l’arrêt de ses fichiers. Ne rien changer à Chrome ni à Google Cast.
+## Permissions and playback
 
-## Vérifications
+Keep **Send** and **Access** independent. Streaming alone grants no permission to copy through Kava, synchronize, write or cast directly from the PC to a TV. Files stay on the source device.
 
-Tester avec des profils isolés et des médias de synthèse. Vérifier les lectures audio et vidéo dans les deux sens, la recherche dans le temps, les sélections, l’absence de copie ou de transfert, les doublons, le retrait des droits et la perte de connexion. Ne pas agir sur les appareils personnels.
+Both apps must be reachable on the same private network. Request byte ranges and buffer them in memory. The receiving device’s decoder determines which formats it can play. Preserve search, audio and video filters, the queue and both mini-players. An interruption or revocation must block further reads. Exclude remote playback details from local media exports.
+
+## Transport
+
+Reuse the existing HTTPS connection, per-device authentication and previously verified PC certificate. The phone initiates requests to the PC even when the PC plays a file from the phone. This design requires no public server, additional internet connection or listening port on the phone.
+
+Scope each remote reference to its device and media version. Store the phone’s selection in its private profile. The phone controls when its files are available and when sharing stops. Leave Chrome and Google Cast unchanged.
+
+## Acceptance tests
+
+Use isolated test profiles and synthetic media. Test audio and video in both directions, seeking, item and playlist selection, duplicate handling, revocation and disconnection. Confirm that playback creates no transfer or imported copy. Keep personal devices out of the test environment.

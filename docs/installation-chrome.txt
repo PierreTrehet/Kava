@@ -1,19 +1,43 @@
-Kava pour Chrome sur PC Windows
+Kava for Chrome 1.2.1 on Windows x64
 
-Il faut Kava 0.5.1 pour Windows x64 et Chrome 116 ou plus récent.
+Use Kava 0.5.4 for Windows and Google Chrome 116 or later.
+The Chrome panel and the optional Android app display French in this release.
+The instructions below use English names for their controls.
 
-1. Dans Kava, ouvrez Réglages → Transferts → Chrome et cliquez sur Relier.
-2. Cliquez sur Dossier de l’extension. Vous pouvez aussi extraire tout ce ZIP dans un dossier permanent et utiliser le sous-dossier chrome.
-3. Dans Chrome, ouvrez chrome://extensions et activez le mode développeur.
-4. Cliquez sur Charger l’extension non empaquetée. Sélectionnez un seul dossier, celui qui contient manifest.json.
-5. Épinglez Kava, ouvrez une page et cliquez sur la feuille. Dans Réglages → Transferts → Chrome sur le PC, cliquez sur Tester.
+Set up the panel
 
-Si l’extension est déjà installée, utilisez Relier dans Kava 0.5.1 puis actualisez-la dans chrome://extensions. Vérifiez que le panneau est en version 1.2.1. Si vous utilisez une copie extraite du ZIP, mettez aussi ses fichiers à jour.
+1. Open the copy of Kava you want Chrome to use. In Settings > Transfers >
+   Chrome, select Connect. This sets up the connector for your Windows account.
+2. Select Extension folder in Kava. You can also extract this entire ZIP
+   to a permanent location and use its chrome subfolder.
+3. Open chrome://extensions in Chrome and turn on Developer mode.
+4. Select Load unpacked. Choose just one folder containing manifest.json.
+   Leave that folder in place.
+5. Pin Kava from the Extensions menu. Open a web page and click the leaf icon.
+   Back in Kava, select Test under Settings > Transfers > Chrome.
 
-Dans X installé comme application Chrome, ouvrez Extensions puis Kava pour Chrome. Si le panneau latéral ne s’ouvre pas, Kava retrouve les médias dans une fenêtre séparée. Elle reste liée à la fenêtre de X.
+To update, select Connect in Kava 0.5.4. If you loaded an extracted copy,
+update its files in place. Reload Kava at chrome://extensions and check that
+Chrome shows version 1.2.1.
 
-Pour garder une référence sans télécharger, choisissez Ajouter à la bibliothèque.
-Pour récupérer une copie locale, choisissez Télécharger.
-Pour préparer une sélection pour Android, associez le téléphone dans Réglages → Mes appareils, puis choisissez Ajouter à ma liste mobile dans Chrome.
+Use the panel
 
-Le guide docs/chrome.md explique les autorisations par site, les limites et l’installation manuelle en PowerShell. La commande Relier suffit dans la plupart des cas.
+Click the leaf to inspect a page. On X installed as a Chrome app, open the
+Extensions menu and choose Kava. If the side panel is unavailable, Kava opens
+a separate window linked to X.
+
+Select the items you want, choose an action and confirm the selection.
+
+- Add to library saves a link on your PC.
+- Download saves a local copy at the quality you choose where available.
+- Add to my mobile list prepares a selection for Android. Pair your phone
+  in Settings > My devices on the PC and accept the offer on your phone.
+
+See docs/chrome.md in this ZIP for site permissions, troubleshooting,
+optional PowerShell setup and removal instructions.
+
+Kava 0.5.4 for Windows and Android
+https://github.com/PierreTrehet/Kava/releases/tag/v0.5.4
+
+Chrome 1.2.1 ZIP
+https://github.com/PierreTrehet/Kava/releases/download/v0.5.4/Kava-Chrome-1.2.1.zip
