@@ -40,9 +40,12 @@ internal fun nearbyRange(
             if (length == 0) return 0
             if (closed || Thread.currentThread().isInterrupted) throw InterruptedIOException()
             if (cursor > end) return -1
+            val client = api()
             if (chunkAt >= data.size) {
                 val last = minOf(end, cursor + 512 * 1024 - 1)
-                data = api().range(item, cursor, last, true)
+                val next = client.range(item, cursor, last, true)
+                if (api() !== client) throw NearbyHttp(410)
+                data = next
                 chunkAt = 0
             }
             val count = minOf(length, data.size - chunkAt)

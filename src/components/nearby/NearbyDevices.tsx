@@ -23,10 +23,14 @@ import {
   X
 } from 'lucide-react';
 import { PanelContent } from '@/components/dialogs/PanelContent';
+import { useLibraryStore } from '@/store/libraryStore';
+import { usePlaylistStore } from '@/store/playlistStore';
 import { NetworkAddress, networkLabel } from './NetworkAddress';
 import {
   manualCode,
   networkChoice,
+  selectionSummary,
+  streamingSources,
   tvAccess,
   type Code,
   type Common,
@@ -250,6 +254,14 @@ function Phone({
   const last = state.live?.lastSeen[peer.id] ?? 0;
   const seen = !!last && state.time - last < 60_000;
   const shared = peer.selection.ids.length + peer.selection.playlistIds.length;
+  const items = useLibraryStore((s) => s.items);
+  const lists = usePlaylistStore((s) => s.playlists);
+  const streaming = useMemo(() => {
+    const grant = peer.streaming;
+    if (!grant || (!grant.ids.length && !grant.playlistIds.length)) return null;
+    const source = streamingSources(items, lists);
+    return selectionSummary(grant, source.items, source.lists);
+  }, [peer.streaming, items, lists]);
   const tv = tvAccess(state.live, peer);
   const receiver = state.live?.cast?.[peer.id];
   return (
@@ -279,12 +291,19 @@ function Phone({
         </span>
       )}
       <div className="nearby-note">
-        {shared === 0
-          ? t('link.private')
-          : t('link.accessQuantity', {
-              lists: playlists(peer.selection.playlistIds.length),
-              titles: titles(peer.selection.ids.length)
-            })}
+        {!shared && !streaming && t('link.private')}
+        {shared > 0 &&
+          t('link.accessQuantity', {
+            lists: playlists(peer.selection.playlistIds.length),
+            titles: titles(peer.selection.ids.length)
+          })}
+        {streaming && peer.streaming && (
+          <p>
+            {t('link.streaming')} ·{' '}
+            {playlists(peer.streaming.playlistIds.length)}
+            {!streaming.invalid && ' · ' + titles(streaming.files)}
+          </p>
+        )}
       </div>
       {tv && !tv.allow ? (
         <div className="nearby-private" role="status">
@@ -309,6 +328,13 @@ function Phone({
         >
           <Send />
           {t('link.send')}
+        </button>
+        <button
+          className="k-button"
+          onClick={() => navigate('streaming', peer.id)}
+        >
+          <Radio />
+          {t('link.streaming')}
         </button>
         <button className="k-button" onClick={() => navigate('share', peer.id)}>
           <ListMusic />

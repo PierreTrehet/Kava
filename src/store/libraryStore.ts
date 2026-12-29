@@ -3,6 +3,13 @@ import { startTransition } from 'react';
 import { create } from 'zustand';
 import { syncLibrary, type LibraryItemDTO } from '@/pages/Library/ipc';
 
+// With a live phone catalogue the bottom bar must start from the same
+// filtered results as the selected row, never the entire playback index.
+export type LibrarySelection = {
+  id: string;
+  play?: (entry: LibraryEntry) => void;
+};
+
 export type LibraryEntry = {
   id: string;
   videoId: string;
@@ -25,6 +32,13 @@ export type LibraryEntry = {
   savedLink?: boolean;
   missing?: boolean;
   preview?: boolean;
+  /** In-memory receiver metadata, never part of a LibraryItemDTO. */
+  phoneStream?: {
+    peer: string;
+    format: string;
+    localId?: string | null;
+    artwork?: string;
+  };
   artworkPath?: string;
   webpageUrl?: string;
   durationSec?: number;

@@ -22,7 +22,11 @@ import type { DownloadJob } from '@/lib/ipc';
 import { useConversionStore } from '@/store/conversionStore';
 import { useBatch, useBatchAlerts } from '@/components/conversion/batch';
 import { FileDrop } from '@/components/conversion/FileDrop';
-import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import {
+  useLibraryStore,
+  type LibraryEntry,
+  type LibrarySelection
+} from '@/store/libraryStore';
 import { usePreferencesStore } from '@/store/preferencesStore';
 import { usePlayerStore } from '@/store/playerStore';
 import { useVideoStore } from '@/store/videoStore';
@@ -161,9 +165,8 @@ function App() {
       .hydrate()
       .catch(() => toast.error(i18n.t('library.page.errors.loadFailed')));
   }, []);
-  const [librarySelectedId, setLibrarySelectedId] = useState<string | null>(
-    null
-  );
+  const [librarySelection, setLibrarySelection] =
+    useState<LibrarySelection | null>(null);
   const [libraryVisited, setLibraryVisited] = useState(false);
   const [settingsVisited, setSettingsVisited] = useState(false);
   const [systemRequest, setSystemRequest] = useState(0);
@@ -237,7 +240,7 @@ function App() {
               onOpenQueue={showQueue}
               onDownloads={goToDownloads}
               onMiniPlayer={mini.toggle}
-              onPrimarySelectionChange={setLibrarySelectedId}
+              onPrimarySelectionChange={setLibrarySelection}
             />
           </Suspense>
         </div>
@@ -482,8 +485,8 @@ function App() {
             onToggleMiniMode={mini.toggle}
             miniPlayerAlwaysOnTop={mini.pinned}
             onToggleMiniPlayerAlwaysOnTop={mini.togglePin}
-            preferredEntryId={
-              activeView === 'library' ? librarySelectedId : null
+            preferredSelection={
+              activeView === 'library' ? librarySelection : null
             }
           />
         }

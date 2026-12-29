@@ -57,7 +57,7 @@ class NearbyCastInteropTest {
     @Test
     fun pcProvidesOnlyOneVideoToTheSelectedReceiver() = runBlocking(Dispatchers.IO) {
         val avd = InstrumentationRegistry.getArguments().getString("kavaNearbyLab").orEmpty()
-        assumeTrue(avd in setOf("KavaNearbyQA50", "KavaNearbyQA51"))
+        assumeTrue(avd in setOf("KavaNearbyQA50", "KavaNearbyQA51", "KavaNearbyQA52"))
         assumeTrue(BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish"))
         val handoff = File(app.filesDir, "nearby-lab.json")
         check(handoff.isFile && handoff.length() in 64..65536)

@@ -42,6 +42,7 @@ private fun NearbyTabs(nearby: Nearby, ui: NearbyUi) {
     ) {
         items(NearbyPage.entries, key = { it.name }) { page ->
             val count = when (page) {
+                NearbyPage.STREAMING -> ui.phone?.published ?: 0
                 NearbyPage.RECEIVE -> ui.catalog.batches.size
                 NearbyPage.SYNC -> ui.issues.size
                 else -> 0
@@ -66,9 +67,12 @@ internal fun NearbyHost(model: KavaModel, nearby: Nearby) {
     val owner = LocalLifecycleOwner.current
     LaunchedEffect(owner, ui.device?.id, ui.local.prefs.reconnect) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var pass = 0
             while (isActive) {
-                nearby.foreground()
-                delay(20_000)
+                // Refresh the live library promptly. Automatic transfers and
+                // offline reconnection keep their slower, opt-in cadence.
+                nearby.foreground(follow = pass++ % 4 == 0)
+                delay(5_000)
             }
         }
     }
@@ -115,6 +119,7 @@ internal fun NearbyHost(model: KavaModel, nearby: Nearby) {
                     when (if (ui.device == null) NearbyPage.DEVICE else ui.page) {
                         NearbyPage.DEVICE -> NearbyDevices(nearby, ui)
                         NearbyPage.PC -> NearbyBrowse(nearby, model, ui)
+                        NearbyPage.STREAMING -> NearbyPhoneScreen(nearby, model, ui)
                         NearbyPage.RECEIVE -> NearbyInbox(nearby, model, ui)
                         NearbyPage.SEND -> NearbyOutgoing(nearby, model, ui)
                         NearbyPage.SYNC -> NearbyFollow(nearby, ui)

@@ -411,7 +411,10 @@ async fn android_cast_interop() {
         .to_string_lossy()
         .starts_with("nearby-lab-"));
     let name = fs::read_to_string(folder.join("isolated.emulator")).unwrap();
-    assert!(matches!(name.trim(), "KavaNearbyQA50" | "KavaNearbyQA51"));
+    assert!(matches!(
+        name.trim(),
+        "KavaNearbyQA50" | "KavaNearbyQA51" | "KavaNearbyQA52"
+    ));
     let dir = tempfile::tempdir_in(&folder).unwrap();
     let state = AppState::from_database(Database::open_in(dir.path()).unwrap());
     let clip = folder.join("clip.mp4");

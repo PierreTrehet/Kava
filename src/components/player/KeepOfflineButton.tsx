@@ -23,7 +23,8 @@ export function KeepOfflineButton({
   const transferring = useQueueStore((s) =>
     s.jobs.some((job) => job.id === entry.id && job.state !== 'error')
   );
-  if (network?.live || hasCopy || transferring) return null;
+  if (entry.phoneStream || network?.live || hasCopy || transferring)
+    return null;
   const label = t('listening.keepOffline');
   return (
     <button

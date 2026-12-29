@@ -9,6 +9,7 @@ mod identity;
 mod incoming;
 #[cfg(test)]
 mod lab;
+pub(crate) mod phone;
 mod protocol;
 mod registry;
 pub(crate) mod sender;
@@ -17,7 +18,7 @@ mod sync;
 use crate::state::AppState;
 use parking_lot::Mutex;
 use protocol::{now, Invitation, MAX_ITEMS};
-use registry::{change, forget, read, Batch, Policy, Position, Selection};
+use registry::{change, forget, read, Batch, Policy, Position, Selection, StreamingSelection};
 pub(crate) use registry::{mobile_receipt, queue_mobile, revoke_mobile};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -281,6 +282,56 @@ pub async fn nearby_status(
     status(&state, &nearby, network)
 }
 
+#[tauri::command]
+pub async fn nearby_phone_catalog(
+    nearby: State<'_, Nearby>,
+    since: Option<String>,
+) -> Result<Value, String> {
+    let active = nearby
+        .active
+        .lock()
+        .as_ref()
+        .map(|l| (l.phones.clone(), l.service.clone()));
+    let Some((phones, service)) = active else {
+        return Ok(json!({"revision":"", "phones":[]}));
+    };
+    server::disk(move || phones.catalog(&service, since.as_deref()))
+        .await
+        .map_err(|_| "link.phoneStreamUnavailable".into())
+}
+
+#[tauri::command]
+pub fn nearby_phone_open(nearby: State<'_, Nearby>, id: String) -> Result<Value, String> {
+    nearby
+        .active
+        .lock()
+        .as_ref()
+        .and_then(|l| l.phones.open(&id).ok())
+        .ok_or_else(|| "link.phoneStreamUnavailable".into())
+}
+
+impl Nearby {
+    pub(crate) fn phone_reader(&self, id: &str) -> Option<phone::Reader> {
+        self.active.lock().as_ref()?.phones.reader(id)
+    }
+
+    pub(crate) async fn phone_artwork(&self, id: &str) -> Result<Vec<u8>, u16> {
+        let hub = self
+            .active
+            .lock()
+            .as_ref()
+            .map(|l| l.phones.clone())
+            .ok_or(410u16)?;
+        hub.artwork(id).await
+    }
+
+    pub(crate) fn close_phone(&self, id: &str) {
+        if let Some(active) = self.active.lock().as_ref() {
+            active.phones.close(id);
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "type",
@@ -316,6 +367,10 @@ pub enum Control {
         peer: String,
         selection: Selection,
         policy: Policy,
+    },
+    Streaming {
+        peer: String,
+        selection: StreamingSelection,
     },
     Send {
         peer: String,
@@ -354,6 +409,64 @@ fn selection_data(
         return Err("link.staleSelection".into());
     }
     Ok((ids, lists))
+}
+
+fn set_streaming(
+    state: &AppState,
+    peer: &str,
+    selection: StreamingSelection,
+) -> Result<(), String> {
+    if selection.ids.len() + selection.playlist_ids.len() > MAX_ITEMS
+        || selection.excluded_ids.len() > MAX_ITEMS
+    {
+        return Err("link.limitSelection".into());
+    }
+    // Stopping must still work after a playlist or its files have disappeared.
+    let empty = selection.ids.is_empty() && selection.playlist_ids.is_empty();
+    let lists = if empty {
+        Vec::new()
+    } else {
+        state.playlists().map_err(|_| "link.staleSelection")?
+    };
+    let count = if empty {
+        0
+    } else {
+        if selection
+            .playlist_ids
+            .iter()
+            .any(|id| !lists.iter().any(|list| *id == list.id))
+        {
+            return Err("link.staleSelection".into());
+        }
+        let mut ids = selection.keys(
+            lists
+                .iter()
+                .filter(|list| selection.playlist_ids.contains(&list.id))
+                .flat_map(|list| list.item_ids.iter()),
+        );
+        if ids.len() > MAX_ITEMS {
+            return Err("link.limitSelection".into());
+        }
+        let available = catalog::library(state)?;
+        ids.retain(|id| available.get(id).and_then(|m| m.stream_file()).is_some());
+        if ids.is_empty() || selection.ids.iter().any(|id| !ids.contains(id)) {
+            return Err("link.staleSelection".into());
+        }
+        ids.len()
+    };
+    change(state, true, |data| {
+        let device = data
+            .peers
+            .iter_mut()
+            .find(|p| p.id == peer)
+            .ok_or("link.phoneMissing")?;
+        device.streaming = selection;
+        if !empty {
+            data.check_capacity(peer, &lists)?;
+        }
+        data.record("link.catalogChanged", None, Some(count));
+        Ok(())
+    })
 }
 
 #[tauri::command]
@@ -426,6 +539,8 @@ pub async fn nearby_control(
         Control::Forget { peer } => {
             forget_phone(&state, &peer)?;
             if let Some(live) = nearby.active.lock().as_ref() {
+                live.phones.forget(&peer);
+                live.service.last_seen.lock().remove(&peer);
                 live.cast.revoke(&peer);
             }
             if let Ok(service) = nearby.service() {
@@ -447,12 +562,19 @@ pub async fn nearby_control(
             }
             identity::reset(&storage()?).map_err(|_| "link.pcIdentity")?;
         }
+        Control::Streaming { peer, selection } => {
+            set_streaming(&state, &peer, selection)?;
+            if let Ok(service) = nearby.service() {
+                service.projections.lock().remove(&peer);
+            }
+        }
         Control::Share {
             peer,
             selection,
             policy,
         } => {
             let (ids, _) = selection_data(&state, &selection)?;
+            let playlists = state.playlists().map_err(|_| "link.staleSelection")?;
             let count = ids.len();
             change(&state, true, |d| {
                 let device = d
@@ -462,6 +584,9 @@ pub async fn nearby_control(
                     .ok_or("link.phoneMissing")?;
                 device.selection = selection;
                 device.policy = policy;
+                if count > 0 {
+                    d.check_capacity(&peer, &playlists)?;
+                }
                 if !d.peers.iter().any(|p| p.policy.positions) {
                     d.positions.clear();
                 }
@@ -482,6 +607,7 @@ pub async fn nearby_control(
             queue_position,
         } => {
             let (ids, lists) = selection_data(&state, &selection)?;
+            let playlists = state.playlists().map_err(|_| "link.staleSelection")?;
             let title = if queue_position.is_some() {
                 "Suite de la lecture".into()
             } else if lists.len() == 1 && selection.ids.is_empty() {
@@ -491,8 +617,8 @@ pub async fn nearby_control(
             };
             change(&state, true, |d| {
                 d.peer(&peer)?;
-                d.offer(Batch {
-                    peer,
+                let id = d.offer(Batch {
+                    peer: peer.clone(),
                     ids,
                     lists,
                     title,
@@ -500,10 +626,13 @@ pub async fn nearby_control(
                     queue_position,
                     origin: "pc".to_string(),
                     ..Default::default()
-                })
+                })?;
+                d.check_capacity(&peer, &playlists)?;
+                Ok(id)
             })?;
         }
         Control::Assign { peer, id } => {
+            let playlists = state.playlists().map_err(|_| "link.staleSelection")?;
             change(&state, true, |d| {
                 d.peer(&peer)?;
                 let batch = d
@@ -511,7 +640,8 @@ pub async fn nearby_control(
                     .iter_mut()
                     .find(|b| b.id == id && b.peer.is_empty() && b.active())
                     .ok_or("link.alreadyAssigned")?;
-                batch.peer = peer;
+                batch.peer = peer.clone();
+                d.check_capacity(&peer, &playlists)?;
                 Ok(())
             })?;
         }

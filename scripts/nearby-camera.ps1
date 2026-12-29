@@ -7,6 +7,7 @@ Lancer sous Windows, depuis la racine du projet. Nécessite la CLI Android,
 l'image API 36 google_apis_playstore x86_64 et le paquet universel dans output/android.
 Le PC écoute uniquement en boucle locale. Par défaut le catalogue est vide.
 -Desktop utilise la fenêtre de test et envoie une vidéo synthétique sur deux.
+-Streaming ajoute les deux sens de lecture à ce parcours avec l’APK signé.
 Le profil Android du laboratoire est isolé et lancé en lecture seule.
 -MobileVersion permet de vérifier un ancien APK local avec le PC actuel.
 #>
@@ -15,10 +16,12 @@ param(
     [string]$Sdk = $env:ANDROID_HOME,
     [ValidateRange(5554,5680)][int]$Port = 5668,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$MobileVersion,
-    [switch]$Desktop
+    [switch]$Desktop,
+    [switch]$Streaming
 )
 $ErrorActionPreference = 'Stop'
 if ($Port % 2 -or !$IsWindows -or !$Sdk) { throw 'Windows, SDK et port pair requis.' }
+if ($Streaming) { $Desktop = $true }
 $repo = (Get-Location).Path
 $version = $MobileVersion ? $MobileVersion : (Get-Content package.json -Raw | ConvertFrom-Json).version
 $apk = (Resolve-Path -LiteralPath "output/android/Kava-$version-universal.apk").Path
@@ -109,6 +112,71 @@ function New-ScannerFrame {
         $image.Dispose()
     }
 }
+function Wait-ScannerStage([string]$Stage) {
+    $until = (Get-Date).AddSeconds(50)
+    while (!(Test-Path -LiteralPath "$lab/$Stage") -and !$pc.HasExited -and (Get-Date) -lt $until) {
+        Start-Sleep -Milliseconds 160
+    }
+    if (!(Test-Path -LiteralPath "$lab/$Stage")) { throw "Étape Windows absente · $Stage" }
+}
+function Wait-ScannerPlayback([int]$State) {
+    $until = (Get-Date).AddSeconds(20)
+    $actual = -1
+    $position = 0
+    do {
+        $sessions = (Invoke-ScannerAdb shell dumpsys media_session) -join [char]10
+        $current = (($sessions -split 'package=com\.kava\.mobile\r?\n',2)[1] -split 'package=',2)[0]
+        if ($current -match 'state=PlaybackState \{state=(?:[A-Z_]+\()?(\d+)\)?, position=(\d+)') {
+            $actual = [int]$Matches[1]
+            $position = [int64]$Matches[2]
+            if ($actual -eq $State) { return $position }
+        }
+        Start-Sleep -Milliseconds 250
+    } until ((Get-Date) -gt $until)
+    throw "Lecteur Media3 · état attendu $State, observé $actual à $position ms."
+}
+function Test-ScannerStreaming {
+    Wait-ScannerStage 'stream'
+    $null = Find-ScannerLabel -Label 'Actualiser' -Tap
+    Invoke-ScannerAdb shell input keyevent KEYCODE_BACK
+    $null = Find-ScannerLabel -Label 'Bibliothèque' -Tap
+    $null = Find-ScannerLabel -Label 'PC uniquement' -Tap
+    $null = Find-ScannerLabel -Label 'Résultats · 1'
+    $nodes = Find-ScannerLabel -Label 'Direct Wi-Fi' -Tap
+    if ($nodes | Where-Object Label -Match 'Mire de test') { throw 'Une copie locale apparaît dans le filtre distant.' }
+    $start = Wait-ScannerPlayback 3
+    Start-Sleep -Milliseconds 2000
+    $null = Find-ScannerLabel -Label 'Pause' -Tap
+    $position = Wait-ScannerPlayback 2
+    if ($position -le $start + 300) { throw "La lecture reste à $position ms après démarrage à $start ms." }
+    "OK · progression Media3 de $start à $position ms."
+    $null = Find-ScannerLabel -Label 'Réduire le lecteur' -Tap
+    $null = Find-ScannerLabel -Label 'Fermer le lecteur' -Tap
+    $files = @(Invoke-ScannerAdb shell 'find /sdcard/Movies/Kava -iname "*.mp4" -type f')
+    if ($files.Count -ne 1) { throw 'Fichier imprévu après lecture en streaming.' }
+    'OK · filtre distant, lecture Android et aucune deuxième copie.'
+    Set-Content -LiteralPath "$lab/played" -Value 'ok'
+    $null = Find-ScannerLabel -Label 'Réglages' -Tap
+    $null = Find-ScannerLabel -Label 'Mon PC' -Scroll -Tap
+    $null = Find-ScannerLabel -Label 'Streaming' -Tap
+    $null = Find-ScannerLabel -Label 'Mire de test' -Tap
+    $null = Find-ScannerLabel -Label 'Partager' -Tap
+    $null = Find-ScannerLabel -Label 'En streaming · 1'
+    Set-Content -LiteralPath "$lab/publishing" -Value 'ok'
+    Wait-ScannerStage 'matched'
+    $null = Find-ScannerLabel -Label 'Arrêter' -Tap
+    $null = Find-ScannerLabel -Label 'Partager'
+    Set-Content -LiteralPath "$lab/unpublished" -Value 'ok'
+    Wait-ScannerStage 'missing'
+    'OK · détection de la copie et retrait depuis le téléphone.'
+    $null = Find-ScannerLabel -Label 'Partager' -Tap
+    $null = Find-ScannerLabel -Label 'En streaming · 1'
+    Set-Content -LiteralPath "$lab/republished" -Value 'ok'
+    Wait-ScannerStage 'playing'
+    $null = Find-ScannerLabel -Label 'Arrêter' -Tap
+    $null = Find-ScannerLabel -Label 'Partager'
+    Set-Content -LiteralPath "$lab/withdrawn" -Value 'ok'
+}
 function Receive-ScannerVideo {
     $until = (Get-Date).AddSeconds(28)
     while (!(Test-Path "$lab/offer") -and !$pc.HasExited -and (Get-Date) -lt $until) {
@@ -122,7 +190,7 @@ function Receive-ScannerVideo {
     Invoke-ScannerAdb shell input tap $tab.X $tab.Y
     $null = Find-ScannerLabel -Label 'Actualiser les réceptions' -Tap
     $nodes = Find-ScannerLabel -Label 'Voir les titres' -Tap
-    if (![bool]($nodes | Where-Object Label -Match 'Mire de test') -or ($nodes | Where-Object Label -Match 'Reste sur ce PC')) {
+    if (![bool]($nodes | Where-Object Label -Match 'Mire de test') -or ($nodes | Where-Object Label -Match 'Reste sur ce PC|Direct Wi-Fi')) {
         throw 'La sélection reçue ne correspond pas au choix.'
     }
     $null = Find-ScannerLabel -Label 'Comparer' -Tap
@@ -139,7 +207,7 @@ function Receive-ScannerVideo {
 if ($Desktop) {
     $node = (Get-Command node.exe).Source
     $driver = (Resolve-Path -LiteralPath 'scripts/nearby-desktop.mjs').Path
-    $vars = @{ KAVA_NEARBY_CAMERA_LAB = $lab }
+    $vars = @{ KAVA_NEARBY_CAMERA_LAB = $lab; KAVA_NEARBY_CAMERA_STREAMING = ($Streaming ? '1' : '0') }
 } else {
     $artifacts = & cargo test --locked --manifest-path src-tauri/Cargo.toml --bin kava --no-run --message-format=json-render-diagnostics |
         ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable } |
@@ -229,6 +297,7 @@ try {
     Invoke-ScannerAdb install $apk
     if ((Invoke-ScannerAdb shell dumpsys package $pkg | Out-String) -notmatch ('versionName=' + [Regex]::Escape($version) + '\b')) { throw 'Version incorrecte.' }
     Invoke-ScannerAdb shell pm grant $pkg android.permission.CAMERA
+    if ($Streaming) { Invoke-ScannerAdb shell pm grant $pkg android.permission.POST_NOTIFICATIONS }
     Invoke-ScannerAdb shell am start -W -n "$pkg/com.kava.mobile.MainActivity" | Out-Null
     $null=Find-ScannerLabel -Label 'Réglages' -Tap
     'Navigation dans les réglages.'
@@ -246,6 +315,7 @@ try {
     $null=Find-ScannerLabel -Label 'PC associé. Sur Windows, choisis les titres à partager.'
     Set-Content -LiteralPath "$lab/seen" -Value 'ok'
     if ($Desktop) { Receive-ScannerVideo }
+    if ($Streaming) { Test-ScannerStreaming }
     if (!$pc.WaitForExit(30000) -or $pc.ExitCode -ne 0) { throw 'Échec de la vérification côté PC.' }
     'OK · caméra virtuelle, code vérifié et révocation.'
 } finally {

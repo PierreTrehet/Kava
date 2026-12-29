@@ -601,7 +601,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     ) {
         val item = session.media
         playbackError = ""
-        queueEdited = false
+        app.memory.queueOrigin = QueueOrigin.OTHER
+        app.nearby.replacePlayback(controller, emptyList())
         session.attached = true
         controller.setMediaItem(item.asPlayerItem("$STREAM_SCHEME://media/${item.id}"), position)
         controller.prepare()
@@ -690,7 +691,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
         val controller = player ?: return message("Le lecteur démarre.")
         if (queue.items.isEmpty()) return message("Aucun titre de cette session n’est disponible.")
         controller.pause()
-        queueEdited = true
+        app.memory.queueOrigin = QueueOrigin.EDITED
+        app.nearby.replacePlayback(controller, emptyList())
         controller.setMediaItems(queue.items.map { it.asPlayerItem() }, queue.current, queue.position)
         controller.repeatMode = snapshot.repeat
         controller.shuffleModeEnabled = snapshot.shuffle
@@ -841,7 +843,16 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     ) {
         val p = player ?: return message("Le lecteur démarre. Réessaie dans un instant.")
         if (!item.playable) return message("Ce média n’est pas disponible. Vérifie son accès.")
-        val queue = from.filter { it.playable }.distinctBy { it.id }.ifEmpty { listOf(item) }
+        val screen = app.nearby.ui.value
+        if (item.fromPc && !screen.canPlayPc(item.id)) return message("Ce titre n’est plus disponible sur le PC.")
+        val queue = from.playableQueue(screen).ifEmpty { listOf(item) }
+        startQueue(p, item, queue, QueueOrigin.OTHER, show, playlistId)
+    }
+
+    private fun startQueue(
+        p: Player, item: Media, queue: List<Media>, origin: QueueOrigin,
+        show: Boolean = true, playlistId: String? = null,
+    ) {
         val index = queue.indexOfFirst { it.id == item.id }
         if (index == -1) return
         playbackError = ""
@@ -849,7 +860,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
             if (p.currentMediaItem?.mediaId == item.id && p.playbackState != Player.STATE_ENDED)
                 p.currentPosition.coerceAtLeast(0)
             else item.position
-        queueEdited = false
+        app.memory.queueOrigin = origin
+        app.nearby.replacePlayback(p, queue)
         p.setMediaItems(queue.map { it.asPlayerItem(playlistId = playlistId) }, index, position)
         p.prepare()
         p.play()
@@ -858,6 +870,8 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
 
     internal fun playAt(item: Media, millis: Long) {
         val p = player ?: return message("Le lecteur démarre. Réessaie dans un instant.")
+        if (item.fromPc && !app.nearby.ui.value.canPlayPc(item.id))
+            return message("Ce titre n’est plus disponible sur le PC.")
         if (!item.playable) return message("Fichier indisponible. Relie son dossier avant de lire ce repère.")
         app.listening.loop.value = null
         app.listening.startPoint.value = null
@@ -886,6 +900,9 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     // A deliberately mixed queue takes precedence over a freshly filtered library.
     fun playFromLibrary(item: Media, results: List<Media> = listOf(item)) {
         val p = player ?: return message("Le lecteur démarre. Réessaie dans un instant.")
+        val screen = app.nearby.ui.value
+        if (item.fromPc && !screen.canPlayPc(item.id))
+            return message("Ce titre n’est plus disponible sur le PC.")
         if (p.currentMediaItem?.mediaId == item.id) {
             expanded = true
             if (p.playbackState == Player.STATE_ENDED) {
@@ -894,25 +911,26 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
             }
             return
         }
-        val type =
-            if (item.kind == Kind.VIDEO) MediaMetadata.MEDIA_TYPE_VIDEO
-            else MediaMetadata.MEDIA_TYPE_MUSIC
         val indices = 0 until p.mediaItemCount
-        val target = indices.firstOrNull { p.getMediaItemAt(it).mediaId == item.id }
-        if (
-            target != null &&
-                (queueEdited || indices.any { p.getMediaItemAt(it).mediaMetadata.mediaType != type })
+        val target = indices.firstOrNull { p.getMediaItemAt(it).mediaId == item.id } ?: -1
+        val visible = results.libraryQueueFor(item, screen)
+        val reuse = target >= 0 && app.memory.queueOrigin.reuse(
+            visible, p.mediaItemCount, { p.getMediaItemAt(it).mediaId },
         ) {
+            val type = if (item.kind == Kind.VIDEO) MediaMetadata.MEDIA_TYPE_VIDEO else MediaMetadata.MEDIA_TYPE_MUSIC
+            indices.any { p.getMediaItemAt(it).mediaMetadata.mediaType != type }
+        }
+        if (reuse) {
             p.seekTo(target, item.position)
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
             p.play()
             expanded = true
             return
         }
-        play(item, results.filter { it.kind == item.kind })
+        if (!item.playable) return message("Ce média n’est pas disponible. Vérifie son accès.")
+        val origin = if (visible.any { it.fromPc }) QueueOrigin.PC_LIBRARY else QueueOrigin.OTHER
+        startQueue(p, item, visible.ifEmpty { listOf(item) }, origin)
     }
-
-    private var queueEdited = false
 
     private fun Player.matchesQueue(ids: List<String>) =
         mediaItemCount == ids.size && ids.indices.all { getMediaItemAt(it).mediaId == ids[it] }
@@ -920,7 +938,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     fun moveInQueue(ids: List<String>, from: Int, to: Int) {
         val p = player ?: return
         if (from == to || from !in ids.indices || to !in ids.indices || !p.matchesQueue(ids)) return
-        queueEdited = true
+        app.memory.queueOrigin = QueueOrigin.EDITED
         if (p.shuffleModeEnabled) p.shuffleModeEnabled = false
         p.moveMediaItem(from, to)
     }
@@ -928,7 +946,10 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     fun removeFromQueue(ids: List<String>, index: Int) {
         val p = player ?: return
         if (index !in ids.indices || !p.matchesQueue(ids)) return
-        queueEdited = true
+        app.memory.queueOrigin = QueueOrigin.EDITED
+        val nearby = app.nearby
+        if (nearby.media.value.any { it.id == ids[index] })
+            nearby.replacePlayback(p, nearby.media.value.filterNot { it.id == ids[index] })
         app.memory.removed(setOf(ids[index]), fromLibrary = false)
         p.removeMediaItem(index)
     }
@@ -936,16 +957,21 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     fun enqueuePlayback(item: Media, next: Boolean) {
         val p = player ?: return
         if (!item.playable || p.currentMediaItem?.mediaId == item.id) return
+        if (item.fromPc && !app.nearby.ui.value.canPlayPc(item.id))
+            return message("Ce titre n’est plus disponible sur le PC.")
         if (p.mediaItemCount == 0) return play(item, show = false)
         val existing =
             (0 until p.mediaItemCount).firstOrNull { p.getMediaItemAt(it).mediaId == item.id }
-        queueEdited = true
+        app.memory.queueOrigin = QueueOrigin.EDITED
         if (p.shuffleModeEnabled) {
             p.shuffleModeEnabled = false
             message("Lecture aléatoire désactivée pour respecter la file.")
         }
         val at = if (next) p.currentMediaItemIndex + 1 else p.mediaItemCount
-        if (existing == null) p.addMediaItem(at, item.asPlayerItem())
+        if (existing == null) {
+            if (item.fromPc) app.nearby.replacePlayback(p, app.nearby.media.value.filterNot { it.id == item.id } + item)
+            p.addMediaItem(at, item.asPlayerItem())
+        }
         else {
             val destination = if (existing < at) at - 1 else at
             if (destination != existing) p.moveMediaItem(existing, destination)

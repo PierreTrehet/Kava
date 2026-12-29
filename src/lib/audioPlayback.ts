@@ -91,7 +91,11 @@ export function startAudio(
     current.load(entry.id, ids, 'mediaElement', start);
     return serialize(async () => {
       if (stopDecoder) await playerStop().catch(() => undefined);
-      if (request === sequence) usePlayerStore.getState().play();
+      if (
+        request === sequence &&
+        usePlayerStore.getState().currentId === entry.id
+      )
+        usePlayerStore.getState().play();
     });
   }
   current.load(entry.id, ids, 'mpv', start);

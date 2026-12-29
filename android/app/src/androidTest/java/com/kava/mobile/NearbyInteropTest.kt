@@ -123,7 +123,7 @@ class NearbyInteropTest {
     fun pcPhoneLocalExchange() = runBlocking(Dispatchers.IO) {
         val args = InstrumentationRegistry.getArguments()
         val avdName = args.getString("kavaNearbyLab").orEmpty()
-        assumeTrue(avdName in setOf("KavaNearbyQA50", "KavaNearbyQA51"))
+        assumeTrue(avdName in setOf("KavaNearbyQA50", "KavaNearbyQA51", "KavaNearbyQA52"))
         assumeTrue(BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish"))
         val handoff = File(app.filesDir, "nearby-lab.json")
         check(handoff.isFile && handoff.length() in 64..65536)
@@ -173,7 +173,8 @@ class NearbyInteropTest {
                 }
                 nearby.ui.value.catalog
             }
-            assertEquals(1, catalog.items.size)
+            val interfaceChecks = args.getString("kavaNearbyInterface") == "yes"
+            assertEquals(if (interfaceChecks) 2 else 1, catalog.items.size)
             assertEquals(2, catalog.lists.size)
             val card = catalog.shared.single()
             check(card.kind == Kind.VIDEO && card.file && card.stream)
@@ -185,6 +186,20 @@ class NearbyInteropTest {
             check(!raw.contains("access_token") && !raw.contains(device.secret) && !raw.contains("clip.mp4"))
             assertEquals("https://example.org/kava-local-test", card.link)
             assertEquals(card, vault.profile(device).readCatalog().shared.single())
+            if (interfaceChecks) {
+                val audio = catalog.items.values.single { it.streaming }
+                check(!audio.shared && audio.stream && audio.file && audio.kind == Kind.AUDIO)
+                check(audio.link.isEmpty() && !audio.castableFromPc)
+                val copy = runCatching { client.range(audio, 0, 127, false) }.exceptionOrNull()
+                check(copy is NearbyHttp && copy.code == 403)
+                val checkFile = runCatching { client.checkedSizes(listOf(audio)) }.exceptionOrNull()
+                check(checkFile is NearbyHttp && checkFile.code == 403)
+                val denied = NearbyReceive(app, vault.profile(device), client, catalog) {}
+                    .review(NearbySelection(listOf(audio.id), NearbyMode.COPY))
+                check(!denied.possible && denied.selected.isEmpty())
+                NearbyInterface(app).library(card, audio, device)
+                check(app.catalog.allMedia().isEmpty())
+            }
             val digest = client.checkedSizes(listOf(card)).getValue(card.id)
             val playback = card.asMedia(0)
             val uri = requireNotNull(playback.uri).toUri()
@@ -240,8 +255,29 @@ class NearbyInteropTest {
             )!!.use { cursor -> check(cursor.moveToFirst() && cursor.getInt(0) == 0) }
             val names = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, "Renommé.mp4") }
             check(app.contentResolver.update(savedUri, names, null, null) == 1)
-            val latest = NearbyCatalog.parse(client.get("catalog"))
+            val shelf = MediaShelf.from(app.catalog.allMedia())
+            // The PC drops the audio grant after observing the batch receipt. Either
+            // catalogue can arrive first. Neither can contain a duplicate of the video.
+            val snapshot = nearby.ui.value.copy(local = profile.local.value)
+            if (interfaceChecks) {
+                val before = snapshot.copy(catalog = catalog)
+                val audioId = catalog.items.values.single { it.streaming }.playbackId
+                assertEquals(listOf(video.id, audioId), before.libraryRows(shelf, LibraryDeviceFilter.ALL).map { it.id })
+                assertEquals(audioId, before.libraryRows(shelf, LibraryDeviceFilter.PC).single().id)
+            }
+            val latest = withTimeout(10_000) {
+                var published = client.freshCatalog()
+                while (published.items.values.any { it.streaming }) {
+                    delay(150)
+                    published = client.freshCatalog()
+                }
+                published
+            }
             check(latest.batches.isEmpty() && latest.shared.size == 1)
+            val linked = snapshot.copy(catalog = latest)
+            assertEquals(video.id, linked.libraryRows(shelf, LibraryDeviceFilter.ALL).single().id)
+            assertEquals(video.id, linked.libraryRows(shelf, LibraryDeviceFilter.PHONE).single().id)
+            check(linked.libraryRows(shelf, LibraryDeviceFilter.PC).isEmpty())
             val repeated = NearbyReceive(app, profile, client, latest) {}
             val duplicate = repeated.review(
                 request.copy(batch = "", lists = listOf(latest.lists.first().id))
@@ -360,7 +396,7 @@ class NearbyInteropTest {
             check(vault.load().isEmpty())
             checkPlayer(video, false)
             check(app.catalog.allMedia().count { it.availableLocally } == 3)
-            if (args.getString("kavaNearbyInterface") == "yes")
+            if (interfaceChecks)
                 NearbyInterface(app).verify(cached, order, video)
         } finally {
             nearby.close()
@@ -515,32 +551,50 @@ class NearbyInteropTest {
             assertEquals(listOf(ids[2], delta, ids[1]), members(group))
             assertEquals(order(0, 2, 1), members(alternate.id))
             auto.receipt(signal.id, "received", 1)
-            val many = withTimeout(60_000) {
-                var snapshot = moved.get("catalog")
-                while (snapshot.getJSONArray("items").length() < 5_000) {
-                    delay(600)
-                    snapshot = moved.get("catalog")
-                }
-                snapshot
-            }
-            val large = NearbyCatalog.parse(many)
-            val (validator, first) = moved.catalog(null)
-            check(!validator.isNullOrEmpty() && first != null)
-            val (unchanged, empty) = moved.catalog(validator)
-            assertEquals(validator, unchanged)
-            assertNull(empty)
-            assertEquals(5_000, large.shared.size)
-            assertEquals(4_996, large.shared.count { it.title.startsWith("Archive ") && it.file })
-            check("access_token" !in many.toString())
-            profile.storeCatalog(many)
+            val lastUpdate = checkLargeCatalog(moved, profile, device)
             moved.post("forget")
             val cached = profile.readCatalog()
-            assertEquals(large.updated, cached.updated)
+            assertEquals(lastUpdate, cached.updated)
             assertEquals(5_000, cached.items.size)
             assertEquals("Archive 4995", cached.shared.single { it.title == "Archive 4995" }.title)
             assertEquals(3, app.catalog.allMedia().count { it.availableLocally })
             return cached to conflict
         } finally { moved.close() }
+    }
+
+    // Release the online snapshot before reopening the offline one on small API 29 heaps.
+    private suspend fun checkLargeCatalog(
+        moved: NearbyTransport, profile: NearbyProfile, device: NearbyDevice,
+    ): Long {
+        val snapshot = withTimeout(60_000) {
+            var result = moved.catalog(null, profile)
+            while (requireNotNull(result.second).items.size < 5_000) {
+                delay(600)
+                result = moved.catalog(null, profile)
+            }
+            result
+        }
+        val (validator, first) = snapshot
+        val large = requireNotNull(first)
+        check(!validator.isNullOrEmpty())
+        val (unchanged, empty) = moved.catalog(validator)
+        assertEquals(validator, unchanged)
+        assertNull(empty)
+        assertEquals(5_000, large.shared.size)
+        assertEquals(4_996, large.shared.count { it.title.startsWith("Archive ") && it.file })
+        // Scan the actual wire bytes without constructing a second JSON tree.
+        File(app.noBackupFilesDir, "nearby-v1/${device.id}/catalog.json").reader().use { reader ->
+            val buffer = CharArray(8192)
+            var tail = ""
+            while (true) {
+                val count = reader.read(buffer)
+                if (count < 0) break
+                val chunk = tail + String(buffer, 0, count)
+                check("access_token" !in chunk)
+                tail = chunk.takeLast("access_token".length - 1)
+            }
+        }
+        return large.updated
     }
 
     private suspend fun checkBufferedRevocation(

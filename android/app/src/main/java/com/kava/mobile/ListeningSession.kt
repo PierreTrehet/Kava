@@ -45,14 +45,18 @@ internal data class ListeningSession(
     }
 }
 
+private val Media.canRestoreInQueue: Boolean
+    get() = availableLocally && uri?.startsWith("content://") == true ||
+        savedLink && onlineOnly && playable && identity != null
+
+internal fun List<String>.canSavePlaylist(known: Map<String, Media>): Boolean =
+    any { known[it]?.canRestoreInQueue == true }
+
 internal fun queueEntries(ids: List<String>, library: List<Media>): List<Media> {
     val known = library.associateBy { it.id }
     return ids.mapNotNull(known::get)
         .distinctBy { it.id }
-        .filter {
-            it.availableLocally && it.uri?.startsWith("content://") == true ||
-                it.savedLink && it.onlineOnly && it.playable && it.identity != null
-        }
+        .filter { it.canRestoreInQueue }
 }
 
 internal data class RestoredQueue(
@@ -81,6 +85,8 @@ internal class PlaybackPrivacy {
 
 /** Keep only Room IDs. Never persist a signed URL, a local URI or a remote device ticket. */
 internal class SessionMemory(private val app: Kava) {
+    // Keep the live queue's intent across Activity recreation, never in the saved session.
+    var queueOrigin = QueueOrigin.OTHER
     private val prefs = app.getSharedPreferences("listening-session", Context.MODE_PRIVATE)
 
     private fun readIds(key: String): List<String> =

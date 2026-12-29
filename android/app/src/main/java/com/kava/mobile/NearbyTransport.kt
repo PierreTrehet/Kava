@@ -17,10 +17,12 @@ import java.net.UnknownHostException
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
 import okhttp3.ConnectionPool
 import okhttp3.CookieJar
 import okhttp3.Dns
@@ -181,7 +183,6 @@ internal inline fun <T> nearbyPairRequest(
     )
 }
 
-private const val JSON_LIMIT = 24 * 1024 * 1024
 private val jsonType = "application/json".toMediaType()
 private val binaryType = "application/octet-stream".toMediaType()
 
@@ -197,6 +198,7 @@ internal class NearbyTransport(
     private val route = localNetwork(manager, address, app.options.value.unmetered)
     private val network = route.network
     private val trust = NearbyPin(pin)
+    private val phoneCall = AtomicReference<Call?>()
     private val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
     private val client = OkHttpClient.Builder()
         .socketFactory(network.socketFactory)
@@ -266,14 +268,14 @@ internal class NearbyTransport(
         return source.readByteArray()
     }
 
-    private fun Response.json() = JSONObject(String(content(JSON_LIMIT), Charsets.UTF_8))
+    private fun Response.json() = JSONObject(String(content(NEARBY_JSON_LIMIT), Charsets.UTF_8))
 
     fun get(action: String): JSONObject {
-        if (action == "catalog") return requireNotNull(catalog(null).second)
+        if (action == "catalog") return fetchCatalog(null).use { it.json() }
         return execute(request(action)).use { it.json() }
     }
 
-    fun catalog(previous: String?): Pair<String?, JSONObject?> {
+    private fun fetchCatalog(previous: String?): Response {
         require(previous == null || nearbyDigest.matches(previous))
         fun fetch(): Response {
             val req = request("catalog")
@@ -282,24 +284,66 @@ internal class NearbyTransport(
         }
         // A grant may change between reading a catalog and sending its
         // response. Refresh a stale read once, never retry a mutation.
-        val response = try { fetch() } catch (problem: NearbyHttp) {
+        return try { fetch() } catch (problem: NearbyHttp) {
             if (problem.code != 409) throw problem
             fetch()
         }
-        return response.use { reply ->
+    }
+
+    fun freshCatalog() = requireNotNull(catalog(null).second)
+
+    fun catalog(previous: String?, profile: NearbyProfile? = null): Pair<String?, NearbyCatalog?> =
+        fetchCatalog(previous).use { reply ->
             val digest = reply.header("ETag")?.removeSurrounding("\"")?.takeIf(nearbyDigest::matches)
             if (reply.code == 304) {
                 if (digest == null || digest != previous) throw IOException()
                 digest to null
-            } else digest to reply.json()
+            } else {
+                val body = reply.body ?: throw IOException()
+                if (body.contentLength() > NEARBY_JSON_LIMIT) throw IOException()
+                val input = body.byteStream()
+                digest to (profile?.receiveCatalog(input) ?: readNearbyCatalog(input))
+            }
         }
-    }
 
     fun post(action: String, value: Any = JSONObject()): JSONObject {
         val body = value.toString().toRequestBody(jsonType)
         val long = action == "check" || action == "sync" ||
             action.startsWith("finish/") || action.startsWith("complete/")
         return execute(request(action).post(body), long).use { it.json() }
+    }
+
+    // A publication owns a dedicated transport. Register before checking the
+    // grant, so stopping also cancels a PUT that has not yet reached execute().
+    fun phone(
+        action: String, data: JSONObject, allowed: () -> Boolean,
+        read: NearbyPhoneRead? = null, bytes: ByteArray? = null,
+    ): JSONObject {
+        require(secret != null)
+        val session = data.getString("session")
+        require(nearbyId.matches(session))
+        val req = if (read == null) {
+            require(action in setOf("publish", "wait", "fail", "stop"))
+            request("phone/$action").post(data.toString().toRequestBody(jsonType))
+        } else {
+            require(action == "reply" && bytes != null && read.accepts(bytes))
+            request("phone/$session/${read.request}")
+                .header("If-Range", "\"${read.file.version}\"")
+                .apply {
+                    if (!read.artwork) header("Content-Range", "bytes ${read.start}-${read.end}/${read.file.stamp.size}")
+                }
+                .put(bytes.toRequestBody(if (read.artwork) "image/jpeg".toMediaType() else binaryType))
+        }
+        val call = client.newCall(req.build())
+        call.timeout().timeout(if (action == "stop") 4 else 15, TimeUnit.SECONDS)
+        check(phoneCall.compareAndSet(null, call))
+        try {
+            if (!allowed()) throw NearbyHttp(410)
+            return call.execute().use {
+                if (!it.isSuccessful) throw NearbyHttp(it.code)
+                JSONObject(String(it.content(4096), Charsets.UTF_8))
+            }
+        } finally { phoneCall.compareAndSet(call, null) }
     }
 
     fun castCommand(action: String, payload: JSONObject): JSONObject {
@@ -363,7 +407,7 @@ internal class NearbyTransport(
             // invalidates the PC's cached projection. Retry once, and only
             // when the exact edition and requested access still exist.
             if (error.code != 409) throw error
-            val current = NearbyCatalog.parse(get("catalog")).items[item.id]
+            val current = freshCatalog().items[item.id]
             if (current == null || !current.file || streaming && !current.stream)
                 throw NearbyHttp(410)
             if (current.version != item.version || current.size != item.size) throw NearbyHttp(412)
@@ -394,6 +438,7 @@ internal class NearbyTransport(
     fun art(id: String) = execute(request("art/$id")).use { it.content(NEARBY_CHUNK) }
 
     fun close() {
+        phoneCall.getAndSet(null)?.cancel()
         client.dispatcher.cancelAll()
         client.connectionPool.evictAll()
     }

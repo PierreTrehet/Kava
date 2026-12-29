@@ -67,6 +67,7 @@ function Cover({ entry }: { entry: LibraryEntry }) {
   return (
     <MediaArtwork
       source={entry.artworkPath}
+      phoneArtwork={entry.phoneStream?.artwork}
       mediaPath={entry.path}
       revision={entry.sizeBytes}
       title={entry.title}
@@ -104,7 +105,14 @@ function Track({
       </span>
       <span className="min-w-0 flex-1">
         <strong className="block truncate">{title}</strong>
-        <small className="block truncate k-muted">{subtitle}</small>
+        <small className="block truncate k-muted">
+          {entry.phoneStream && (
+            <>
+              <bdi>{entry.sourceLabel}</bdi> ·{' '}
+            </>
+          )}
+          {subtitle}
+        </small>
       </span>
     </button>
   );
@@ -383,7 +391,9 @@ export function NowPlayingPanel({
   );
   const details = entry
     ? [
-        entry.path.split('.').pop()?.toUpperCase(),
+        (
+          entry.phoneStream?.format ?? entry.path.split('.').pop()
+        )?.toUpperCase(),
         formatDuration(entry.durationSec),
         entry.sizeBytes && formatBytes(entry.sizeBytes, i18n.language)
       ]

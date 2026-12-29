@@ -73,6 +73,10 @@ private fun position(player: Player, id: String, revision: Int, interval: Long):
     return position
 }
 
+private val Media.playerCredit: String
+    get() = if (fromPc) listOf("PC", performer).filter { it.isNotBlank() }.joinToString(" · ")
+    else performer.ifBlank { source }
+
 @Composable
 fun MiniPlayer(model: KavaModel, item: Media) {
     val player = model.player ?: return
@@ -124,7 +128,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    item.performer.ifBlank { item.source },
+                    item.playerCredit,
                     style = type(12),
                     color = Cream.copy(.8f),
                     maxLines = 1,
@@ -152,6 +156,7 @@ fun MiniPlayer(model: KavaModel, item: Media) {
                     player.seekToNextMediaItem()
                 }
             ActionIcon(Icons.Outlined.Close, "Fermer le lecteur", Cream) {
+                model.app.nearby.replacePlayback(player, emptyList())
                 player.stop()
                 player.clearMediaItems()
             }
@@ -168,7 +173,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
     val video = item.kind == Kind.VIDEO
     val casting by model.app.cast.active.collectAsStateWithLifecycle()
     val receiver by model.app.cast.status.collectAsStateWithLifecycle()
-    val remote = item.uri?.startsWith("$NEARBY_SCHEME:") == true
+    val remote = item.fromPc
     val stream = model.app.streams.sessions[item.id]
     val online = item.onlineOnly || stream != null && !item.availableLocally
     val onlyStream = online && (item.onlineOnly && item.ready || stream?.retained == false)
@@ -770,9 +775,10 @@ private fun QueueSheet(
         model.moveInQueue(items, from, to)
     }
     val streams = model.app.streams
+    val canSave = remember(items, byId) { items.canSavePlaylist(byId) }
     var save by remember { mutableStateOf(false) }
-    if (save) {
-        QueueToPlaylist(model, items, current, library.filter { it.inLibrary && it.uri?.startsWith("kava-nearby:") != true }) {
+    if (save && canSave) {
+        QueueToPlaylist(model, items, current, library.filter { it.inLibrary && !it.fromPc }) {
             save = false
         }
         return
@@ -783,7 +789,7 @@ private fun QueueSheet(
                 close()
                 model.app.nearby.openQueue()
             }
-            ActionIcon(Icons.Outlined.Save, "Enregistrer la file en playlist") { save = true }
+            if (canSave) ActionIcon(Icons.Outlined.Save, "Enregistrer la file en playlist") { save = true }
             TextAction("Fermer", onClick = close)
         }
         if (items.size > 1)
@@ -853,7 +859,7 @@ private fun QueueRow(item: Media, active: Boolean, modifier: Modifier, onRemove:
         Spacer(Modifier.width(6.dp))
         ItemText(
             item.title,
-            item.performer.ifBlank { item.source },
+            item.playerCredit,
             Modifier.weight(1f).semantics { contentDescription = item.kind.label },
         )
         if (onRemove != null) ActionIcon(Icons.Outlined.Close, "Retirer de la file de lecture", onClick = onRemove)

@@ -36,6 +36,18 @@ pub(super) struct LocalMedia {
 }
 
 impl LocalMedia {
+    pub(super) fn stream_file(&self) -> Option<(String, String, u64)> {
+        let path = self.path.as_deref()?;
+        let format = path.extension()?.to_str()?.to_ascii_lowercase();
+        media_mime(&self.kind, &format)?;
+        let meta = path.symlink_metadata().ok()?;
+        if !self.snapshot.matches(&meta) {
+            return None;
+        }
+        let (version, size) = version(&meta, path, &self.kind)?;
+        Some((format, version, size))
+    }
+
     pub(super) fn overlay(&mut self, details: &crate::organizer::Details) {
         if let Some(original) = self.original_title.take() {
             self.title = original;
@@ -324,6 +336,7 @@ pub(super) struct Resource {
     pub format: String,
     pub shared: bool,
     pub direct: bool,
+    streaming: bool,
     handoff: bool,
 }
 
@@ -333,32 +346,19 @@ impl Resource {
     }
 
     fn new(local: LocalMedia, shared: bool, direct: bool, handoff: bool) -> Self {
-        let mut format = String::new();
-        let (version, size) = local
-            .path
-            .as_deref()
-            .and_then(|path| {
-                let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-                media_mime(&local.kind, &ext)?;
-                let meta = path.symlink_metadata().ok()?;
-                if !local.snapshot.matches(&meta) {
-                    return None;
-                }
-                format = ext;
-                version(&meta, path, &local.kind)
-            })
-            .unwrap_or_else(|| {
-                (
-                    hash(format!(
-                        "link|{}|{}|{:?}|{:?}",
-                        local.link.as_deref().unwrap_or_default(),
-                        local.kind,
-                        local.part,
-                        local.video_id
-                    )),
-                    0,
-                )
-            });
+        let (format, version, size) = local.stream_file().unwrap_or_else(|| {
+            (
+                String::new(),
+                hash(format!(
+                    "link|{}|{}|{:?}|{:?}",
+                    local.link.as_deref().unwrap_or_default(),
+                    local.kind,
+                    local.part,
+                    local.video_id
+                )),
+                0,
+            )
+        });
         Self {
             local,
             version,
@@ -366,6 +366,7 @@ impl Resource {
             format,
             shared,
             direct,
+            streaming: false,
             handoff,
         }
     }
@@ -435,44 +436,74 @@ impl Resource {
         state: &AppState,
         app: Option<&tauri::AppHandle>,
     ) -> HttpResult<Vec<u8>> {
-        let picture = if let Some(path) = self
+        let cached = self
             .local
             .artwork
             .as_deref()
-            .filter(|p| artwork::is_cached(p))
-        {
-            path.to_string()
-        } else {
-            self.current_file(state)?;
-            let ffmpeg = app
-                .and_then(|a| crate::media::binary_path(a, crate::media::BinaryKind::Ffmpeg))
-                .ok_or(404u16)?;
-            let path = self.local.path.as_deref().ok_or(404u16)?;
-            artwork::preview(&ffmpeg, path, self.local.kind == "video")
-                .await
-                .ok_or(404u16)?
-        };
-        let path = Path::new(&picture);
-        if !artwork::is_cached(&picture)
-            || path.is_symlink()
-            || path.parent().is_none_or(Path::is_symlink)
-        {
-            return Err(404);
+            .filter(|p| Self::safe_picture(p));
+        if let Some(bytes) = cached.and_then(Self::read_poster) {
+            return Ok(bytes);
+        }
+        let ffmpeg =
+            app.and_then(|a| crate::media::binary_path(a, crate::media::BinaryKind::Ffmpeg));
+        #[cfg(test)]
+        let ffmpeg = ffmpeg.or_else(|| {
+            std::env::var_os("KAVA_NEARBY_TEST_FFMPEG")
+                .map(PathBuf::from)
+                .filter(|path| path.is_absolute() && path.is_file())
+        });
+        let ffmpeg = ffmpeg.ok_or(404u16)?;
+        // The PC can store 8 MiB covers and formats outside the mobile
+        // contract. Prefer a small JPEG of the cover when possible.
+        if let Some(path) = cached {
+            if let Some(bytes) = Self::jpeg_poster(&ffmpeg, path).await {
+                return Ok(bytes);
+            }
+        }
+        self.current_file(state)?;
+        let path = self.local.path.as_deref().ok_or(404u16)?;
+        let preview = artwork::preview(&ffmpeg, path, self.local.kind == "video")
+            .await
+            .ok_or(404u16)?;
+        if let Some(bytes) = Self::read_poster(&preview) {
+            return Ok(bytes);
+        }
+        // A file-specific cached sidecar can also be larger than a block.
+        if Self::safe_picture(&preview) && cached != Some(preview.as_str()) {
+            return Self::jpeg_poster(&ffmpeg, &preview).await.ok_or(404);
+        }
+        Err(404)
+    }
+
+    async fn jpeg_poster(ffmpeg: &Path, picture: &str) -> Option<Vec<u8>> {
+        let jpg = artwork::preview(ffmpeg, Path::new(picture), false).await?;
+        Self::read_poster(&jpg)
+    }
+
+    fn safe_picture(picture: &str) -> bool {
+        let path = Path::new(picture);
+        artwork::is_cached(picture)
+            && path.parent().is_some_and(|p| !p.is_symlink())
+            && path
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file() && m.len() <= artwork::MAX_BYTES as u64)
+    }
+
+    fn read_poster(picture: &str) -> Option<Vec<u8>> {
+        if !Self::safe_picture(picture) {
+            return None;
         }
         let mut bytes = Vec::new();
-        File::open(path)
-            .map_err(|_| 404u16)?
-            .take(2_097_153)
+        File::open(picture)
+            .ok()?
+            .take(CHUNK as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| 404u16)?;
-        if bytes.len() > 2_097_152
-            || !(bytes.starts_with(&[0xff, 0xd8, 0xff])
+            .ok()?;
+        (bytes.len() <= CHUNK
+            && (bytes.starts_with(&[0xff, 0xd8, 0xff])
                 || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-                || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
-        {
-            return Err(404);
-        }
-        Ok(bytes)
+                || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")))
+        .then_some(bytes)
     }
 }
 
@@ -503,10 +534,23 @@ impl Projection {
         if !item.shared {
             return Err(403);
         }
-        if !self.peer.selection.ids.contains(&item.local.id)
+        Self::require_selection(
+            state,
+            &self.peer.selection.ids,
+            &self.peer.selection.playlist_ids,
+            item,
+        )
+    }
+
+    fn require_selection(
+        state: &AppState,
+        ids: &[String],
+        playlist_ids: &[String],
+        item: &Resource,
+    ) -> HttpResult<()> {
+        if !ids.contains(&item.local.id)
             && !state.playlists().map_err(|_| 503u16)?.iter().any(|list| {
-                self.peer.selection.playlist_ids.contains(&list.id)
-                    && list.item_ids.contains(&item.local.id)
+                playlist_ids.contains(&list.id) && list.item_ids.contains(&item.local.id)
             })
         {
             return Err(410);
@@ -530,7 +574,20 @@ impl Projection {
 
     pub fn playback(&self, state: &AppState, id: &str) -> HttpResult<&Resource> {
         let item = self.resources.get(id).ok_or(404u16)?;
-        if !item.handoff {
+        if !item.handoff && item.streaming {
+            // Either grant can survive a live edit to the other playlist.
+            if let Err(reason) = Self::require_selection(
+                state,
+                &self.peer.streaming.ids,
+                &self.peer.streaming.playlist_ids,
+                item,
+            ) {
+                if !self.peer.policy.stream || !item.shared {
+                    return Err(reason);
+                }
+                self.require_shared(state, item)?;
+            }
+        } else if !item.handoff {
             if !self.peer.policy.stream {
                 return Err(403);
             }
@@ -552,6 +609,7 @@ struct WireItem<'a> {
     size: u64,
     version: &'a str,
     shared: bool,
+    streaming: bool,
     stream: bool,
     artwork: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -617,6 +675,28 @@ pub(super) fn selected_ids(selection: &Selection, lists: &[LocalList]) -> Vec<St
         .collect()
 }
 
+// A completed one-off offer is no longer a grant. Match former copies
+// privately, without ever inserting these files into the peer's projection.
+pub(super) fn previous_originals(
+    state: &AppState,
+    peer: &str,
+    wanted: HashSet<&str>,
+) -> HashMap<String, Resource> {
+    if wanted.is_empty() {
+        return HashMap::new();
+    }
+    library(state)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(id, item)| {
+            let key = remote(peer, &id);
+            wanted
+                .contains(key.as_str())
+                .then(|| (key, Resource::new(item, false, false, false)))
+        })
+        .collect()
+}
+
 pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, Value)> {
     // Resolve saved pages first. A repair between these reads will retire
     // the old Chrome proposal before it can grant access to the new page.
@@ -626,7 +706,14 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
     let policy = &peer.policy;
     let mut exposed = HashMap::new();
     let mut lists = Vec::new();
-    for list in state.playlists().map_err(|_| 503u16)? {
+    let playlists = state.playlists().map_err(|_| 503u16)?;
+    let streaming = peer.streaming.keys(
+        playlists
+            .iter()
+            .filter(|list| peer.streaming.playlist_ids.contains(&list.id))
+            .flat_map(|list| list.item_ids.iter()),
+    );
+    for list in playlists {
         if !peer.selection.playlist_ids.contains(&list.id) {
             continue;
         }
@@ -671,6 +758,7 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
     }
     let mut selected = shared.clone();
     selected.extend(direct.iter().cloned());
+    selected.extend(streaming.iter().cloned());
     if selected.len() > MAX_ITEMS {
         return Err(413);
     }
@@ -688,12 +776,16 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
         let id = remote(peer_id, &key);
         let is_shared = shared.contains(&key);
         let stream = queue.contains(&key) || is_shared && policy.stream;
-        let resource = Resource::new(
+        let mut resource = Resource::new(
             local,
             is_shared,
             direct.contains(&key),
             queue.contains(&key),
         );
+        resource.streaming = streaming.contains(&key) && resource.size > 0;
+        if !resource.streaming && !resource.direct && !resource.shared {
+            continue;
+        }
         let row = &resource.local;
         let meta = policy.metadata && is_shared;
         let link = row.link.as_deref().filter(|_| links.contains(&key));
@@ -708,7 +800,8 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
                 size: resource.size,
                 version: &resource.version,
                 shared: is_shared,
-                stream: stream && resource.size > 0,
+                streaming: resource.streaming,
+                stream: resource.streaming || (stream && resource.size > 0),
                 artwork: resource.size > 0
                     || row.artwork.as_deref().is_some_and(artwork::is_cached),
                 artist: row.custom_artist().filter(|_| meta),

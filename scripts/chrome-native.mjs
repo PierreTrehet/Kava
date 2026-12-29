@@ -65,7 +65,7 @@ function labProfile(folder) {
   assert.equal(path.dirname(lab), realpathSync('target'));
   assert.match(path.basename(lab), /^nearby-lab-[a-f0-9]{32}$/);
   const avd = readFileSync(path.join(lab, 'isolated.emulator'), 'utf8').trim();
-  assert.match(avd, /^KavaNearbyQA5[01]$/);
+  assert.match(avd, /^KavaNearbyQA5[012]$/);
   const part = readFileSync(path.join(lab, 'chrome.profile'), 'utf8');
   assert.match(part, /^native-[A-Za-z0-9_-]+$/);
   const data = path.join(lab, part);

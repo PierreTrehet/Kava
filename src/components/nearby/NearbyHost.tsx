@@ -20,6 +20,7 @@ import {
   ListMusic,
   LoaderCircle,
   MonitorSmartphone,
+  Radio,
   Send,
   Smartphone,
   Wifi,
@@ -29,6 +30,7 @@ import {
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import { invokeCommand } from '@/lib/invokeCommand';
 import { usePlaybackPositions } from '@/store/playbackPositions';
+import { usePhoneCatalog } from '@/store/phoneStreams';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePlaylistStore } from '@/store/playlistStore';
 import { NearbyDevices } from './NearbyDevices';
@@ -52,6 +54,7 @@ import './nearby.css';
 const pages = [
   ['devices', 'link.devices', MonitorSmartphone],
   ['send', 'link.send', Send],
+  ['streaming', 'link.streaming', Radio],
   ['share', 'link.shareAccess', ListMusic],
   ['exchange', 'link.exchanges', ArrowLeftRight],
   ['journal', 'link.journal', History]
@@ -137,6 +140,10 @@ export function NearbyHost() {
   const [peerId, setPeerId] = useState('');
   const [page, setPage] = useState<Page>('devices');
   const [draft, setDraft] = useState<Draft>(empty);
+  const [streamDraft, setStreamDraft] = useState<{
+    peer: string;
+    selection: Selection;
+  }>();
   const [working, setWorking] = useState('');
   const [info, setInfo] = useState('');
   const [error, setError] = useState('');
@@ -147,6 +154,7 @@ export function NearbyHost() {
   const firstFocus = useRef<HTMLButtonElement>(null);
   const phoneSelector = useId();
   const live = !!state?.live;
+  usePhoneCatalog(state?.live?.endpoint);
   const peer =
     state?.peers.find((phone) => phone.id === peerId) ?? state?.peers[0];
   const pending = state?.live?.invitation;
@@ -276,6 +284,7 @@ export function NearbyHost() {
     visible.current = false;
     setOpen(false);
     setDraft(empty);
+    setStreamDraft(undefined);
     // Closing before a phone scans immediately invalidates the displayed QR.
     // Keep a double-confirmation in progress until it completes or expires.
     const invitation = previous.current?.live?.invitation;
@@ -287,6 +296,7 @@ export function NearbyHost() {
     const browser = (event: Event) =>
       show((event as CustomEvent<NearbySelection>).detail ?? {});
     window.addEventListener(nearbyEvent, browser);
+    if (native && !previous.current) void refresh();
     const registrations = native
       ? [
           listen(nearbyEvent, () => show()),
@@ -338,7 +348,8 @@ export function NearbyHost() {
     ? [...state.incoming, ...state.outgoing].filter(activeBatch).length
     : 0;
   const chosen = peer ? page : 'devices';
-  const go = (next: Page, id?: string) => {
+  const go = (next: Page, id?: string, selection?: Selection) => {
+    setStreamDraft(id && selection ? { peer: id, selection } : undefined);
     if (id) setPeerId(id);
     setInfo('');
     setError('');
@@ -418,7 +429,7 @@ export function NearbyHost() {
           {peer &&
             state &&
             state.peers.length > 1 &&
-            ['send', 'share', 'exchange'].includes(chosen) && (
+            ['send', 'streaming', 'share', 'exchange'].includes(chosen) && (
               <div className="nearby-who">
                 <label htmlFor={phoneSelector}>
                   <Smartphone />
@@ -427,7 +438,7 @@ export function NearbyHost() {
                 <select
                   id={phoneSelector}
                   value={peer.id}
-                  onChange={(event) => setPeerId(event.target.value)}
+                  onChange={(event) => go(chosen, event.target.value)}
                 >
                   {state.peers.map((item) => (
                     <option key={item.id} value={item.id} dir="auto">
@@ -501,10 +512,15 @@ export function NearbyHost() {
               state={state}
               peer={peer}
               mode={chosen}
+              stream={(selection) => go('streaming', peer.id, selection)}
               initial={
-                chosen === 'share' && draft.queue
-                  ? empty.selection
-                  : draft.selection
+                chosen === 'streaming'
+                  ? streamDraft?.peer === peer.id
+                    ? streamDraft.selection
+                    : empty.selection
+                  : chosen === 'share' && draft.queue
+                    ? empty.selection
+                    : draft.selection
               }
               queue={chosen === 'send' ? draft.queue : undefined}
               done={() => {

@@ -199,9 +199,11 @@ function Reader({
         />
         {privateMode && (
           <p className="k-muted">
-            {entry.preview
-              ? t('listening.addToLibrary')
-              : t('listening.privateTools')}
+            {entry.phoneStream
+              ? t('link.streamReadOnly')
+              : entry.preview
+                ? t('listening.addToLibrary')
+                : t('listening.privateTools')}
           </p>
         )}
         {section === 'playback' && <Profiles entry={entry} />}

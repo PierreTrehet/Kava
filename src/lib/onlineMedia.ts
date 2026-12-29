@@ -223,6 +223,7 @@ export async function keepOffline(
   entry: LibraryEntry,
   destination: Destination = {}
 ) {
+  if (entry.phoneStream) throw new Error(transferText('temporary'));
   let id = entry.id;
   if (entry.preview) {
     const link = entryLink(entry);

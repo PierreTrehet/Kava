@@ -21,6 +21,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 const val SHOW_PLAYER = "com.kava.mobile.OPEN_PLAYER"
@@ -88,6 +90,12 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
                 .build()
         carLibrary.observe(session)
         scope.launch {
+            // A paired PC can disconnect or withdraw just one track. Discard the unavailable
+            // ranges, including buffered tracks, without rebuilding or restarting local playback.
+            app.nearby.ui.distinctUntilChangedBy { if (it.hasLiveCatalog) it.catalog else null }
+                .collect { screen -> removeExpiredStreams(screen) }
+        }
+        scope.launch {
             while (true) {
                 delay(5000)
                 if (player.isPlaying) {
@@ -96,6 +104,28 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
                 }
             }
         }
+    }
+
+    private fun removeExpiredStreams(screen: NearbyUi) {
+        var end = player.mediaItemCount
+        val current = player.currentMediaItem
+        if (current?.localConfiguration?.uri?.scheme == NEARBY_SCHEME && !screen.canPlayPc(current.mediaId)) {
+            player.pause()
+            saveCurrent()
+            app.nearby.ui.update {
+                if (it.notice.isNotEmpty() || it.error.isNotEmpty()) it
+                else it.copy(notice = "Lecture interrompue. Ce titre n’est plus accessible depuis le PC.")
+            }
+        }
+        for (i in end - 1 downTo 0) {
+            val item = player.getMediaItemAt(i)
+            if (item.localConfiguration?.uri?.scheme == NEARBY_SCHEME && !screen.canPlayPc(item.mediaId))
+                continue
+            if (i + 1 < end) player.removeMediaItems(i + 1, end)
+            end = i
+        }
+        if (end > 0) player.removeMediaItems(0, end)
+        app.nearby.media.update { tracks -> tracks.filter { screen.canPlayPc(it.id) } }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? {

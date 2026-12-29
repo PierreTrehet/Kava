@@ -217,6 +217,8 @@ fn main() {
             instagram::instagram_connected,
             nearby::nearby_status,
             nearby::nearby_control,
+            nearby::nearby_phone_catalog,
+            nearby::nearby_phone_open,
             nearby::nearby_bookmarks,
             nearby::sender::desktop_cast,
             instagram::instagram_login,

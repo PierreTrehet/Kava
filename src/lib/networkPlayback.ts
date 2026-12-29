@@ -167,10 +167,12 @@ export async function attachNetwork(
   };
   signal.addEventListener('abort', release, { once: true });
   try {
-    session = await invoke<Session>(
-      'online_open',
-      entry.preview ? { preview: previewOf(entry) } : { id: entry.id }
-    );
+    session = entry.phoneStream
+      ? await invoke<Session>('nearby_phone_open', { id: entry.id })
+      : await invoke<Session>(
+          'online_open',
+          entry.preview ? { preview: previewOf(entry) } : { id: entry.id }
+        );
     if (signal.aborted) {
       release();
       return;
@@ -180,7 +182,7 @@ export async function attachNetwork(
       item: activeCard(entry).id,
       owner: id,
       live,
-      label: networkLabel(session),
+      label: entry.phoneStream ? entry.sourceLabel : networkLabel(session),
       selected: -1,
       choices: [],
       select: () => {}
@@ -260,7 +262,10 @@ export async function attachNetwork(
     });
   } catch (error) {
     release();
-    if (!signal.aborted)
+    if (!signal.aborted) {
+      if (entry.phoneStream)
+        throw new Error(i18n.t('link.phoneStreamUnavailable'));
       throw typeof error === 'string' ? new Error(error) : error;
+    }
   }
 }

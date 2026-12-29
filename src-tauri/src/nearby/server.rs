@@ -3,7 +3,7 @@
 use super::{
     cast,
     catalog::{self, Projection},
-    identity, incoming,
+    identity, incoming, phone,
     protocol::*,
     registry::*,
 };
@@ -45,6 +45,7 @@ pub(super) struct Service {
     pub active_item: Mutex<Option<String>>,
     pub order_label: Mutex<String>,
     jobs: Semaphore,
+    pictures: Semaphore,
 }
 
 impl Service {
@@ -64,6 +65,7 @@ impl Service {
             active_item: Mutex::new(None),
             order_label: Mutex::new("Ordre PC conservé".into()),
             jobs: Semaphore::new(3),
+            pictures: Semaphore::new(2),
         })
     }
 
@@ -92,6 +94,7 @@ impl Service {
 pub(super) struct Listening {
     pub service: Arc<Service>,
     pub cast: Arc<cast::Hub>,
+    pub phones: Arc<phone::Hub>,
     pub address: Ipv4Addr,
     pub port: u16,
     pub pin: String,
@@ -113,6 +116,7 @@ impl Listening {
 impl Drop for Listening {
     fn drop(&mut self) {
         self.cast.shutdown();
+        self.phones.shutdown();
         let _ = self.stop.send(());
     }
 }
@@ -135,9 +139,11 @@ pub(super) async fn listen(
     let advertisement = identity::Advertisement::start(ip, port);
     let (stop, mut canceled) = watch::channel(());
     let cast = cast::Hub::new(ip);
+    let phones = Arc::new(phone::Hub::default());
     let live = Listening {
         service: service.clone(),
         cast: cast.clone(),
+        phones: phones.clone(),
         address: ip,
         port,
         pin: identity.fingerprint,
@@ -151,11 +157,13 @@ pub(super) async fn listen(
     service.last_seen.lock().clear();
     service.projections.lock().clear();
     tokio::spawn(async move {
-        let slots = Arc::new(Semaphore::new(16));
+        let slots = Arc::new(Semaphore::new(32));
+        let mut sweep = tokio::time::interval(Duration::from_secs(5));
         loop {
             let connection = tokio::select! {
                 biased;
                 _ = canceled.changed() => break,
+                _ = sweep.tick() => { phones.cleanup(); continue; },
                 result = tcp.accept() => result,
             };
             let Ok((socket, remote)) = connection else {
@@ -174,6 +182,7 @@ pub(super) async fn listen(
             let acceptor = identity.tls.clone();
             let service = service.clone();
             let cast = cast.clone();
+            let phones = phones.clone();
             let mut cancel = canceled.clone();
             tokio::spawn(async move {
                 let _permit = permit;
@@ -187,8 +196,9 @@ pub(super) async fn listen(
                     let reply = service_fn(move |request| {
                         let service = service.clone();
                         let cast = cast.clone();
+                        let phones = phones.clone();
                         async move {
-                            let result = route(service, cast, client, request)
+                            let result = route(service, cast, phones, client, request)
                                 .await
                                 .unwrap_or_else(failure);
                             Ok::<_, Infallible>(result)
@@ -309,6 +319,7 @@ fn receipt(state: &AppState, peer: &str, note: Receipt) -> HttpResult<()> {
 async fn route(
     service: Arc<Service>,
     cast: Arc<cast::Hub>,
+    phones: Arc<phone::Hub>,
     client: Ipv4Addr,
     req: Request<Body>,
 ) -> HttpResult<Reply> {
@@ -365,12 +376,56 @@ async fn route(
         _ => Err(409u16),
     };
     match (method, path) {
-        (Method::GET, "hello") => ok(json!({"id":peer,"version":1,"time":now()})),
+        (Method::GET, "hello") => {
+            ok(json!({"id":peer,"version":1,"phoneStreaming":1,"time":now()}))
+        }
+        (Method::POST, "phone/publish") => {
+            let _permit = service.jobs.try_acquire().map_err(|_| 429u16)?;
+            let offer: phone::Publication = payload(body, 24 * 1024 * 1024).await?;
+            let view = projection().ok();
+            let owner = peer.clone();
+            let feed = disk(move || offer.prepare(&state, &owner, view.as_deref())).await?;
+            phones.publish(&service.state, &peer, feed)?;
+            service.notify();
+            ok(json!({}))
+        }
+        (Method::POST, "phone/wait") => {
+            let request: phone::Session = payload(body, 256).await?;
+            ok(phones.wait(&peer, &request.session).await?)
+        }
+        (Method::POST, "phone/stop") => {
+            let request: phone::Session = payload(body, 256).await?;
+            phones.stop(&peer, &request.session)?;
+            service.notify();
+            ok(json!({}))
+        }
+        (Method::POST, "phone/fail") => {
+            let failure: phone::Failure = payload(body, 256).await?;
+            phones.answer(&peer, &failure.session, &failure.request, None)?;
+            ok(json!({}))
+        }
+        (Method::PUT, segment) if segment.starts_with("phone/") => {
+            let (span, max) = match header(headers, CONTENT_TYPE)? {
+                "application/octet-stream" => (Some(header(headers, "Content-Range")?), CHUNK),
+                "image/jpeg" if !headers.contains_key("Content-Range") => {
+                    (None, phone::COVER_BYTES)
+                }
+                _ => return Err(415),
+            };
+            let (session, request) = segment[6..].split_once('/').ok_or(400u16)?;
+            let version = header(headers, IF_RANGE)?;
+            let data = bytes(body, max).await?;
+            peer_revision(&state, &peer)?;
+            phones.answer(&peer, session, request, Some((span, version, data)))?;
+            ok(json!({}))
+        }
         (Method::POST, "forget") => {
             let _guard = service.uploads.lock().await;
             let pending = read(&state).map_err(|_| 503u16)?.inbox;
             forget(&state, &peer).map_err(|_| 409u16)?;
             cast.revoke(&peer);
+            phones.forget(&peer);
+            service.last_seen.lock().remove(&peer);
             for batch in pending
                 .iter()
                 .filter(|batch| batch.peer == peer && batch.active())
@@ -501,13 +556,28 @@ async fn route(
             ok(json!({"version":item.version}))
         }
         (Method::GET, segment) if segment.starts_with("art/") => {
-            let _permit = service.jobs.try_acquire().map_err(|_| 429u16)?;
-            let view = projection()?;
-            let picture = view
-                .resource(&state, &segment[4..])?
-                .poster(&state, service.app.as_ref())
-                .await?;
+            // Thumbnails have their own bounded queue. Loading the library
+            // must not consume the slots needed to refresh the catalogue.
+            let _permit = tokio::time::timeout(Duration::from_secs(5), service.pictures.acquire())
+                .await
+                .map_err(|_| 429u16)?
+                .map_err(|_| 503u16)?;
             check_grant()?;
+            let view = projection()?;
+            let id = &segment[4..];
+            let authorized = || {
+                view.resource(&state, id)
+                    .or_else(|_| view.playback(&state, id))
+            };
+            let item = authorized()?;
+            let picture = item.poster(&state, service.app.as_ref()).await?;
+            check_grant()?;
+            // A playlist edit need not change the registry revision. A cached
+            // picture must still refer to the same currently available file.
+            authorized()?;
+            if item.size > 0 {
+                item.current_file(&state)?;
+            }
             let mime = match picture.first() {
                 Some(0xff) => "image/jpeg",
                 Some(0x89) => "image/png",
@@ -573,13 +643,17 @@ async fn route(
     }
 }
 #[cfg(test)]
+#[path = "stream_tests.rs"]
+mod stream_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::db::Database;
     use reqwest::Client;
     use std::net::{Ipv4Addr, SocketAddr};
 
-    fn client(der: &[u8], port: u16) -> Client {
+    pub(super) fn client(der: &[u8], port: u16) -> Client {
         Client::builder()
             .no_proxy()
             .http1_only()

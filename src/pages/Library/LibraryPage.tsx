@@ -1,5 +1,7 @@
 import { useDesk, showDesk } from '@/store/deskStore';
-import { LibraryBig } from 'lucide-react';
+import { LibraryBig, Monitor, MonitorSmartphone } from 'lucide-react';
+import { usePhoneStreams } from '@/store/phoneStreams';
+import { locationItems, type LocationFilter } from '@/components/nearby/model';
 import { FilePenLine, Smartphone, ListPlus as AddToLists } from 'lucide-react';
 import { ManageTitles } from './ManageTitles';
 import { openNearby } from '@/components/nearby/open';
@@ -54,7 +56,11 @@ import { ConversionEditor } from '@/components/conversion/ConversionEditor';
 import { ConversionsPage } from '@/components/conversion/ConversionsPage';
 import { openBatch } from '@/components/conversion/batch';
 import type { PickerContext } from '@/lib/conversionPicker';
-import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import {
+  useLibraryStore,
+  type LibraryEntry,
+  type LibrarySelection
+} from '@/store/libraryStore';
 import { useLibraryNavigation } from '@/store/libraryNavigation';
 import { useFavoriteStore } from '@/store/favoriteStore';
 import { usePlayerStore } from '@/store/playerStore';
@@ -204,7 +210,7 @@ const mergeEntryWithJob = (
 };
 
 type LibraryPageProps = {
-  onPrimarySelectionChange: (id: string | null) => void;
+  onPrimarySelectionChange: (selection: LibrarySelection | null) => void;
   onOpenQueue: () => void;
   onDownloads: () => void;
   onMiniPlayer: () => void;
@@ -307,6 +313,21 @@ export function LibraryPage({
   const [kindFilter, setKindFilter] = useState<'all' | 'audio' | 'video'>(
     'all'
   );
+  const { connected, items: phoneItems } = usePhoneStreams();
+  const [place, setPlace] = useState<LocationFilter>('all');
+  const showLocations =
+    connected &&
+    !activePlaylistId &&
+    activeFolderId === 'all' &&
+    !onlyFavorites;
+  const location = showLocations ? place : 'all';
+  useEffect(() => {
+    if (!showLocations) setPlace('all');
+  }, [showLocations]);
+  const locatedItems = useMemo(
+    () => locationItems(items, phoneItems, location, showLocations),
+    [items, phoneItems, location, showLocations]
+  );
   const applyFilters = (next: Filters) => {
     filter({
       onlyFavorites: next.onlyFavorites,
@@ -317,6 +338,7 @@ export function LibraryPage({
     setFiltersOpen(false);
   };
   const resetFilters = () => {
+    setPlace('all');
     setSearch('');
     setKindFilter('all');
     applyFilters(initialFilters);
@@ -369,6 +391,7 @@ export function LibraryPage({
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
+    phoneId?: string;
   } | null>(null);
   const [playlistDialogSelection, setPlaylistDialogSelection] = useState<
     string[] | null
@@ -460,15 +483,16 @@ export function LibraryPage({
     resetScroll,
     filters,
     kindFilter,
+    location,
     order,
     deferredSearch
   ]);
   const byKind = useMemo(
     () =>
       kindFilter === 'all'
-        ? items
-        : items.filter((entry) => entry.kind === kindFilter),
-    [items, kindFilter]
+        ? locatedItems
+        : locatedItems.filter((entry) => entry.kind === kindFilter),
+    [locatedItems, kindFilter]
   );
   const filteredByKind = useMemo(
     () => byCollection(byKind, filters),
@@ -481,8 +505,8 @@ export function LibraryPage({
     [i18n.language]
   );
   const similar = useMemo(
-    () => (onlySimilar ? similarTitles(items) : null),
-    [items, onlySimilar]
+    () => (onlySimilar ? similarTitles(locatedItems) : null),
+    [locatedItems, onlySimilar]
   );
   const sortedItems = useMemo(
     () =>
@@ -557,7 +581,11 @@ export function LibraryPage({
     onlyStarted
   ].filter(Boolean).length;
   const filtered = Boolean(
-    search || advancedCount || onlyFavorites || kindFilter !== 'all'
+    search ||
+    advancedCount ||
+    onlyFavorites ||
+    kindFilter !== 'all' ||
+    location !== 'all'
   );
   const currentCollection = collectionPlaylist ?? collectionFolder;
   const isGrid = layout.mode === 'grid';
@@ -599,6 +627,13 @@ export function LibraryPage({
       if (event.button !== 0) {
         return;
       }
+      if (entry.phoneStream) {
+        if (!additive && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+          setPrimarySelectedId(entry.id);
+          setSelectedIds([]);
+        }
+        return;
+      }
       const isCtrlPressed = additive || event.metaKey || event.ctrlKey;
       const isShiftPressed = event.shiftKey;
 
@@ -617,6 +652,7 @@ export function LibraryPage({
               : [currentIndex, anchorIndex];
           nextSelected = visibleItems
             .slice(start, end + 1)
+            .filter((item) => !item.phoneStream)
             .map((item) => item.id);
         } else {
           nextSelected = [entry.id];
@@ -673,10 +709,11 @@ export function LibraryPage({
       const alreadySelected =
         section === 'media' && selectedIds.includes(entry.id);
       if (!alreadySelected) {
-        setSelectedIds([entry.id]);
+        setSelectedIds(entry.phoneStream ? [] : [entry.id]);
         setPrimarySelectedId(entry.id);
       }
       setContextMenu({
+        phoneId: entry.phoneStream ? entry.id : undefined,
         x: event.clientX || event.currentTarget.getBoundingClientRect().left,
         y: event.clientY || event.currentTarget.getBoundingClientRect().bottom
       });
@@ -712,13 +749,20 @@ export function LibraryPage({
         section === 'media' &&
         collectionPlaylist &&
         collectionPlaylist.itemIds.includes(entry.id);
+      // A filtered-out phone item is absent from the local index. It is not
+      // evidence of a hand-built mixed queue. A new pick follows the results.
+      const keepQueue =
+        player.queue.includes(entry.id) &&
+        (player.currentId === entry.id ||
+          player.queueEdited ||
+          (!player.queue.some((id) => id.startsWith('preview-phone-')) &&
+            (!player.currentId ||
+              player.queue.some(
+                (id) => entriesById[id]?.kind !== entry.kind
+              ))));
       const queue = inPlaylist
         ? playlistQueue(visibleItems)
-        : player.queue.includes(entry.id) &&
-            (!player.currentId ||
-              player.currentId === entry.id ||
-              player.queueEdited ||
-              player.queue.some((id) => entriesById[id]?.kind !== entry.kind))
+        : keepQueue
           ? player.queue
           : visibleItems
               .filter((item) => item.kind === entry.kind && canPlay(item))
@@ -1107,9 +1151,16 @@ export function LibraryPage({
 
   const activeId = currentId ?? null;
 
+  const preferredId =
+    connected && primarySelectedId && !sortedMap.has(primarySelectedId)
+      ? null
+      : primarySelectedId;
+  const playSelected = connected ? handlePlay : undefined;
   useEffect(() => {
-    onPrimarySelectionChange?.(primarySelectedId);
-  }, [onPrimarySelectionChange, primarySelectedId]);
+    onPrimarySelectionChange?.(
+      preferredId ? { id: preferredId, play: playSelected } : null
+    );
+  }, [onPrimarySelectionChange, preferredId, playSelected]);
 
   const selectionCount = selectedIds.length;
   const convertSelection = () => {
@@ -1127,8 +1178,18 @@ export function LibraryPage({
     setContextMenu(null);
     setManage({ ids: [...selectedIds], initial });
   };
+  const selectableCount = useMemo(
+    () =>
+      visibleItems.reduce(
+        (count, item) => count + Number(!item.phoneStream),
+        0
+      ),
+    [visibleItems]
+  );
   const selectVisible = () => {
-    const ids = visibleItems.map((item) => item.id);
+    const ids = visibleItems
+      .filter((item) => !item.phoneStream)
+      .map((item) => item.id);
     setSelectedIds(ids);
     setPrimarySelectedId(ids[0] ?? null);
   };
@@ -1149,9 +1210,11 @@ export function LibraryPage({
     }
   }, [visibleItems, selectedIds, primarySelectedId, section]);
   const enqueueSelection = (next: boolean) => {
-    const ids = selectedIds.filter(
-      (id) => canPlay(entriesById[id]) && id !== currentId
-    );
+    const ids = contextMenu?.phoneId
+      ? [contextMenu.phoneId]
+      : selectedIds.filter(
+          (id) => canPlay(entriesById[id]) && id !== currentId
+        );
     usePlayerStore.getState().enqueue(ids, next);
     setContextMenu(null);
     toast.success(t('manager.inQueue'));
@@ -1159,13 +1222,20 @@ export function LibraryPage({
   const contextMenuNode =
     contextMenu && typeof document !== 'undefined'
       ? (() => {
+          const phone = contextMenu.phoneId
+            ? sortedMap.get(contextMenu.phoneId)
+            : undefined;
+          if (contextMenu.phoneId && !phone?.phoneStream) return null;
           const single =
-            selectedIds.length === 1 ? entriesById[selectedIds[0]] : null;
-          const canEnqueue = selectedIds.some(
-            (id) => canPlay(entriesById[id]) && id !== currentId
-          );
+            phone ??
+            (selectedIds.length === 1 ? entriesById[selectedIds[0]] : null);
+          const canEnqueue = phone
+            ? phone.id !== currentId
+            : selectedIds.some(
+                (id) => canPlay(entriesById[id]) && id !== currentId
+              );
           const estimatedWidth = 275;
-          const estimatedHeight = 604;
+          const estimatedHeight = phone ? 189 : 604;
           const padding = 12;
           let posX = contextMenu.x;
           let posY = contextMenu.y;
@@ -1185,8 +1255,9 @@ export function LibraryPage({
               );
             }
           }
-          const selectionLabel =
-            selectionCount === 1
+          const selectionLabel = phone
+            ? phone.sourceLabel
+            : selectionCount === 1
               ? t('library.page.context.singleSelection')
               : t('library.page.context.multiSelection', {
                   count: selectionCount
@@ -1250,24 +1321,26 @@ export function LibraryPage({
                         ? t('library.actions.play')
                         : t('desk.relink')}
                     </button>
-                    <button
-                      className="kava-menu-action"
-                      role="menuitem"
-                      onClick={() => {
-                        setContextMenu(null);
-                        void toggleFavorite(
-                          single.id,
-                          !favorites.has(single.id)
-                        );
-                      }}
-                    >
-                      <Heart size={16} />
-                      {t(
-                        favorites.has(single.id)
-                          ? 'manager.unfavorite'
-                          : 'manager.favorite'
-                      )}
-                    </button>
+                    {!phone && (
+                      <button
+                        className="kava-menu-action"
+                        role="menuitem"
+                        onClick={() => {
+                          setContextMenu(null);
+                          void toggleFavorite(
+                            single.id,
+                            !favorites.has(single.id)
+                          );
+                        }}
+                      >
+                        <Heart size={16} />
+                        {t(
+                          favorites.has(single.id)
+                            ? 'manager.unfavorite'
+                            : 'manager.favorite'
+                        )}
+                      </button>
+                    )}
                   </>
                 )}
                 {canEnqueue && (
@@ -1292,149 +1365,155 @@ export function LibraryPage({
                     </button>
                   </>
                 )}
-                <button
-                  role="menuitem"
-                  className="kava-menu-action"
-                  onClick={() => openManager()}
-                >
-                  <FilePenLine size={16} />
-                  {single ? t('desk.manageOne') : t('desk.fix')}
-                </button>
-                <button
-                  role="menuitem"
-                  className="kava-menu-action"
-                  onClick={() => openManager('Playlists')}
-                >
-                  <AddToLists size={16} />
-                  {t('desk.addLists')}
-                </button>
-                <button
-                  role="menuitem"
-                  className="kava-menu-action"
-                  onClick={() => {
-                    setContextMenu(null);
-                    openNearby({ ids: selectedIds });
-                  }}
-                >
-                  <Smartphone size={16} />
-                  {t('desk.sendPhone')}
-                </button>
-                {!single && (
-                  <button
-                    role="menuitem"
-                    className="kava-menu-action"
-                    onClick={convertSelection}
-                  >
-                    <ArrowLeftRight size={16} />
-                    {t('conversion.batch.convert')}
-                  </button>
-                )}
-                {single && (
+                {!phone && (
                   <>
-                    {onlyCopies && (
-                      <>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          className="kava-menu-action"
-                          onClick={() => {
-                            setContextMenu(null);
-                            startConversion(single);
-                          }}
-                        >
-                          <ArrowLeftRight size={16} />
-                          {t('library.actions.convert')}
-                        </button>
-                        <button
-                          role="menuitem"
-                          type="button"
-                          className="kava-menu-action"
-                          onClick={() => {
-                            setContextMenu(null);
-                            void openPath(
-                              single.path.replace(/[^/\\]+$/, '')
-                            ).catch(() =>
-                              toast.error(
-                                t('settings.downloads.errors.openFolder')
-                              )
-                            );
-                          }}
-                        >
-                          <FolderOpen size={16} />
-                          {t('manager.openFolder')}
-                        </button>
-                      </>
-                    )}
-                    {single.webpageUrl && (
+                    <button
+                      role="menuitem"
+                      className="kava-menu-action"
+                      onClick={() => openManager()}
+                    >
+                      <FilePenLine size={16} />
+                      {single ? t('desk.manageOne') : t('desk.fix')}
+                    </button>
+                    <button
+                      role="menuitem"
+                      className="kava-menu-action"
+                      onClick={() => openManager('Playlists')}
+                    >
+                      <AddToLists size={16} />
+                      {t('desk.addLists')}
+                    </button>
+                    <button
+                      role="menuitem"
+                      className="kava-menu-action"
+                      onClick={() => {
+                        setContextMenu(null);
+                        openNearby({ ids: selectedIds });
+                      }}
+                    >
+                      <Smartphone size={16} />
+                      {t('desk.sendPhone')}
+                    </button>
+                    {!single && (
                       <button
                         role="menuitem"
-                        type="button"
                         className="kava-menu-action"
-                        onClick={async () => {
-                          setContextMenu(null);
-                          try {
-                            await navigator.clipboard.writeText(
-                              single.webpageUrl!
-                            );
-                            toast.success(t('manager.copied'));
-                          } catch {
-                            toast.error(t('manager.actionFailed'));
-                          }
-                        }}
+                        onClick={convertSelection}
                       >
-                        <Link size={16} />
-                        {t('manager.copyLink')}
+                        <ArrowLeftRight size={16} />
+                        {t('conversion.batch.convert')}
                       </button>
                     )}
+                    {single && (
+                      <>
+                        {onlyCopies && (
+                          <>
+                            <button
+                              role="menuitem"
+                              type="button"
+                              className="kava-menu-action"
+                              onClick={() => {
+                                setContextMenu(null);
+                                startConversion(single);
+                              }}
+                            >
+                              <ArrowLeftRight size={16} />
+                              {t('library.actions.convert')}
+                            </button>
+                            <button
+                              role="menuitem"
+                              type="button"
+                              className="kava-menu-action"
+                              onClick={() => {
+                                setContextMenu(null);
+                                void openPath(
+                                  single.path.replace(/[^/\\]+$/, '')
+                                ).catch(() =>
+                                  toast.error(
+                                    t('settings.downloads.errors.openFolder')
+                                  )
+                                );
+                              }}
+                            >
+                              <FolderOpen size={16} />
+                              {t('manager.openFolder')}
+                            </button>
+                          </>
+                        )}
+                        {single.webpageUrl && (
+                          <button
+                            role="menuitem"
+                            type="button"
+                            className="kava-menu-action"
+                            onClick={async () => {
+                              setContextMenu(null);
+                              try {
+                                await navigator.clipboard.writeText(
+                                  single.webpageUrl!
+                                );
+                                toast.success(t('manager.copied'));
+                              } catch {
+                                toast.error(t('manager.actionFailed'));
+                              }
+                            }}
+                          >
+                            <Link size={16} />
+                            {t('manager.copyLink')}
+                          </button>
+                        )}
+                      </>
+                    )}
+
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleOpenPlaylistDialogForSelection();
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
+                    >
+                      <ListMusic
+                        className="h-4 w-4 text-emerald/80"
+                        strokeWidth={2.2}
+                      />
+                      {t('library.actions.associatePlaylist')}
+                    </button>
+                    <button
+                      disabled={!onlyCopies}
+                      role="menuitem"
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        handleOpenFolderDialogForSelection();
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
+                    >
+                      <FolderPlus
+                        className="h-4 w-4 text-emerald/80"
+                        strokeWidth={2.2}
+                      />
+                      {t('library.actions.associateFolder')}
+                    </button>
+                    <button
+                      role="menuitem"
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setConfirmRemoval(
+                          selectedIds
+                            .map((id) => entriesById[id])
+                            .filter(Boolean)
+                        );
+                        setContextMenu(null);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-coral transition hover:bg-coral/10"
+                    >
+                      <Trash2 className="h-4 w-4" strokeWidth={2.2} />
+                      {t('library.actions.delete')}
+                    </button>
                   </>
                 )}
-
-                <button
-                  role="menuitem"
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleOpenPlaylistDialogForSelection();
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
-                >
-                  <ListMusic
-                    className="h-4 w-4 text-emerald/80"
-                    strokeWidth={2.2}
-                  />
-                  {t('library.actions.associatePlaylist')}
-                </button>
-                <button
-                  disabled={!onlyCopies}
-                  role="menuitem"
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    handleOpenFolderDialogForSelection();
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-ink transition hover:bg-mint/30"
-                >
-                  <FolderPlus
-                    className="h-4 w-4 text-emerald/80"
-                    strokeWidth={2.2}
-                  />
-                  {t('library.actions.associateFolder')}
-                </button>
-                <button
-                  role="menuitem"
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    setConfirmRemoval(
-                      selectedIds.map((id) => entriesById[id]).filter(Boolean)
-                    );
-                    setContextMenu(null);
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-coral transition hover:bg-coral/10"
-                >
-                  <Trash2 className="h-4 w-4" strokeWidth={2.2} />
-                  {t('library.actions.delete')}
-                </button>
               </div>
             </div>,
             document.body
@@ -1524,7 +1603,7 @@ export function LibraryPage({
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          {!selectionCount && (
+          {!selectionCount && selectableCount > 0 && (
             <button
               className="k-button quiet"
               aria-pressed={choosing}
@@ -1564,7 +1643,11 @@ export function LibraryPage({
     >
       {section === 'listening' && (
         <NowPlayingPanel
-          preview={entriesById[primarySelectedId ?? ''] ?? visibleItems[0]}
+          preview={
+            sortedMap.get(preferredId ?? '') ??
+            entriesById[preferredId ?? ''] ??
+            visibleItems[0]
+          }
           onRequestPlay={handlePlay}
           onOpenQueue={onOpenQueue}
           onMiniPlayer={onMiniPlayer}
@@ -1676,6 +1759,35 @@ export function LibraryPage({
               )}
             </label>
           </div>
+          {showLocations && (
+            <div
+              className="k-choices library-locations"
+              role="group"
+              aria-label={t('link.location')}
+            >
+              {(
+                [
+                  ['all', 'link.everywhere', MonitorSmartphone],
+                  ['pc', 'link.locationPc', Monitor],
+                  ['phone', 'link.phoneOnly', Smartphone]
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="k-choice"
+                  aria-pressed={location === id}
+                  onClick={() => {
+                    setPlace(id);
+                    unselect();
+                  }}
+                >
+                  <Icon />
+                  {t(label)}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="k-line library-controls">
             {!playlistCounts ||
             (playlistCounts.audio > 0 && playlistCounts.video > 0) ||
@@ -1688,7 +1800,11 @@ export function LibraryPage({
                     aria-pressed={kindFilter === kind}
                     onClick={() => setKindFilter(kind)}
                   >
-                    {t('library.filters.kind.' + kind)}
+                    {t(
+                      showLocations && kind === 'all'
+                        ? 'desk.bothKinds'
+                        : 'library.filters.kind.' + kind
+                    )}
                     {playlistCounts && ' · ' + playlistCounts[kind]}
                   </button>
                 ))}
@@ -1752,25 +1868,32 @@ export function LibraryPage({
 
         {filtersOpen && (
           <LibraryFilters
-            onSave={(v) => {
-              setFiltersOpen(false);
-              showDesk('Mes sélections', {
-                rule: {
-                  q: search,
-                  kind: kindFilter,
-                  similar: v.onlySimilar,
-                  status: v.onlyStarted ? 'started' : 'all',
-                  favorite: v.onlyFavorites,
-                  playlistId: v.activePlaylistId ?? undefined,
-                  folderId:
-                    v.activeFolderId === 'all' ? undefined : v.activeFolderId,
-                  source: v.source === 'all' ? undefined : v.source,
-                  format: v.format === 'all' ? undefined : v.format
-                }
-              });
-            }}
+            onSave={
+              location === 'phone'
+                ? undefined
+                : (v) => {
+                    setFiltersOpen(false);
+                    showDesk('Mes sélections', {
+                      rule: {
+                        q: search,
+                        kind: kindFilter,
+                        location: location === 'pc' ? 'local' : undefined,
+                        similar: v.onlySimilar,
+                        status: v.onlyStarted ? 'started' : 'all',
+                        favorite: v.onlyFavorites,
+                        playlistId: v.activePlaylistId ?? undefined,
+                        folderId:
+                          v.activeFolderId === 'all'
+                            ? undefined
+                            : v.activeFolderId,
+                        source: v.source === 'all' ? undefined : v.source,
+                        format: v.format === 'all' ? undefined : v.format
+                      }
+                    });
+                  }
+            }
             value={filters}
-            items={items}
+            items={locatedItems}
             base={byKind}
             search={search}
             started={watched}
@@ -1798,7 +1921,7 @@ export function LibraryPage({
             onEdit={setEditor}
           />
         )}
-        {Boolean(selectionCount || choosing) && (
+        {Boolean(selectionCount || (choosing && selectableCount)) && (
           <div className="k-wrap media-selection">
             <button
               type="button"
@@ -1815,7 +1938,7 @@ export function LibraryPage({
                     count: selectionCount
                   })}
             </strong>
-            {selectionCount < visibleItems.length && (
+            {selectionCount < selectableCount && (
               <button
                 type="button"
                 className="k-button quiet"
@@ -1912,6 +2035,7 @@ export function LibraryPage({
               onFavorite={toggleFavorite}
               items={visibleItems}
               selectedIds={selectedIds}
+              selectableCount={selectableCount}
               primarySelectedId={primarySelectedId}
               isPlaying={isPlaying}
               activeId={activeId}
@@ -1931,9 +2055,7 @@ export function LibraryPage({
               choosing={choosing}
               header={tableHeader}
               onSelectAll={
-                selectionCount === visibleItems.length
-                  ? unselect
-                  : selectVisible
+                selectionCount === selectableCount ? unselect : selectVisible
               }
             />
           ) : loading ? (
@@ -1941,21 +2063,34 @@ export function LibraryPage({
               <Loader2 className="animate-spin" />
               {t('common.states.loading')}
             </div>
+          ) : location === 'phone' && !locatedItems.length ? (
+            <div className="k-empty">
+              <Smartphone />
+              <strong className="k-subtitle">{t('link.phoneEmpty')}</strong>
+              <p>
+                {t(phoneItems.length ? 'link.onPc' : 'link.streamingFromPhone')}
+              </p>
+            </div>
           ) : (
             <div className="k-empty">
               {onlyFavorites ? <Heart /> : <Library />}
               <strong className="k-subtitle">
                 {t(
-                  !items.length
-                    ? 'workspace.empty'
-                    : onlyFavorites && !search
-                      ? 'workspace.emptyFavorites'
-                      : currentCollection && !search
-                        ? 'workspace.emptyCollection'
-                        : 'manager.noResult'
+                  location === 'pc' && !locatedItems.length
+                    ? 'link.noLocal'
+                    : !items.length && !locatedItems.length
+                      ? 'workspace.empty'
+                      : onlyFavorites && !search
+                        ? 'workspace.emptyFavorites'
+                        : currentCollection && !search
+                          ? 'workspace.emptyCollection'
+                          : 'manager.noResult'
                 )}
               </strong>
-              {items.length > 0 && filtered ? (
+              {(items.length > 0 ||
+                locatedItems.length > 0 ||
+                location !== 'all') &&
+              filtered ? (
                 <button
                   type="button"
                   className="k-button"
@@ -1967,7 +2102,8 @@ export function LibraryPage({
               ) : (
                 <p>{t('library.list.empty.subtitle')}</p>
               )}
-              {(!items.length || currentCollection) && (
+              {((!items.length && !locatedItems.length && location === 'all') ||
+                currentCollection) && (
                 <button
                   type="button"
                   className="k-button primary"

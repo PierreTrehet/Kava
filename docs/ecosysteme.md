@@ -1,4 +1,4 @@
-# Kava 0.5.1 pour Windows et Android, avec Chrome 1.2.1
+# Kava 0.5.2 pour Windows et Android, avec Chrome 1.2.1
 
 Cette version réunit les quatre livraisons. Les numéros correspondent aux 80 propositions de l’étude. La colonne « Où » indique les applications qui interviennent. L’extension fonctionne dans Chrome sur un PC Windows. Sur Android, utilisez **Partager → Kava** ou collez un lien.
 
@@ -166,7 +166,7 @@ Utilisez uniquement les contenus que vous avez le droit de lire, copier ou parta
 | 70 | PC · Android · Chrome | **Montrer les versions compatibles**. Vérifiez les versions dans les réglages. Sur Android, **Versions et compatibilité** indique quel APK convient au processeur. Les outils intégrés se mettent à jour avec l’application, sauf yt-dlp qui dispose de son propre contrôle. Sur PC, vérifiez aussi la version du panneau Chrome. |
 | 71 | PC · Chrome | **Prévisualiser un seul média du fil**. Demandez un aperçu muet sur une ligne compatible. Une miniature peut charger à l’affichage. La vidéo attend votre clic et ne crée ni transfert ni fiche. Si elle est indisponible, poursuivez la sélection. |
 | 72 | PC · Android | **Garder la bibliothèque fluide en grandissant**. Consultez d’abord l’index local. Vérifiez l’état des dossiers et relancez l’actualisation de celui qui pose problème. Les performances d’un premier parcours dépendent des fichiers, du stockage et des droits d’accès. |
-| 78 | PC · Android | **Lire depuis le PC sans copier**. Ouvrez un titre autorisé avec **Lire depuis mon PC** pour le regarder sans copie. Le PC doit rester disponible. Pour emporter le titre, choisissez explicitement la copie et vérifiez sa réception. |
+| 78 | PC · Android | **Lire sur l’autre appareil sans copier**. Dans [Mes appareils → Streaming](appareils.md#lire-en-streaming-sur-lautre-appareil), choisissez les fichiers ou les playlists. Ouvrez **PC uniquement** ou **Téléphone uniquement** dans la bibliothèque de l’autre appareil. Les images se chargent à la demande. **Envoyer** permet de proposer une copie distincte. |
 | 80 | Chrome · PC · Android | **Préparer mon téléphone depuis Chrome**. Dans Chrome, ajoutez des titres à votre liste mobile. Le PC garde la proposition si le téléphone est absent. Android choisit le lien public, la copie vérifiée disponible ou les deux. Le reçu du panneau distingue l’attente de la réception confirmée. Le bouton **Recevoir 1 sur 2** clôt la réception pour un seul titre. Après fermeture du navigateur, retrouvez le lot dans **Mes appareils → Échanges** sur le PC. |
 
 <a id="lot4"></a>

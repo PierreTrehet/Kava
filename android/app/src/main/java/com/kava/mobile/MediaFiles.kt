@@ -16,10 +16,13 @@ import android.provider.MediaStore.MediaColumns
 import android.provider.OpenableColumns
 import android.util.Size
 import android.webkit.MimeTypeMap
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -835,6 +838,50 @@ class MediaFiles(private val app: Kava) {
             .first()
     }
 
+    private fun embeddedArtwork(
+        kind: Kind, side: Int, source: (MediaMetadataRetriever) -> Unit,
+    ): Bitmap? {
+        val probe = MediaMetadataRetriever()
+        return try {
+            source(probe)
+            if (kind == Kind.AUDIO) {
+                probe.embeddedPicture?.let { data ->
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+                    opts.inJustDecodeBounds = false
+                    opts.inSampleSize = maxOf(1, maxOf(opts.outWidth, opts.outHeight) / side)
+                    BitmapFactory.decodeByteArray(data, 0, data.size, opts)
+                }
+            } else probe.getScaledFrameAtTime(
+                500_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, side, side,
+            )
+        } finally { probe.release() }
+    }
+
+    // Only the descriptor verified for this request may supply an image.
+    // Do not consult a separate custom cover, a previous edition or the web.
+    internal suspend fun phoneArtwork(fd: FileDescriptor, kind: Kind): ByteArray? =
+        withContext(artworkDispatcher) {
+            val side = 512
+            try {
+                val image = embeddedArtwork(kind, side) { it.setDataSource(fd) } ?: return@withContext null
+                try {
+                    val max = maxOf(image.width, image.height)
+                    val thumbnail = if (max <= side) image else image.scale(
+                        maxOf(1, image.width * side / max), maxOf(1, image.height * side / max), true,
+                    )
+                    try {
+                        val output = ByteArrayOutputStream()
+                        if (thumbnail.compress(Bitmap.CompressFormat.JPEG, 84, output) && output.size() <= PHONE_ART_BYTES)
+                            output.toByteArray() else null
+                    } finally { if (thumbnail !== image) thumbnail.recycle() }
+                } finally { image.recycle() }
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                null
+            }
+        }
+
     /** Keep thumbnails local for playback without a network connection. */
     suspend fun localArt(media: Media, waitForNetwork: Boolean = false): File? =
         withContext(artworkDispatcher) {
@@ -846,34 +893,7 @@ class MediaFiles(private val app: Kava) {
             kotlinx.coroutines.delay(85)
             val bitmap =
                 runCatching { resolver.loadThumbnail(uri, Size(640, 640), null) }.getOrNull()
-                    ?: runCatching {
-                            val probe = MediaMetadataRetriever()
-                            try {
-                                probe.setDataSource(app, uri)
-                                if (media.kind == Kind.AUDIO) {
-                                    probe.embeddedPicture?.let { data ->
-                                        val opts =
-                                            BitmapFactory.Options().apply {
-                                                inJustDecodeBounds = true
-                                            }
-                                        BitmapFactory.decodeByteArray(data, 0, data.size, opts)
-                                        opts.inJustDecodeBounds = false
-                                        opts.inSampleSize =
-                                            maxOf(1, maxOf(opts.outWidth, opts.outHeight) / 640)
-                                        BitmapFactory.decodeByteArray(data, 0, data.size, opts)
-                                    }
-                                } else
-                                    probe.getScaledFrameAtTime(
-                                        500_000,
-                                        MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                        640,
-                                        640,
-                                    )
-                            } finally {
-                                probe.release()
-                            }
-                        }
-                        .getOrNull()
+                    ?: runCatching { embeddedArtwork(media.kind, 640) { it.setDataSource(app, uri) } }.getOrNull()
                     ?: runCatching { missingAudioArt(media, uri, waitForNetwork) }
                         .getOrElse {
                             currentCoroutineContext().ensureActive()

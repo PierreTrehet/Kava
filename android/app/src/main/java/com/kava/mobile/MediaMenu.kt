@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 fun openMedia(context: Context, media: Media, share: Boolean, model: KavaModel) {
     val uri = media.uri?.toUri() ?: return
@@ -65,10 +66,38 @@ private enum class Action {
 }
 
 @Composable
+private fun PlayActions(model: KavaModel, media: Media, close: () -> Unit) {
+    if (!media.playable) return
+    SheetAction(Icons.Outlined.PlayCircle, "Lire maintenant") {
+        close()
+        model.playFromLibrary(media)
+    }
+    if (model.player?.currentMediaItem?.mediaId != media.id) {
+        SheetAction(Icons.Outlined.QueuePlayNext, "Lire ensuite") {
+            close()
+            model.enqueuePlayback(media, next = true)
+        }
+        SheetAction(Icons.Outlined.AddToQueue, "Ajouter à la file de lecture") {
+            close()
+            model.enqueuePlayback(media, next = false)
+        }
+    }
+}
+
+@Composable
 fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: List<Member>) {
     val context = LocalContext.current
     val close = { model.menu = null }
-    var action by rememberSaveable(media.id) { mutableStateOf(if (model.showPlaylistChoices) Action.LISTS else Action.MENU) }
+    if (media.fromPc) {
+        val ui by model.app.nearby.ui.collectAsStateWithLifecycle()
+        if (!ui.canPlayPc(media.id)) {
+            LaunchedEffect(media.id) { close() }
+            return
+        }
+    }
+    var action by rememberSaveable(media.id) {
+        mutableStateOf(if (!media.fromPc && model.showPlaylistChoices) Action.LISTS else Action.MENU)
+    }
     LaunchedEffect(media.id) { model.showPlaylistChoices = false }
     when (action) {
         Action.MENU ->
@@ -100,6 +129,15 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                         if (media.phase == Phase.ERROR) ErrorActions(model, "Transfert", media.error)
                     }
                     HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = Rule)
+                    if (media.fromPc) {
+                        Text("Lecture depuis le PC · Sans copie", color = Green, style = type(14, 700))
+                        PlayActions(model, media, close)
+                        if (media.position > 0) SheetAction(Icons.Outlined.Replay, "Repartir du début") {
+                            close()
+                            model.playAt(media, 0L)
+                        }
+                        return@Column
+                    }
                     if (media.inLibrary) {
                         if (media.uri != null && media.ready && media.missing)
                             SheetAction(Icons.Outlined.Link, "Relier le fichier", "Comparer la copie retrouvée") {
@@ -119,20 +157,7 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                                 model.keepOffline(media.id)
                             }
                         }
-                        if (media.playable) SheetAction(Icons.Outlined.PlayCircle, "Lire maintenant") {
-                            close()
-                            model.playFromLibrary(media)
-                        }
-                        if (media.playable && model.player?.currentMediaItem?.mediaId != media.id) {
-                            SheetAction(Icons.Outlined.QueuePlayNext, "Lire ensuite") {
-                                close()
-                                model.enqueuePlayback(media, next = true)
-                            }
-                            SheetAction(Icons.Outlined.AddToQueue, "Ajouter à la file de lecture") {
-                                close()
-                                model.enqueuePlayback(media, next = false)
-                            }
-                        }
+                        PlayActions(model, media, close)
                         SheetAction(
                             if (media.favorite) Icons.Outlined.Favorite
                             else Icons.Outlined.FavoriteBorder,

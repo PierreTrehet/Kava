@@ -4,6 +4,7 @@ import { create } from 'zustand';
 import type { DropReceipt } from '@/lib/conversionDrop';
 import { UNKNOWN_SOURCE_LABEL } from '@/lib/sourceLabels';
 import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import { usePhoneStreams } from '@/store/phoneStreams';
 import { usePlayerStore } from '@/store/playerStore';
 import { usePreviewStore, withPreview } from '@/store/streamPreview';
 import { startMedia } from '@/store/videoStore';
@@ -42,12 +43,12 @@ export function playDropped(ticket: string, media: DropReceipt['media']) {
 export function useQueueItems() {
   const items = useLibraryStore((s) => s.items);
   const session = useSession((s) => s.session);
+  const phone = usePhoneStreams((s) => s.items);
   const preview = usePreviewStore((s) => s.current);
-  return useMemo(
-    () =>
-      withPreview(session ? [...items, ...session.entries] : items, preview),
-    [session, items, preview]
-  );
+  return useMemo(() => {
+    const queue = session ? [...items, ...session.entries] : items;
+    return withPreview(phone.length ? [...queue, ...phone] : queue, preview);
+  }, [session, items, preview, phone]);
 }
 
 export function watchDroppedQueue() {

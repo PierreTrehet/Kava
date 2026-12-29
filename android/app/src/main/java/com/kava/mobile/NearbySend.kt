@@ -78,7 +78,7 @@ internal class NearbySend(
     private suspend fun manifest(plan: NearbySendPlan): Pair<JSONObject, List<NearbyUpload>> {
         val library = app.catalog.allMedia().associateBy { it.id }
         val pc = if (plan.queuePosition != null && plan.ids.any { it.startsWith("pc-") }) {
-            val remote = NearbyCatalog.parse(api.get("catalog"))
+            val remote = api.freshCatalog()
             remote.items.values.filter { it.stream && it.file }.associateBy { it.playbackId }
         } else emptyMap()
         val playlist = plan.playlist?.let { id ->

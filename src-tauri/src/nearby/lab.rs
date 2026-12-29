@@ -127,7 +127,10 @@ async fn android_interop() {
     assert!(folder.join("isolated.emulator").is_file());
     let label = fs::read_to_string(folder.join("isolated.emulator")).unwrap();
     let phone = label.trim();
-    assert!(matches!(phone, "KavaNearbyQA50" | "KavaNearbyQA51"));
+    assert!(matches!(
+        phone,
+        "KavaNearbyQA50" | "KavaNearbyQA51" | "KavaNearbyQA52"
+    ));
     let chrome = folder.join("chrome.enabled").exists();
     let tmp = tempfile::Builder::new()
         .prefix("native-")
@@ -159,7 +162,14 @@ async fn android_interop() {
     let public = "https://example.org/kava-local-test";
     card.webpage_url = Some(public.to_owned());
     let private = catalog::fixture("secret-id", &folder.join("private.mp3"), "Ne pas partager");
-    state.sync_library_cache(&[card, private], &[]).unwrap();
+    let stream = folder.join("stream.mp3");
+    let mut rows = vec![card, private];
+    if stream.is_file() {
+        let mut audio = catalog::fixture("pc-stream", &stream, "Écoute depuis Windows");
+        audio.duration_sec = Some(24);
+        rows.push(audio);
+    }
+    state.sync_library_cache(&rows, &[]).unwrap();
     let link = save_record(
         &state,
         SavedLink {
@@ -251,6 +261,9 @@ async fn android_interop() {
     change(&state, true, |data| {
         let phone = data.peers.iter_mut().find(|p| p.id == id).unwrap();
         phone.selection.playlist_ids = groups.iter().map(|p| p.id.clone()).collect();
+        if stream.is_file() {
+            phone.streaming.ids.push("pc-stream".into());
+        }
         phone.policy = Policy {
             stream: true,
             links: true,
@@ -284,6 +297,9 @@ async fn android_interop() {
     };
     until(|| (mobile_status(&state, &batch).unwrap() == "received").then_some(())).await;
     eprintln!("LAB Chrome batch received");
+    if stream.is_file() {
+        crate::nearby::set_streaming(&state, &id, Default::default()).unwrap();
+    }
     for n in 0..3 {
         let next = until(|| {
             read(&state)

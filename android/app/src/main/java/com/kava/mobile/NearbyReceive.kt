@@ -64,8 +64,10 @@ internal data class NearbySelection(
     // one-off batch is only usable through the matching receipt workflow.
     fun cardsIn(catalog: NearbyCatalog, groups: List<NearbyList>): List<NearbyItem> {
         val members = if (automatic) groups.flatMapTo(hashSetOf()) { it.ids } else null
+        val offered = if (batch.isEmpty()) null
+            else catalog.batches.firstOrNull { it.id == batch }?.ids?.toSet() ?: return emptyList()
         return ids.distinct().mapNotNull(catalog.items::get).filter { card ->
-            (card.shared || batch.isNotEmpty()) && (members == null || card.id in members)
+            (offered?.contains(card.id) ?: card.shared) && (members == null || card.id in members)
         }
     }
 

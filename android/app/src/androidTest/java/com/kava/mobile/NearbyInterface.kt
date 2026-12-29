@@ -1,6 +1,8 @@
 package com.kava.mobile
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -22,6 +24,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.media3.common.Player
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -30,39 +35,262 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Opt-in companion of NearbyInteropTest. Takes place after the real credentials
- * have been revoked. All interaction is limited to the isolated debug APK.
+ * Opt-in companion of NearbyInteropTest. Exercise live streams before the first copy and
+ * a synthetic catalogue after revocation, only in the isolated debug APK.
  */
 internal class NearbyInterface(private val app: Kava) {
     private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
 
-    private fun visit(node: AccessibilityNodeInfo, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    private fun visit(
+        node: AccessibilityNodeInfo, refresh: Boolean = false,
+        accept: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo? {
+        // On older releases refresh only applies to this node instance.
+        if (refresh && Build.VERSION.SDK_INT < 34 && !node.refresh()) return null
         if (accept(node)) return node
         repeat(node.childCount) { position ->
             val child = node.getChild(position) ?: return@repeat
-            visit(child, accept)?.let { return it }
+            visit(child, refresh, accept)?.let { return it }
         }
         return null
     }
 
+    private fun activeTree(refresh: Boolean): AccessibilityNodeInfo? {
+        if (refresh && Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        return automation.rootInActiveWindow
+    }
+
     private fun wait(label: String, accept: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo {
         repeat(100) {
-            val root = automation.rootInActiveWindow
+            // Compose can reuse a node for the list/grid toggle without invalidating
+            // UiAutomation's cached content description. Read the current tree again.
+            val refresh = it % 5 == 2
+            val root = activeTree(refresh)
             if (root?.packageName == app.packageName) {
-                visit(root) { it.isVisibleToUser && accept(it) }?.let { return it }
+                visit(root, refresh) { it.isVisibleToUser && accept(it) }?.let { return it }
             }
             SystemClock.sleep(100)
         }
+        if (BuildConfig.DEBUG && File(app.filesDir, ".kava-nearby-synthetic").isFile &&
+            !app.nearby.ui.value.visible) runCatching { capture("missing-control") }
         error("Missing Android control in the lab: $label")
     }
 
-    private fun label(text: String) = wait(text) { it.text?.toString() == text || it.contentDescription?.toString() == text }
+    fun label(text: String) = wait(text) { it.text?.toString() == text || it.contentDescription?.toString() == text }
 
-    private fun tap(text: String) {
-        var node = label(text)
-        while (!node.isClickable) node = checkNotNull(node.parent)
-        check(node.isEnabled && node.packageName == app.packageName)
-        check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    private fun absent(vararg labels: String) {
+        repeat(60) {
+            val refresh = it % 5 == 2
+            val root = activeTree(refresh)
+            if (root?.packageName == app.packageName && visit(root, refresh) {
+                    it.isVisibleToUser && (it.text?.toString() in labels || it.contentDescription?.toString() in labels)
+                } == null) return
+            SystemClock.sleep(80)
+        }
+        error("Unexpected control in the lab: ${labels.joinToString()}")
+    }
+
+    private fun grid(enabled: Boolean) {
+        // Wait out keyboard and sheet transitions so that ACTION_CLICK uses the current grid.
+        automation.waitForIdle(200, 5_000)
+        val action = if (enabled) "Vue mosaïque" else "Vue liste"
+        val after = if (enabled) "Vue liste" else "Vue mosaïque"
+        tap(action)
+        repeat(50) {
+            if (app.options.value.grid == enabled) {
+                label(after)
+                return
+            }
+            SystemClock.sleep(100)
+        }
+        error("The library did not switch modes after pressing $action")
+    }
+
+    private fun ActivityScenario<MainActivity>.player(step: String, test: (Player) -> Boolean) {
+        repeat(150) {
+            var ready = false
+            onActivity { activity ->
+                val controller = ViewModelProvider(activity)[KavaModel::class.java].player
+                if (controller != null) {
+                    controller.playerError?.let { throw it }
+                    ready = test(controller)
+                }
+            }
+            if (ready) return
+            SystemClock.sleep(100)
+        }
+        error("Player did not reach $step")
+    }
+
+    suspend fun library(video: NearbyItem, audio: NearbyItem, device: NearbyDevice) {
+        val nearby = app.nearby
+        check(BuildConfig.DEBUG && File(app.filesDir, ".kava-nearby-synthetic").isFile)
+        check(nearby.ui.value.device?.id == device.id && nearby.ui.value.hasLiveCatalog)
+        check(app.catalog.allMedia().isEmpty())
+        for (card in listOf(video, audio)) {
+            val bytes = checkNotNull(nearby.art(card)) { "Missing PC artwork for ${card.kind}" }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            check(bounds.outWidth >= 100 && bounds.outHeight >= 100)
+            check(if (card.kind == Kind.AUDIO) bounds.outWidth == bounds.outHeight
+                else bounds.outWidth > bounds.outHeight)
+        }
+        val directory = File(app.cacheDir, "shared-clips").apply { mkdirs() }
+        val file = File.createTempFile("phone-", ".wav", directory).apply { silentWav(24) }
+        val phone = Media(
+            title = "Morceau sur le téléphone", kind = Kind.AUDIO, seconds = 24, url = "",
+            fileName = file.name, phase = Phase.READY, imported = true, hidden = true,
+            uri = FileProvider.getUriForFile(app, app.packageName + ".clips", file).toString(),
+            size = file.length(),
+        )
+        val options = app.options.value
+        val status = app.updates.status.value
+        val prefs = nearby.ui.value.local.prefs
+        try {
+            app.catalog.insert(listOf(phone))
+            app.updates.status.value = status.copy(automatic = false)
+            app.options.value = options.copy(grid = false)
+            nearby.preferences(prefs.copy(reconnect = false)).join()
+            nearby.select(NearbyPage.PC)
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                label(audio.title)
+                label("2 titres · 1 à recevoir")
+                capture("pc-device")
+                tap("Options de ${audio.title}")
+                label("Lire depuis mon PC")
+                absent("Copier sur ce téléphone", "Recevoir le fichier et le lien")
+                nearby.close()
+                tap("Bibliothèque")
+                label("Sur ce téléphone")
+                label(phone.title)
+                label(video.title)
+                label(audio.title)
+                capture("library")
+                tap("Sur ce téléphone")
+                label("Résultats · 1")
+                label(phone.title)
+                absent(audio.title, video.title)
+                tap("PC uniquement")
+                label("Résultats · 2")
+                absent(phone.title)
+                tap("Audio")
+                label("Résultats · 1")
+                label(audio.title)
+                absent(video.title)
+                tap("Vidéos")
+                label(video.title)
+                absent(audio.title)
+                tap("Tous médias")
+                tap("Rechercher")
+                query("ecoute windows")
+                label("Résultats · 1")
+                tap("Fermer la recherche")
+                absent("Fermer la recherche")
+                label("Résultats · 2")
+                grid(true)
+                capture("pc")
+                tap("Options de ${audio.title}")
+                label("Lecture depuis le PC · Sans copie")
+                absent("Modifier la fiche", "Retirer la fiche", "Gérer les playlists", "Conserver hors connexion")
+                capture("pc-menu")
+                tap("Lire maintenant")
+                scenario.player("PC audio") {
+                    it.isPlaying && it.currentMediaItem?.mediaId == audio.playbackId && it.currentPosition > 150
+                }
+                tap("File de lecture")
+                label("File de lecture · 1")
+                absent("Enregistrer la file en playlist")
+                tap("Fermer")
+                tap("Réduire le lecteur")
+                label("Fermer le lecteur")
+                capture("mini-audio")
+                tap("Fermer le lecteur")
+                scenario.player("close audio") { it.mediaItemCount == 0 }
+                check(nearby.media.value.isEmpty())
+                grid(false)
+                tap("Tout")
+                label(phone.title)
+                label(video.title)
+                tap(phone.title)
+                scenario.player("mixed queue") {
+                    it.isPlaying && it.currentMediaItem?.mediaId == phone.id && it.mediaItemCount == 3
+                }
+                tap("Réduire le lecteur")
+                label("Fermer le lecteur")
+                tap("Suivant")
+                scenario.player("PC video") {
+                    if (!it.isPlaying || it.currentMediaItem?.mediaId != video.playbackId ||
+                        !it.isCurrentMediaItemSeekable) false
+                    else { it.seekTo(3_000); true }
+                }
+                scenario.player("seek") { it.currentPosition >= 3_150 && it.isPlaying }
+                tap("Pause")
+                label("Vidéo en cours · ${video.title}")
+                capture("mini")
+                tap("Vidéo en cours · ${video.title}")
+                label("Depuis le PC")
+                scenario.player("reopen paused") {
+                    !it.playWhenReady && it.currentPosition >= 3_000 && it.mediaItemCount == 3
+                }
+                tap("File de lecture")
+                label("File de lecture · 3")
+                label("PC · Artiste")
+                label("Enregistrer la file en playlist")
+                tap("Fermer")
+                tap("Réduire le lecteur")
+                tap("PC uniquement")
+                label("Résultats · 2")
+                tap(audio.title)
+                scenario.player("PC filter replaces the automatic mixed queue") {
+                    it.isPlaying && it.currentMediaItem?.mediaId == audio.playbackId &&
+                        it.mediaItemCount == 2 && it.getMediaItemAt(0).mediaId == video.playbackId
+                }
+                tap("Réduire le lecteur")
+                tap("Tout")
+                label(phone.title)
+                label(video.title)
+                tap(phone.title)
+                scenario.player("back to phone") {
+                    it.isPlaying && it.currentMediaItem?.mediaId == phone.id && it.mediaItemCount == 3
+                }
+                tap("Réduire le lecteur")
+                tap("PC uniquement")
+                label("Résultats · 2")
+                nearby.choose(device).join()
+                check(nearby.art(audio) == null && nearby.art(video) == null)
+                absent("PC uniquement", "Sur ce téléphone", audio.title, video.title)
+                label(phone.title)
+                scenario.player("offline local playback") {
+                    it.isPlaying && it.currentMediaItem?.mediaId == phone.id && it.mediaItemCount == 1
+                }
+                check(nearby.media.value.isEmpty())
+                capture("offline")
+                tap("Fermer le lecteur")
+                scenario.player("close phone") { it.mediaItemCount == 0 }
+                check(app.catalog.allMedia().single().id == phone.id)
+                check(nearby.ui.value.transfer == null && nearby.ui.value.local.receiving.isEmpty())
+            }
+        } finally {
+            nearby.preferences(prefs).join()
+            nearby.reconnect().join()
+            app.memory.removed(setOf(phone.id), true)
+            app.catalog.forget(phone.id)
+            file.delete()
+            app.updates.status.value = status
+            app.options.value = options
+        }
+    }
+
+    fun tap(text: String) {
+        repeat(5) {
+            var node = label(text)
+            while (!node.isClickable) node = checkNotNull(node.parent)
+            check(node.packageName == app.packageName)
+            // A Compose transition may dispose the node between discovery and click.
+            if (node.isEnabled && node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return
+            SystemClock.sleep(100)
+        }
+        error("Cannot activate Android control in the lab: $text")
     }
 
     private fun query(input: String) {
@@ -73,7 +301,7 @@ internal class NearbyInterface(private val app: Kava) {
         check(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
     }
 
-    private fun capture(name: String) {
+    fun capture(name: String) {
         SystemClock.sleep(350)
         check(automation.rootInActiveWindow?.packageName == app.packageName)
         check(app.nearby.ui.value.page != NearbyPage.DEVICE)

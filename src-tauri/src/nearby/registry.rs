@@ -260,6 +260,28 @@ pub(crate) struct Selection {
     pub playlist_ids: Vec<String>,
 }
 
+// A streaming playlist can have individual exceptions. Keep this separate
+// from copy/access selections, which always apply to the entire playlist.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct StreamingSelection {
+    pub ids: Vec<String>,
+    pub playlist_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub excluded_ids: Vec<String>,
+}
+
+impl StreamingSelection {
+    pub fn keys<'a>(&'a self, members: impl Iterator<Item = &'a String>) -> HashSet<String> {
+        let excluded: HashSet<_> = self.excluded_ids.iter().collect();
+        self.ids
+            .iter()
+            .chain(members.filter(|id| !excluded.contains(id)))
+            .cloned()
+            .collect()
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Policy {
@@ -278,6 +300,7 @@ pub(super) struct Peer {
     pub name: String,
     pub created: u64,
     pub selection: Selection,
+    pub streaming: StreamingSelection,
     pub policy: Policy,
     pub temporary: bool,
 }
@@ -452,6 +475,45 @@ impl Registry {
             .iter()
             .find(|d| d.id == id)
             .ok_or_else(|| "Ce téléphone n’est plus associé.".into())
+    }
+
+    // A phone gets one catalogue. An overlapping copy, access or stream
+    // grant occupies a single slot. Check the union in the same transaction
+    // as each new grant so the previous catalogue survives an oversized edit.
+    pub fn check_capacity(
+        &self,
+        id: &str,
+        lists: &[crate::db::PlaylistRecord],
+    ) -> Result<(), String> {
+        if id.is_empty() {
+            return Ok(());
+        }
+        let peer = self.peer(id)?;
+        let stream = &peer.streaming;
+        let mut ids = stream.keys(
+            lists
+                .iter()
+                .filter(|list| stream.playlist_ids.contains(&list.id))
+                .flat_map(|list| list.item_ids.iter()),
+        );
+        ids.extend(peer.selection.ids.iter().cloned());
+        ids.extend(
+            lists
+                .iter()
+                .filter(|list| peer.selection.playlist_ids.contains(&list.id))
+                .flat_map(|list| list.item_ids.iter().cloned()),
+        );
+        for batch in self.outbox.iter().filter(|b| b.peer == id && b.active()) {
+            ids.extend(batch.ids.iter().cloned());
+            if ids.len() > MAX_ITEMS {
+                break;
+            }
+        }
+        if ids.len() > MAX_ITEMS {
+            Err("link.limitSelection".into())
+        } else {
+            Ok(())
+        }
     }
 
     pub fn offer(&mut self, mut batch: Batch) -> Result<String, String> {
@@ -736,13 +798,14 @@ pub(crate) fn queue_mobile(state: &AppState, links: Vec<SavedLink>) -> Result<St
             None => ids.push(link.id),
         }
     }
+    let lists = state.playlists().map_err(db_error)?;
     transaction(state, true, |data, tx| {
         let peer = match data.peers.as_slice() {
             [phone] => phone.id.clone(),
             _ => String::new(),
         };
         let batch = Batch {
-            peer,
+            peer: peer.clone(),
             ids,
             page_keys,
             title: "Sélection Chrome".into(),
@@ -753,7 +816,10 @@ pub(crate) fn queue_mobile(state: &AppState, links: Vec<SavedLink>) -> Result<St
         if !batch.current_pages(tx)? {
             return Err(invalid.into());
         }
-        data.offer(batch)
+        let id = data.offer(batch)?;
+        data.check_capacity(&peer, &lists)
+            .map_err(|_| "Le catalogue du téléphone est limité à 12 000 titres.")?;
+        Ok(id)
     })
 }
 

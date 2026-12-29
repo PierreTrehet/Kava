@@ -19,13 +19,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class NearbyPage(val label: String) {
-    DEVICE("Liaison"), PC("Mon PC"), RECEIVE("Réception"), SEND("Envoi"), SYNC("Suivi"), LOG("Journal")
+    DEVICE("Liaison"), PC("Mon PC"), STREAMING("Streaming"), RECEIVE("Réception"),
+    SEND("Envoi"), SYNC("Suivi"), LOG("Journal")
 }
 
 internal data class NearbyUi(
@@ -47,6 +46,8 @@ internal data class NearbyUi(
     val transfer: NearbyStep? = null,
     val selected: List<Media> = emptyList(),
     val playlist: Playlist? = null,
+    val phoneDraft: NearbyPhoneSelection? = null,
+    val phone: NearbyPhoneStatus? = null,
     val queueRequest: Boolean = false,
     val queuePosition: Long? = null,
     val issues: List<NearbyDifference> = emptyList(),
@@ -56,6 +57,20 @@ internal data class NearbyUi(
     val notice: String = "",
 ) {
     val working get() = busy.isNotEmpty() || transfer != null
+}
+
+// Only retire the edition that was actually read. The rest of the PC
+// catalogue, independent copy grants and the phone publication remain live.
+internal fun NearbyUi.playbackFailed(playbackId: String, failure: Throwable): NearbyUi {
+    val item = catalog.items[playbackId.removePrefix("pc-").substringBefore('-')]
+        ?.takeIf { it.playbackId == playbackId && it.stream } ?: return this
+    val withdrawn = failure is NearbyHttp && failure.code in setOf(403, 404, 409, 410, 412)
+    val message = if (withdrawn) "Ce titre n’est plus disponible depuis le PC."
+        else "Lecture PC interrompue. Vérifie la liaison pour reprendre."
+    return copy(
+        catalog = if (withdrawn) catalog.copy(items = catalog.items + (item.id to item.copy(stream = false))) else catalog,
+        connected = connected && withdrawn, error = message, notice = message,
+    )
 }
 
 private fun nearbyMessage(error: Throwable) = when (error) {
@@ -72,7 +87,7 @@ internal class Nearby(private val app: Kava) {
     val media = MutableStateFlow<List<Media>>(emptyList())
     private val vault by lazy { NearbyVault(app) }
     private val operations = Mutex()
-    private val posters = Semaphore(2)
+    private val posters = NearbyArtwork()
     private val checking = AtomicBoolean(false)
     @Volatile private var api: NearbyTransport? = null
     private var catalogTag: String? = null
@@ -100,12 +115,13 @@ internal class Nearby(private val app: Kava) {
         val send = items.isNotEmpty() || playlist != null
         ui.update { screen ->
             screen.copy(
-                visible = true, notice = "", selected = items, playlist = playlist,
+                visible = true, notice = "", selected = items, playlist = playlist, phoneDraft = null,
                 queueRequest = false, queuePosition = null,
                 page = when {
                     screen.device == null -> NearbyPage.DEVICE
                     send -> NearbyPage.SEND
                     screen.catalog.batches.isNotEmpty() -> NearbyPage.RECEIVE
+                    screen.phone != null -> NearbyPage.STREAMING
                     else -> NearbyPage.PC
                 }
             )
@@ -132,6 +148,43 @@ internal class Nearby(private val app: Kava) {
     }
 
     fun select(page: NearbyPage) = ui.update { it.copy(page = page, info = "", error = "") }
+    fun openStreaming(selected: List<Media>, playlist: Playlist?) = ui.update { screen ->
+        val draft = if (playlist != null) NearbyPhoneSelection(playlistIds = setOf(playlist.id))
+            else NearbyPhoneSelection(ids = selected.filter { it.phoneStreamable }.mapTo(linkedSetOf()) { it.id })
+        screen.copy(page = NearbyPage.STREAMING, phoneDraft = draft, info = "", error = "")
+    }
+
+    fun editStreaming(selection: NearbyPhoneSelection) = ui.update { it.copy(phoneDraft = selection) }
+
+    fun stopStreaming() = NearbyPhoneService.stop(app)
+
+    fun applyStreaming(selection: NearbyPhoneSelection, rows: List<Media>, publish: Boolean): Job {
+        val expected = ui.value.device?.id
+        // Retire old reads before queuing profile I/O. The PC may carry over
+        // the player only for an edition present in both publications.
+        val previous = NearbyPhoneService.prepare(app, publish)
+        val operation = action("Enregistrement de la sélection") {
+            val pc = device()
+            if (pc.id != expected) return@action
+            if (selection.ids.size > NEARBY_MAX_ITEMS || selection.playlistIds.size > NEARBY_MAX_ITEMS ||
+                selection.excludedIds.size > NEARBY_MAX_ITEMS || rows.size > NEARBY_MAX_ITEMS) throw NearbyHttp(413)
+            val here = currentProfile()
+            here.update { it.copy(streaming = selection) }
+            ui.update { it.copy(
+                local = here.local.value, phoneDraft = null, info = if (publish) "" else "Sélection enregistrée.",
+            ) }
+            if (publish) {
+                if (rows.isEmpty()) throw NearbyProblem("Choisis au moins un fichier disponible.")
+                if (!ui.value.hasLiveCatalog) throw NearbyProblem("Reconnecte le PC avant de partager.")
+                NearbyPhoneService.start(app, NearbyPhoneSession(app, pc, selection, rows, previous), previous)
+            }
+        }
+        // No new service claimed the old session if the operation failed,
+        // was cancelled, or lost its pairing before the action could run.
+        if (previous != null) operation.invokeOnCompletion { NearbyPhoneService.stop(app, previous) }
+        return operation
+    }
+
     fun close() = ui.update { it.copy(visible = false, review = null) }
     fun clearNotice() = ui.update { it.copy(notice = "") }
     fun active(id: String?) { activeId = id }
@@ -170,6 +223,7 @@ internal class Nearby(private val app: Kava) {
             }
             val networkError = affectsCurrent && failure is IOException && failure !is NearbyHttp &&
                 (failure !is NearbyProblem || api?.usable() != true)
+            if (networkError) stopStreaming()
             ui.update { screen ->
                 screen.copy(
                     connected = screen.connected && !networkError,
@@ -183,6 +237,7 @@ internal class Nearby(private val app: Kava) {
     }
 
     private suspend fun activate(device: NearbyDevice) {
+        stopStreaming()
         api?.close()
         api = null
         catalogTag = null
@@ -194,7 +249,7 @@ internal class Nearby(private val app: Kava) {
             it.copy(
                 devices = listOf(device) + it.devices.filterNot { old -> old.id == device.id },
                 device = device, local = selected.local.value, catalog = snapshot,
-                matches = emptyMap(), connected = false, checkedAt = 0, issues = emptyList(),
+                matches = emptyMap(), connected = false, checkedAt = 0, issues = emptyList(), phoneDraft = null,
                 review = null, pending = null, unresolved = 0, ambiguousIds = emptySet(), copiesDeferred = false,
             )
         }
@@ -282,8 +337,16 @@ internal class Nearby(private val app: Kava) {
                 val reply = client.get("hello")
                 if (reply.getString("id") != device.id) throw NearbyHttp(401)
                 val all = listOf(moved) + ui.value.devices.filterNot { it.id == device.id }
-                if (moved.address != device.address) vault.save(all)
-                ui.update { it.copy(device = moved, devices = all, connected = true) }
+                if (moved.address != device.address) {
+                    stopStreaming()
+                    vault.save(all)
+                }
+                // hello authenticates the peer, but only a fresh catalogue
+                // response can restore an offline library's streaming grants.
+                ui.update { it.copy(
+                    device = moved, devices = all, connected = true,
+                    checkedAt = if (it.connected && previous === client) it.checkedAt else 0,
+                ) }
                 if (previous !== client) previous?.close()
                 api = client
                 client
@@ -297,7 +360,7 @@ internal class Nearby(private val app: Kava) {
     private suspend fun connected(): NearbyTransport =
         api?.takeIf { ui.value.connected && it.usable() } ?: connect()
 
-    private suspend fun refresh(client: NearbyTransport, silent: Boolean = false) {
+    private suspend fun refresh(client: NearbyTransport, silent: Boolean = false, checkLocal: Boolean = true) {
         val here = currentProfile()
         for ((id, count) in here.local.value.receipts) {
             try {
@@ -307,13 +370,9 @@ internal class Nearby(private val app: Kava) {
             }
             here.update { it.copy(receipts = it.receipts - id) }
         }
-        val (tag, data) = client.catalog(catalogTag)
-        val latest = if (data != null) {
-            val parsed = NearbyCatalog.parse(data)
-            here.storeCatalog(data)
-            catalogTag = tag
-            parsed
-        } else ui.value.catalog
+        val (tag, data) = client.catalog(catalogTag, here)
+        if (data != null) catalogTag = tag
+        val latest = data ?: ui.value.catalog
         val previous = ui.value.catalog.batches.mapTo(hashSetOf()) { it.id }
         val offers = latest.batches.count { it.id !in previous }
         ui.update { it.copy(
@@ -321,7 +380,7 @@ internal class Nearby(private val app: Kava) {
             notice = if (offers > 0 && !it.visible) "PC · ${nearbyCount(offers, "sélection")} à recevoir" else it.notice,
             info = if (silent) it.info else "Catalogue du PC actualisé.",
         ) }
-        updateMatches()
+        if (data != null || checkLocal) updateMatches()
     }
 
     private fun merger(client: NearbyTransport) =
@@ -341,18 +400,19 @@ internal class Nearby(private val app: Kava) {
         synchronize(client)
     }
 
-    fun foreground() {
+    fun foreground(follow: Boolean = true) {
         val screen = ui.value
         if (screen.device == null || screen.working || screen.review != null || screen.pending != null) return
-        if (!screen.local.prefs.reconnect && !(screen.visible && screen.connected)) return
+        if (!screen.connected && !(follow && screen.local.prefs.reconnect)) return
         action("", silent = true) {
             val client = connect()
-            refresh(client, silent = true)
-            if (screen.local.prefs.reconnect && screen.local.receiving.isEmpty()) synchronize(client)
+            refresh(client, silent = true, checkLocal = follow)
+            if (follow && screen.local.prefs.reconnect && screen.local.receiving.isEmpty()) synchronize(client)
         }
     }
 
     private suspend fun removeLocal() {
+        stopStreaming()
         val removed = device()
         val keep = ui.value.devices.filterNot { it.id == removed.id }
         api?.close()
@@ -366,6 +426,7 @@ internal class Nearby(private val app: Kava) {
     }
 
     fun forget() = action("Suppression de la liaison") {
+        stopStreaming()
         val revoked = runCatching {
             val client = api ?: NearbyTransport(app, device())
             try { client.post("forget") } finally { client.close() }
@@ -378,6 +439,7 @@ internal class Nearby(private val app: Kava) {
     }
 
     fun reset() = action("Réinitialisation") {
+        stopStreaming()
         vault.forgetCredentials()
         vault.clean(emptySet())
         api?.close()
@@ -618,20 +680,21 @@ internal class Nearby(private val app: Kava) {
         ) }
     }
 
-    suspend fun art(item: NearbyItem): ByteArray? = withContext(Dispatchers.IO) {
-        posters.withPermit {
+    suspend fun art(item: NearbyItem, forPlayback: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
+        val pc = ui.value.device ?: return@withContext null
+        val client = api ?: return@withContext null
+        fun allowed(): Boolean {
             val screen = ui.value
-            if (screen.connected && item.artwork && screen.catalog.items[item.id]?.version == item.version)
-                runCatching { api?.art(item.id) }.getOrNull()
-            else null
+            return screen.device?.id == pc.id && api === client && client.forDevice(pc) &&
+                item.artwork && screen.posterCard(item.playbackId, forPlayback) != null
         }
+        posters.load("${pc.id}/${item.playbackId}", ::allowed) { client.art(item.id) }
     }
     fun play(model: KavaModel, ids: List<String>, position: Long? = null, batch: String? = null) =
         action("Préparation de la lecture") {
             val client = connected()
             refresh(client)
             val screen = ui.value
-            val here = currentProfile()
             val tracks = ids.map { key ->
                 val card = screen.catalog.items[key] ?: throw NearbyHttp(410)
                 val local = screen.localPlayback(card)
@@ -639,9 +702,7 @@ internal class Nearby(private val app: Kava) {
                 if (!card.stream || !card.file) return@map local ?: throw NearbyProblem(
                     "Un titre de la file n’est pas lisible depuis le PC. Copie-le d’abord."
                 )
-                val resume = screen.remoteBookmark(card)?.takeIf { it.updatedAt > 0 || it.millis > 0 }?.millis
-                    ?: card.position.takeIf { here.local.value.prefs.positions } ?: 0L
-                card.asMedia(resume)
+                screen.streamMedia(card)
             }
             if (tracks.isEmpty()) return@action
             fun checkPlayer(): Player {
@@ -657,7 +718,6 @@ internal class Nearby(private val app: Kava) {
             withContext(Dispatchers.Main.immediate) {
                 val player = checkPlayer()
                 val explicitResume = position != null && player.currentMediaItem?.mediaId == first.id
-                replacePlayback(player, from)
                 model.play(first, from)
                 // Normal play() intentionally preserves the current position.
                 // A chosen bookmark may be earlier, including the beginning.
@@ -700,11 +760,17 @@ internal class Nearby(private val app: Kava) {
         if (uri.scheme != NEARBY_SCHEME || uri.host != "media" || uri.pathSegments.size != 2)
             throw IOException()
         val (id, version) = uri.pathSegments
-        val item = ui.value.catalog.items[id]?.takeIf { it.version == version } ?: throw NearbyHttp(410)
+        val screen = ui.value
+        val pc = screen.device ?: throw NearbyHttp(410)
+        val client = api ?: throw NearbyHttp(410)
+        val item = screen.catalog.items[id]?.takeIf { it.version == version } ?: throw NearbyHttp(410)
+        if (!screen.hasLiveCatalog || !client.forDevice(pc) || uri.toString() != "$NEARBY_SCHEME://media/$id/$version")
+            throw NearbyHttp(410)
         return nearbyRange(item, start, endInclusive) {
-            val selected = ui.value.catalog.items[id]
-            if (selected?.stream != true || selected.version != version) throw NearbyHttp(410)
-            api ?: throw IOException()
+            val current = ui.value
+            if (current.device?.id != pc.id || api !== client || !current.canPlayPc(item.playbackId))
+                throw NearbyHttp(410)
+            client
         }
     }
 
@@ -734,28 +800,36 @@ internal class Nearby(private val app: Kava) {
     fun checkPlayback(player: Player) {
         val id = player.currentMediaItem?.mediaId ?: return
         if (!id.startsWith("pc-") || !checking.compareAndSet(false, true)) return
+        val origin = api
+        val peer = ui.value.device?.id
         app.scope.launch(Dispatchers.IO) {
             try {
-                val item = ui.value.catalog.items.values.firstOrNull { it.playbackId == id && it.stream }
+                val item = ui.value.catalog.items[id.removePrefix("pc-").substringBefore('-')]
+                    ?.takeIf { it.playbackId == id && it.stream }
                     ?: throw NearbyHttp(410)
-                val client = api ?: throw IOException()
+                val client = origin ?: throw IOException()
                 val action = "playing/${item.id}"
                 val reply = try { client.get(action) }
                 catch (error: NearbyHttp) {
                     if (error.code != 409) throw error
-                    val matched = NearbyCatalog.parse(client.get("catalog")).items[item.id]
+                    val matched = client.freshCatalog().items[item.id]
                     if (matched?.stream != true || matched.version != item.version) throw NearbyHttp(410)
                     client.get(action)
                 }
                 if (reply.getString("version") != item.version) throw NearbyHttp(412)
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 withContext(Dispatchers.Main.immediate) {
-                    if (player.currentMediaItem?.mediaId == id) {
+                    if (player.currentMediaItem?.mediaId == id && api === origin && ui.value.device?.id == peer) {
                         remember(id, player.currentPosition, false)
                         player.pause()
                         player.stop()
-                        val message = "Lecture PC interrompue. Vérifie la liaison pour reprendre."
-                        ui.update { it.copy(error = message, notice = message, connected = false) }
+                        ui.update { if (it.device?.id == peer) it.playbackFailed(id, failure) else it }
+                        if (origin != null && ui.value.connected) action("", silent = true) {
+                            if (api === origin && ui.value.device?.id == peer) {
+                                catalogTag = null
+                                refresh(origin, silent = true)
+                            }
+                        }
                     }
                 }
             } finally { checking.set(false) }

@@ -103,6 +103,7 @@ internal data class NearbyItem(
     val favorite: Boolean?,
     val position: Long,
     val lastPlayed: Long,
+    val streaming: Boolean = false,
 ) {
     val artist: String get() = customArtist.orEmpty()
     val tags: List<String> get() = sharedTags.orEmpty()
@@ -138,12 +139,13 @@ internal data class NearbyItem(
             )
         }
 
-    fun asMedia(resume: Long) = Media(
+    fun asMedia(resume: Long, playedAt: Long = 0L) = Media(
         id = playbackId, url = "", title = title, creator = creator,
         seconds = seconds, kind = kind, phase = Phase.READY, hidden = true,
         uri = "$NEARBY_SCHEME://media/$id/$version",
         fileName = "Kava.$format", size = size, position = resume, artist = artist,
-        tags = JSONArray(tags).toString(), imported = true,
+        tags = if (tags.isEmpty()) "[]" else JSONArray(tags).toString(), imported = true,
+        created = 0L, lastPlayed = playedAt,
     )
 
     companion object {
@@ -174,6 +176,7 @@ internal data class NearbyItem(
                 if (row.isNull("favorite")) null else row.getBoolean("favorite"),
                 position?.nearbyLong("millis")?.coerceAtMost(1_000_000_000_000L) ?: 0,
                 position?.nearbyLong("updatedAt") ?: 0,
+                row.optBoolean("streaming"),
             )
         }
     }
@@ -224,7 +227,9 @@ internal data class NearbyCatalog(
     val lists: List<NearbyList> = emptyList(),
     val batches: List<NearbyBatch> = emptyList(),
 ) {
-    val shared = items.values.filter { it.shared }.sortedBy { it.title.lowercase(Locale.ROOT) }
+    // A streaming grant adds visibility, never copy, synchronization or editing rights.
+    val browsable = items.values.filter { it.shared || it.streaming }.sortedBy { it.title.lowercase(Locale.ROOT) }
+    val shared = browsable.filter { it.shared }
 
     companion object {
         fun parse(obj: JSONObject): NearbyCatalog {

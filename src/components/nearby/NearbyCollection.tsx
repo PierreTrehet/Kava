@@ -6,6 +6,9 @@ import {
   ArrowRight,
   Check,
   Clock3,
+  CircleStop,
+  Radio,
+  Smartphone,
   Film,
   Headphones,
   ListMusic,
@@ -24,13 +27,18 @@ import {
 } from '@/pages/Library/ipc';
 import { ConfirmButton } from './NearbyDevices';
 import {
+  changeStreaming,
   emptyPolicy,
+  availableStreaming,
+  streamingSources,
+  mergeStreaming,
   selectionSummary,
   type Common,
   type Handoff,
   type Peer,
   type Policy,
-  type Selection
+  type Selection,
+  type StreamingSelection
 } from './model';
 
 type Grant = [keyof Policy, string, string];
@@ -97,13 +105,15 @@ function Picker({
   lists,
   selection,
   set,
-  queue
+  queue,
+  streaming
 }: {
   items: LibraryEntry[];
   lists: LibraryPlaylistDTO[];
-  selection: Selection;
-  set: (value: Selection) => void;
+  selection: StreamingSelection;
+  set: (value: StreamingSelection) => void;
   queue?: Handoff;
+  streaming?: { ids: string[]; inherited: ReadonlySet<string> };
 }) {
   const labels = useLinkLabels();
   const { t, number, titles } = labels;
@@ -112,11 +122,17 @@ function Picker({
     !queue && selection.playlistIds.length > 0 && !selection.ids.length
   );
   const [only, setOnly] = useState(
-    !queue && selection.ids.length > 0 && !selection.playlistIds.length
+    !streaming &&
+      !queue &&
+      selection.ids.length > 0 &&
+      !selection.playlistIds.length
   );
   const terms = useDeferredValue(query);
   const field = group ? 'playlistIds' : 'ids';
-  const checked = useMemo(() => new Set(selection[field]), [selection, field]);
+  const titlesInSelection = streaming?.ids ?? selection.ids;
+  const selected = group ? selection.playlistIds : titlesInSelection;
+  const checked = useMemo(() => new Set(selected), [selected]);
+  const explicit = useMemo(() => new Set(selection.ids), [selection.ids]);
   const choices = useMemo<Choice[]>(() => {
     if (group)
       return lists.map((list) => ({
@@ -150,6 +166,11 @@ function Picker({
   }, [choices, terms, checked, only]);
   const all = visible.length > 0 && visible.every((row) => checked.has(row.id));
   function change(ids: string[], enable: boolean) {
+    if (streaming) {
+      set(changeStreaming(selection, streaming.inherited, field, ids, enable));
+      if (!enable && checked.size === ids.length) setOnly(false);
+      return;
+    }
     const changed = new Set(checked);
     for (const id of ids) {
       if (enable) changed.add(id);
@@ -174,8 +195,8 @@ function Picker({
                 }}
               >
                 {t('link.titleTab')}{' '}
-                {selection.ids.length > 0 &&
-                  '· ' + number(selection.ids.length)}
+                {titlesInSelection.length > 0 &&
+                  '· ' + number(titlesInSelection.length)}
               </button>
               <button
                 className="k-choice"
@@ -267,6 +288,10 @@ function Picker({
             data={visible}
             computeItemKey={(_, item) => item.id}
             itemContent={(index, item) => {
+              const viaList =
+                !group &&
+                streaming?.inherited.has(item.id) &&
+                !explicit.has(item.id);
               const Icon =
                 item.kind === 'playlist'
                   ? ListMusic
@@ -293,7 +318,15 @@ function Picker({
                   </span>
                   <span className="nearby-track">
                     <strong dir="auto">{item.title}</strong>
-                    <small>{item.detail}</small>
+                    <small>
+                      {viaList &&
+                        t(
+                          checked.has(item.id)
+                            ? 'link.streamInherited'
+                            : 'link.streamExcluded'
+                        ) + ' · '}
+                      {item.detail}
+                    </small>
                   </span>
                 </label>
               );
@@ -329,18 +362,26 @@ export function NearbyCollection({
   mode,
   initial,
   queue,
+  stream,
   done
 }: Common & {
   peer: Peer;
-  mode: 'share' | 'send';
+  mode: 'share' | 'send' | 'streaming';
+  stream: (selection: Selection) => void;
   initial: Selection;
   queue?: Handoff;
   done: () => void;
 }) {
   const share = mode === 'share';
-  const current = peer.selection;
-  const [selection, setSelection] = useState<Selection>(() => {
-    if (!share) return { ids: initial.ids, playlistIds: initial.playlistIds };
+  const streaming = mode === 'streaming';
+  const current = streaming
+    ? (peer.streaming ?? { ids: [], playlistIds: [] })
+    : peer.selection;
+  const authorized = current.ids.length > 0 || current.playlistIds.length > 0;
+  const [selection, setSelection] = useState<StreamingSelection>(() => {
+    if (streaming) return mergeStreaming(current, initial);
+    if (mode === 'send')
+      return { ids: initial.ids, playlistIds: initial.playlistIds };
     return {
       ids: [...new Set([...current.ids, ...initial.ids])],
       playlistIds: [
@@ -373,22 +414,51 @@ export function NearbyCollection({
       active = false;
     };
   }, [retry]);
-  const entries = useMemo(() => items.filter((item) => !item.preview), [items]);
-  const summary = useMemo(
-    () => selectionSummary(selection, entries, lists),
-    [entries, lists, selection]
+  const sources = useMemo(() => streamingSources(items, lists), [items, lists]);
+  const entries = useMemo(
+    () => (streaming ? sources.items : items.filter((item) => !item.preview)),
+    [items, streaming, sources.items]
   );
-  const count = summary.ids.length;
+  const groups = streaming ? sources.lists : lists;
+  const summary = useMemo(
+    () => selectionSummary(selection, entries, groups),
+    [entries, groups, selection]
+  );
+  const openStreaming = () => stream(availableStreaming(selection, sources));
+  const stopStreaming = async () => {
+    const none = { ids: [], playlistIds: [] };
+    if (
+      await run(
+        { type: 'streaming', peer: peer.id, selection: none },
+        t('link.streamingStopped')
+      )
+    )
+      setSelection(none);
+  };
+  const titleIds = useMemo(
+    () =>
+      streaming
+        ? summary.ids.filter((id) => sources.files.has(id))
+        : selection.ids,
+    [streaming, summary.ids, sources.files, selection.ids]
+  );
+  const count = streaming ? titleIds.length : summary.ids.length;
   const { t, number, titles, playlists, bytes } = useLinkLabels();
   const exceeded = useExceededSize(summary.ids);
-  const missingPage = !share && !links && count > summary.files;
+  const missingPage = mode === 'send' && !links && count > summary.files;
+  const overLimit =
+    count > 12000 ||
+    (streaming &&
+      (selection.ids.length + selection.playlistIds.length > 12000 ||
+        (selection.excludedIds?.length ?? 0) > 12000));
   const disabled =
     busy ||
     pending ||
     error ||
     !!summary.invalid ||
-    count > 12000 ||
-    (!share && (!count || missingPage)) ||
+    overLimit ||
+    missingPage ||
+    (!share && !count) ||
     (!count &&
       !selection.playlistIds.length &&
       share &&
@@ -396,7 +466,12 @@ export function NearbyCollection({
       !current.playlistIds.length);
   async function apply() {
     if (disabled) return;
-    if (share) {
+    if (streaming) {
+      await run(
+        { type: 'streaming', peer: peer.id, selection },
+        t('link.streamingSaved')
+      );
+    } else if (share) {
       const grant =
         count || selection.playlistIds.length ? policy : emptyPolicy;
       const result = await run(
@@ -437,14 +512,23 @@ export function NearbyCollection({
           selection={selection}
           set={setSelection}
           items={entries}
-          lists={lists}
+          lists={groups}
           queue={queue}
+          streaming={
+            streaming
+              ? { ids: titleIds, inherited: summary.inherited }
+              : undefined
+          }
         />
       )}
       <section className="nearby-card nearby-summary">
         <div>
           <div className="nearby-eyebrow">
-            {share ? t('link.continuous') : t('link.once')}
+            {streaming
+              ? t('link.streamingToPhone')
+              : share
+                ? t('link.continuous')
+                : t('link.once')}
           </div>
           <h3 className="k-subtitle" dir="auto">
             {peer.name}
@@ -458,10 +542,10 @@ export function NearbyCollection({
             aria-live="polite"
             aria-atomic="true"
           >
-            {t('link.selection')} · {titles(selection.ids.length)} ·{' '}
+            {t('link.selection')} · {titles(titleIds.length)} ·{' '}
             {playlists(selection.playlistIds.length)}
           </span>
-          {exceeded.length > 0 && (
+          {!streaming && exceeded.length > 0 && (
             <p role="alert" className="text-coral">
               {t('conversion.batch.exceeded')}{' '}
               {exceeded
@@ -471,19 +555,39 @@ export function NearbyCollection({
               {exceeded.length > 3 && ' +' + number(exceeded.length - 3)}
             </p>
           )}
-          <span>
-            {selection.playlistIds.length
-              ? playlists(selection.playlistIds.length) + ' · '
-              : ''}
-            {bytes(summary.bytes)}
-            {summary.unknown > 0 ? ' · ' + t('link.unknownSize') : ''}
-          </span>
+          {!streaming && (
+            <span>
+              {selection.playlistIds.length
+                ? playlists(selection.playlistIds.length) + ' · '
+                : ''}
+              {bytes(summary.bytes)}
+              {summary.unknown > 0 ? ' · ' + t('link.unknownSize') : ''}
+            </span>
+          )}
           <small>
-            {share ? t('link.futureTitles') : t('link.comparisonHint')}
+            {streaming
+              ? t('link.streamingFiles')
+              : share
+                ? t('link.futureTitles')
+                : t('link.comparisonHint')}
           </small>
         </div>
         <div className="nearby-options">
-          {share ? (
+          {streaming ? (
+            <>
+              <div className="nearby-private">
+                <Radio />
+                <p>{t('link.streamingHint')}</p>
+              </div>
+              <div className="nearby-private">
+                <Smartphone />
+                <p>{t('link.streamingFromPhone')}</p>
+              </div>
+              {!!selection.playlistIds.length && (
+                <p className="nearby-note">{t('link.futureTitles')}</p>
+              )}
+            </>
+          ) : share ? (
             <>
               <div className="nearby-private">
                 <ShieldCheck />
@@ -501,6 +605,17 @@ export function NearbyCollection({
             </>
           ) : (
             <>
+              {!queue && (
+                <button
+                  className="k-button soft"
+                  disabled={busy || pending || error}
+                  onClick={openStreaming}
+                >
+                  <Radio />
+                  {t('link.readWithoutCopy')}
+                  <ArrowRight />
+                </button>
+              )}
               {queue && (
                 <div className="nearby-private">
                   <Clock3 />
@@ -526,12 +641,26 @@ export function NearbyCollection({
         {!pending && !error && (
           <>
             {!!summary.invalid && (
-              <p className="nearby-warning">
-                <AlertTriangle />
-                {t('link.staleSelection')}
-              </p>
+              <>
+                <p className="nearby-warning" role="alert">
+                  <AlertTriangle />
+                  {t(streaming ? 'link.staleStreams' : 'link.staleSelection')}
+                </p>
+                {streaming && (
+                  <button
+                    className="k-button"
+                    disabled={busy}
+                    onClick={() =>
+                      setSelection(availableStreaming(selection, sources))
+                    }
+                  >
+                    <X />
+                    {t('link.removeUnavailable')}
+                  </button>
+                )}
+              </>
             )}
-            {count > 12000 && (
+            {overLimit && (
               <p className="nearby-warning">{t('link.limitSelection')}</p>
             )}
             {missingPage && (
@@ -558,7 +687,14 @@ export function NearbyCollection({
                 disabled={disabled}
                 onClick={() => void apply()}
               >
-                {share ? (
+                {streaming ? (
+                  <>
+                    <Radio />
+                    {authorized
+                      ? t('link.streamingUpdate')
+                      : t('link.streamingStart')}
+                  </>
+                ) : share ? (
                   count || selection.playlistIds.length ? (
                     <>
                       <Check />
@@ -584,6 +720,15 @@ export function NearbyCollection({
               </button>
             )}
           </>
+        )}
+        {streaming && authorized && (
+          <button
+            className="k-button danger"
+            disabled={busy}
+            onClick={() => void stopStreaming()}
+          >
+            <CircleStop /> {t('link.streamingStop')}
+          </button>
         )}
       </section>
     </div>

@@ -4,10 +4,12 @@ import { invoke } from '@tauri-apps/api/core';
 import { isTauriApp } from '@/lib/tauri';
 import { resolveMediaAssetUrl } from '@/lib/mediaAssets';
 import { cn } from '@/lib/cn';
+import { usePhoneArtwork } from './usePhoneArtwork';
 
 interface ArtworkProps {
   title: string;
   source?: string | null;
+  phoneArtwork?: string;
   kind?: 'audio' | 'video';
   mediaPath?: string | null;
   revision?: string | number;
@@ -59,6 +61,7 @@ function ArtworkContent({
   title,
   kind = 'audio',
   source,
+  phoneArtwork,
   className,
   mediaPath,
   revision,
@@ -67,13 +70,14 @@ function ArtworkContent({
   const host = useRef<HTMLSpanElement>(null);
   const key = (mediaPath ?? '') + '|' + (revision ?? '');
   const [image, setImage] = useState(() => resolveMediaAssetUrl(source));
+  const phoneLoad = usePhoneArtwork(host, phoneArtwork, setImage);
   const [unavailable, setUnavailable] = useState(false);
   const [shape, setShape] = useState<'square' | 'portrait' | 'wide'>();
   const hash = Array.from(title.slice(0, 24)).reduce((acc, char) => (acc * 31 + char.charCodeAt(0)) >>> 0, 7);
   const palette = colors[hash % colors.length];
 
   useEffect(() => {
-    if (image || !mediaPath || !isTauriApp() || unavailable || !host.current) return;
+    if (phoneArtwork || image || !mediaPath || !isTauriApp() || unavailable || !host.current) return;
     const cached = cache.get(key);
     if (cached && cached.until > Date.now()) {
       if (cached.src) setImage(cached.src);
@@ -110,7 +114,7 @@ function ArtworkContent({
       clearTimeout(timer);
       observer.disconnect();
     };
-  }, [image, key, mediaPath, unavailable]);
+  }, [image, key, mediaPath, unavailable, phoneArtwork]);
 
   return (
     <span
@@ -124,7 +128,7 @@ function ArtworkContent({
     >
       {image ? (
         <>
-          {shape && (large || kind === 'video' || shape !== 'square') && (
+          {!phoneArtwork && shape && (large || kind === 'video' || shape !== 'square') && (
             <img
               alt=""
               aria-hidden="true"
@@ -140,10 +144,12 @@ function ArtworkContent({
             alt={title}
             src={image}
             referrerPolicy="no-referrer"
-            loading="lazy"
+            loading={phoneArtwork ? 'eager' : 'lazy'}
             decoding="async"
             draggable={false}
+            style={phoneArtwork && !shape ? { opacity: 0 } : undefined}
             onLoad={(e) => {
+              phoneLoad.current?.();
               const { naturalWidth: w, naturalHeight: h } = e.currentTarget;
               if (w < 4 || h < 4) {
                 if (cache.get(key)?.src === image) {
@@ -156,7 +162,8 @@ function ArtworkContent({
               }
               setShape(w > h * 1.1 ? 'wide' : h > w * 1.1 ? 'portrait' : 'square');
             }}
-            onError={() => {
+            onError={(e) => {
+              phoneLoad.current?.(e.currentTarget.currentSrc || image);
               if (cache.get(key)?.src === image) {
                 cache.delete(key);
                 setUnavailable(true);
@@ -185,5 +192,6 @@ function ArtworkContent({
 }
 
 export const MediaArtwork = memo(function MediaArtwork(props: ArtworkProps) {
-  return <ArtworkContent key={[props.mediaPath, props.source, props.revision].join('|')} {...props} />;
+  const key = [props.mediaPath, props.source, props.revision, props.phoneArtwork].join('|');
+  return <ArtworkContent key={key} {...props} />;
 });

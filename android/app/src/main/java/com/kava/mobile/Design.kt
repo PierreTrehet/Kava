@@ -37,7 +37,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import java.io.File
 
 val Paper = Color(0xfffbf5eb)
@@ -387,6 +390,29 @@ fun Hint(
 }
 
 @Composable
+internal fun NearbyPoster(nearby: Nearby, playbackId: String, modifier: Modifier, forPlayback: Boolean = true) {
+    val ui by nearby.ui.collectAsStateWithLifecycle()
+    val peer = ui.device?.id ?: return
+    val card = ui.posterCard(playbackId, forPlayback) ?: return
+    // Never reuse a previous device's pixels or persist a remote cover on the phone.
+    key(peer, playbackId, forPlayback) {
+        val bytes by produceState<ByteArray?>(null) { value = nearby.art(card, forPlayback) }
+        val cover = bytes
+        if (cover != null) {
+            val context = LocalContext.current
+            val request = remember(cover, context) {
+                ImageRequest.Builder(context).data(cover)
+                    .diskCachePolicy(CachePolicy.DISABLED)
+                    .memoryCachePolicy(CachePolicy.DISABLED)
+                    .networkCachePolicy(CachePolicy.DISABLED)
+                    .build()
+            }
+            AsyncImage(request, null, modifier = modifier, contentScale = ContentScale.Crop)
+        }
+    }
+}
+
+@Composable
 fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kind.VIDEO) {
     val app = LocalContext.current.applicationContext as Kava
     val url = media?.thumbnail ?: source
@@ -410,7 +436,8 @@ fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kin
             Modifier.size(28.dp),
             Green,
         )
-        if (chosen != null || local != null || url.isNotEmpty())
+        if (media?.fromPc == true) NearbyPoster(app.nearby, media.id, Modifier.matchParentSize())
+        else if (chosen != null || local != null || url.isNotEmpty())
             AsyncImage(
                 model = chosen ?: local ?: url,
                 contentDescription = null,

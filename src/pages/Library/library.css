@@ -14,6 +14,36 @@
   flex-direction: column;
   gap: var(--gap);
 }
+.library-locations {
+  display: flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.library-locations .k-choice {
+  min-height: 34px;
+  font-size: 0.82rem;
+  gap: 6px;
+  padding-inline: 13px;
+}
+.library-locations svg,
+.phone-source {
+  width: 1.16em;
+  height: 1.16em;
+  display: inline-block;
+  vertical-align: -0.2em;
+}
+.phone-source {
+  color: var(--green);
+}
+.phone-by {
+  display: none;
+}
+@container songs (max-width:600px) {
+  .phone-by {
+    display: inline;
+  }
+}
 .library-heading {
   align-items: center;
 }

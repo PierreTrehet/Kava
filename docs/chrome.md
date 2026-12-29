@@ -1,8 +1,8 @@
 # Kava pour Chrome sur Windows x64
 
-Ce guide décrit le panneau **1.2.1** et **Kava Windows 0.5.1**. Il faut Chrome 116 ou ultérieur. Le connecteur s’installe sur PC. Le téléphone Android peut recevoir une sélection préparée sur ce PC.
+Ce guide décrit le panneau **1.2.1** et **Kava Windows 0.5.2**. Il faut Chrome 116 ou ultérieur. Le connecteur s’installe sur PC. Le téléphone Android peut recevoir une sélection préparée sur ce PC.
 
-Les paquets publiés sont indiqués dans les [versions de Kava](https://github.com/PierreTrehet/Kava/releases). Le [ZIP 1.1.1 de la version 0.4.11](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) correspond à l’ancienne édition. Pour le panneau 1.2.1, utiliser **Dossier de l’extension** après avoir cliqué sur **Relier** dans Kava 0.5.1. L’archive `Kava-Chrome-1.2.1.zip` fournit le même panneau dans le dossier `chrome`, un guide de démarrage `INSTALLATION.txt` et le script de dépannage. Charger un seul dossier contenant `manifest.json`. Pour une mise à jour au même emplacement, actualiser l’extension dans `chrome://extensions`.
+Les paquets publiés sont indiqués dans les [versions de Kava](https://github.com/PierreTrehet/Kava/releases). Le [ZIP 1.1.1 de la version 0.4.11](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-Chrome-1.1.1.zip) correspond à l’ancienne édition. Pour le panneau 1.2.1, utiliser **Dossier de l’extension** après avoir cliqué sur **Relier** dans Kava 0.5.2. L’archive `Kava-Chrome-1.2.1.zip` fournit le même panneau dans le dossier `chrome`, un guide de démarrage `INSTALLATION.txt` et le script de dépannage. Charger un seul dossier contenant `manifest.json`. Pour une mise à jour au même emplacement, actualiser l’extension dans `chrome://extensions`.
 
 ## Installation du connecteur et dépannage
 

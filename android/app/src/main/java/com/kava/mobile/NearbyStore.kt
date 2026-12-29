@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import java.io.File
+import java.io.InputStream
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -125,6 +126,7 @@ internal data class NearbyLocal(
     val sending: String = "",
     val receiving: String = "",
     val receipts: Map<String, String> = emptyMap(),
+    val streaming: NearbyPhoneSelection = NearbyPhoneSelection(),
 ) {
     fun logged(text: String): NearbyLocal = copy(
         journal = listOf(NearbyEntry(System.currentTimeMillis(), text.take(160))) + journal.take(59)
@@ -149,7 +151,7 @@ internal data class NearbyLocal(
             .put("lists", JSONObject(lists)).put("bases", JSONObject(bases))
             .put("playback", JSONObject(playback)).put("lastSync", lastSync)
             .put("journal", history).put("sending", sending).put("receiving", receiving)
-            .put("receipts", JSONObject(receipts))
+            .put("receipts", JSONObject(receipts)).put("streaming", streaming.toJson())
     }
 
     companion object {
@@ -165,7 +167,8 @@ internal data class NearbyLocal(
                 obj.optLong("lastSync"), obj.optJSONArray("journal")?.nearbyEntries {
                     NearbyEntry(it.getLong("time"), it.getString("text"))
                 }.orEmpty(),
-                obj.optString("sending"), obj.optString("receiving"), obj.nearbyMap("receipts")
+                obj.optString("sending"), obj.optString("receiving"), obj.nearbyMap("receipts"),
+                NearbyPhoneSelection.parse(obj.optJSONObject("streaming")),
             )
         }
     }
@@ -191,14 +194,25 @@ internal class NearbyProfile(private val dir: File, private val remembered: Bool
         local.value = value
     }
 
-    @Synchronized
-    fun readCatalog(): NearbyCatalog = if (remembered) runCatching {
-        NearbyCatalog.parse(JSONObject(String(remote.readFully(), Charsets.UTF_8)))
-    }.getOrElse { NearbyCatalog() } else NearbyCatalog()
+    fun readCatalog(): NearbyCatalog = synchronized(remote) {
+        if (remembered) runCatching {
+            remote.openRead().use { readNearbyCatalog(it) }
+        }.getOrElse { NearbyCatalog() } else NearbyCatalog()
+    }
 
-    @Synchronized
-    fun storeCatalog(data: JSONObject) {
-        if (remembered) remote.save(data.toString().toByteArray())
+    // Keep the previous snapshot until the whole response has passed
+    // validation. Do not lock receipt and playback updates on the network.
+    fun receiveCatalog(source: InputStream): NearbyCatalog = synchronized(remote) {
+        if (!remembered) return readNearbyCatalog(source)
+        val stream = remote.startWrite()
+        try {
+            val catalog = readNearbyCatalog(source, stream)
+            remote.finishWrite(stream)
+            catalog
+        } catch (error: Exception) {
+            remote.failWrite(stream)
+            throw error
+        }
     }
 
     fun part(digest: String, ext: String): File {

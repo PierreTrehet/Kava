@@ -2,7 +2,7 @@
 
 Kava fonctionne sur les téléphones équipés d’Android 10 ou d’une version plus récente. L’application est en français. Le téléphone garde sa propre bibliothèque. Tu peux l’utiliser sans compte Kava et sans PC. Si tu veux échanger des titres, des playlists ou une position de lecture avec Kava pour Windows, consulte [Mes appareils](appareils.md).
 
-Ce guide décrit les écrans de la version locale **0.5.1**. Les liens d’installation ci-dessous renvoient encore à la version publiée **0.4.11**. Les fonctions de la série 0.5 demandent le nouvel APK.
+Ce guide décrit les écrans de la version locale **0.5.2**. Les liens d’installation ci-dessous renvoient encore à la version publiée **0.4.11**. Les fonctions de la série 0.5 demandent le nouvel APK.
 
 ## Installer sur le téléphone
 
@@ -13,7 +13,7 @@ Télécharge **un seul APK** depuis la [version 0.4.11 sur GitHub](https://githu
 | [Kava-0.4.11-arm64-v8a.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-arm64-v8a.apk) · 57,1 Mio | Premier choix pour un smartphone ARM 64 bits. |
 | [Kava-0.4.11-universal.apk](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/Kava-0.4.11-universal.apk) · 149,3 Mio | Si l’architecture est inconnue ou si Android indique une incompatibilité de processeur. Inclut ARM64, ARM 32 bits et x86-64. |
 
-Dans Kava 0.5.1, ouvre **Réglages → Versions et compatibilité** pour retrouver le choix adapté au processeur. Sur un appareil x86-64 qui accepte aussi les applications ARM64 par traduction, l’interface peut s’ouvrir sans que les outils de téléchargement démarrent. Installe alors l’APK universel de la même version ou d’une version plus récente par-dessus Kava. Garde l’application et ses données en place.
+Dans Kava 0.5.2, ouvre **Réglages → Versions et compatibilité** pour retrouver le choix adapté au processeur. Sur un appareil x86-64 qui accepte aussi les applications ARM64 par traduction, l’interface peut s’ouvrir sans que les outils de téléchargement démarrent. Installe alors l’APK universel de la même version ou d’une version plus récente par-dessus Kava. Garde l’application et ses données en place.
 
 1. Si tu as téléchargé le fichier sur un PC, copie-le dans **Téléchargements** sur ton téléphone, par exemple par USB. Les [empreintes SHA-256](https://github.com/PierreTrehet/Kava/releases/download/v0.4.11/SHA256SUMS.txt) permettent de vérifier les fichiers.
 2. Dans **Fichiers**, ouvre l’APK et touche **Mettre à jour** si Kava est déjà installé ou **Installer** pour une première installation. Si Android te demande une autorisation, accorde-la uniquement à l’application qui ouvre cet APK. Tu peux la retirer ensuite. Garde Play Protect actif. [Aide Android](https://support.google.com/android/answer/9457058?hl=fr)
@@ -93,6 +93,10 @@ Sur une fiche avec un lien et une copie, **Oublier le lien** conserve le fichier
 - **Vidéo**. Avec la rotation Android activée, tourne le téléphone à l’horizontale dans le lecteur ouvert. Le plein écran automatique se ferme au retour en portrait. Écarte deux doigts sur l’image pour remplir l’écran, quitte à rogner les bords. Rapproche-les pour revoir toute l’image.
 
 ## Parcourir la bibliothèque
+
+Si ton téléphone est relié à Kava Windows, **PC uniquement** affiche les titres que le PC t’autorise à lire et dont tu n’as pas de copie vérifiée. Tu peux voir les miniatures et lancer une vidéo ou un morceau en Wi-Fi. **Sur ce téléphone** affiche tes fichiers locaux. **Tout** réunit les deux et tes liens habituels. Les filtres d’appareil disparaissent à la déconnexion.
+
+Pour lire des fichiers de ton téléphone sur le PC, sélectionne-les dans **Réglages → Mon PC → Streaming** et touche **Partager**. Tu peux aussi choisir une playlist, puis décocher certains titres. Le partage reste modifiable et tu peux [l’arrêter à tout moment](appareils.md#modifier-ou-arrêter-le-streaming).
 
 L’icône **Explorer la bibliothèque** ouvre les artistes, albums, créateurs, dossiers et étiquettes. **Chercher partout** retrouve aussi les playlists, les repères et les passages dont la recherche a été activée. **État de l’index** permet de contrôler les accès et de réessayer un dossier. Pour un titre déplacé, ouvre **⋮ → Relier le fichier**, puis compare nom, durée et taille. **Doublons et versions** aide à comparer deux fiches avant toute réaffectation.
 

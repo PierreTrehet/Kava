@@ -1,7 +1,7 @@
 #Requires -Version 7.4
 <#
 .SYNOPSIS
-Teste la liaison réelle Windows ↔ Android sur un émulateur jetable nommé KavaNearbyQA50 ou KavaNearbyQA51.
+Teste la liaison réelle Windows ↔ Android sur un émulateur jetable KavaNearbyQA50, KavaNearbyQA51 ou KavaNearbyQA52.
 .DESCRIPTION
 Lancer depuis la racine du dépôt avec le SDK Android dans ANDROID_HOME.
 Préparer les outils Windows et les APK Debug pour l’AVD x86_64.
@@ -12,8 +12,8 @@ Préparer les outils Windows et les APK Debug pour l’AVD x86_64.
 Le premier lancement exige un profil sans com.kava.mobile.debug.
 -ResetOwnTestProfile autorise la réinitialisation de ce seul paquet quand
 il porte le marqueur du labo. Ne jamais employer un profil personnel.
--CaptureInterface teste les filtres hors ligne, les choix de réception et
-les ordres en conflit, puis capture ces seuls écrans avec les données de test.
+-CaptureInterface teste la bibliothèque connectée, la lecture sans copie,
+les filtres hors ligne, les choix de réception et les ordres en conflit.
 -Chrome déclenche la première offre depuis le panneau Chromium isolé et attend
 son reçu après l’interruption et la reprise sur Android. Construire aussi
 Kava Windows en mode debug et préparer Playwright. Le pont utilise les
@@ -29,7 +29,7 @@ commande et aucune caméra physique requise.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][ValidatePattern('^emulator-[0-9]{4,5}$')][string]$Serial,
-    [ValidateSet('KavaNearbyQA50','KavaNearbyQA51')][string]$AvdName = 'KavaNearbyQA50',
+    [ValidateSet('KavaNearbyQA50','KavaNearbyQA51','KavaNearbyQA52')][string]$AvdName = 'KavaNearbyQA50',
     [string]$ApkRoot = 'android/app/build/outputs/apk',
     [switch]$ResetOwnTestProfile,
     [switch]$CaptureInterface,
@@ -86,11 +86,18 @@ if ($LASTEXITCODE -or (Get-Item -LiteralPath "$lab/clip.mp4").Length -le 2097152
 }
 & $ffmpeg -v error -nostdin -f lavfi -i 'anullsrc=sample_rate=16000:channel_layout=mono' -t 1 -c:a pcm_s16le "$lab/page.wav"
 if ($LASTEXITCODE) { throw 'Génération du fichier silencieux en échec.' }
+if ($CaptureInterface) {
+    & $ffmpeg -v error -nostdin -f lavfi -i 'anullsrc=sample_rate=16000:channel_layout=mono:d=24' `
+        -f lavfi -i 'testsrc=size=320x320:rate=1:duration=1' -map '0:a' -map '1:v' `
+        -c:a libmp3lame -b:a 64k -c:v mjpeg -disposition:v:0 attached_pic "$lab/stream.mp3"
+    if ($LASTEXITCODE) { throw 'Génération du fichier de streaming en échec.' }
+}
 Assert-NearbyLabDevice
 $previous = @(Invoke-NearbyLabAdb shell pm list packages $debugApp)
 if ($previous -contains "package:$debugApp") {
     if (!$ResetOwnTestProfile) { throw 'Utilisez un profil neuf ou -ResetOwnTestProfile sur le labo précédent.' }
-    Invoke-NearbyLabAdb shell run-as $debugApp test -f $marker
+    # On older Android versions test is a shell built-in only.
+    Invoke-NearbyLabAdb shell "run-as $debugApp /system/bin/sh -c 'test -f $marker'"
     Assert-NearbyLabDevice
     Invoke-NearbyLabAdb shell pm clear $debugApp
 } elseif ($previous -contains "package:$testsApp") {
@@ -104,6 +111,7 @@ $vars = @{
     PATH = $build
     KAVA_NEARBY_LAB = $lab
     KAVA_NEARBY_TEST_FFPROBE = $probe
+    KAVA_NEARBY_TEST_FFMPEG = $ffmpeg
     KAVA_TEST_DATA_DIR = "$lab/isolated"
     KAVA_TEST_HOME = $lab
     RUST_BACKTRACE = '0'
@@ -150,7 +158,7 @@ try {
     Set-Content -LiteralPath "$lab/complete.emulator" -Value $avdName
     if ($CaptureInterface) {
         Assert-NearbyLabDevice
-        foreach ($name in 'catalog','filtered','local','batch','order','sending') {
+        foreach ($name in 'library','pc','pc-menu','pc-device','mini','mini-audio','offline','catalog','filtered','local','batch','order','sending') {
             $image = Start-Process $adb -WorkingDirectory $lab -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
                 '-s', $Serial, 'exec-out', 'run-as', $debugApp, 'cat', "files/nearby-$name.png"
             ) -RedirectStandardOutput "$lab/$name.png" -RedirectStandardError "$lab/$name.err"

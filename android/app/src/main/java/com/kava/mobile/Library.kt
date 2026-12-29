@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -29,10 +31,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,7 +49,20 @@ internal fun Library(
     playlists: List<Playlist>,
     members: List<Member>,
 ) {
-    val media = shelf.library
+    val nearby by model.app.nearby.ui.collectAsStateWithLifecycle()
+    val connected = nearby.hasLiveCatalog
+    var place by rememberSaveable(connected, nearby.device?.id) { mutableStateOf(LibraryDeviceFilter.ALL) }
+    val location = if (connected) place else LibraryDeviceFilter.ALL
+    val revision = nearby.catalog.updated.takeIf { connected }
+    val media = if (!connected) shelf.library else key(location, nearby.device?.id, revision) {
+        // Keep Room immediately available while a large PC catalogue is projected off the UI thread.
+        val initial = if (location == LibraryDeviceFilter.ALL) shelf.library else emptyList()
+        val rows by produceState(initial, shelf, nearby.catalog, nearby.local.refs, nearby.local.playback, nearby.local.prefs) {
+            value = withContext(Dispatchers.Default) { nearby.libraryRows(shelf, location) }
+        }
+        rows
+    }
+    val hasLibrary = connected || media.isNotEmpty()
     var query by rememberSaveable { mutableStateOf("") }
     var searching by rememberSaveable { mutableStateOf(false) }
     var kind by rememberSaveable { mutableStateOf<Kind?>(null) }
@@ -85,14 +103,14 @@ internal fun Library(
         }
     val filter = LibraryFilter(order, kind, favorites, query, folder, source, format, playlistMedia,
         selectedLabels.toSet(), availability, (minimum.toLongOrNull() ?: 0) * 60, started, unclassified, classified)
-    val filtered = filter.filtered
+    val filtered = filter.filtered || location != LibraryDeviceFilter.ALL
     val resume = shelf.resume
     // Keep the common recent view immediate. Sorting and searching several thousand
     // rows must not block touch events, including while playback updates a bookmark.
     val index =
-        if (!filtered && order == Order.NEW) LibraryIndex(media)
+        if (!filter.filtered && order == Order.NEW) LibraryIndex(media)
         else
-            key(filter) {
+            key(filter, location, nearby.device?.id, revision) {
                 val result by
                     produceState<LibraryIndex?>(null, media) {
                         value = withContext(Dispatchers.Default) { filter.applyTo(media) }
@@ -100,8 +118,9 @@ internal fun Library(
                 result
             }
     val results = index?.items.orEmpty()
-    val selection = rememberTrackSelection("library", media)
+    val selection = rememberTrackSelection("library", shelf.library)
     val reset = {
+        place = LibraryDeviceFilter.ALL
         kind = null
         favorites = false
         source = ""
@@ -160,6 +179,18 @@ internal fun Library(
     }
     val emptyResults: @Composable () -> Unit = {
         if (index == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+        else if (!filter.filtered && location == LibraryDeviceFilter.PC)
+            Hint("Aucun titre à lire depuis le PC",
+                "Sur Windows, choisis des fichiers dans Mes appareils → Streaming. Les copies déjà présentes se lisent sur ce téléphone.",
+                Icons.Outlined.Computer) {
+                TextAction("Tout afficher") { place = LibraryDeviceFilter.ALL }
+            }
+        else if (!filter.filtered && location == LibraryDeviceFilter.PHONE)
+            Hint("Aucun fichier sur ce téléphone",
+                "Ajoute des fichiers du téléphone ou retrouve les dossiers Kava.",
+                Icons.Outlined.LibraryMusic) {
+                TextAction("Retrouver mes médias") { restore = true }
+            }
         else
             Hint("Aucun média", "Modifie les filtres ou la recherche.", Icons.Outlined.SearchOff) {
                 TextAction("Réinitialiser") { reset() }
@@ -178,9 +209,19 @@ internal fun Library(
             { model.menu = m },
         )
     }
+    val deviceFilters: (@Composable () -> Unit)? = if (!connected) null else ({
+        LibraryDeviceFilters(location) {
+            place = it
+            availability = Availability.ANY
+        }
+    })
     val quickFilters: @Composable () -> Unit = {
+        if (deviceFilters != null) {
+            deviceFilters()
+            Spacer(Modifier.height(4.dp))
+        }
         Chips {
-            PillChoice("Tout", kind == null && !favorites) {
+            PillChoice(if (connected) "Tous médias" else "Tout", kind == null && !favorites) {
                 kind = null
                 favorites = false
             }
@@ -230,9 +271,9 @@ internal fun Library(
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            if (order.alphabetical && media.isNotEmpty()) {
+            if (order.alphabetical && hasLibrary) {
                 val alphaGrid =
-                    key(order, kind, favorites, query, folder, source, format, playlistId) {
+                    key(order, kind, favorites, query, folder, source, format, playlistId, location) {
                         rememberLazyGridState()
                     }
                 Column(Modifier.fillMaxSize()) {
@@ -250,6 +291,7 @@ internal fun Library(
                         filtered,
                         toggleSearch,
                         searchField,
+                        deviceFilters,
                         quickFilters,
                         activeFilters,
                         actions,
@@ -275,7 +317,7 @@ internal fun Library(
                             },
                         )
                     }
-                    if (media.isNotEmpty())
+                    if (hasLibrary)
                         stickyHeader(key = "library-tabs") {
                             LibraryTabs(order) {
                                 if (it == Order.NEW) grid.requestScrollToItem(0)
@@ -293,7 +335,7 @@ internal fun Library(
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
                             }
                             searchField()
-                            if (media.isNotEmpty()) quickFilters()
+                            if (hasLibrary) quickFilters()
                             activeFilters()
                         }
                     }
@@ -338,7 +380,7 @@ internal fun Library(
                         }
                     item(key = "library-actions", span = { GridItemSpan(maxLineSpan) }) {
                         when {
-                            media.isEmpty() && !model.importing ->
+                            (!hasLibrary || !filtered && media.isEmpty()) && !model.importing ->
                                 Hint(
                                     "Ta bibliothèque",
                                     "Retrouve les morceaux et les vidéos de tes dossiers Kava ou ajoute d’autres fichiers du téléphone.",
@@ -351,7 +393,7 @@ internal fun Library(
                                         add = true
                                     }
                                 }
-                            media.isNotEmpty() ->
+                            hasLibrary ->
                                 Column {
                                     SectionTitle(
                                         if (filtered) "Résultats · ${results.size}"
@@ -371,14 +413,15 @@ internal fun Library(
                     itemsIndexed(results, key = { _, m -> m.id }) { i, m -> mediaItem(i, m) }
                 }
         }
-        SelectionBar(model, selection, media)
+        SelectionBar(model, selection, shelf.library)
     }
-    if (model.browsing) LibraryExplore(model, media, onRename = { old, new ->
+    if (model.browsing) LibraryExplore(model, shelf.library, onRename = { old, new ->
         selectedLabels = selectedLabels.toSet().renameLabel(old, new).toTypedArray()
     }) { model.browsing = false }
     if (saveView) NameDialog("Enregistrer cette vue", "", "Nom de la playlist dynamique", { saveView = false }) { name ->
         model.action {
-            val list = Playlist(name = name.playlistName(), rule = filter.encodeRule(playlistId))
+            val saved = if (location == LibraryDeviceFilter.PHONE) filter.copy(mode = Availability.LOCAL) else filter
+            val list = Playlist(name = name.playlistName(), rule = saved.encodeRule(playlistId))
             model.app.catalog.create(list)
             saveView = false
             filters = false
@@ -477,8 +520,8 @@ internal fun Library(
                         }
                     }
                     quickFilters()
-                    Chips {
-                        Availability.entries.forEach { mode ->
+                    if (location == LibraryDeviceFilter.ALL) Chips {
+                        Availability.entries.filterNot { connected && it == Availability.LOCAL }.forEach { mode ->
                             PillChoice(mode.label, mode == availability) { availability = mode }
                         }
                     }
@@ -499,7 +542,7 @@ internal fun Library(
                             }
                         } }
                     }
-                    FilterSection("Sources", media.map { it.source }, source) { source = it }
+                    FilterSection("Sources", shelf.library.map { it.source }, source) { source = it }
                     FilterSection(
                         "Playlists",
                         playlists.filter { it.rule.isEmpty() }.map { it.name },
@@ -510,7 +553,8 @@ internal fun Library(
                     }
                     FilterSection("Dossiers", media.map { it.folder }, folder) { folder = it }
                     FilterSection("Formats", media.map { it.format }, format) { format = it }
-                    SheetAction(Icons.Outlined.BookmarkAdd, "Enregistrer cette vue", "Créer une playlist dynamique") {
+                    if (location != LibraryDeviceFilter.PC) SheetAction(Icons.Outlined.BookmarkAdd, "Enregistrer cette vue",
+                        if (connected) "Créer une playlist dynamique sur ce téléphone" else "Créer une playlist dynamique") {
                         saveView = true
                     }
                     MainButton(
@@ -525,6 +569,30 @@ internal fun Library(
 }
 
 @Composable
+private fun LibraryDeviceFilters(location: LibraryDeviceFilter, choose: (LibraryDeviceFilter) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().selectableGroup().background(Soft, Round).padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (option in LibraryDeviceFilter.entries) {
+            val selected = option == location
+            Box(
+                Modifier.weight(if (option == LibraryDeviceFilter.ALL) .5f else 1.15f)
+                    .clip(Round)
+                    .background(if (selected) Green else Color.Transparent)
+                    .selectable(selected, role = Role.Tab) { choose(option) }
+                    .heightIn(min = 42.dp)
+                    .padding(horizontal = 3.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(option.label, style = type(13, if (selected) 800 else 650),
+                    color = if (selected) Cream else Green, textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlphabeticalResults(
     index: LibraryIndex,
     grid: LazyGridState,
@@ -535,6 +603,7 @@ private fun AlphabeticalResults(
     filtered: Boolean,
     toggleSearch: () -> Unit,
     search: @Composable () -> Unit,
+    deviceFilters: (@Composable () -> Unit)?,
     quickFilters: @Composable () -> Unit,
     activeFilters: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit,
@@ -559,6 +628,10 @@ private fun AlphabeticalResults(
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < 440.dp
+        // Use the existing toolbar on wide, short screens. This keeps the A–Z
+        // picker and does not take height away from the tracks or mini-player.
+        val labelSpace = maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val inlineDevices = compact && deviceFilters != null && labelSpace >= 620.dp
         Column(Modifier.fillMaxSize()) {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 search()
@@ -575,14 +648,17 @@ private fun AlphabeticalResults(
                 ) {
                     if (sections.size > 1) LetterPicker(sections, current, select)
                     val count = index.items.size
-                    Text(
+                    if (inlineDevices) Box(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        deviceFilters?.invoke()
+                    }
+                    if (!inlineDevices || labelSpace >= 750.dp) Text(
                         when {
                             labelWidth() < 185.dp && sections.size > 1 -> ""
                             labelWidth() < 350.dp -> count.toString()
                             filtered -> if (count == 1) "1 résultat" else "$count résultats"
                             else -> if (count == 1) "1 titre" else "$count titres"
                         },
-                        Modifier.weight(1f).padding(start = 10.dp),
+                        if (inlineDevices) Modifier else Modifier.weight(1f).padding(start = 10.dp),
                         style = type(14, 700),
                         color = Muted,
                         maxLines = 1,
@@ -732,7 +808,7 @@ private fun LibraryItem(
 private fun SelectableCover(media: Media, modifier: Modifier, selection: TrackSelection) {
     Box {
         MediaCover(media, modifier)
-        if (selection.active)
+        if (selection.active && !media.fromPc)
             SelectionMark(
                 media.id in selection.ids,
                 Modifier.align(Alignment.TopStart).padding(7.dp),
@@ -765,6 +841,7 @@ private fun FilterSection(
 fun MediaCover(media: Media, modifier: Modifier) {
     Box(modifier.clip(RoundedCornerShape(12.dp))) {
         Art(media, Modifier.matchParentSize())
+        if (media.fromPc) PcBadge(Modifier.align(Alignment.TopStart).padding(7.dp))
         if (media.favorite)
             Box(
                 Modifier.align(Alignment.TopStart)
@@ -807,6 +884,19 @@ fun MediaCover(media: Media, modifier: Modifier) {
 }
 
 @Composable
+private fun PcBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier.background(Forest, RoundedCornerShape(6.dp))
+            .padding(horizontal = 6.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Outlined.Computer, null, Modifier.size(14.dp), Gold)
+        Text("PC", color = Cream, style = type(11, 800))
+    }
+}
+
+@Composable
 internal fun MediaRow(
     media: Media,
     play: () -> Unit,
@@ -840,7 +930,7 @@ internal fun MediaRow(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selection?.active == true) {
+        if (selection?.active == true && !media.fromPc) {
             SelectionMark(checked)
             Spacer(Modifier.width(8.dp))
         }
@@ -850,6 +940,7 @@ internal fun MediaRow(
         else if (artistFirst)
             ItemText(media.performer.ifBlank { "Artiste inconnu" }, media.title, Modifier.weight(1f))
         else ItemText(media.title, media.detail, Modifier.weight(1f))
+        if (media.fromPc) PcBadge(Modifier.padding(start = 6.dp))
         extra()
         if (selection?.active != true)
             ActionIcon(Icons.Outlined.MoreVert, "Options de ${media.title}", onClick = menu)

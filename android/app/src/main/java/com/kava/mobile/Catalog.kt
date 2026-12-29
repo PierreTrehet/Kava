@@ -85,7 +85,8 @@ data class Media(
     @Transient @Volatile private var sortable: Pair<String, String>? = null
 
     internal fun searchableText(): String = searchable ?: run {
-        "$title $creator $artist $album $fileName $folder $source $tags".searchKey().also { searchable = it }
+        val file = if (fromPc) format else fileName
+        "$title $creator $artist $album $file $folder $source $tags".searchKey().also { searchable = it }
     }
 
     internal fun orderKeys(): Pair<String, String> = sortable ?: run {
@@ -101,7 +102,11 @@ data class Media(
     fun choice() = DownloadChoice(kind, quality, audioExt, videoTrack, audioTrack)
 
     val source: String
-        get() = if (url.isBlank()) "Local" else Links.source(url)
+        get() = when {
+            fromPc -> "PC"
+            url.isBlank() -> "Local"
+            else -> Links.source(url)
+        }
 
     val format: String
         get() =
@@ -119,7 +124,7 @@ data class Media(
         get() = ready || savedLink
 
     val availableLocally: Boolean
-        get() = ready && uri != null && !missing && !uri.startsWith("kava-nearby:")
+        get() = ready && uri != null && !missing && !fromPc
 
     val onlineOnly: Boolean
         get() = !imported && uri == null && (savedLink || ready) && url.isNotEmpty()

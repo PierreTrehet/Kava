@@ -13,12 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -52,10 +50,11 @@ internal fun List<NearbyItem>.nearbyTitles(): Map<String, String> {
     }
 }
 
-private fun NearbyItem.subtitle(local: Boolean, cached: String?): String = listOfNotNull(
+private fun NearbyItem.subtitle(local: Boolean, cached: String?, transferable: Boolean): String = listOfNotNull(
     when {
         local && file -> "Sur les deux"
         local -> "Sur ce téléphone"
+        !transferable && file && stream -> "PC · Lecture seule"
         file -> "Sur le PC"
         candidate != null -> "En ligne"
         else -> "Indisponible"
@@ -85,7 +84,7 @@ internal fun List<NearbyItem>.nearbyFilter(
 }
 
 @Composable
-private fun NearbySearch(query: String, set: (String) -> Unit) {
+internal fun NearbySearch(query: String, set: (String) -> Unit) {
     OutlinedTextField(
         value = query, onValueChange = set, modifier = Modifier.fillMaxWidth(),
         singleLine = true, leadingIcon = { Icon(Icons.Outlined.Search, null) },
@@ -99,11 +98,12 @@ private fun NearbySearch(query: String, set: (String) -> Unit) {
 
 @Composable
 private fun NearbySelectBar(
-    visible: List<String>, chosen: Set<String>, select: (Set<String>) -> Unit,
+    visible: List<String>, chosen: Set<String>, total: Int = visible.size, select: (Set<String>) -> Unit,
 ) {
     val all = visible.isNotEmpty() && visible.all(chosen::contains)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(visible.visibleTitle(), style = type(14, 800), modifier = Modifier.weight(1f))
+        Text(nearbyCount(total, "titre") + if (total > visible.size) " · ${visible.size} à recevoir" else "",
+            style = type(14, 800), modifier = Modifier.weight(1f))
         if (visible.isNotEmpty()) TextButton(
             enabled = visible.isNotEmpty(),
             onClick = { select(if (all) chosen - visible.toSet() else chosen + visible) },
@@ -113,24 +113,31 @@ private fun NearbySelectBar(
 }
 
 @Composable
-private fun NearbyRow(
+internal fun NearbyRow(
     title: String,
     detail: String,
     where: String,
     checked: Boolean,
-    toggle: () -> Unit,
+    toggle: (() -> Unit)?,
     cover: @Composable () -> Unit,
     play: (@Composable () -> Unit)? = null,
+    open: (() -> Unit)? = null,
 ) {
+    val action = when {
+        toggle != null -> Modifier.toggleable(checked, role = Role.Checkbox) { toggle() }
+        open != null -> Modifier.clickable(onClick = open)
+        else -> Modifier
+    }
     Row(
         Modifier.fillMaxWidth().clip(Round)
             .background(if (checked) Soft else Sheet)
-            .toggleable(checked, role = Role.Checkbox) { toggle() }
+            .then(action)
             .padding(vertical = 10.dp, horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Checkbox(checked, onCheckedChange = null, modifier = Modifier.size(20.dp))
+        if (toggle != null) Checkbox(checked, onCheckedChange = null, modifier = Modifier.size(20.dp))
+        else Icon(Icons.Outlined.Computer, null, Modifier.size(20.dp), Green)
         cover()
         Column(Modifier.weight(1f)) {
             Text(title, style = type(14, 800), maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -145,9 +152,6 @@ private fun NearbyRow(
 
 @Composable
 private fun NearbyCover(nearby: Nearby, card: NearbyItem, connected: Boolean) {
-    val art by produceState<ByteArray?>(null, card.id, card.version, connected, card.artwork) {
-        if (connected && card.artwork) value = nearby.art(card)
-    }
     Box(
         Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)).background(Paper),
         contentAlignment = Alignment.Center,
@@ -156,9 +160,8 @@ private fun NearbyCover(nearby: Nearby, card: NearbyItem, connected: Boolean) {
             if (card.kind == Kind.VIDEO) Icons.Outlined.Movie else Icons.Outlined.MusicNote,
             null, tint = Green,
         )
-        if (art != null) AsyncImage(
-            art, null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop
-        )
+        if (connected && card.artwork)
+            NearbyPoster(nearby, card.playbackId, Modifier.matchParentSize(), forPlayback = false)
     }
 }
 
@@ -168,7 +171,8 @@ private fun NearbyPlay(
     batch: NearbyBatch?, title: String,
 ) {
     var options by remember { mutableStateOf(false) }
-    val stream = ui.connected && card.stream && card.file
+    val stream = ui.canPlayPc(card.playbackId)
+    val transferable = card.shared || batch != null
     val local = ui.localPlayback(card)
     val resume = ui.remoteBookmark(card)?.millis?.takeIf { it > 0 }
     Box {
@@ -191,14 +195,14 @@ private fun NearbyPlay(
                     enabled = stream && !ui.working,
                     onClick = { options = false; nearby.play(model, listOf(card.id), resume) },
                 )
-                if (ui.local.prefs.positions && ui.catalog.policy.positions &&
+                if (card.shared && ui.local.prefs.positions && ui.catalog.policy.positions &&
                     card.position > 0 && card.position != resume) DropdownMenuItem(
                     text = { Text("Reprendre comme sur le PC à ${duration(card.position / 1000)}") },
                     enabled = stream && !ui.working,
                     onClick = { options = false; nearby.play(model, listOf(card.id), card.position) },
                 )
             }
-            if (card.file) DropdownMenuItem(
+            if (transferable && card.file) DropdownMenuItem(
                 text = { Text("Copier sur ce téléphone") },
                 leadingIcon = { Icon(Icons.Outlined.Download, null) },
                 enabled = ui.connected && !ui.working && ui.local.receiving.isEmpty(),
@@ -207,7 +211,7 @@ private fun NearbyPlay(
                     nearby.review(card.menuSelection(NearbyMode.COPY, batch))
                 },
             )
-            if (card.candidate != null) DropdownMenuItem(
+            if (transferable && card.candidate != null) DropdownMenuItem(
                 text = { Text("Enregistrer le lien public") },
                 leadingIcon = { Icon(Icons.Outlined.Link, null) },
                 enabled = ui.connected && !ui.working && ui.local.receiving.isEmpty(),
@@ -216,7 +220,7 @@ private fun NearbyPlay(
                     nearby.review(card.menuSelection(NearbyMode.LINKS, batch))
                 },
             )
-            if (card.file && card.candidate != null) DropdownMenuItem(
+            if (transferable && card.file && card.candidate != null) DropdownMenuItem(
                 text = { Text("Recevoir le fichier et le lien") },
                 leadingIcon = { Icon(Icons.Outlined.LibraryAdd, null) },
                 enabled = ui.connected && !ui.working && ui.local.receiving.isEmpty(),
@@ -229,7 +233,7 @@ private fun NearbyPlay(
                 text = { Text("Reconnecter le PC") }, enabled = !ui.working,
                 onClick = { options = false; nearby.reconnect() }
             )
-            if (!card.file && local == null && card.candidate == null) DropdownMenuItem(
+            if (local == null && (!card.file && card.candidate == null || !transferable && !card.stream)) DropdownMenuItem(
                 text = { Text("Indisponible sur le PC") }, enabled = false, onClick = {},
             )
         }
@@ -252,10 +256,16 @@ private fun NearbyBrowseBatch(
     nearby: Nearby, model: KavaModel, ui: NearbyUi, batch: NearbyBatch?, back: () -> Unit,
 ) {
     val catalog = ui.catalog
-    val all = remember(catalog, batch?.id) {
-        if (batch == null) catalog.shared else batch.ids.mapNotNull(catalog.items::get)
+    val all = remember(catalog, batch?.id, ui.hasLiveCatalog) {
+        when {
+            batch != null -> batch.ids.mapNotNull(catalog.items::get)
+            ui.hasLiveCatalog -> catalog.browsable
+            else -> catalog.shared
+        }
     }
-    val lists = batch?.lists ?: catalog.lists
+    val lists = batch?.lists ?: remember(catalog) {
+        catalog.lists.map { list -> list.copy(ids = list.ids.filter { catalog.items[it]?.shared == true }) }
+    }
     val names = remember(all) { all.nearbyTitles() }
     var preferred by remember(batch?.id) {
         mutableStateOf(if (batch == null) NearbyMode.COPY else NearbyMode.BOTH)
@@ -295,11 +305,15 @@ private fun NearbyBrowseBatch(
             }
         else emptyList()
     }
-    val visibleIds = remember(visible) { visible.map { it.id } }
+    val visibleIds = remember(visible, batch?.id) { visible.filter { batch != null || it.shared }.map { it.id } }
     val active = lists.firstOrNull { it.id == listFilter }
-    val selection = remember(chosen, all) { all.filter { it.id in chosen } }
+    val selection = remember(chosen, all, batch?.id) { all.filter { it.id in chosen && (batch != null || it.shared) } }
     val selected = remember(selection) { selection.map { it.id } }
-    val outside = remember(visible, chosen) { chosen.size - visible.count { it.id in chosen } }
+    val outside = remember(visibleIds, chosen, selected) { selected.size - visibleIds.count { it in chosen } }
+    LaunchedEffect(selection) {
+        // A refreshed grant cannot leave a streaming-only title selected for transfer.
+        if (chosen.size != selected.size) chosen = selected.toSet()
+    }
     val options = remember(selection) { selection.nearbyOptions({ it.file }, { it.candidate != null }) }
     val mode = options.available(preferred)
     val total = remember(selection, mode) {
@@ -371,19 +385,28 @@ private fun NearbyBrowseBatch(
                     )
                 }
             } else {
-                if (visible.isNotEmpty() || chosen.isNotEmpty()) item {
-                    NearbySelectBar(visibleIds, chosen) { chosen = it }
+                if (visibleIds.isNotEmpty() || chosen.isNotEmpty()) item {
+                    NearbySelectBar(visibleIds, chosen, visible.size) { chosen = it }
                 }
                 if (visible.isEmpty() && localOnly.isEmpty()) item { NearbyHint("Aucun titre pour ces filtres.") }
                 items(visible, key = { it.id }) { card ->
                     val copy = matches[card.id]
                     val name = names[card.id] ?: card.title
+                    val transferable = batch != null || card.shared
                     NearbyRow(
                         name, card.artist.ifEmpty { card.creator },
-                        card.subtitle(copy?.availableLocally == true, stamp.takeUnless { ui.connected }),
-                        card.id in chosen, { chosen = if (card.id in chosen) chosen - card.id else chosen + card.id },
+                        card.subtitle(copy?.availableLocally == true, stamp.takeUnless { ui.connected }, transferable),
+                        transferable && card.id in chosen,
+                        if (transferable) ({ chosen = if (card.id in chosen) chosen - card.id else chosen + card.id }) else null,
                         cover = { NearbyCover(nearby, card, ui.connected) },
                         play = { NearbyPlay(nearby, model, playback, card, batch, name) },
+                        open = if (!transferable && card.stream && card.file && ui.connected && !ui.working) ({
+                            val local = playback.localPlayback(card)
+                            if (local != null) {
+                                model.play(local)
+                                nearby.close()
+                            } else nearby.play(model, listOf(card.id))
+                        }) else null,
                     )
                 }
                 if (localOnly.isNotEmpty()) {
@@ -621,6 +644,15 @@ internal fun NearbyOutgoing(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
             }
         }
         if (chosen.isNotEmpty()) {
+            if (resume == null && selected.any { it.phoneStreamable } && !unavailable)
+                TextButton(
+                    onClick = { nearby.openStreaming(selected, playlist?.takeIf { selected.size == source.size }) },
+                    enabled = !ui.working, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Outlined.Wifi, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Partager en streaming")
+                }
             if (options.links > 0) options.Modes(mode) { preferred = it }
             NearbyBar(
                 ids.visibleTitle() + if (total > 0) " · ${fileSize(total)}" else "",

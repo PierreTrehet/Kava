@@ -69,7 +69,7 @@ import {
   playerSetVolume,
   playerState
 } from '@/pages/Library/player-ipc';
-import type { LibraryEntry } from '@/store/libraryStore';
+import type { LibraryEntry, LibrarySelection } from '@/store/libraryStore';
 import { useQueueItems } from '@/components/conversion/dropPlayback';
 import { usePlayerStore } from '@/store/playerStore';
 import { useFavoriteStore } from '@/store/favoriteStore';
@@ -102,7 +102,7 @@ type PlaybackBarProps = {
   onToggleMiniMode?: () => void | Promise<void>;
   miniPlayerAlwaysOnTop?: boolean;
   onToggleMiniPlayerAlwaysOnTop?: () => void | Promise<void>;
-  preferredEntryId?: string | null;
+  preferredSelection?: LibrarySelection | null;
 };
 
 function PlaybackIndicator({ compact = false }: { compact?: boolean }) {
@@ -270,7 +270,7 @@ export function PlaybackBar({
   onToggleMiniMode,
   miniPlayerAlwaysOnTop = false,
   onToggleMiniPlayerAlwaysOnTop,
-  preferredEntryId = null
+  preferredSelection = null
 }: PlaybackBarProps) {
   const { t } = useTranslation();
   const items = useQueueItems();
@@ -393,10 +393,10 @@ export function PlaybackBar({
   const currentEntry = video ?? (currentId ? itemsById.get(currentId) : null);
   const preferredEntry = useMemo(
     () =>
-      preferredEntryId
-        ? (items.find((item) => item.id === preferredEntryId) ?? null)
+      preferredSelection
+        ? (items.find((item) => item.id === preferredSelection.id) ?? null)
         : null,
-    [items, preferredEntryId]
+    [items, preferredSelection]
   );
 
   const queuedEntries = useMemo(
@@ -778,6 +778,10 @@ export function PlaybackBar({
       );
       return;
     }
+    if (!currentEntry && !queue.length && preferredSelection?.play) {
+      preferredSelection.play(previewEntry);
+      return;
+    }
     if (!currentEntry || currentEntry.kind === 'video') {
       void startPlayback(previewEntry, queue);
       return;
@@ -787,7 +791,16 @@ export function PlaybackBar({
     if (status === 'playing') void pauseAudio();
     else if (status === 'paused') void resumeAudio();
     else void startPlayback(currentEntry, queue);
-  }, [currentEntry, previewEntry, video, queue, startPlayback, status, engine]);
+  }, [
+    currentEntry,
+    previewEntry,
+    preferredSelection,
+    video,
+    queue,
+    startPlayback,
+    status,
+    engine
+  ]);
 
   const handleSeek = useCallback(
     (value: number, origin?: 'cast') => {
@@ -1028,6 +1041,7 @@ export function PlaybackBar({
     <span className="k-player-art">
       <MediaArtwork
         source={previewEntry?.artworkPath}
+        phoneArtwork={previewEntry?.phoneStream?.artwork}
         kind={previewEntry?.kind}
         title={labels.title}
         mediaPath={previewEntry?.path}
@@ -1168,7 +1182,9 @@ export function PlaybackBar({
           </div>
 
           <div className="k-player-options">
-            {currentEntry && <DesktopCastButton entry={currentEntry} />}
+            {currentEntry && !currentEntry.phoneStream && (
+              <DesktopCastButton entry={currentEntry} />
+            )}
             <ControlButton label={t('manager.playQueue')} onClick={onOpenQueue}>
               <ListMusic />
             </ControlButton>

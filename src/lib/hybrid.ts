@@ -7,11 +7,16 @@ type Entry = {
   part?: number | null;
   path?: string | null;
   savedLink?: boolean;
+  phoneStream?: { peer: string };
   missing?: boolean;
 };
 
-type Playback = Pick<Entry, 'path' | 'savedLink' | 'missing' | 'webpageUrl'>;
+type Playback = Pick<
+  Entry,
+  'path' | 'savedLink' | 'missing' | 'webpageUrl' | 'phoneStream'
+>;
 export const isRemote = (item: Playback) =>
+  !!item.phoneStream ||
   !!((!item.path || item.missing) && item.savedLink && item.webpageUrl);
 export const canPlay = (item?: Playback | null) =>
   !!item && ((!!item.path && !item.missing) || isRemote(item));

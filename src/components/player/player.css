@@ -302,6 +302,8 @@
     --player-height: 116px;
   }
   .k-player {
+    height: auto;
+    min-height: var(--player-height);
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     gap: 3px;
@@ -717,7 +719,8 @@
 }
 @media (max-width: 680px) {
   .k-player.with-video {
-    height: 132px;
+    height: auto;
+    min-height: 132px;
     grid-template-columns: minmax(0, 1fr) auto;
   }
   .with-video .video-slot {

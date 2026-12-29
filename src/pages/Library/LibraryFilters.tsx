@@ -122,7 +122,7 @@ export function LibraryFilters({
   started: Map<string, number>;
   favorites: Set<string>;
   onClose: () => void;
-  onSave: (filters: Filters) => void;
+  onSave?: (filters: Filters) => void;
   onApply: (filters: Filters) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -140,6 +140,10 @@ export function LibraryFilters({
     () => Array.from(new Set(items.map(sourceOf))).sort(),
     [items]
   );
+  // A phone name is a temporary source and must not become a saved local rule.
+  const localSource =
+    draft.source === 'all' ||
+    items.some((item) => !item.phoneStream && sourceOf(item) === draft.source);
   const count = useMemo(() => {
     let subset = byCollection(base, draft);
     if (draft.onlyStarted)
@@ -285,13 +289,15 @@ export function LibraryFilters({
             </div>
           </div>
           <footer>
-            <button
-              className="k-button"
-              type="button"
-              onClick={() => onSave(draft)}
-            >
-              {t('desk.saveView')}
-            </button>
+            {onSave && localSource && (
+              <button
+                className="k-button"
+                type="button"
+                onClick={() => onSave(draft)}
+              >
+                {t('desk.saveView')}
+              </button>
+            )}
             <button
               className="k-button soft"
               onClick={() => setDraft(initialFilters)}

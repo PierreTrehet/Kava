@@ -70,6 +70,8 @@ internal fun Modifier.trackAction(
     click: () -> Unit,
     drag: Boolean = false,
 ): Modifier {
+    // A streamed PC item can be played but cannot be moved, edited or added to a local playlist.
+    if (item.fromPc) return clickable(enabled = selection?.active != true, onClick = click)
     if (selection == null) return clickable(onClick = click)
     val toggle = { selection.toggle(item.id) }
     val action = if (selection.active) toggle else click

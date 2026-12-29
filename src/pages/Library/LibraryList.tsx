@@ -19,6 +19,7 @@ import {
   Film,
   Heart,
   Pause,
+  Smartphone,
   Play
 } from 'lucide-react';
 import { formatBytes, formatDuration } from '@/lib/mediaFormat';
@@ -55,6 +56,7 @@ type Props = RowActions & {
   favorites: Set<string>;
   items: LibraryEntry[];
   selectedIds: string[];
+  selectableCount: number;
   primarySelectedId?: string | null;
   activeId?: string | null;
   reveal?: { id: string };
@@ -86,6 +88,7 @@ function Artwork({
         kind={entry.kind}
         mediaPath={entry.path}
         source={entry.artworkPath}
+        phoneArtwork={entry.phoneStream?.artwork}
         revision={entry.sizeBytes}
       />
       {progress > 0 && (
@@ -294,18 +297,21 @@ const MediaRow = memo(function MediaRow({
   const { t, i18n } = useTranslation();
   const { title, subtitle } = deriveMediaLabels(entry);
   const source = sourceName(entry);
-  const format = entry.missing
-    ? entry.savedLink
-      ? t('desk.linkMissing')
-      : t('desk.toRelink')
-    : !entry.path && entry.savedLink
-      ? t('desk.online')
-      : [
-          entry.path.split('.').pop()?.toUpperCase(),
-          entry.savedLink ? 'Hors ligne' : ''
-        ]
-          .filter(Boolean)
-          .join(' · ');
+  const phone = entry.phoneStream;
+  const format = phone
+    ? phone.format.toUpperCase()
+    : entry.missing
+      ? entry.savedLink
+        ? t('desk.linkMissing')
+        : t('desk.toRelink')
+      : !entry.path && entry.savedLink
+        ? t('desk.online')
+        : [
+            entry.path.split('.').pop()?.toUpperCase(),
+            entry.savedLink ? 'Hors ligne' : ''
+          ]
+            .filter(Boolean)
+            .join(' · ');
   const duration = formatDuration(entry.durationSec);
   const toggle = () => (playing ? onPause() : onPlay(entry));
   const favoriteLabel = t(favorite ? 'manager.unfavorite' : 'manager.favorite');
@@ -341,7 +347,11 @@ const MediaRow = memo(function MediaRow({
       )}
     </button>
   );
-  const choose = (
+  const choose = phone ? (
+    !grid && (
+      <Smartphone className="phone-source" aria-label={t('link.phoneOnly')} />
+    )
+  ) : (
     <button
       type="button"
       role="checkbox"
@@ -356,7 +366,9 @@ const MediaRow = memo(function MediaRow({
       {selected && <Check aria-hidden="true" />}
     </button>
   );
-  const heart = (
+  const heart = phone ? (
+    !grid && <span aria-hidden="true" />
+  ) : (
     <button
       className="k-icon media-heart"
       type="button"
@@ -382,6 +394,7 @@ const MediaRow = memo(function MediaRow({
       role="group"
       aria-label={title}
       data-media-id={entry.id}
+      data-phone-stream={phone ? 'true' : undefined}
       aria-current={primary || undefined}
       data-selected={selected}
       data-current={current}
@@ -437,9 +450,16 @@ const MediaRow = memo(function MediaRow({
               .filter(Boolean)
               .join(' · ')}
           >
-            <SourceIcon source={source} className="me-1.5" />
+            {phone ? (
+              <>
+                <Smartphone className="phone-source" /> <bdi>{source}</bdi>
+                {subtitle && ' · '}
+              </>
+            ) : (
+              <SourceIcon source={source} className="me-1.5" />
+            )}
             {playback}
-            {subtitle || sourceText(source, t)}
+            {subtitle || (!phone && sourceText(source, t))}
           </p>
         </>
       ) : (
@@ -452,6 +472,12 @@ const MediaRow = memo(function MediaRow({
                 {title}
               </h3>
               <p className="truncate media-by" title={subtitle}>
+                {phone && (
+                  <span className="phone-by">
+                    <bdi>{source}</bdi>
+                    {subtitle && ' · '}
+                  </span>
+                )}
                 {playback}
                 {subtitle}
               </p>
@@ -463,16 +489,27 @@ const MediaRow = memo(function MediaRow({
           <span className="media-format truncate" title={format}>
             {format}
           </span>
-          <span className="media-source truncate">
-            <SourceLabel source={source} />
+          <span
+            className="media-source truncate"
+            title={phone ? source : undefined}
+          >
+            {phone ? <bdi>{source}</bdi> : <SourceLabel source={source} />}
           </span>
           <div className="media-location truncate">
-            <span title={memberships || entry.playlistName}>
-              {memberships || entry.playlistName || t('workspace.noPlaylist')}
-            </span>
-            <small title={entry.folderPath || entry.folderName}>
-              {entry.folderName || t('library.filters.folder.none')}
-            </small>
+            {phone ? (
+              <span title={t('link.streaming')}>{t('link.streaming')}</span>
+            ) : (
+              <>
+                <span title={memberships || entry.playlistName}>
+                  {memberships ||
+                    entry.playlistName ||
+                    t('workspace.noPlaylist')}
+                </span>
+                <small title={entry.folderPath || entry.folderName}>
+                  {entry.folderName || t('library.filters.folder.none')}
+                </small>
+              </>
+            )}
           </div>
           <span className="media-size truncate">
             {entry.sizeBytes
@@ -503,6 +540,7 @@ export function LibraryList({
   positions,
   favorites,
   selectedIds,
+  selectableCount,
   activeId,
   reveal,
   onRevealed,
@@ -601,7 +639,7 @@ export function LibraryList({
       entry={entry}
       memberships={memberships.get(entry.id)}
       grid={grid}
-      choosing={choosing}
+      choosing={choosing && !entry.phoneStream}
       current={entry.id === activeId}
       highlighted={entry.id === highlight?.id}
       inPlaylist={inPlaylist}
@@ -623,7 +661,7 @@ export function LibraryList({
       }
     />
   );
-  const all = selected.size === items.length;
+  const all = selected.size === selectableCount;
   const list = grid ? (
     <div className="library-grid h-full min-h-0" ref={host}>
       {columns > 0 && (
@@ -662,16 +700,20 @@ export function LibraryList({
     <div className={cn('media-table', compact && 'is-dense')}>
       {header}
       <div className="media-table-row media-table-head">
-        <button
-          type="button"
-          className="media-check"
-          role="checkbox"
-          aria-label={t('common.actions.selectAll')}
-          aria-checked={all || (selected.size > 0 ? 'mixed' : false)}
-          onClick={onSelectAll}
-        >
-          {all && <Check aria-hidden="true" />}
-        </button>
+        {selectableCount ? (
+          <button
+            type="button"
+            className="media-check"
+            role="checkbox"
+            aria-label={t('common.actions.selectAll')}
+            aria-checked={all || (selected.size > 0 ? 'mixed' : false)}
+            onClick={onSelectAll}
+          >
+            {all && <Check aria-hidden="true" />}
+          </button>
+        ) : (
+          <span aria-hidden="true" />
+        )}
         <span>{t('manager.media')}</span>
         <span>{t('manager.length')}</span>
         <span className="media-format">

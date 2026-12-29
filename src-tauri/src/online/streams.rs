@@ -593,8 +593,12 @@ pub async fn online_open(
 }
 
 #[tauri::command]
-pub fn online_close(id: String) {
-    SESSIONS.lock().remove(&id);
+pub fn online_close(nearby: tauri::State<'_, crate::nearby::Nearby>, id: String) {
+    if id.starts_with("phone-") {
+        nearby.close_phone(&id);
+    } else {
+        SESSIONS.lock().remove(&id);
+    }
 }
 
 #[tauri::command]
@@ -642,17 +646,81 @@ pub async fn online_segment(
     Ok(ipc::Response::new(bytes))
 }
 
+// The player uses the same private, bounded, seekable transport for internet
+// and phone sessions. Phone bytes never enter the online cache or downloads.
+enum Direct {
+    Online(Arc<Playback>),
+    Phone(crate::nearby::phone::Reader),
+}
+
+impl Direct {
+    fn info(&self) -> (u64, &str) {
+        match self {
+            Self::Online(p) => (p.size, &p.mime),
+            Self::Phone(p) => (p.size, p.mime),
+        }
+    }
+
+    async fn read(&self, start: u64, end: u64) -> Result<Vec<u8>, u16> {
+        match self {
+            Self::Online(p) => p.read(start, end).await.map_err(|_| 502u16),
+            Self::Phone(p) => p.read(start, end).await,
+        }
+    }
+}
+
 pub fn serve(
     ctx: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: http::Request<Vec<u8>>,
     responder: tauri::UriSchemeResponder,
 ) {
+    use tauri::Manager;
     let id = request.uri().path().trim_start_matches('/');
-    let session = SESSIONS.lock().get(id).cloned().filter(|s| s.direct());
-    if ctx.webview_label() != "main"
-        || !matches!(request.method().as_str(), "GET" | "HEAD")
-        || session.is_none()
+    if id.starts_with("phone-art-")
+        && ctx.webview_label() == "main"
+        && request.method() == http::Method::GET
     {
+        let app = ctx.app_handle().clone();
+        let token = id.to_owned();
+        tauri::async_runtime::spawn(async move {
+            let result = app
+                .state::<crate::nearby::Nearby>()
+                .phone_artwork(&token)
+                .await;
+            let (code, image) = match result {
+                Ok(image) => (200, image),
+                Err(code) => (code, Vec::new()),
+            };
+            responder.respond(
+                http::Response::builder()
+                    .status(code)
+                    .header("Content-Type", "image/jpeg")
+                    .header("Cache-Control", "private, no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Content-Length", image.len())
+                    .body(image)
+                    .unwrap_or_default(),
+            );
+        });
+        return;
+    }
+    let session =
+        if ctx.webview_label() != "main" || !matches!(request.method().as_str(), "GET" | "HEAD") {
+            None
+        } else if id.starts_with("phone-") {
+            ctx.app_handle()
+                .state::<crate::nearby::Nearby>()
+                .phone_reader(id)
+                .map(Direct::Phone)
+        } else {
+            SESSIONS
+                .lock()
+                .get(id)
+                .cloned()
+                .filter(|s| s.direct())
+                .map(Direct::Online)
+        };
+    let Some(session) = session else {
         responder.respond(
             http::Response::builder()
                 .status(404)
@@ -660,30 +728,30 @@ pub fn serve(
                 .unwrap(),
         );
         return;
-    }
-    let session = session.unwrap();
+    };
     tauri::async_runtime::spawn(async move {
+        let (size, mime) = session.info();
         let raw = request.headers().get("range").and_then(|v| v.to_str().ok());
         let mut result = http::Response::builder()
             .header("Accept-Ranges", "bytes")
             .header("Cache-Control", "private, no-store")
             .header("X-Content-Type-Options", "nosniff")
-            .header("Content-Type", &session.mime);
+            .header("Content-Type", mime);
         if request.method() == http::Method::HEAD {
             responder.respond(
                 result
                     .status(200)
-                    .header("Content-Length", session.size)
+                    .header("Content-Length", size)
                     .body(Vec::<u8>::new())
                     .unwrap(),
             );
             return;
         }
-        let Some((start, end)) = byte_range(raw, session.size) else {
+        let Some((start, end)) = byte_range(raw, size) else {
             responder.respond(
                 result
                     .status(416)
-                    .header("Content-Range", format!("bytes */{}", session.size))
+                    .header("Content-Range", format!("bytes */{}", size))
                     .body(Vec::<u8>::new())
                     .unwrap(),
             );
@@ -691,15 +759,14 @@ pub fn serve(
         };
         let response = match session.read(start, end).await {
             Ok(data) => {
-                if raw.is_some() || end + 1 < session.size {
-                    result = result.status(206).header(
-                        "Content-Range",
-                        format!("bytes {start}-{end}/{}", session.size),
-                    );
+                if raw.is_some() || end + 1 < size {
+                    result = result
+                        .status(206)
+                        .header("Content-Range", format!("bytes {start}-{end}/{}", size));
                 }
                 result.header("Content-Length", data.len()).body(data)
             }
-            Err(_) => result.status(502).body(vec![]),
+            Err(code) => result.status(code).body(vec![]),
         };
         responder.respond(response.unwrap_or_default());
     });

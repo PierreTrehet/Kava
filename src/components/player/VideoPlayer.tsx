@@ -898,7 +898,7 @@ function VideoSurface({
             <SourceIcon source={entry.sourceLabel} className="me-1.5" />
             {[
               entry.uploader,
-              entry.sourceLabel === UNKNOWN_SOURCE_LABEL
+              entry.phoneStream || entry.sourceLabel === UNKNOWN_SOURCE_LABEL
                 ? null
                 : sourceText(entry.sourceLabel, t),
               remote
@@ -915,7 +915,7 @@ function VideoSurface({
           </p>
         </div>
         <ListeningButton entry={entry} video />
-        {mode === 'viewer' && (
+        {mode === 'viewer' && !entry.phoneStream && (
           <DesktopCastButton entry={entry} video container={portal} />
         )}
         {remote ? (
@@ -1120,6 +1120,7 @@ function VideoSurface({
                       <MediaArtwork
                         title={item.title}
                         source={item.artworkPath}
+                        phoneArtwork={item.phoneStream?.artwork}
                         kind={item.kind}
                         mediaPath={item.path}
                         revision={item.sizeBytes}

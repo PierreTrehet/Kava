@@ -33,7 +33,12 @@ process.env.KAVA_NEARBY_EMULATOR = '1';
 process.env.KAVA_KEEP_LAB = '0';
 const lab = await startLab();
 const source = join(lab.dir, 'video', 'Mire de test.mp4');
-const other = join(lab.dir, 'video', 'Reste sur ce PC.mp4');
+const streaming = process.env.KAVA_NEARBY_CAMERA_STREAMING === '1';
+const other = join(
+  lab.dir,
+  'video',
+  streaming ? 'Direct Wi-Fi.mp4' : 'Reste sur ce PC.mp4'
+);
 let stage = 'indexation locale';
 try {
   for (const [i, file] of [source, other].entries()) {
@@ -41,7 +46,7 @@ try {
       '-f',
       'lavfi',
       '-i',
-      'testsrc2=size=480x270:rate=15:duration=' + (9 + i),
+      'testsrc2=size=480x270:rate=15:duration=' + (streaming ? 45 : 9 + i),
       '-an',
       '-c:v',
       'libx264',
@@ -164,6 +169,103 @@ try {
       return batch?.confirmed && batch;
     }, 'Missing receipt');
     assert.ok(batch.confirmed === 1 && batch.count === 1);
+    if (streaming) {
+      stage = 'lecture sans copie sur le téléphone';
+      await click('Streaming', panel.locator('.nearby-nav'));
+      await panel.locator('.nearby-row[title="Direct Wi-Fi"] input').check();
+      await click('Autoriser le streaming');
+      await panel
+        .getByRole('button', { name: 'Mettre à jour le streaming' })
+        .waitFor();
+      assert.equal((await status()).peers[0].streaming.ids.length, 1);
+      await write('stream', 'ready');
+      await signal('played', 150000);
+      await click('Arrêter le streaming');
+      await panel
+        .getByRole('button', { name: 'Autoriser le streaming' })
+        .waitFor();
+      assert.equal((await status()).peers[0].streaming.ids.length, 0);
+      console.log('OK · lecture à distance puis retrait du fichier Windows.');
+      stage = 'lecture depuis l’APK signé';
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'hidden' });
+      const nav = page.locator('aside nav').first();
+      await nav.getByLabel('Bibliothèque', { exact: true }).click();
+      await signal('publishing', 90000);
+      stage = 'détection de la copie vérifiée';
+      const phoneTitles = async () =>
+        (await call('nearby_phone_catalog', { since: null })).phones.flatMap(
+          (phone) => phone.items
+        );
+      const confirmedCopy = await until(
+        async () => (await phoneTitles())[0],
+        'No signed publication'
+      );
+      assert.ok(
+        confirmedCopy.localId,
+        'PC original not recognized after one-off transfer'
+      );
+      const filter = page.locator('.library-locations');
+      await click('Téléphone uniquement', filter);
+      const card = page
+        .locator('[data-phone-stream]')
+        .filter({ hasText: 'Mire de test' });
+      assert.equal(await card.count(), 0);
+      await write('matched', 'ok');
+      await signal('unpublished', 45000);
+      await until(
+        async () => (await phoneTitles()).length === 0,
+        'Old publication still active'
+      );
+      // This is a synthetic file in the disposable WebView2 test profile.
+      // When the PC original goes missing the selected Android copy must be playable.
+      const moved = join(lab.dir, 'disconnected-original.mp4');
+      await rename(source, moved);
+      await write('missing', 'ok');
+      await signal('republished', 45000);
+      stage = 'lecture depuis le téléphone sans original sur le PC';
+      await card.waitFor({ timeout: 15000 });
+      assert.equal(await page.locator('[data-media-id]').count(), 1);
+      const photo = card.locator('img[src*="phone-art-"]');
+      await until(
+        async () =>
+          photo.evaluateAll((images) => images.some((i) => i.naturalWidth > 0)),
+        'No signed phone image'
+      );
+      await page.screenshot({ path: path('phone-library.png') });
+      await click('Lire', card);
+      await page.waitForFunction(
+        () => {
+          const player = document.querySelector('video[src*="phone-"]');
+          return (
+            player &&
+            !player.paused &&
+            player.videoWidth > 0 &&
+            player.currentTime > 0.5
+          );
+        },
+        undefined,
+        { timeout: 25000 }
+      );
+      await write('playing', 'ok');
+      await signal('withdrawn', 45000);
+      stage = 'arrêt du streaming sans dissociation';
+      await until(
+        async () => (await phoneTitles()).length === 0,
+        'Publication still active'
+      );
+      await card.waitFor({ state: 'detached', timeout: 15000 });
+      await page.locator('video[src*="phone-"]').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('img[src*="phone-art-"]').count(), 0);
+      await filter.waitFor({ state: 'visible', timeout: 15000 });
+      await rename(moved, source);
+      assert.equal((await call('library_get_items')).length, 2);
+      console.log(
+        'OK · vignette, vidéo de l’APK signé et arrêt depuis le téléphone.'
+      );
+      await nav.getByLabel('Réglages', { exact: true }).click();
+      await click('Mes appareils', page.locator('main'));
+    }
     stage = 'révocation';
     await click('Appareils');
     await click('Révoquer');
@@ -172,6 +274,10 @@ try {
       async () => !(await status()).peers.length,
       'Phone still authorized'
     );
+    if (streaming)
+      await page
+        .locator('.library-locations')
+        .waitFor({ state: 'detached', timeout: 15000 });
   }
   await click('Arrêter');
   await until(async () => !(await status()).live, 'Still sharing');
