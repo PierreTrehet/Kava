@@ -1058,7 +1058,18 @@ try {
     'Send must only pass compatible files to Streaming'
   );
   assert.match(await chosenLists.innerText(), /Playlists\s*·\s*1/);
-  assert.equal(await page.locator('.nearby-row').count(), 2);
+  // Virtuoso mounts the visible rows after the picker reports its totals.
+  const selectedRows = page.locator('.nearby-picker .nearby-row');
+  await selectedRows.nth(1).waitFor({ state: 'visible' });
+  assert.deepEqual(
+    await selectedRows.evaluateAll((rows) =>
+      rows.map((row) => [row.title, row.querySelector('input').checked]).sort()
+    ),
+    [
+      ['Matin', true],
+      ['Studio', true]
+    ]
+  );
   assert.ok(await button('Autoriser le streaming').isEnabled());
   await page.keyboard.press('Escape');
   await nav.waitFor({ state: 'hidden' });
