@@ -6,23 +6,22 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.Writer
 import org.json.JSONArray
 import org.json.JSONObject
 
 // Keep one wire row at a time. A full JSONObject tree alongside UTF-8,
 // UTF-16 and the library index can exhaust small Android heaps on refresh.
 internal const val NEARBY_JSON_LIMIT = 24 * 1024 * 1024
+private val catalogFields = setOf("version", "updated", "policy", "items", "lists", "batches")
 
-private class CatalogInput(source: InputStream, private val copy: OutputStream?) : FilterInputStream(source) {
+private class CatalogInput(source: InputStream) : FilterInputStream(source) {
     private var remaining = NEARBY_JSON_LIMIT
 
     override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
         val n = super.read(bytes, offset, minOf(length, remaining + 1))
         if (n > remaining) throw IOException("Catalogue trop volumineux.")
-        if (n > 0) {
-            remaining -= n
-            copy?.write(bytes, offset, n)
-        }
+        if (n > 0) remaining -= n
         return n
     }
 
@@ -65,14 +64,19 @@ private fun JsonReader.value(depth: Int = 0): Any {
     }
 }
 
-private inline fun JsonReader.entries(accept: (JSONObject) -> Unit) {
+private inline fun JsonReader.entries(copy: Writer?, accept: (JSONObject) -> Unit) {
     var count = 0
+    copy?.write("[")
     beginArray()
     while (hasNext()) {
         require(++count <= NEARBY_MAX_ITEMS)
-        accept(value() as JSONObject)
+        val row = value() as JSONObject
+        accept(row)
+        if (count > 1) copy?.write(",")
+        copy?.write(row.toString())
     }
     endArray()
+    copy?.write("]")
 }
 
 internal fun readNearbyCatalog(source: InputStream, copy: OutputStream? = null): NearbyCatalog {
@@ -82,27 +86,49 @@ internal fun readNearbyCatalog(source: InputStream, copy: OutputStream? = null):
     var updated: Long? = null
     var policy: NearbyPolicy? = null
     val seen = mutableSetOf<String>()
-    JsonReader(CatalogInput(source, copy).reader(Charsets.UTF_8)).use { input ->
+    // Cache each validated row separately. A playback-only page must not
+    // become a persistent bookmark. Keep explicit offers and access rights.
+    val cache = copy?.bufferedWriter()
+    cache?.write("{")
+    JsonReader(CatalogInput(source).reader(Charsets.UTF_8)).use { input ->
         input.beginObject()
         while (input.hasNext()) {
             val field = input.nextName()
             require(seen.size < 128 && seen.add(field))
+            if (field !in catalogFields) {
+                input.skipValue()
+                continue
+            }
+            if (seen.count { it in catalogFields } > 1) cache?.write(",")
+            cache?.write("\"$field\":")
             when (field) {
-                "version" -> require(input.nextInt() == 1)
-                "updated" -> updated = input.nextLong()
-                "policy" -> policy = NearbyPolicy.parse(input.value() as JSONObject)
-                "items" -> input.entries { row ->
+                "version" -> {
+                    require(input.nextInt() == 1)
+                    cache?.write("1")
+                }
+                "updated" -> {
+                    updated = input.nextLong()
+                    cache?.write(updated.toString())
+                }
+                "policy" -> {
+                    val row = input.value() as JSONObject
+                    policy = NearbyPolicy.parse(row)
+                    cache?.write(row.toString())
+                }
+                "items" -> input.entries(cache) { row ->
                     val card = NearbyItem.parse(row)
                     require(cards.put(card.id, card) == null)
+                    if (row.remove("webStream") != null && !card.file) row.remove("streaming")
                 }
-                "lists" -> input.entries { lists.add(NearbyList.parse(it)) }
-                "batches" -> input.entries { batches.add(NearbyBatch.parse(it)) }
-                else -> input.skipValue()
+                "lists" -> input.entries(cache) { lists.add(NearbyList.parse(it)) }
+                "batches" -> input.entries(cache) { batches.add(NearbyBatch.parse(it)) }
             }
         }
         input.endObject()
         require(input.peek() == JsonToken.END_DOCUMENT)
     }
-    require(seen.containsAll(listOf("version", "items", "lists", "batches")))
+    require(seen.containsAll(catalogFields))
+    cache?.write("}")
+    cache?.flush()
     return NearbyCatalog(requireNotNull(updated), requireNotNull(policy), cards, lists, batches)
 }

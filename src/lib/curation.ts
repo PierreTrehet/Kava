@@ -233,6 +233,7 @@ export type Rule = {
   format?: string;
 };
 export function formatOf(entry: Entry) {
+  if (entry.phoneStream?.webStream) return 'en ligne';
   if (entry.phoneStream) return entry.phoneStream.format.toLowerCase();
   if (entry.missing) return 'indisponible';
   if (!entry.path && entry.savedLink) return 'en ligne';

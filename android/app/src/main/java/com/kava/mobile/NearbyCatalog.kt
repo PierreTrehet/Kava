@@ -105,6 +105,7 @@ internal data class NearbyItem(
     val lastPlayed: Long,
     val streaming: Boolean = false,
     val artworkKey: String? = null,
+    val webStream: NearbyPhonePage? = null,
 ) {
     val artist: String get() = customArtist.orEmpty()
     val tags: List<String> get() = sharedTags.orEmpty()
@@ -118,34 +119,42 @@ internal data class NearbyItem(
     fun matchesDuration(row: Media) = seconds <= 0 || row.seconds <= 0 ||
         kotlin.math.abs(seconds - row.seconds) <= 2
 
-    val candidate: Candidate?
-        get() {
-            if (link.isEmpty()) return null
-            if (Links.instagramCollection(link)) {
-                // Chrome sends the collection, the displayed rank and a stable
-                // shortcode. Expiring stories can change rank before receipt.
-                val pinned = Links.highlightItem(link)
-                if (pinned != null && videoId.isNotEmpty() && videoId != pinned) return null
-                val code = pinned ?: videoId.takeIf { part > 0 } ?: return null
-                val story = Links.storyLink(link, code) ?: return null
-                return Candidate(story, title, creator, seconds = seconds)
-            }
-            if (part > 0 && videoId.isEmpty()) return null
-            // A single HTML5 player has a stable key but no playlist index on Windows.
-            // Mirror Android analysis so reordering the page cannot change the selection.
-            val index = if (videoId.isHtml5Key) part.coerceAtLeast(1) else part
-            return Candidate(
-                link, title, creator, seconds = seconds, playlistIndex = index,
-                sourcePart = if (index > 0) videoId else "",
-            )
+    val candidate: Candidate? get() = toCandidate(link, part, videoId)
+    val webCandidate: Candidate? = webStream?.takeIf {
+        streaming && !stream && size == 0L && format.isEmpty()
+    }?.let { toCandidate(it.url, it.part ?: 0, it.videoId.orEmpty()) }
+    val playableFromPc: Boolean get() = stream && file || webCandidate != null
+
+    private fun toCandidate(link: String, part: Int, videoId: String): Candidate? {
+        if (link.isEmpty()) return null
+        if (Links.instagramCollection(link)) {
+            // Chrome sends the collection, the displayed rank and a stable
+            // shortcode. Expiring stories can change rank before receipt.
+            val pinned = Links.highlightItem(link)
+            if (pinned != null && videoId.isNotEmpty() && videoId != pinned) return null
+            val code = pinned ?: videoId.takeIf { part > 0 } ?: return null
+            val story = Links.storyLink(link, code) ?: return null
+            return Candidate(story, title, creator, seconds = seconds)
         }
+        if (part > 0 && videoId.isEmpty()) return null
+        // A single HTML5 player has a stable key but no playlist index on Windows.
+        // Mirror Android analysis so reordering the page cannot change the selection.
+        val index = if (videoId.isHtml5Key) part.coerceAtLeast(1) else part
+        return Candidate(
+            link, title, creator, seconds = seconds, playlistIndex = index,
+            sourcePart = if (index > 0) videoId else "",
+        )
+    }
 
     fun asMedia(resume: Long, playedAt: Long = 0L) = Media(
-        id = playbackId, url = "", title = title, creator = creator,
+        id = playbackId, url = webCandidate?.url.orEmpty(), title = title, creator = creator,
         seconds = seconds, kind = kind, phase = Phase.READY, hidden = true,
-        uri = "$NEARBY_SCHEME://media/$id/$version",
-        fileName = "Kava.$format", size = size, position = resume, artist = artist,
-        tags = if (tags.isEmpty()) "[]" else JSONArray(tags).toString(), imported = true,
+        uri = if (webCandidate == null) "$NEARBY_SCHEME://media/$id/$version" else null,
+        fileName = if (webCandidate == null) "Kava.$format" else "",
+        size = size, position = resume, artist = artist,
+        tags = if (tags.isEmpty()) "[]" else JSONArray(tags).toString(),
+        imported = webCandidate == null, savedLink = webCandidate != null,
+        playlistIndex = webCandidate?.playlistIndex ?: 0, sourcePart = webCandidate?.sourcePart.orEmpty(),
         created = 0L, lastPlayed = playedAt,
     )
 
@@ -179,6 +188,7 @@ internal data class NearbyItem(
                 position?.nearbyLong("updatedAt") ?: 0,
                 row.optBoolean("streaming"),
                 (row.opt("artworkKey") as? String)?.takeIf(nearbyDigest::matches),
+                row.playablePage(size, format),
             )
         }
     }

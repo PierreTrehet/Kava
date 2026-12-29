@@ -1007,7 +1007,11 @@ pub(crate) fn overlay(
         }
         for link in links.into_values() {
             let (playlist_id, playlist_name) = memberships.remove(&link.id).unzip();
+            let stream_page = !absent.contains(&link.id)
+                && crate::nearby::stream_page(&link.url, link.part, link.video_id.as_deref())
+                    .is_some();
             items.push(crate::commands::LibraryItem {
+                stream_page,
                 id: link.id,
                 video_id: link.video_id,
                 saved_link: true,

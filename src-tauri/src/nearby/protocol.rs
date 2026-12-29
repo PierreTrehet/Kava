@@ -3,6 +3,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn web_stream_validates_the_page_and_selector_together() {
+        let base = "https://example.org/clip";
+        assert_eq!(stream_page(base, None, None).as_deref(), Some(base));
+        for page in [
+            "http://example.org/clip",
+            "https://10.0.0.2/clip",
+            "https://example.org/c?token=priv",
+            "https://example.org/c#kava-story=abc",
+            "https://example.org/path%2Fsecret",
+            "https://www.instagram.com/stories/highlights/22/",
+        ] {
+            assert_eq!(stream_page(page, None, None), None);
+        }
+        assert_eq!(stream_page(base, Some(2), None), None);
+        assert_eq!(stream_page(base, Some(0), Some("valid")), None);
+        assert_eq!(stream_page(base, None, Some("kava-html5-v1-bad")), None);
+        assert_eq!(stream_page(base, Some(2), Some("mixed/secret")), None);
+        assert_eq!(
+            stream_page(base, Some(2), Some("B_1-2")).as_deref(),
+            Some(base)
+        );
+        let collection = "https://www.instagram.com/stories/highlights/22/#kava-story=abc";
+        assert!(stream_page(collection, None, None).is_some());
+        assert!(stream_page(collection, Some(2), Some("def")).is_none());
+    }
+
+    #[test]
     fn shared_labels_reject_even_encoded_private_titles() {
         let labels: serde_json::Value =
             serde_json::from_str(include_str!("../../../shared/kava-labels.fixture.json")).unwrap();
@@ -415,4 +442,63 @@ pub(super) fn public_link(raw: &str) -> Option<String> {
         url.query_pairs_mut().extend_pairs(kept);
     }
     Some(url.into())
+}
+
+// The selector belongs to the public page. A position on its own must never
+// pick a different player or an expiring story after the page is rearranged.
+pub(crate) fn stream_page(raw: &str, part: Option<u32>, video_id: Option<&str>) -> Option<String> {
+    let mut url = public_link(raw)?;
+    // download_url normalizes story trays for the extractor and strips the
+    // fragment. Preserve only the validated pinned shortcode across devices.
+    if let Some((_, fragment)) = raw.split_once('#') {
+        let code = fragment.strip_prefix("kava-story=")?;
+        if !(1..=11).contains(&code.len())
+            || !code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return None;
+        }
+        url.truncate(url.find('#').unwrap_or(url.len()));
+        url.push('#');
+        url.push_str(fragment);
+    }
+    let parsed = url::Url::parse(&url).ok()?;
+    if url.len() > 2048
+        || (part.is_none()
+            && parsed
+                .domain()
+                .is_some_and(|d| d == "youtube.com" || d.ends_with(".youtube.com"))
+            && parsed.path().trim_end_matches('/') == "/playlist")
+    {
+        return None;
+    }
+    if part.is_some_and(|n| !(1..=1_000_000).contains(&n) || video_id.is_none())
+        || video_id.is_some_and(|id| {
+            id.is_empty()
+                || id.len() > 120
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                || (id.starts_with("kava-html5-") && !crate::media::html5::is_key(id))
+        })
+    {
+        return None;
+    }
+    let pinned = url.split_once("#kava-story=").map(|(_, code)| code);
+    if matches!(
+        crate::instagram::media(&url),
+        Some(crate::instagram::Media::Collection)
+    ) {
+        if let Some(code) = pinned {
+            if !url.contains("/stories/highlights/") || video_id.is_some_and(|id| id != code) {
+                return None;
+            }
+        } else if part.is_none() || video_id.is_none_or(|id| id.len() > 11 || id.contains('.')) {
+            return None;
+        }
+    } else if pinned.is_some() {
+        return None;
+    }
+    Some(url)
 }

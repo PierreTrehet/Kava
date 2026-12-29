@@ -315,6 +315,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
                     receiver.fromPc -> "Via ce téléphone · " + receiver.name
                     else -> "Sur " + receiver.name.ifBlank { "la télévision" }
                 }
+                else if (remote && online) "Lien du PC · En ligne"
                 else if (remote) "Depuis le PC" else if (online) "En streaming"
                 else if (origin != null) {
                     val lists by model.playlists.collectAsStateWithLifecycle()
@@ -569,7 +570,7 @@ fun PlayerScreen(model: KavaModel, item: Media, library: List<Media>) {
             }
         }
         TimerBanner(controls, player)
-        if (online) StreamStatus(model, item, onlyStream)
+        if (online && !remote) StreamStatus(model, item, onlyStream)
         if (video && !casting)
             Chips(Modifier.background(Forest.copy(alpha = .72f), Pill).padding(horizontal = 6.dp)) {
                 TextAction("Plein écran", Icons.Outlined.Fullscreen, Gold) { fullscreen = true }

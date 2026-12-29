@@ -95,6 +95,9 @@ pub fn overlay(state: &AppState, items: &mut [LibraryItem]) -> Result<(), String
             if let Some(artwork) = d.artwork.filter(|path| crate::artwork::is_cached(path)) {
                 media.artwork_path = Some(artwork)
             }
+            if d.hide_source {
+                media.stream_page = false;
+            }
             if d.hide_source && !media.saved_link {
                 media.webpage_url = None
             }

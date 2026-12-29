@@ -13,6 +13,63 @@ mod tests {
     use crate::db::Database;
 
     #[test]
+    fn autostart_accepts_existing_pairings_but_never_new_or_temporary_ones() {
+        let mut data: Registry = serde_json::from_str(r#"{"peers":[{"id":"paired"}]}"#).unwrap();
+        assert!(data.may_resume());
+        assert!(data.network.is_none());
+        assert!(data.peers[0].selection.ids.is_empty());
+        assert!(!data.peers[0].policy.stream && !data.peers[0].streaming.all);
+        data.peers[0].temporary = true;
+        assert!(!data.may_resume());
+        assert!(!Registry::default().may_resume());
+    }
+
+    #[test]
+    fn autostart_stop_survives_reopening_and_keeps_the_existing_grant() {
+        let state = AppState::from_database(Database::memory().unwrap());
+        let id = fresh_id();
+        pair(
+            &state,
+            Pending {
+                id: id.clone(),
+                proof: proof(&"a".repeat(64)),
+                name: "Android".into(),
+                comparison: String::new(),
+                remember: true,
+                approved: true,
+            },
+        )
+        .unwrap();
+        change(&state, true, |data| {
+            data.peers[0].streaming.all = true;
+            data.peers[0].streaming.excluded_ids = vec!["private".into()];
+            data.network = Some(crate::nearby::adapters::Endpoint {
+                address: "192.168.2.7".parse().unwrap(),
+                network: Some("known".to_string()),
+            });
+            data.stop_sharing();
+            Ok(())
+        })
+        .unwrap();
+        let previous = read(&state).unwrap();
+        assert!(!previous.may_resume());
+        assert_eq!(previous.peers[0].streaming.excluded_ids, ["private"]);
+        change(&state, false, |data| {
+            data.auto_start_disabled = false;
+            Ok(())
+        })
+        .unwrap();
+        let enabled = read(&state).unwrap();
+        assert!(enabled.may_resume());
+        assert!(enabled.peers[0].streaming.all);
+        assert_eq!(enabled.network.unwrap().network.as_deref(), Some("known"));
+        forget(&state, &id).unwrap();
+        let cleared = read(&state).unwrap();
+        assert!(!cleared.may_resume());
+        assert!(cleared.network.is_none());
+    }
+
+    #[test]
     fn grant_is_private_by_default_and_revocation_cuts_off_existing_receipts() {
         let state = AppState::from_database(Database::memory().unwrap());
         let secret = "b".repeat(64);
@@ -438,6 +495,10 @@ pub(super) struct Entry {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Registry {
+    // Old registries do not have startup settings. Only a remembered pairing can resume.
+    pub auto_start_disabled: bool,
+    pub network: Option<super::adapters::Endpoint>,
+    pub last_port: Option<u16>,
     pub peers: Vec<Peer>,
     pub outbox: Vec<Batch>,
     pub inbox: Vec<Incoming>,
@@ -454,6 +515,19 @@ pub(crate) struct Position {
 }
 
 impl Registry {
+    pub fn may_resume(&self) -> bool {
+        !self.auto_start_disabled && self.peers.iter().any(|p| !p.temporary)
+    }
+
+    pub fn stop_sharing(&mut self) {
+        // Explicit Stop (also in the tray) is different from closing Kava.
+        if self.peers.iter().any(|p| !p.temporary) {
+            self.auto_start_disabled = true;
+        }
+        self.positions.clear();
+        self.log("link.stopped");
+    }
+
     pub fn log(&mut self, message: &'static str) {
         self.record(message, None, None);
     }
@@ -561,6 +635,10 @@ impl Registry {
 
     fn remove_peer(&mut self, id: &str) {
         self.peers.retain(|p| p.id != id);
+        if self.peers.is_empty() {
+            self.network = None;
+            self.last_port = None;
+        }
         if !self.peers.iter().any(|p| p.policy.positions) {
             self.positions.clear();
         }

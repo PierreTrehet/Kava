@@ -283,7 +283,7 @@ internal class NearbyTransport(
     private fun fetchCatalog(previous: String?): Response {
         require(previous == null || nearbyDigest.matches(previous))
         fun fetch(): Response {
-            val req = request("catalog")
+            val req = request("catalog").header("X-Kava-Web-Streaming", "1")
             if (previous != null) req.header("If-None-Match", "\"$previous\"")
             return execute(req, unchanged = previous != null)
         }
@@ -335,7 +335,7 @@ internal class NearbyTransport(
             request("phone/$session/${read.request}")
                 .header("If-Range", "\"${read.file.version}\"")
                 .apply {
-                    if (!read.artwork) header("Content-Range", "bytes ${read.start}-${read.end}/${read.file.stamp.size}")
+                    if (!read.artwork) header("Content-Range", "bytes ${read.start}-${read.end}/${read.file.size}")
                 }
                 .put(bytes.toRequestBody(if (read.artwork) "image/jpeg".toMediaType() else binaryType))
         }

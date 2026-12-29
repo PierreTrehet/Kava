@@ -39,7 +39,8 @@ class NearbyPhoneInteropTest {
     // A local cover that does not exist inside the MP3. A distinct size
     // makes an in-session replacement observable through the real WebView.
     private fun localCover(media: Media, side: Int) {
-        val file = File(app.cacheDir, "covers/${media.id}.jpg")
+        val file = if (media.onlineOnly) requireNotNull(media.shownArtworkFile(app.cacheDir))
+            else File(app.cacheDir, "covers/${media.id}.jpg")
         file.parentFile?.mkdirs()
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val pending = File.createTempFile("cover-", ".tmp", file.parentFile)
@@ -85,6 +86,9 @@ class NearbyPhoneInteropTest {
     @Test
     fun publishPlaylistAndVideoThenRevoke() = runBlocking(Dispatchers.IO) {
         val args = InstrumentationRegistry.getArguments()
+        val https = args.getString("kavaHttps") == "yes"
+        val publicVideo = if (https) "https://developer.mozilla.org/shared-assets/videos/flower.mp4"
+            else "https://media.example.org/clip"
         val reconnect = args.getString("kavaArtworkCache") == "yes"
         val avd = args.getString("kavaNearbyLab")
         assumeTrue(avd == "KavaNearbyQA52")
@@ -252,6 +256,69 @@ class NearbyPhoneInteropTest {
                     published(11)
                     controls?.capture("phone-warm")
                     phase.writeText("warm")
+                    if (args.getString("kavaWebStreaming") == "yes") {
+                        awaitSignal("phone-links", seconds)
+                        val link = app.database.saveOnline(
+                            listOf(Candidate(publicVideo, "Android lien", "Kava")),
+                            DownloadChoice(kind = Kind.VIDEO),
+                        ).single()
+                        // A stale, unsafe bookmark must not interrupt file playback
+                        // or disclose its URL alongside the new public page.
+                        val invalid = link.copy(id = "rejected", title = "Lien non partagé",
+                            url = "https://media.example.org/clip?token=private")
+                        try {
+                            app.catalog.insert(listOf(invalid))
+                            localCover(link, 368)
+                            NearbyPhoneService.artworkChanged(link.id)
+                            published(12)
+                            check(app.catalog.get(link.id)?.onlineOnly == true)
+                            check(!invalid.phoneStreamable)
+                            controls?.capture("phone-links")
+                            phase.writeText("links")
+                            awaitSignal("phone-unlink", seconds)
+                            check(app.catalog.get(link.id) == link)
+                        } finally {
+                            app.catalog.forget(link.id)
+                            app.catalog.forget(invalid.id)
+                            clearShownArtwork(app.cacheDir, link.id)
+                        }
+                        published(11)
+                        controls?.capture("phone-unlinked")
+                        phase.writeText("unlinked")
+
+                        // The public page is added on Windows after the original grant.
+                        // No manual refresh or accepted transfer should be necessary.
+                        awaitSignal("pc-links", seconds)
+                        val connected = withTimeout(25_000) {
+                            nearby.ui.first { screen -> screen.catalog.items.values.any { it.webCandidate != null && it.artwork } }
+                        }
+                        val card = connected.catalog.items.values.single { it.webCandidate != null }
+                        check(card.webCandidate?.url == publicVideo && card.title == "Fleur du PC")
+                        check(card.candidate == null && !card.file && !card.shared && !card.castableFromPc)
+                        val media = requireNotNull(connected.webMedia(card.playbackId))
+                        check(media.fromPc && media.onlineOnly && !media.availableLocally)
+                        check(connected.transfer == null && connected.catalog.batches.isEmpty())
+                        check(app.catalog.get(media.id) == null)
+                        nearby.checkPage(media)
+                        check((nearby.art(card, forPlayback = true)?.size ?: 0) > 0)
+                        check(vault.profile(device).readCatalog().items.values.none { it.webCandidate != null })
+                        nearby.close()
+                        val panel = requireNotNull(controls)
+                        panel.pcLink(scenario, card, https)
+                        phase.writeText("pc-link")
+                        awaitSignal("pc-unlink", seconds)
+                        withTimeout(25_000) { nearby.ui.first { !it.canPlayPc(card.playbackId) } }
+                        check(runCatching { nearby.checkPage(media) }.isFailure)
+                        panel.pcLinkRemoved(scenario, card)
+                        check(app.catalog.get(media.id) == null && app.catalog.allMedia().none { it.url == publicVideo })
+                        check(nearby.ui.value.transfer == null)
+                        check(nearby.ui.value.phone?.published == 11)
+                        nearby.open()
+                        nearby.select(NearbyPage.STREAMING)
+                        panel.label("Arrêter")
+                        panel.capture("phone-pc-unlinked")
+                        phase.writeText("pc-unlinked")
+                    }
                     awaitSignal("phone-finish", seconds)
                     // The last available file leaving Room must not end the
                     // explicit service. Stop it before the files return.

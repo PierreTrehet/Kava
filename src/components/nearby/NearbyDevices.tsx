@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { PanelContent } from '@/components/dialogs/PanelContent';
 import { useLibraryStore } from '@/store/libraryStore';
+import { useOrganizer } from '@/store/organizerStore';
 import { usePlaylistStore } from '@/store/playlistStore';
 import { NetworkAddress, networkLabel } from './NetworkAddress';
 import {
@@ -256,13 +257,14 @@ function Phone({
   const seen = !!last && state.time - last < 60_000;
   const shared = peer.selection.ids.length + peer.selection.playlistIds.length;
   const items = useLibraryStore((s) => s.items);
+  const details = useOrganizer((s) => s.details);
   const lists = usePlaylistStore((s) => s.playlists);
   const streaming = useMemo(() => {
     const grant = peer.streaming;
     if (!grant || !streamingActive(grant)) return null;
-    const source = streamingSources(items, lists);
+    const source = streamingSources(items, lists, details);
     return selectionSummary(grant, source.items, source.lists);
-  }, [peer.streaming, items, lists]);
+  }, [peer.streaming, items, lists, details]);
   const tv = tvAccess(state.live, peer);
   const receiver = state.live?.cast?.[peer.id];
   return (
@@ -304,7 +306,7 @@ function Phone({
             {peer.streaming.all ? t('link.streamAll') : t('link.streamManual')}
             {!!peer.streaming.playlistIds.length &&
               ' · ' + playlists(peer.streaming.playlistIds.length)}
-            {!streaming.invalid && ' · ' + titles(streaming.files)}
+            {!streaming.invalid && ' · ' + titles(streaming.ids.length)}
           </p>
         )}
       </div>
@@ -459,6 +461,32 @@ export function NearbyDevices({
   return (
     <div className="nearby-scroll nearby-devices">
       <div className="nearby-stack">
+        {peers.some((phone) => !phone.temporary) && (
+          <section className="nearby-card">
+            <label className="nearby-switch">
+              <input
+                type="checkbox"
+                checked={state.autoStart}
+                disabled={busy}
+                onChange={(event) =>
+                  void run({
+                    type: 'autoStart',
+                    enabled: event.currentTarget.checked
+                  })
+                }
+              />
+              <span>
+                <strong>{t('link.autoStart')}</strong>
+                <small>{t('link.autoStartHint')}</small>
+              </span>
+            </label>
+            {state.autoStart && state.manualNetwork && (
+              <p className="nearby-warning" role="status">
+                {t('link.manualNetwork')}
+              </p>
+            )}
+          </section>
+        )}
         <section className="nearby-card nearby-pair">
           {current?.kind === 'virtual' && (
             <p className="nearby-warning" role="status">

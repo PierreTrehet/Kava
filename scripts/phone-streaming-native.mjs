@@ -8,6 +8,11 @@ import { join, resolve } from 'node:path';
 import { generate, startLab, until } from './windows-lab.mjs';
 
 const serial = process.env.ANDROID_SERIAL;
+// Opt in to the existing MDN demo from StreamingDeviceTest for real playback.
+const https = process.argv.includes('--https');
+const publicVideo = https
+  ? 'https://developer.mozilla.org/shared-assets/videos/flower.mp4'
+  : 'https://media.example.org/clip';
 const name = 'KavaNearbyQA52';
 const adb = resolve(process.env.ANDROID_HOME, 'platform-tools', 'adb.exe');
 const apk = resolve(
@@ -116,10 +121,15 @@ const call = (command, args = {}) =>
 const status = () => call('nearby_status', { network: true });
 const button = (name, root = page) =>
   root.getByRole('button', { name, exact: true });
+const captures = [];
 async function phase(expected) {
   await until(
     () => {
-      if (child.exitCode !== null || /FAILURES!!!|INSTRUMENTATION_FAILED/.test(phoneLog)) return true;
+      if (
+        child.exitCode !== null ||
+        /FAILURES!!!|INSTRUMENTATION_FAILED/.test(phoneLog)
+      )
+        return true;
       return debug('cat', 'files/phone-phase') === expected;
     },
     'Android ' + expected,
@@ -127,29 +137,29 @@ async function phase(expected) {
   );
   assert.equal(debug('cat', 'files/phone-phase'), expected);
   console.log('Android', expected);
+  captures.push(expected);
+}
+
+// An interrupted binary ADB stream also takes the instrumentation session
+// down on some emulators. Collect and verify screenshots after it finishes.
+async function collectScreenshot(label) {
+  const file = 'files/nearby-phone-' + label + '.png';
   const image = await until(
     () => {
-      const data = invoke(
-        [
-          'exec-out',
-          'run-as',
-          app,
-          'cat',
-          'files/nearby-phone-' + expected + '.png'
-        ],
-        undefined,
-        null
-      );
+      const expected = debug('sha256sum', file).split(' ')[0];
+      // adb shell on Windows can expand LF bytes, even with a disabled TTY.
+      const data = Buffer.from(debug('base64', file), 'base64');
       return (
         data.length > 1024 &&
         data.subarray(-8, -4).toString() === 'IEND' &&
+        digest(data) === expected &&
         data
       );
     },
-    'Incomplete capture ' + expected,
-    6000
+    'Incomplete capture ' + label,
+    12000
   );
-  await writeFile(join(output, 'android-' + expected + '.png'), image);
+  await writeFile(join(output, 'android-' + label + '.png'), image);
 }
 async function playing(tag, seconds) {
   await page.waitForFunction(
@@ -236,6 +246,20 @@ try {
     join('audio', 'Sur Windows.wav')
   ]);
   page = await lab.start();
+  // Keep global headset/Windows media commands out of this unattended,
+  // muted WebView. Local controls and HTML media events are left untouched.
+  await page.evaluate(() => {
+    const session = navigator.mediaSession;
+    if (!session) return;
+    const register = session.setActionHandler.bind(session);
+    session.setActionHandler = (action, handler) =>
+      register(
+        action,
+        handler && (action === 'pause' || action === 'play')
+          ? () => {}
+          : handler
+      );
+  });
   await call('library_rescan_items');
   await until(
     async () => (await call('library_get_items')).length === 1,
@@ -282,6 +306,12 @@ try {
       'yes',
       '-e',
       'kavaArtworkCache',
+      'yes',
+      '-e',
+      'kavaHttps',
+      https ? 'yes' : 'no',
+      '-e',
+      'kavaWebStreaming',
       'yes',
       '-e',
       'phoneWaitSeconds',
@@ -508,19 +538,32 @@ try {
   await button('Lire', audio).click();
   await playing('audio', 0.4);
   await seek('audio', 2);
-  const playingBefore = await page.locator('audio').first().evaluate((el) => el.currentSrc);
+  const playingBefore = await page
+    .locator('audio')
+    .first()
+    .evaluate((el) => el.currentSrc);
   debug('touch', 'files/phone-replace');
   const covers = (root) =>
-    root
-      .locator('img[src*="phone-art-"]')
-      .evaluateAll((images) =>
-        images.filter((el) => el.complete && el.naturalWidth === el.naturalHeight)
-          .map((el) => el.naturalWidth).sort((a, b) => a - b)
-      );
-  await until(async () => (await covers(audio))[0] === 336, 'Pochette inchangée', 20000);
+    root.locator('img[src*="phone-art-"]').evaluateAll((images) =>
+      images
+        .filter((el) => el.complete && el.naturalWidth === el.naturalHeight)
+        .map((el) => el.naturalWidth)
+        .sort((a, b) => a - b)
+    );
+  await until(
+    async () => (await covers(audio))[0] === 336,
+    'Pochette inchangée',
+    20000
+  );
   assert.equal(await audio.getAttribute('data-media-id'), kept);
   await playing('audio', 2.5);
-  assert.equal(await page.locator('audio').first().evaluate((el) => el.currentSrc), playingBefore);
+  assert.equal(
+    await page
+      .locator('audio')
+      .first()
+      .evaluate((el) => el.currentSrc),
+    playingBefore
+  );
   await until(
     async () => (await covers(page.locator('.k-player')))[0] === 336,
     'La pochette du mini-lecteur reste obsolète',
@@ -530,10 +573,17 @@ try {
   debug('touch', 'files/phone-album');
   await phase('album');
   const album = async () => {
-    await until(async () => (await covers(cards)).length === 11, 'Album incomplet', 30000);
+    await until(
+      async () => (await covers(cards)).length === 11,
+      'Album incomplet',
+      30000
+    );
     assert.deepEqual(await covers(cards), [336, ...Array(10).fill(352)]);
     assert.equal(await cards.count(), 11);
-    assert.equal(await cards.filter({ hasText: 'Titre non partagé' }).count(), 0);
+    assert.equal(
+      await cards.filter({ hasText: 'Titre non partagé' }).count(),
+      0
+    );
   };
   await album();
   const before = stored();
@@ -566,8 +616,84 @@ try {
   await album();
   assert.deepEqual(stored(), before);
   await page.waitForFunction(() => Number.isFinite(window.albumElapsed));
-  console.log('11 images du cache, grille visible à images décodées (ms)', await page.evaluate(() => Math.round(window.albumElapsed)));
+  console.log(
+    '11 images du cache, grille visible à images décodées (ms)',
+    await page.evaluate(() => Math.round(window.albumElapsed))
+  );
   await screenshot('windows-warm');
+  stageName('Ajout et retrait du lien Android pendant la connexion');
+  debug('touch', 'files/phone-links');
+  await phase('links');
+  const bookmark = cards.filter({ hasText: 'Android lien' });
+  await bookmark.waitFor({ timeout: 15000 });
+  await until(
+    async () => (await covers(bookmark))[0] === 368,
+    'Pochette du lien absente',
+    15000
+  );
+  assert.equal(await cards.count(), 12);
+  assert.equal(await cards.filter({ hasText: 'Lien non partagé' }).count(), 0);
+  assert.equal((await call('library_get_items')).length, 1);
+  await screenshot('windows-links');
+  if (https) {
+    await button('Lire', bookmark).click();
+    await playing('video', 0.25);
+    await page
+      .locator('video')
+      .first()
+      .evaluate((video) => video.pause());
+    await screenshot('windows-link-playing');
+    await page.locator('.video-header button').first().click();
+  }
+  debug('touch', 'files/phone-unlink');
+  await phase('unlinked');
+  await bookmark.waitFor({ state: 'hidden', timeout: 15000 });
+  await album();
+  await screenshot('windows-unlinked');
+  stageName(
+    'Ajout sur le PC après autorisation, lecture sur Android et retrait'
+  );
+  const streamPc = (all) =>
+    call('nearby_control', {
+      action: {
+        type: 'streaming',
+        peer: peer.id,
+        selection: { all, ids: [], playlistIds: [] }
+      }
+    });
+  await streamPc(true);
+  generate(lab.dir, [
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=size=384x216:rate=1:duration=1',
+    '-frames:v',
+    '1',
+    'web-cover.jpg'
+  ]);
+  const artwork = await call('organizer_artwork', {
+    path: join(lab.dir, 'web-cover.jpg')
+  });
+  const pcLink = await call('online_save', {
+    link: {
+      url: publicVideo,
+      title: 'Fleur du PC',
+      uploader: 'Kava',
+      kind: 'video'
+    }
+  });
+  await call('organizer_edit', { changes: [[pcLink.id, { artwork }]] });
+  assert.equal((await call('online_list')).length, 1);
+  debug('touch', 'files/pc-links');
+  await phase('pc-link');
+  captures.push('pc-link-grid', 'pc-link-removed');
+  await call('library_remove_items', {
+    payload: { ids: [pcLink.id], paths: {}, deleteFiles: false }
+  });
+  debug('touch', 'files/pc-unlink');
+  await phase('pc-unlinked');
+  assert.equal((await call('online_list')).length, 0);
+  await streamPc(false);
   debug('touch', 'files/phone-finish');
   await phase('finished');
   await cards.first().waitFor({ state: 'hidden', timeout: 15000 });
@@ -584,6 +710,8 @@ try {
     .filter({ hasText: 'Sur Windows' })
     .waitFor();
   await screenshot('windows-offline');
+  stageName('Vérification des captures Android');
+  for (const label of captures) await collectScreenshot(label);
   console.log(
     'OK · Android → Windows, sans copie et sans transfert enregistré.'
   );

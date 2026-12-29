@@ -106,9 +106,19 @@ fn configure(cert: Vec<u8>, key: Zeroizing<Vec<u8>>) -> Result<Identity> {
 }
 
 pub(super) fn load(root: &Path) -> Result<Identity> {
+    open(root, true)
+}
+
+pub(super) fn existing(root: &Path) -> Result<Identity> {
+    open(root, false)
+}
+
+fn open(root: &Path, create: bool) -> Result<Identity> {
     let dir = root.join("nearby");
     ensure!(!dir.is_symlink(), "Invalid identity directory");
-    fs::create_dir_all(&dir)?;
+    if create {
+        fs::create_dir_all(&dir)?;
+    }
     let path = dir.join("identity-v1.bin");
     ensure!(!path.is_symlink(), "Invalid identity path");
     if path.try_exists()? {
@@ -118,6 +128,7 @@ pub(super) fn load(root: &Path) -> Result<Identity> {
         let der = bytes.get(4..4 + len).context("Certificate")?.to_vec();
         return configure(der, Zeroizing::new(bytes[4 + len..].to_vec()));
     }
+    ensure!(create, "No saved identity");
     let (der, key) = make()?;
     let mut combined = Zeroizing::new(Vec::with_capacity(4 + der.len() + key.len()));
     combined.extend_from_slice(&(der.len() as u32).to_be_bytes());
@@ -199,6 +210,22 @@ pub(super) fn temporary() -> Identity {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autostart_cannot_replace_a_missing_or_damaged_identity() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(existing(root.path()).is_err());
+        assert!(!root.path().join("nearby").exists());
+        let original = load(root.path()).unwrap();
+        assert_eq!(
+            original.fingerprint,
+            existing(root.path()).unwrap().fingerprint
+        );
+        let file = root.path().join("nearby/identity-v1.bin");
+        fs::write(&file, b"damaged").unwrap();
+        assert!(existing(root.path()).is_err());
+        assert_eq!(fs::read(file).unwrap(), b"damaged");
+    }
 
     #[test]
     fn identity_is_stable_protected_and_can_be_rotated() {

@@ -29,8 +29,10 @@ const local = {
 const link = {
   ...local,
   id: 'link',
+  sizeBytes: undefined,
   path: '',
   savedLink: true,
+  streamPage: true,
   webpageUrl: 'https://example.org/'
 };
 const missing = { ...local, id: 'missing', missing: true };
@@ -109,7 +111,7 @@ test('only a fresh Streaming view defaults to the whole library, without grantin
   assert.deepEqual(summary(named.manual).ids, ['here', 'third']);
 });
 
-test('whole-library grants follow compatible files without storing an expanded selection', () => {
+test('whole-library grants follow files and eligible saved links without storing an expanded selection', () => {
   assert.deepEqual(model.selectionSummary(whole, [], []).ids, []);
   const excluded = change(whole, 'ids', ['here', 'third'], false);
   assert.deepEqual(excluded, { ...whole, excludedIds: ['here', 'third'] });
@@ -123,9 +125,12 @@ test('whole-library grants follow compatible files without storing an expanded s
     { ...local, id: first, preview: true }
   ];
   const current = model.selectionSummary(excluded, changedIndex, []);
-  assert.deepEqual(current.ids, ['more', 'new']);
+  assert.deepEqual(current.ids, ['more', 'new', 'link']);
   assert.equal(current.invalid, 0);
   assert.equal(current.files, 2);
+  assert.equal(current.pages, 1);
+  assert.equal(current.bytes, 2 * local.sizeBytes);
+  assert.equal(current.unknown, 0);
   const source = model.streamingSources(changedIndex, playlists);
   assert.deepEqual(model.availableStreaming(excluded, source), excluded);
   const restored = model.streamingDraft(excluded);
@@ -145,6 +150,81 @@ test('whole-library grants follow compatible files without storing an expanded s
   assert.deepEqual(change(whole, 'playlistIds', ['early'], true), whole);
   assert.deepEqual(change(empty, 'ids', ids(pcFiles), true), {
     ids: ids(pcFiles),
+    playlistIds: []
+  });
+});
+
+test('only eligible saved pages enter Streaming, and a file never grants its source page', () => {
+  const blocked = [
+    { streamPage: false },
+    { streamPage: undefined },
+    { savedLink: undefined },
+    { webpageUrl: undefined },
+    { missing: true },
+    { preview: true },
+    { phoneStream: { peer: 'p', format: 'link' } },
+    { path: 'unsupported.wma' },
+    { path: 'old.wav', missing: true },
+    { streamPage: false, webpageUrl: 'https://example.org/?auth=secret' },
+    { streamPage: false, part: 3 },
+    { streamPage: false, webpageUrl: 'https://intranet.local/' }
+  ].map((change, i) => ({ ...link, id: 'blocked-' + i, ...change }));
+  const hidden = { ...link, id: 'hidden' };
+  const hybrid = { ...local, savedLink: true, webpageUrl: link.webpageUrl };
+  const entries = [hybrid, ...blocked, hidden, link];
+  const source = model.streamingSources(
+    entries,
+    [
+      { id: 'manual', itemIds: ids(entries) },
+      { id: 'private', itemIds: ['hidden'] }
+    ],
+    { hidden: { hideSource: true } }
+  );
+  assert.deepEqual(ids(source.items), ['here', 'link']);
+  assert.deepEqual(source.lists, [{ id: 'manual', itemIds: ['here', 'link'] }]);
+  assert.deepEqual(
+    model.availableStreaming(
+      { ids: ids(entries), playlistIds: ['manual', 'private'] },
+      source
+    ),
+    { ids: ['here', 'link'], playlistIds: ['manual'] }
+  );
+  const grant = { ids: [], playlistIds: ['manual'] };
+  const totals = model.selectionSummary(grant, source.items, source.lists);
+  assert.deepEqual(totals.ids, ['here', 'link']);
+  assert.equal(totals.files, 1);
+  assert.equal(totals.bytes, local.sizeBytes);
+  assert.equal(totals.unknown, 0);
+  for (const start of [grant, whole]) {
+    const except = model.changeStreaming(
+      start,
+      totals.inherited,
+      'ids',
+      ['link'],
+      false
+    );
+    assert.deepEqual(except.excludedIds, ['link']);
+    assert.deepEqual(
+      model.selectionSummary(except, source.items, source.lists).ids,
+      ['here']
+    );
+    assert.deepEqual(
+      model.changeStreaming(except, totals.inherited, 'ids', ['link'], true),
+      start
+    );
+  }
+  const unavailable = model.streamingSources(
+    [hybrid, { ...link, streamPage: false }],
+    []
+  );
+  const explicit = { ids: ['here', 'link'], playlistIds: [] };
+  assert.equal(
+    model.selectionSummary(explicit, unavailable.items, unavailable.lists)
+      .invalid,
+    1
+  );
+  assert.deepEqual(model.availableStreaming(explicit, unavailable), {
+    ids: ['here'],
     playlistIds: []
   });
 });
@@ -251,7 +331,7 @@ test('Windows streams only audio and video formats accepted by the private proto
 test('a streaming draft can drop just unavailable tracks and playlists, keeping its remaining exclusions', () => {
   const unsupported = { ...local, id: 'old', path: 'song.wma' };
   const source = model.streamingSources(
-    [...pcFiles, unsupported, missing, link],
+    [...pcFiles, unsupported, missing, { ...link, streamPage: false }],
     [
       ...playlists,
       { id: 'empty', itemIds: [] },
@@ -289,6 +369,147 @@ test('a scoped phone stream is playable with no path, account or link', () => {
   assert.equal(isRemote(item), true);
   assert.equal(canPlay(item), true);
   assert.equal(canPlay({ ...item, phoneStream: undefined }), false);
+});
+
+const page = {
+  ...audio,
+  format: 'link',
+  size: 0,
+  webStream: { url: 'https://example.org/' }
+};
+const fromPhone = (...items) => model.phoneEntries([{ ...phones[0], items }]);
+
+test('web streams remain temporary phone entries and cannot become a file, link, grant or queue handoff', () => {
+  const artwork = 'phone-art-' + 'a'.repeat(32);
+  const [row] = fromPhone({ ...page, artwork });
+  assert.equal(row.id, first);
+  assert.equal(row.videoId, first);
+  assert.equal(row.phoneStream.artwork, artwork);
+  assert.equal(row.phoneStream.format, 'link');
+  assert.equal(row.preview, true);
+  assert.equal(row.savedLink, undefined);
+  assert.equal(row.webpageUrl, undefined);
+  assert.equal(row.artworkPath, undefined);
+  assert.equal(row.path, '');
+  assert.ok(canPlay(row) && isRemote(row));
+  assert.deepEqual(model.streamingSources([row], []).items, []);
+  assert.equal(
+    model.handoff({ currentId: first, queue: [first], progressSec: 22 }),
+    null
+  );
+  assert.deepEqual(
+    fromPhone(
+      { ...page, webStream: undefined },
+      { ...page, size: 14 },
+      { ...page, id: 'saved-link-id' },
+      { ...page, format: 'mp3' },
+      { ...page, webStream: { url: 'file:///C:/secret.mp4' } },
+      { ...page, webStream: { url: 'https://example.org/?token=secret' } },
+      { ...page, webStream: { url: page.webStream.url, part: 2 } },
+      {
+        ...page,
+        webStream: { url: page.webStream.url, part: -1, videoId: 'part' }
+      }
+    ),
+    []
+  );
+});
+
+test('exact playable local sources take priority over phone links without collapsing other parts, kinds or players', () => {
+  const visible = (entries, ...remote) =>
+    ids(model.locationItems(entries, fromPhone(...remote), 'phone', true));
+  const copy = { ...local, webpageUrl: link.webpageUrl, videoId: 'source' };
+  const numbered = {
+    ...page,
+    webStream: { ...page.webStream, part: 2, videoId: 'source' }
+  };
+  assert.deepEqual(visible([link], page), []);
+  assert.deepEqual(visible([copy], page), []);
+  assert.deepEqual(visible([local, { ...copy, missing: true }], page), [first]);
+  assert.deepEqual(visible([{ ...copy, kind: 'video' }], page), [first]);
+  assert.deepEqual(
+    visible([{ ...copy, webpageUrl: 'https://example.org/other' }], page),
+    [first]
+  );
+  assert.deepEqual(visible([copy], numbered), [first]);
+  assert.deepEqual(visible([{ ...copy, part: 2 }], numbered), []);
+  assert.deepEqual(visible([{ ...copy, part: 1 }], numbered), [first]);
+  assert.deepEqual(
+    visible([{ ...copy, part: 2, videoId: 'another' }], numbered),
+    [first]
+  );
+  assert.deepEqual(
+    visible([{ ...copy, part: 2, videoId: copy.id }], numbered),
+    [first]
+  );
+  assert.deepEqual(
+    visible([copy], {
+      ...page,
+      webStream: { ...page.webStream, videoId: 'other' }
+    }),
+    [first]
+  );
+  assert.deepEqual(visible([], page, { ...page, id: second }), [first]);
+  assert.deepEqual(visible([], page, { ...numbered, id: second }), [
+    first,
+    second
+  ]);
+  const youtube = 'https://www.youtube.com/watch?v=123456789ab';
+  assert.deepEqual(
+    visible([{ ...copy, webpageUrl: 'https://youtu.be/123456789ab?si=code' }], {
+      ...page,
+      webStream: { url: youtube }
+    }),
+    []
+  );
+  const html = 'kava-html5-v1-' + 'a'.repeat(64);
+  const player = {
+    ...page,
+    webStream: { ...page.webStream, part: 1, videoId: html }
+  };
+  assert.deepEqual(visible([{ ...copy, videoId: html }], player), []);
+  assert.deepEqual(visible([{ ...copy, part: 4, videoId: html }], player), []);
+  assert.deepEqual(visible([{ ...copy, videoId: html }], page), [first]);
+  assert.deepEqual(visible([{ ...copy, videoId: html + 'b' }], player), [
+    first
+  ]);
+});
+
+test('a pinned highlight follows its exact story code and never hides another recording', () => {
+  const url = 'https://www.instagram.com/stories/highlights/22/';
+  const story = { ...page, webStream: { url: url + '#kava-story=R3f_2' } };
+  const other = {
+    ...page,
+    id: second,
+    webStream: { url: url + '#kava-story=R3f_3' }
+  };
+  const copy = { ...local, webpageUrl: url, part: 3, videoId: 'R3f_2' };
+  const visible = (entry) =>
+    ids(model.locationItems([entry], fromPhone(story, other), 'phone', true));
+  assert.deepEqual(visible(copy), [second]);
+  assert.deepEqual(visible({ ...copy, videoId: 'another' }), [first, second]);
+  assert.deepEqual(
+    visible({ ...copy, webpageUrl: url.replace('/22/', '/23/') }),
+    [first, second]
+  );
+});
+
+test('a row without an extractor ID must not merge two different player IDs on one page', () => {
+  const copy = { ...local, webpageUrl: link.webpageUrl, videoId: 'track-A' };
+  const other = { ...copy, id: 'local-2', videoId: 'track-B' };
+  const remote = {
+    ...page,
+    id: second,
+    webStream: { ...page.webStream, videoId: 'track-B' }
+  };
+  assert.deepEqual(
+    ids(model.locationItems([copy], fromPhone(page, remote), 'phone', true)),
+    [second]
+  );
+  assert.deepEqual(
+    ids(model.locationItems([copy, other], fromPhone(page), 'phone', true)),
+    [first]
+  );
 });
 
 test('a queue handoff can never re-share a temporary phone item', () => {

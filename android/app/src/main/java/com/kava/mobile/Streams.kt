@@ -46,14 +46,21 @@ class Streams(private val app: Kava) {
     }
 
     internal suspend fun open(id: String): StreamSession {
-        sessions[id]?.let { it.attached = true; return it }
-        val media = app.catalog.get(id) ?: throw KavaError("Ce lien ne figure plus dans la bibliothèque.")
+        val remote = id.startsWith("pc-")
+        val pcMedia = if (remote) app.nearby.ui.value.webMedia(id)
+            ?: throw KavaError("Ce lien n’est plus disponible depuis le PC.") else null
+        sessions[id]?.let {
+            if (pcMedia != null) app.nearby.checkPage(it.media)
+            it.attached = true
+            return it
+        }
+        val media = pcMedia ?: app.catalog.get(id) ?: throw KavaError("Ce lien ne figure plus dans la bibliothèque.")
         if (!media.savedLink) throw KavaError("Le lien n’est plus disponible.")
         val plan = resolve(app, media)
-        val latest = app.catalog.get(id)
+        retiring[id]?.join()
+        val latest = if (remote) app.nearby.ui.value.webMedia(id) else app.catalog.get(id)
         if (latest == null || !latest.savedLink || latest.url != media.url || latest.identity != media.identity)
             throw KavaError("Le lien a changé.")
-        retiring[id]?.join()
         return sessions.getOrPut(id) {
             StreamSession(app, media, plan, null, false).apply {
                 if (!latest.ready) retain()
@@ -107,8 +114,11 @@ class Streams(private val app: Kava) {
 
 private suspend fun resolve(app: Kava, media: Media): StreamPlan {
     if (!app.transfers.permittedNetwork()) throw KavaError(Transfers.NETWORK_PAUSE)
-    return app.engine.analyzeItem(media.candidate()).streamPlan(media.choice())
+    if (media.fromPc) app.nearby.checkPage(media)
+    val plan = app.engine.analyzeItem(media.candidate()).streamPlan(media.choice())
         ?: throw KavaError("Ces pistes ne sont plus disponibles. Analyse le lien à nouveau.")
+    if (media.fromPc) app.nearby.checkPage(media)
+    return plan
 }
 
 internal class StreamSession(
@@ -136,7 +146,10 @@ internal class StreamSession(
     val plan
         get() = current
 
-    fun retain() = tracks.forEach { it.retained = true }
+    fun retain() {
+        check(!media.fromPc)
+        tracks.forEach { it.retained = true }
+    }
 
     fun unretain() = tracks.forEach { it.retained = false }
 
@@ -149,6 +162,7 @@ internal class StreamSession(
 
     // Runs on I/O threads. Never block Main or put a signed URL in MediaItem.
     fun read(index: Int, position: Long): ByteBlock {
+        if (media.fromPc && !app.nearby.ui.value.canPlayPc(media.id)) throw IOException("Lecture PC indisponible.")
         val snapshot = current
         try {
             return tracks[index].read(position, requireNotNull(snapshot.tracks[index].stream))

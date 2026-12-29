@@ -1,7 +1,7 @@
 //! Order local endpoints for the pairing screen. Reading the OS routing table
-//! needs no Internet access. Only an explicit Start or Rebind opens a listener.
+//! needs no Internet access. Never choose a virtual interface automatically.
 use super::{identity, protocol::is_private};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
     net::{IpAddr, Ipv4Addr},
@@ -21,6 +21,8 @@ pub(super) struct Adapter {
     pub address: Ipv4Addr,
     name: String,
     kind: Kind,
+    #[serde(skip)]
+    index: Option<u32>,
     // Cost of a default route through this adapter, when one exists.
     #[serde(skip)]
     cost: Option<u32>,
@@ -54,6 +56,7 @@ pub(super) fn interfaces() -> Vec<Adapter> {
             address: Ipv4Addr::LOCALHOST,
             name: String::new(),
             kind: Kind::Other,
+            index: None,
             cost: None,
         }];
     }
@@ -72,12 +75,130 @@ pub(super) fn interfaces() -> Vec<Adapter> {
             Some(Adapter {
                 address,
                 name: super::protocol::public_text(&iface.name, 64),
+                index: iface.index,
                 kind: if iface.is_p2p() { Kind::Virtual } else { kind },
                 cost,
             })
         })
         .collect();
     ranked(items)
+}
+
+// Stored locally only. Prefer the last chosen address, but allow a renewed
+// DHCP lease on that same Windows network and adapter.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Endpoint {
+    pub address: Ipv4Addr,
+    pub network: Option<String>,
+}
+
+fn choose(
+    items: &[Adapter],
+    profiles: &HashMap<u32, String>,
+    requested: Option<Ipv4Addr>,
+    previous: Option<&Endpoint>,
+) -> Option<Endpoint> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let network = match item.kind {
+                Kind::Wifi | Kind::Ethernet => item.index.and_then(|i| profiles.get(&i)),
+                _ => None,
+            };
+            if let Some(address) = requested {
+                if address != item.address {
+                    return None;
+                }
+            } else if network.is_none() || previous.is_some_and(|p| p.network.as_ref() != network) {
+                return None;
+            }
+            Some(Endpoint {
+                address: item.address,
+                network: network.cloned(),
+            })
+        })
+        .min_by_key(|item| previous.is_some_and(|p| p.address != item.address))
+}
+
+pub(super) fn endpoint(
+    requested: Option<Ipv4Addr>,
+    previous: Option<&Endpoint>,
+) -> Option<Endpoint> {
+    if identity::emulator() {
+        let network = Some("isolated".to_owned());
+        return (requested == Some(Ipv4Addr::LOCALHOST)
+            || (requested.is_none() && previous.is_none_or(|p| p.network == network)))
+        .then_some(Endpoint {
+            address: Ipv4Addr::LOCALHOST,
+            network,
+        });
+    }
+    let items = interfaces();
+    if items.is_empty() {
+        return None;
+    }
+    #[cfg(windows)]
+    let profiles = network_profiles().unwrap_or_default();
+    #[cfg(not(windows))]
+    let profiles = HashMap::new();
+    choose(&items, &profiles, requested, previous)
+}
+
+#[cfg(windows)]
+fn network_profiles() -> windows::core::Result<HashMap<u32, String>> {
+    use windows::Win32::{
+        Networking::NetworkListManager::{INetworkListManager, NetworkListManager},
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
+        },
+    };
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{ConvertInterfaceGuidToLuid, ConvertInterfaceLuidToIndex},
+        Ndis::NET_LUID_LH,
+    };
+
+    struct Apartment;
+    impl Drop for Apartment {
+        fn drop(&mut self) {
+            // SAFETY: Only constructed after successful initialization on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+
+    let mut profiles = HashMap::new();
+    // SAFETY: This function is synchronous on a blocking worker. All COM
+    // references are dropped on that thread before the apartment guard.
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let _guard = Apartment;
+        let manager: INetworkListManager = CoCreateInstance(&NetworkListManager, None, CLSCTX_ALL)?;
+        let connections = manager.GetNetworkConnections()?;
+        loop {
+            let mut next = [None];
+            connections.Next(&mut next, None)?;
+            let Some(connection) = next[0].take() else {
+                break;
+            };
+            let (Ok(adapter), Ok(network)) = (
+                connection.GetAdapterId(),
+                connection.GetNetwork().and_then(|n| n.GetNetworkId()),
+            ) else {
+                continue;
+            };
+            let guid = windows_sys::core::GUID::from_u128(adapter.to_u128());
+            let mut luid = NET_LUID_LH::default();
+            let mut index = 0;
+            if network.to_u128() != 0
+                && ConvertInterfaceGuidToLuid(&guid, &mut luid) == 0
+                && ConvertInterfaceLuidToIndex(&luid, &mut index) == 0
+            {
+                // No Wi-Fi name, MAC address or raw profile identifier in the registry.
+                let key = super::protocol::hash(format!("Kava LAN v1/{network:?}/{adapter:?}"));
+                profiles.insert(index, key);
+            }
+        }
+    }
+    Ok(profiles)
 }
 
 #[cfg(windows)]
@@ -179,6 +300,7 @@ mod tests {
         Adapter {
             address: address.parse().unwrap(),
             name: String::new(),
+            index: Some(1),
             kind,
             cost,
         }
@@ -189,6 +311,76 @@ mod tests {
             .iter()
             .map(|n| n.address.to_string())
             .collect()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires a Windows PC on an identified physical LAN with a private IPv4 address"]
+    fn autostart_resolves_the_same_windows_profile_without_opening_a_listener() {
+        assert!(!identity::emulator());
+        let first = endpoint(None, None).expect("No physical LAN profile");
+        assert!(first
+            .network
+            .as_ref()
+            .is_some_and(|key| super::super::protocol::digest_ok(key)));
+        let again = endpoint(None, Some(&first)).expect("Profile not recovered");
+        assert!(first.network == again.network && first.address == again.address);
+    }
+
+    #[test]
+    fn autostart_needs_a_recognised_physical_network_and_preserves_manual_choices() {
+        let vpn = item("172.22.16.1", Kind::Virtual, Some(1));
+        let unidentified = item("192.168.10.2", Kind::Other, None);
+        let wifi = item("192.168.20.2", Kind::Wifi, Some(20));
+        let profiles = HashMap::from([(1, "home".to_owned())]);
+        let items = [vpn, unidentified, wifi];
+        assert!(choose(&items[..2], &profiles, None, None).is_none());
+        assert!(choose(&items, &HashMap::new(), None, None).is_none());
+        assert_eq!(
+            choose(&items, &profiles, None, None).unwrap().address,
+            items[2].address
+        );
+        let manual = choose(&items, &profiles, Some(items[0].address), None).unwrap();
+        assert_eq!(manual.address, items[0].address);
+        assert!(manual.network.is_none());
+        assert!(choose(&items, &profiles, None, Some(&manual)).is_none());
+        assert!(choose(
+            &items,
+            &profiles,
+            Some("192.168.1.99".parse().unwrap()),
+            None
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn autostart_keeps_the_preferred_lan_and_alias_after_dhcp_and_never_switches_silently() {
+        let mut work = item("10.0.0.20", Kind::Ethernet, Some(1));
+        work.index = Some(2);
+        let items = [
+            work,
+            item("192.168.1.5", Kind::Wifi, Some(4)),
+            item("192.168.1.7", Kind::Wifi, Some(4)),
+        ];
+        let profiles = HashMap::from([(1, "home".to_owned()), (2, "work".to_owned())]);
+        let previous = choose(&items, &profiles, Some(items[2].address), None).unwrap();
+        let found = choose(&items, &profiles, None, Some(&previous)).unwrap();
+        assert_eq!(found.address, items[2].address);
+        assert_eq!(
+            choose(&items[..2], &profiles, None, Some(&previous))
+                .unwrap()
+                .address,
+            items[1].address
+        );
+        assert!(choose(&items[..1], &profiles, None, Some(&previous)).is_none());
+        assert!(choose(
+            &items,
+            &HashMap::from([(1, "hotel".to_owned())]),
+            None,
+            Some(&previous)
+        )
+        .is_none());
+        assert!(choose(&[], &profiles, None, Some(&previous)).is_none());
     }
 
     #[test]

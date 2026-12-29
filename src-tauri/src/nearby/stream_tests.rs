@@ -88,6 +88,203 @@ async fn status(request: RequestBuilder) -> u16 {
 }
 
 #[tokio::test]
+async fn web_stream_mirrors_an_added_page_only_for_a_capable_authorized_phone() {
+    let lab = Lab::new().await;
+    let online = || lab.get("catalog").header("X-Kava-Web-Streaming", "1");
+    lab.streaming(json!({"all":true}));
+    let before = online().send().await.unwrap();
+    let tag = before.headers()["etag"].clone();
+    assert_eq!(before.json::<Value>().await.unwrap()["items"], json!([]));
+    let page = crate::online::save_link(
+        &lab.state,
+        crate::online::SavedLink {
+            title: "Mon lien".into(),
+            uploader: "Exemple".into(),
+            kind: "video".into(),
+            url: "https://www.youtube.com/watch?v=KavaVideo01".into(),
+            video_id: Some("KavaVideo01".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(json_response(lab.get("catalog")).await["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let change = online().header(IF_NONE_MATCH, tag).send().await.unwrap();
+    assert_eq!(change.status(), 200);
+    let new_tag = change.headers()["etag"].clone();
+    let fresh = change.json::<Value>().await.unwrap();
+    assert_eq!(fresh["items"].as_array().unwrap().len(), 1);
+    let item = &fresh["items"][0];
+    assert_eq!(item["webStream"]["url"], page.url);
+    assert_eq!(item["webStream"]["videoId"], "KavaVideo01");
+    assert_eq!(item["artwork"], true);
+    assert!(!fresh.to_string().contains("ytimg.com"));
+    assert_eq!(item["size"], 0);
+    assert_eq!(item["streaming"], true);
+    assert_eq!(item["shared"], false);
+    assert_eq!(item["stream"], false);
+    assert!(item.get("link").is_none());
+    assert!(fresh["batches"].as_array().unwrap().is_empty());
+    assert_eq!(status(online().header(IF_NONE_MATCH, new_tag)).await, 304);
+    let id = item["id"].as_str().unwrap();
+    let playing = format!("playing/{id}");
+    assert_eq!(status(lab.get(&playing)).await, 200);
+    for mode in ["copy", "stream"] {
+        assert!(
+            status(
+                lab.get(&format!("file/{id}"))
+                    .header("X-Kava-Mode", mode)
+                    .header("Range", "bytes=0-1")
+                    .header("If-Range", item["version"].to_string())
+            )
+            .await
+                >= 400
+        );
+    }
+    lab.streaming(json!({"all":true,"excludedIds":[page.id]}));
+    assert_eq!(json_response(online()).await["items"], json!([]));
+    assert!(status(lab.get(&playing)).await >= 400);
+    lab.streaming(json!({"ids":[page.id]}));
+    assert_eq!(
+        json_response(online()).await["items"][0]["title"],
+        "Mon lien"
+    );
+    lab.state
+        .db()
+        .connection()
+        .execute("DELETE FROM saved_links WHERE id=?1", [&page.id])
+        .unwrap();
+    assert_eq!(status(lab.get(&playing)).await, 410);
+    assert_eq!(json_response(online()).await["items"], json!([]));
+}
+
+#[tokio::test]
+async fn web_stream_preserves_privacy_versions_and_artwork_when_a_link_is_edited() {
+    let lab = Lab::new().await;
+    let online = || lab.get("catalog").header("X-Kava-Web-Streaming", "1");
+    let save = |url: &str| {
+        crate::online::save_link(
+            &lab.state,
+            crate::online::SavedLink {
+                url: url.into(),
+                title: "Page partagée".into(),
+                kind: "audio".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let link = save("https://example.org/track");
+    let second = save("https://example.org/song?unknown=keep-local");
+    let desktop = || {
+        let mut items = Vec::new();
+        crate::online::overlay(&lab.state, &mut items).unwrap();
+        crate::organizer::overlay(&lab.state, &mut items).unwrap();
+        items
+            .into_iter()
+            .filter(|item| item.stream_page)
+            .map(|item| item.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(desktop(), vec![link.id.clone()]);
+    assert_eq!(json_response(online()).await["items"], json!([]));
+    let first = crate::organizer::Details {
+        artwork: crate::artwork::store(&cover()),
+        ..Default::default()
+    };
+    crate::organizer::save_details(&lab.state, &link.id, first.clone()).unwrap();
+    lab.streaming(json!({"all":true}));
+    let data = json_response(online()).await;
+    let row = &data["items"][0];
+    let id = row["id"].as_str().unwrap();
+    assert_eq!(data["items"].as_array().unwrap().len(), 1);
+    assert!(!data.to_string().contains(&second.url));
+    assert_eq!(row["artwork"], true);
+    assert_eq!(
+        lab.get(&format!("art/{id}"))
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap()
+            .as_ref(),
+        cover()
+    );
+    let play = format!("playing/{id}");
+    crate::organizer::save_details(
+        &lab.state,
+        &link.id,
+        crate::organizer::Details {
+            hide_source: true,
+            ..first.clone()
+        },
+    )
+    .unwrap();
+    assert!(desktop().is_empty());
+    assert!(status(lab.get(&play)).await >= 400);
+    assert!(status(lab.get(&format!("art/{id}"))).await >= 400);
+    assert_eq!(json_response(online()).await["items"], json!([]));
+    crate::organizer::save_details(&lab.state, &link.id, first).unwrap();
+    assert_eq!(
+        json_response(online()).await["items"][0]["version"],
+        row["version"]
+    );
+    crate::online::replace_source(
+        &lab.state,
+        &link.id,
+        "https://example.org/alternate",
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(status(lab.get(&play)).await, 410);
+    let after = json_response(online()).await;
+    assert_ne!(after["items"][0]["version"], row["version"]);
+    assert_eq!(
+        after["items"][0]["webStream"]["url"],
+        "https://example.org/alternate"
+    );
+}
+
+#[tokio::test]
+async fn web_stream_does_not_duplicate_a_file_or_circumvent_an_exclusion() {
+    let lab = Lab::new().await;
+    let online = || lab.get("catalog").header("X-Kava-Web-Streaming", "1");
+    let link = crate::online::save_link(
+        &lab.state,
+        crate::online::SavedLink {
+            title: "Voix".into(),
+            kind: "audio".into(),
+            url: "https://example.org/song".into(),
+            duration_sec: Some(1800),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    lab.streaming(json!({"all":true}));
+    let page = json_response(online()).await;
+    assert_eq!(page["items"][0]["webStream"]["url"], link.url);
+    let source = lab.home.path().join("fresh.mp3");
+    std::fs::write(&source, b"0123456789").unwrap();
+    let mut file = catalog::fixture("local-file", &source, "Téléchargé");
+    file.webpage_url = Some(link.url.clone());
+    lab.state.sync_library_cache(&[file], &[]).unwrap();
+    let updated = json_response(online()).await;
+    assert_eq!(updated["items"].as_array().unwrap().len(), 1);
+    assert_eq!(updated["items"][0]["stream"], true);
+    assert!(updated["items"][0].get("webStream").is_none());
+    assert!(updated["items"][0].get("link").is_none());
+    lab.streaming(json!({"all":true,"excludedIds":["local-file"]}));
+    assert!(json_response(online()).await["items"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn streaming_selection_grants_only_playback_and_follows_live_playlists() {
     let lab = Lab::new().await;
     let file = lab.home.path().join("sample.mp3");

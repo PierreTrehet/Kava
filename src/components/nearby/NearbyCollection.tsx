@@ -21,6 +21,7 @@ import {
 import { Virtuoso } from 'react-virtuoso';
 import { formatTime, searchText } from '@/lib/mediaFormat';
 import { useLibraryStore, type LibraryEntry } from '@/store/libraryStore';
+import { useOrganizer } from '@/store/organizerStore';
 import {
   fetchLibraryPlaylists,
   type LibraryPlaylistDTO
@@ -78,17 +79,12 @@ function rowDetail(
   item: LibraryEntry,
   { t, bytes }: ReturnType<typeof useLinkLabels>
 ) {
-  const local = item.path && !item.missing;
+  const local = !!item.path && !item.missing;
   return [
+    !local && t(item.webpageUrl ? 'link.savedLink' : 'link.noFile'),
     item.uploader,
     item.durationSec ? formatTime(item.durationSec) : '',
-    local
-      ? item.sizeBytes
-        ? bytes(item.sizeBytes)
-        : t('link.localFile')
-      : item.webpageUrl
-        ? t('link.savedLink')
-        : t('link.noFile')
+    local && (item.sizeBytes ? bytes(item.sizeBytes) : t('link.localFile'))
   ]
     .filter(Boolean)
     .join(' · ');
@@ -409,6 +405,7 @@ export function NearbyCollection({
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const items = useLibraryStore((s) => s.items);
+  const details = useOrganizer((s) => s.details);
   useEffect(() => {
     let active = true;
     setPending(true);
@@ -427,7 +424,10 @@ export function NearbyCollection({
       active = false;
     };
   }, [retry]);
-  const sources = useMemo(() => streamingSources(items, lists), [items, lists]);
+  const sources = useMemo(
+    () => streamingSources(items, lists, details),
+    [items, lists, details]
+  );
   const entries = useMemo(
     () => (streaming ? sources.items : items.filter((item) => !item.preview)),
     [items, streaming, sources.items]
@@ -474,9 +474,9 @@ export function NearbyCollection({
   const titleIds = useMemo(
     () =>
       streaming
-        ? summary.ids.filter((id) => sources.files.has(id))
+        ? summary.ids.filter((id) => sources.ids.has(id))
         : selection.ids,
-    [streaming, summary.ids, sources.files, selection.ids]
+    [streaming, summary.ids, sources.ids, selection.ids]
   );
   const count = streaming ? titleIds.length : summary.ids.length;
   const { t, number, titles, playlists, bytes } = useLinkLabels();
@@ -602,6 +602,14 @@ export function NearbyCollection({
             </span>
           )}
           <strong>{titles(count)}</strong>
+          {streaming && count > summary.files && (
+            <span>
+              {t('link.streamCounts', {
+                files: number(summary.files),
+                links: number(count - summary.files)
+              })}
+            </span>
+          )}
           <span
             className="nearby-announce"
             role="status"

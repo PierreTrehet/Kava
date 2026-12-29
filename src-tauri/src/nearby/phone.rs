@@ -1,5 +1,6 @@
 //! The phone makes every network connection. A signed-in phone advertises
-//! an ephemeral selection, long-polls for reads and returns only those bytes.
+//! an ephemeral selection, long-polls for file and artwork reads and returns
+//! only those bytes. Public pages are resolved on the PC at playback time.
 //! Each listener owns its grants. Only validated, scoped thumbnails may persist.
 use super::{
     catalog::{self, Projection, Resource},
@@ -8,7 +9,7 @@ use super::{
     registry,
     server::Service,
 };
-use crate::state::AppState;
+use crate::{online::SavedLink, state::AppState};
 use hyper::body::Bytes;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,9 @@ use tokio::{
     sync::{oneshot, Notify, Semaphore},
     time::timeout,
 };
+
+#[cfg(test)]
+mod tests;
 
 const LEASE: Duration = Duration::from_secs(25);
 const POLL: Duration = Duration::from_secs(6);
@@ -52,6 +56,17 @@ struct Media {
     pc_id: Option<String>,
     pc_version: Option<String>,
     artwork_key: Option<String>,
+    web_stream: Option<WebStream>,
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct WebStream {
+    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -82,12 +97,14 @@ struct Track {
     size: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     local_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    web_stream: Option<WebStream>,
     #[serde(skip)]
     wire: String,
     #[serde(skip)]
     version: String,
     #[serde(skip)]
-    mime: &'static str,
+    mime: Option<&'static str>,
 }
 
 fn opaque(value: &str) -> bool {
@@ -129,6 +146,33 @@ fn small_jpeg(data: &[u8]) -> bool {
 }
 
 impl Media {
+    // A public page authorizes resolution only. A file must have an actual
+    // byte range and a supported MIME type, and can never carry a URL.
+    fn validate_source(&mut self) -> HttpResult<Option<&'static str>> {
+        let Some(page) = &mut self.web_stream else {
+            if !(1..=MAX_BYTES).contains(&self.size) {
+                return Err(400);
+            }
+            return media_mime(&self.kind, &self.format).map(Some).ok_or(400);
+        };
+        if self.format != "link"
+            || self.size != 0
+            || !matches!(self.kind.as_str(), "audio" | "video")
+            || self.pc_id.is_some()
+            || self.pc_version.is_some()
+        {
+            return Err(400);
+        }
+        page.url = stream_page(&page.url, page.part, page.video_id.as_deref()).ok_or(400u16)?;
+        // Scope the poster to the exact player, independently of the phone's
+        // rotating read token. Never persist the address in the artwork DB.
+        if let Some(key) = &mut self.artwork_key {
+            let identity = (&self.kind, page, key.as_str());
+            *key = hash(serde_json::to_vec(&identity).map_err(|_| 500u16)?);
+        }
+        Ok(None)
+    }
+
     fn local_copy(
         &self,
         state: &AppState,
@@ -185,6 +229,7 @@ impl Publication {
         let missing = self
             .items
             .iter()
+            .filter(|item| item.web_stream.is_none() && item.format != "link")
             .filter_map(|item| item.pc_id.as_deref())
             .filter(|id| opaque(id) && !view.is_some_and(|v| v.resources.contains_key(*id)))
             .collect();
@@ -199,17 +244,16 @@ impl Publication {
         let mut index = HashMap::new();
         let mut covers = HashMap::new();
         let mut seen = HashSet::new();
-        for item in self.items {
+        for mut item in self.items {
             if !opaque(&item.id)
                 || !digest_ok(&item.version)
                 || item.artwork_key.as_deref().is_some_and(|v| !digest_ok(v))
                 || !seen.insert(item.id.clone())
-                || !(1..=MAX_BYTES).contains(&item.size)
                 || item.seconds > 1_000_000_000
             {
                 return Err(400);
             }
-            let mime = media_mime(&item.kind, &item.format).ok_or(400u16)?;
+            let mime = item.validate_source()?;
             let local_id = item.local_copy(state, view, &previous)?;
             let id = format!("preview-phone-{}", fresh_id());
             let artwork = format!("phone-art-{}", fresh_id());
@@ -233,6 +277,7 @@ impl Publication {
                 seconds: item.seconds,
                 size: item.size,
                 local_id,
+                web_stream: item.web_stream,
                 wire: item.id,
                 version: item.version,
                 mime,
@@ -279,9 +324,8 @@ struct PendingRead {
 }
 
 impl Feed {
-    // Android rotates a session on every edit. Its per-file ID and version
-    // survive only for unchanged, continuously selected files. Keep the
-    // corresponding WebView resources stable without keeping any old grant.
+    // Android rotates a session on every edit. Keep WebView resources stable
+    // only for continuously selected files or the exact same page and player.
     fn inherit(&mut self, previous: &mut Feed) {
         let old: HashMap<_, _> = previous
             .tracks
@@ -297,6 +341,7 @@ impl Feed {
                 || before.size != track.size
                 || before.kind != track.kind
                 || before.format != track.format
+                || before.web_stream != track.web_stream
             {
                 continue;
             }
@@ -416,6 +461,18 @@ impl Inner {
         Ok(feed)
     }
 
+    fn track(&mut self, id: &str) -> HttpResult<(&str, &Track)> {
+        self.cleanup();
+        self.feeds
+            .iter()
+            .find_map(|(peer, feed)| {
+                feed.index
+                    .get(id)
+                    .map(|&i| (peer.as_str(), &feed.tracks[i]))
+            })
+            .ok_or(410)
+    }
+
     fn close(&mut self, player: &str) {
         if let Some(p) = self.players.remove(player) {
             if let Some(feed) = self.feeds.get_mut(&p.peer) {
@@ -425,14 +482,14 @@ impl Inner {
     }
 }
 
-pub(super) struct Hub(Mutex<Inner>, posters::Cache);
+pub(crate) struct Hub(Mutex<Inner>, posters::Cache);
 
 impl Hub {
-    pub fn new(root: &std::path::Path) -> Self {
+    pub(super) fn new(root: &std::path::Path) -> Self {
         Self(Mutex::new(Inner::default()), posters::Cache::new(root))
     }
 
-    pub fn publish(&self, state: &AppState, peer: &str, mut feed: Feed) -> HttpResult<()> {
+    pub(super) fn publish(&self, state: &AppState, peer: &str, mut feed: Feed) -> HttpResult<()> {
         let mut hub = self.0.lock();
         hub.cleanup();
         // Stop/forget may have arrived while a publication was parsed.
@@ -474,7 +531,7 @@ impl Hub {
         Ok(())
     }
 
-    pub fn stop(&self, peer: &str, session: &str) -> HttpResult<()> {
+    pub(super) fn stop(&self, peer: &str, session: &str) -> HttpResult<()> {
         if !opaque(session) {
             return Err(400);
         }
@@ -487,7 +544,7 @@ impl Hub {
         Ok(())
     }
 
-    pub fn forget(&self, peer: &str) {
+    pub(super) fn forget(&self, peer: &str) {
         let mut hub = self.0.lock();
         hub.remove(peer);
         hub.retired.remove(peer);
@@ -497,18 +554,18 @@ impl Hub {
         self.1.forget(peer);
     }
 
-    pub fn shutdown(&self) {
+    pub(super) fn shutdown(&self) {
         *self.0.lock() = Inner {
             closed: true,
             ..Default::default()
         };
     }
 
-    pub fn cleanup(&self) {
+    pub(super) fn cleanup(&self) {
         self.0.lock().cleanup();
     }
 
-    pub async fn wait(&self, peer: &str, session: &str) -> HttpResult<Value> {
+    pub(super) async fn wait(&self, peer: &str, session: &str) -> HttpResult<Value> {
         let (ready, _permit) = {
             let mut hub = self.0.lock();
             let feed = hub.feed(peer, session)?;
@@ -526,7 +583,7 @@ impl Hub {
             .unwrap_or_else(|| json!({})))
     }
 
-    pub fn answer(
+    pub(super) fn answer(
         &self,
         peer: &str,
         session: &str,
@@ -578,7 +635,7 @@ impl Hub {
             .any(|feed| feed.covers.contains_key(token))
     }
 
-    pub async fn artwork(self: &Arc<Self>, token: &str) -> HttpResult<Vec<u8>> {
+    pub(super) async fn artwork(self: &Arc<Self>, token: &str) -> HttpResult<Vec<u8>> {
         // Only a current, unpredictable webview token can reach either cache.
         // A stable digest sent by a phone is never a capability.
         let key = {
@@ -681,7 +738,7 @@ impl Hub {
             .map_err(|_| 404u16)
     }
 
-    pub fn catalog(&self, service: &Service, since: Option<&str>) -> HttpResult<Value> {
+    pub(super) fn catalog(&self, service: &Service, since: Option<&str>) -> HttpResult<Value> {
         // Device IDs are issued only at pairing. The display name cannot
         // change without a fresh pairing. Only a join, disconnect or new
         // selection needs a DB lookup, not every player poll.
@@ -731,23 +788,51 @@ impl Hub {
         Ok(result)
     }
 
-    pub fn open(&self, id: &str) -> HttpResult<Value> {
+    // A player may check each segment without copying any page metadata.
+    // Only the phone's own poll updates the lease, never playback on the PC.
+    pub(crate) fn has_web_link(&self, id: &str) -> bool {
+        self.0
+            .lock()
+            .track(id)
+            .is_ok_and(|(_, track)| track.web_stream.is_some())
+    }
+
+    pub(crate) fn web_link(&self, id: &str) -> HttpResult<SavedLink> {
         let mut hub = self.0.lock();
-        hub.cleanup();
-        let (peer, feed) = hub
-            .feeds
-            .iter()
-            .find(|(_, f)| f.index.contains_key(id))
-            .ok_or(410u16)?;
-        let track = &feed.tracks[feed.index[id]];
+        let (_, track) = hub.track(id)?;
+        let page = track.web_stream.as_ref().ok_or(403u16)?;
+        // Android pins a highlight in a local fragment. Translate the
+        // validated fragment for the extractor. For a collection,
+        // post_selection uses the story ID, never the ordinal.
+        let (url, part, video_id) = match page.url.split_once("#kava-story=") {
+            Some((base, story)) => (base, page.part.or(Some(1)), Some(story)),
+            None => (page.url.as_str(), page.part, page.video_id.as_deref()),
+        };
+        Ok(SavedLink {
+            id: track.id.clone(),
+            url: url.to_owned(),
+            kind: track.kind.clone(),
+            title: track.title.clone(),
+            uploader: track.creator.clone(),
+            duration_sec: (track.seconds != 0).then_some(track.seconds),
+            part,
+            video_id: video_id.map(str::to_owned),
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn open(&self, id: &str) -> HttpResult<Value> {
+        let mut hub = self.0.lock();
+        let (peer, track) = hub.track(id)?;
+        let mime = track.mime.ok_or(403u16)?;
         let player = Player {
-            peer: peer.clone(),
+            peer: peer.to_owned(),
             track: id.to_owned(),
             touched: Instant::now(),
         };
         let token = format!("phone-{}", fresh_id());
         let opened = json!({"id":token, "kind":"direct", "live":false,
-            "bytes":track.size, "mime":track.mime, "master":""});
+            "bytes":track.size, "mime":mime, "master":""});
         if hub.players.len() >= MAX_PLAYERS {
             if let Some(old) = hub
                 .players
@@ -762,11 +847,11 @@ impl Hub {
         Ok(opened)
     }
 
-    pub fn close(&self, token: &str) {
+    pub(super) fn close(&self, token: &str) {
         self.0.lock().close(token);
     }
 
-    pub fn reader(self: &Arc<Self>, token: &str) -> Option<Reader> {
+    pub(super) fn reader(self: &Arc<Self>, token: &str) -> Option<Reader> {
         let mut hub = self.0.lock();
         hub.cleanup();
         let player = hub.players.get(token)?;
@@ -776,7 +861,7 @@ impl Hub {
             hub: self.clone(),
             token: token.to_owned(),
             size: track.size,
-            mime: track.mime,
+            mime: track.mime?,
         })
     }
 }

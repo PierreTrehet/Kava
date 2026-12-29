@@ -391,9 +391,11 @@ export function NowPlayingPanel({
   );
   const details = entry
     ? [
-        (
-          entry.phoneStream?.format ?? entry.path.split('.').pop()
-        )?.toUpperCase(),
+        entry.phoneStream?.webStream
+          ? t('link.savedLink')
+          : (
+              entry.phoneStream?.format ?? entry.path.split('.').pop()
+            )?.toUpperCase(),
         formatDuration(entry.durationSec),
         entry.sizeBytes && formatBytes(entry.sizeBytes, i18n.language)
       ]

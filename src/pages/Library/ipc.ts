@@ -13,6 +13,7 @@ export type LibraryItemDTO = {
   path: string;
   part?: number | null;
   savedLink?: boolean;
+  streamPage?: boolean;
   missing?: boolean;
   artworkPath?: string | null;
   webpageUrl?: string | null;

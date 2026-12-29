@@ -896,7 +896,7 @@ class MediaFiles(private val app: Kava) {
         app.scope.launch(artworkDispatcher) {
             try {
                 val file = media.shownArtworkFile(app.cacheDir) ?: return@launch
-                if (media.customCover.isEmpty() && artFile(media.id).isFile) return@launch
+                if (media.availableLocally && media.customCover.isEmpty() && artFile(media.id).isFile) return@launch
                 if (file.length() > 0L || bitmap.isRecycled) return@launch
                 val bytes = bitmap.phoneJpeg() ?: return@launch
                 // The metadata editor can also preview a cover before the user saves it.
@@ -939,17 +939,19 @@ class MediaFiles(private val app: Kava) {
 
     // NearbyPhoneRead verifies the selected file and access before and after this
     // call. localArt() may use a provider or the Internet and must not run here.
-    internal suspend fun phoneArtwork(fd: FileDescriptor, media: Media): ByteArray? =
+    internal suspend fun phoneArtwork(fd: FileDescriptor?, media: Media): ByteArray? =
         withContext(artworkDispatcher) {
             if (!media.phoneStreamable) return@withContext null
             try {
                 val cached = phoneArtworkFile(media)
                 val image = cached?.let(::cachedPhoneArtwork)
-                    ?: runCatching { embeddedArtwork(media.kind, 512) { it.setDataSource(fd) } }.getOrNull()
+                    ?: fd?.let { descriptor ->
+                        runCatching { embeddedArtwork(media.kind, 512) { it.setDataSource(descriptor) } }.getOrNull()
+                    }
                     ?: previousWebCover(media) ?: return@withContext null
                 val jpeg = try { image.phoneJpeg() } finally { image.recycle() }
                 val row = catalog.get(media.id) ?: return@withContext null
-                jpeg.takeIf { row.sameFileAs(media) && row.phoneStreamable &&
+                jpeg.takeIf { row.samePhoneSourceAs(media) && row.phoneStreamable &&
                     row.customCover == media.customCover && row.thumbnail == media.thumbnail &&
                     (row.customCover.isEmpty() || cached == phoneArtworkFile(row)) }
             } catch (_: Exception) {

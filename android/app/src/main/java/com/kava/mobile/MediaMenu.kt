@@ -130,7 +130,7 @@ fun MediaMenu(model: KavaModel, media: Media, lists: List<Playlist>, members: Li
                     }
                     HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 4.dp), color = Rule)
                     if (media.fromPc) {
-                        Text("Lecture depuis le PC · Sans copie", color = Green, style = type(14, 700))
+                        Text(if (media.onlineOnly) "Lien du PC · Lecture en ligne" else "Lecture depuis le PC · Sans copie", color = Green, style = type(14, 700))
                         PlayActions(model, media, close)
                         if (media.position > 0) SheetAction(Icons.Outlined.Replay, "Repartir du début") {
                             close()

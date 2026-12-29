@@ -34,6 +34,7 @@ private const val WEB_PAGE =
 internal fun castProblem(item: Media, plan: StreamPlan? = null): String? {
     val video = item.kind == Kind.VIDEO
     if (item.missing) return INACCESSIBLE
+    if (item.fromPc && item.onlineOnly) return "Ce lien du PC est réservé à la lecture sur le téléphone."
     if (item.availableLocally || item.uri?.startsWith("$NEARBY_SCHEME:") == true) {
         val mime = castMime(item.format, video) ?: return INCOMPATIBLE
         return INCOMPATIBLE.takeIf { mime.startsWith("application/") }

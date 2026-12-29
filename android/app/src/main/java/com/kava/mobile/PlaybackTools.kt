@@ -54,7 +54,7 @@ internal fun PlayerTools(
     val loop by controls.loop.collectAsStateWithLifecycle()
     val timer by controls.timer.collectAsStateWithLifecycle()
     val gestures by controls.gestures.collectAsStateWithLifecycle()
-    val stored = media.inLibrary && media.uri?.startsWith("$NEARBY_SCHEME:") != true
+    val stored = media.inLibrary && !media.fromPc
     val stats = rememberRecording(model, media)
     val sections = remember(stats) { stats?.sections().orEmpty() }
     val chapter = sections.chapterAt(elapsed)

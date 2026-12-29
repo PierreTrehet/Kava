@@ -299,7 +299,9 @@ const MediaRow = memo(function MediaRow({
   const source = sourceName(entry);
   const phone = entry.phoneStream;
   const format = phone
-    ? phone.format.toUpperCase()
+    ? phone.webStream
+      ? t('desk.online')
+      : phone.format.toUpperCase()
     : entry.missing
       ? entry.savedLink
         ? t('desk.linkMissing')
@@ -452,7 +454,9 @@ const MediaRow = memo(function MediaRow({
           >
             {phone ? (
               <>
-                <Smartphone className="phone-source" /> <bdi>{source}</bdi>
+                <Smartphone className="phone-source" />{' '}
+                {phone.webStream && format + ' · '}
+                <bdi>{source}</bdi>
                 {subtitle && ' · '}
               </>
             ) : (
@@ -474,6 +478,7 @@ const MediaRow = memo(function MediaRow({
               <p className="truncate media-by" title={subtitle}>
                 {phone && (
                   <span className="phone-by">
+                    {phone.webStream && format + ' · '}
                     <bdi>{source}</bdi>
                     {subtitle && ' · '}
                   </span>

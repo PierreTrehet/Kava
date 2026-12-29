@@ -122,6 +122,41 @@ internal class NearbyInterface(private val app: Kava) {
         error("Player did not reach $step")
     }
 
+    fun pcLink(scenario: ActivityScenario<MainActivity>, card: NearbyItem, play: Boolean) {
+        tap("Bibliothèque")
+        tap("PC uniquement")
+        label(card.title)
+        capture("phone-pc-link-grid")
+        tap("Options de ${card.title}")
+        label("Lien du PC · Lecture en ligne")
+        absent("Modifier la fiche", "Conserver hors connexion", "Gérer les playlists")
+        if (play) {
+            scenario.onActivity { activity ->
+                ViewModelProvider(activity)[KavaModel::class.java].player?.volume = 0f
+            }
+            tap("Lire maintenant")
+            scenario.player("online page") {
+                it.isPlaying && it.currentMediaItem?.mediaId == card.playbackId && it.currentPosition > 150
+            }
+            scenario.onActivity { activity ->
+                val model = ViewModelProvider(activity)[KavaModel::class.java]
+                model.player?.pause()
+                val session = requireNotNull(app.streams.sessions[card.playbackId])
+                check(session.media.fromPc && !session.retained && session.playlist == null)
+            }
+        }
+        capture("phone-pc-link")
+    }
+
+    fun pcLinkRemoved(scenario: ActivityScenario<MainActivity>, card: NearbyItem) {
+        scenario.player("revocation") { player ->
+            (0 until player.mediaItemCount).none { player.getMediaItemAt(it).mediaId == card.playbackId }
+                && card.playbackId !in app.streams.sessions.keys
+        }
+        absent(card.title)
+        capture("phone-pc-link-removed")
+    }
+
     suspend fun library(video: NearbyItem, audio: NearbyItem, device: NearbyDevice) {
         val nearby = app.nearby
         check(BuildConfig.DEBUG && File(app.filesDir, ".kava-nearby-synthetic").isFile)

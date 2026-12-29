@@ -61,7 +61,7 @@ try {
       file
     ]);
   }
-  const page = await lab.start();
+  let page = await lab.start();
   const call = (cmd, args = {}) =>
     page.evaluate(
       ([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args),
@@ -80,7 +80,7 @@ try {
       initial.interfaces[0].address === '127.0.0.1',
     'The UI test may only listen on loopback'
   );
-  const panel = page.locator('.nearby-panel').first();
+  let panel = page.locator('.nearby-panel').first();
   const click = (name, root = panel) =>
     root.getByRole('button', { name, exact: true }).click();
   stage = 'ouverture des appareils';
@@ -185,6 +185,58 @@ try {
       assert.equal((await status()).peers[0].streaming.all, true);
       await write('stream', 'ready');
       await signal('played', 150000);
+      if (process.env.KAVA_NEARBY_CAMERA_UPGRADE === '1') {
+        stage = 'lien ajouté à la bibliothèque après le partage';
+        assert.equal((await call('online_list')).length, 0);
+        const bookmark = await call('online_save', {
+          link: {
+            url: 'https://developer.mozilla.org/shared-assets/videos/flower.mp4',
+            title: 'Fleur du PC',
+            uploader: 'Kava',
+            kind: 'video'
+          }
+        });
+        assert.equal((await call('online_list')).length, 1);
+        await write('link', 'ready');
+        await signal('upgraded');
+        stage = 'redémarrage complet du PC de test, sans ouvrir Mes appareils';
+        await lab.stop();
+        page = await lab.start();
+        panel = page.locator('.nearby-panel').first();
+        const resumed = await until(async () => {
+          const current = await status();
+          return current.live && current;
+        }, 'Partage Windows inactif après la réouverture');
+        assert.ok(resumed.autoStart && !resumed.live.invitation);
+        assert.ok(resumed.live.endpoint === paired.live.endpoint);
+        assert.ok(
+          resumed.peers[0].streaming.all &&
+            resumed.peers[0].id === paired.peers[0].id
+        );
+        await write('reopened', 'ready');
+        console.log(
+          'OK · Kava relancé sur le PC, même association et partage rétabli sans QR.'
+        );
+        stage = 'lecture du lien sur Android après les deux redémarrages';
+        await signal('link-played', 180000);
+        assert.equal((await status()).peers[0].id, paired.peers[0].id);
+        await call('library_remove_items', {
+          payload: { ids: [bookmark.id], paths: {}, deleteFiles: false }
+        });
+        assert.equal((await call('online_list')).length, 0);
+        await write('link-removed', 'ok');
+        await signal('link-gone', 45000);
+        await page
+          .locator('aside nav')
+          .first()
+          .getByLabel('Réglages', { exact: true })
+          .click();
+        await click('Mes appareils', page.locator('main'));
+        await click('Streaming', panel.locator('.nearby-nav'));
+        console.log(
+          'OK · lien en lecture seule, même association et retrait du lien.'
+        );
+      }
       await click('Arrêter le streaming');
       await panel
         .getByRole('button', { name: 'Autoriser le streaming' })

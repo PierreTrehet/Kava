@@ -109,7 +109,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
     private fun removeExpiredStreams(screen: NearbyUi) {
         var end = player.mediaItemCount
         val current = player.currentMediaItem
-        if (current?.localConfiguration?.uri?.scheme == NEARBY_SCHEME && !screen.canPlayPc(current.mediaId)) {
+        if (current?.mediaId?.startsWith("pc-") == true && !screen.canPlayPc(current.mediaId)) {
             player.pause()
             saveCurrent()
             app.nearby.ui.update {
@@ -119,7 +119,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         }
         for (i in end - 1 downTo 0) {
             val item = player.getMediaItemAt(i)
-            if (item.localConfiguration?.uri?.scheme == NEARBY_SCHEME && !screen.canPlayPc(item.mediaId))
+            if (item.mediaId.startsWith("pc-") && !screen.canPlayPc(item.mediaId))
                 continue
             if (i + 1 < end) player.removeMediaItems(i + 1, end)
             end = i
@@ -143,7 +143,7 @@ class PlaybackService : MediaLibraryService(), Player.Listener {
         // The foreground session owns playback even when the Activity loses its video surface.
         // Media3 acquires the locks only while playing/buffering and releases them on pause.
         val streaming = mediaItem?.localConfiguration?.uri?.scheme in setOf(STREAM_SCHEME, NEARBY_SCHEME)
-        if (player.isPlaying && mediaItem?.localConfiguration?.uri?.scheme == NEARBY_SCHEME)
+        if (player.isPlaying && mediaItem?.mediaId?.startsWith("pc-") == true)
             app.nearby.checkPlayback(player)
         if (player.isPlaying && mediaItem != null) app.memory.heard(player, mediaItem.mediaId)
         decoder.setWakeMode(if (streaming) C.WAKE_MODE_NETWORK else C.WAKE_MODE_LOCAL)

@@ -352,6 +352,7 @@ struct Playback {
     blocks: tokio::sync::Mutex<VecDeque<(u64, Vec<u8>)>>,
     limit: tokio::sync::Semaphore,
     companion: Option<Box<split::Companion>>,
+    phone: Option<std::sync::Weak<crate::nearby::phone::Hub>>,
 }
 
 fn header<'a>(r: &'a Response, name: &str) -> &'a str {
@@ -365,6 +366,22 @@ fn returned_range(r: &Response) -> Option<(u64, u64, u64)> {
 }
 
 impl Playback {
+    // A remote bookmark is playable only for its original live publication.
+    // A weak reference cannot keep the phone or its sharing service alive.
+    fn allowed(&self) -> bool {
+        self.phone.as_ref().is_none_or(|handle| {
+            handle
+                .upgrade()
+                .is_some_and(|hub| hub.has_web_link(&self.link.id))
+        })
+    }
+
+    fn check_access(&self) -> Result<(), String> {
+        self.allowed()
+            .then_some(())
+            .ok_or_else(|| "Ce lien n’est plus partagé par le téléphone.".to_owned())
+    }
+
     fn direct(&self) -> bool {
         self.size > 0 && self.companion.is_none()
     }
@@ -379,6 +396,7 @@ impl Playback {
             blocks: Default::default(),
             limit: tokio::sync::Semaphore::new(4),
             companion: None,
+            phone: None,
         }
     }
     async fn open(
@@ -484,6 +502,7 @@ impl Playback {
         let mut data = Vec::with_capacity((end - start + 1) as usize);
         let mut blocks = self.blocks.lock().await;
         for n in start / BLOCK..=end / BLOCK {
+            self.check_access()?;
             let offset = n * BLOCK;
             let to = offset.saturating_add(BLOCK - 1).min(self.size - 1);
             if !blocks.iter().any(|(key, _)| *key == n) {
@@ -517,6 +536,7 @@ impl Playback {
             let right = (end.min(to) - offset) as usize;
             data.extend_from_slice(bytes.get(left..=right).ok_or(CHANGED)?);
         }
+        self.check_access()?;
         Ok(data)
     }
 }
@@ -556,14 +576,22 @@ pub struct Opened {
 pub async fn online_open(
     app: AppHandle,
     state: tauri::State<'_, AppState>,
+    nearby: tauri::State<'_, crate::nearby::Nearby>,
     id: Option<String>,
     preview: Option<SavedLink>,
 ) -> Result<Opened, String> {
-    let link = match id {
-        Some(id) => super::by_id(&state, &id)?,
-        None => normalize(preview.ok_or("Choisissez un titre.")?)?,
+    let (link, phone) = match id {
+        Some(id) if id.starts_with("preview-phone-") => {
+            let hub = nearby.phone_hub().ok_or(EXPIRED)?;
+            let page = hub.web_link(&id).map_err(|_| EXPIRED)?;
+            (page, Some(Arc::downgrade(&hub)))
+        }
+        Some(id) => (super::by_id(&state, &id)?, None),
+        None => (normalize(preview.ok_or("Choisissez un titre.")?)?, None),
     };
-    let (session, info) = resolve(&app, &link).await?;
+    let (mut session, info) = resolve(&app, &link).await?;
+    session.phone = phone;
+    session.check_access()?;
     let id = uuid::Uuid::new_v4().to_string();
     let result = Opened {
         id: id.clone(),
@@ -620,10 +648,12 @@ pub async fn online_segment(
         return Err("Segment non reconnu.".into());
     }
     let _slot = session.limit.acquire().await.map_err(|_| EXPIRED)?;
+    session.check_access()?;
     if let Some(pair) = session.companion.as_deref() {
         let bytes = pair
             .serve(&session, &route, range.as_deref(), manifest)
             .await?;
+        session.check_access()?;
         return Ok(ipc::Response::new(bytes));
     }
     let target = segment_url(&session.source.url, &route)?;
@@ -643,6 +673,7 @@ pub async fn online_segment(
             return Err("Manifeste non reconnu.".into());
         }
     }
+    session.check_access()?;
     Ok(ipc::Response::new(bytes))
 }
 
@@ -717,7 +748,7 @@ pub fn serve(
                 .lock()
                 .get(id)
                 .cloned()
-                .filter(|s| s.direct())
+                .filter(|s| s.direct() && s.allowed())
                 .map(Direct::Online)
         };
     let Some(session) = session else {
@@ -816,7 +847,7 @@ pub(crate) fn retained(job: &crate::state::DownloadJob) -> Option<CachedCopy> {
     SESSIONS
         .lock()
         .values()
-        .filter(|s| s.direct() && s.link.url == s.source.url.as_str())
+        .filter(|s| s.phone.is_none() && s.direct() && s.link.url == s.source.url.as_str())
         .filter_map(|s| {
             Some(CachedCopy {
                 session: s.clone(),

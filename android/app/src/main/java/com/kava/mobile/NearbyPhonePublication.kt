@@ -49,7 +49,7 @@ internal class NearbyPhonePublication(
         if (eligible.entries.removeAll { (id, candidate) ->
                 val row = visible[id]
                 val old = candidate.media
-                if (row == null || !row.phoneStreamable || !row.sameFileAs(old)) true
+                if (row == null || !row.samePhoneSourceAs(old)) true
                 else {
                     if (row.customCover != old.customCover || row.thumbnail != old.thumbnail) {
                         candidate.media = row
@@ -95,9 +95,10 @@ internal class NearbyPhonePublication(
         }
     }
 
-    fun offerLibrary(rows: List<Media>) {
+    fun offerLibrary(rows: List<Media>, webStreaming: Boolean = true) {
         if (!selection.wholeLibrary) return
-        val visible = selection.resolve(rows, emptyList(), emptyList()).associateBy { it.id }
+        val pages = current.files.values.asSequence().filter { it.page != null }.associateBy { it.media.id }
+        val visible = selection.resolve(rows, emptyList(), emptyList(), webStreaming, pages).associateBy { it.id }
         synchronized(this) {
             // Prefer the already published files if a library reaches the
             // protocol limit. A newly inserted row cannot evict a player.
@@ -138,7 +139,7 @@ internal class NearbyPhonePublication(
         val batch = synchronized(this) { pending.values.toList().also { pending.clear() } }
         prepare(batch.map { it.media })
         val (kept, added) = batch.partition { candidate ->
-            previous[candidate.media.id]?.let { candidate.media.sameFileAs(it.media) } == true
+            previous[candidate.media.id]?.let { candidate.media.samePhoneSourceAs(it.media) } == true
         }
         var checked = 0
         var page = 64
@@ -170,7 +171,7 @@ internal class NearbyPhonePublication(
     @Synchronized
     private fun admitChecked(verified: List<Pair<Candidate, NearbyPhoneFile>>, complete: Boolean) {
         val ready = verified.mapNotNull { (entry, file) ->
-            file.takeIf { eligible[it.media.id] === entry && it.media.sameFileAs(entry.media) }
+            file.takeIf { eligible[it.media.id] === entry && it.media.samePhoneSourceAs(entry.media) }
         }
         admit(ready, complete && pending.isEmpty())
     }
@@ -221,7 +222,7 @@ internal class NearbyPhonePublication(
     ) {
         retain(snapshot())
         val (retained, additions) = rows.partition { row ->
-            previous[row.id]?.let { row.sameFileAs(it.media) } == true
+            previous[row.id]?.let { row.samePhoneSourceAs(it.media) } == true
         }
         var checked = 0
         suspend fun stage(batch: List<Media>, complete: Boolean) {

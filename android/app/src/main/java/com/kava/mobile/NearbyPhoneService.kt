@@ -18,7 +18,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.update
 
-internal data class NearbyPhoneStatus(val total: Int, val checked: Int = 0, val published: Int = 0)
+internal data class NearbyPhoneStatus(
+    val total: Int, val checked: Int = 0, val published: Int = 0, val webStreaming: Boolean? = null,
+)
 
 // One user-initiated publication, independent of transfers, playback and Cast.
 // A fresh process has no pending session and cannot reactivate a saved selection.
@@ -38,7 +40,7 @@ class NearbyPhoneService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_transfer)
             .setContentTitle("Kava · Streaming vers le PC")
-            .setContentText(if (session.wholeLibrary) "Fichiers actuels et futurs, sauf exclusions."
+            .setContentText(if (session.wholeLibrary) "Titres actuels et futurs, sauf exclusions."
                 else "Seuls les titres choisis sont accessibles.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setOngoing(true)
@@ -73,7 +75,9 @@ class NearbyPhoneService : Service() {
         }
         val task = scope.async {
             session.run(
-                progress = { n, total -> update(app, session) { it.copy(checked = n, total = total) } },
+                progress = { n, total -> update(app, session) {
+                    it.copy(checked = n, total = total, webStreaming = session.webStreaming)
+                } },
                 published = { n -> update(app, session) { it.copy(published = n) } },
             )
         }
@@ -154,7 +158,7 @@ class NearbyPhoneService : Service() {
             current = null
             session.cancel()
             val message = when (error) {
-                null -> "Streaming arrêté. Les fichiers restent sur ce téléphone."
+                null -> "Streaming arrêté. Les titres restent sur ce téléphone."
                 is NearbyProblem -> error.message.orEmpty()
                 is IOException -> "Streaming interrompu. Vérifie la connexion et le partage sur le PC."
                 else -> "Streaming interrompu. Ouvre Kava pour réessayer."

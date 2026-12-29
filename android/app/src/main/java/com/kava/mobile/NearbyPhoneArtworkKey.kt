@@ -12,7 +12,7 @@ internal fun MediaFiles.phoneArtworkKey(peer: String, file: NearbyPhoneFile): St
 internal fun NearbyPhoneFile.coverIdentity(peer: String, image: File?): String {
     val art = image?.let { "${it.name}:${it.length()}:${it.lastModified()}" }.orEmpty()
     return nearbyHash(
-        listOf("art1", peer, media.id, stamp.toString(), media.fileDigest, media.uri,
+        listOf("art1", peer, media.id, page?.edition(media) ?: stamp.toString(), media.fileDigest, media.uri,
             media.kind.name, media.customCover, media.thumbnail, art).joinToString("\u0000")
     )
 }

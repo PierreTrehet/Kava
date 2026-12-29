@@ -936,6 +936,8 @@ pub struct LibraryItem {
     pub id: String,
     #[serde(rename = "savedLink")]
     pub saved_link: bool,
+    #[serde(rename = "streamPage", skip_serializing_if = "std::ops::Not::not")]
+    pub stream_page: bool,
     pub part: Option<u32>,
     pub missing: bool,
     #[serde(rename = "videoId")]
@@ -1075,6 +1077,7 @@ fn allow_library_item_assets(app: &AppHandle, item: &LibraryItem) {
 fn cache_record_to_library_item(record: LibraryCacheRecord) -> LibraryItem {
     LibraryItem {
         saved_link: false,
+        stream_page: false,
         part: None,
         missing: false,
         id: record.id,
@@ -1206,6 +1209,7 @@ fn build_download_library_item(record: LibraryRecord) -> Result<Option<LibraryIt
 
     let item = LibraryItem {
         saved_link: false,
+        stream_page: false,
         part: None,
         missing: false,
         id: record.id,
@@ -1503,6 +1507,7 @@ fn walk_files(
                         cache_hit: true,
                         item: LibraryItem {
                             saved_link: false,
+                            stream_page: false,
                             part: None,
                             missing: false,
                             id: library_id,
@@ -1561,6 +1566,7 @@ fn walk_files(
                 cache_hit: false,
                 item: LibraryItem {
                     saved_link: false,
+                    stream_page: false,
                     part: None,
                     missing: false,
                     id: library_id,
@@ -2272,6 +2278,7 @@ fn scan_directories(
 
         items.push(LibraryItem {
             saved_link: false,
+            stream_page: false,
             part: None,
             missing: false,
             id: record.id.clone(),
@@ -2901,6 +2908,7 @@ mod tests {
     ) -> LibraryItem {
         LibraryItem {
             saved_link: false,
+            stream_page: false,
             part: None,
             missing: false,
             id: "fs-test".into(),

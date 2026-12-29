@@ -11,6 +11,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NearbyCatalogReaderTest {
+    @Test fun webPlaybackDoesNotPersistTheLocatorOrEraseIndependentRights() {
+        val dir = java.nio.file.Files.createTempDirectory(
+            InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "web-library",
+        ).toFile()
+        try {
+            val profile = NearbyProfile(dir, true)
+            val live = "https://example.org/play-only"
+            val offered = "https://example.org/offered"
+            fun item(key: String) = JSONObject().put("id", key.repeat(32)).put("version", "c".repeat(64))
+                .put("kind", "video").put("title", "Lien du PC").put("size", 0L).put("seconds", 32)
+                .put("stream", false).put("streaming", true)
+                .put("webStream", JSONObject().put("url", live))
+            val rows = JSONArray().put(item("a")).put(item("b").put("shared", true).put("link", offered))
+            val listing = JSONObject().put("version", 1).put("updated", 9L)
+                .put("items", rows).put("policy", JSONObject())
+                .put("lists", JSONArray()).put("batches", JSONArray())
+            val result = profile.receiveCatalog(listing.toString().byteInputStream())
+            assertTrue(result.browsable.all { it.webCandidate?.url == live })
+            val cached = profile.readCatalog()
+            assertTrue(cached.items.values.none { it.webCandidate != null })
+            assertEquals(offered, cached.shared.single().candidate?.url)
+            assertTrue(live !in File(dir, "catalog.json").readText())
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun partialRefreshKeepsThePreviousCatalogueAndChecksRowsBeforeCommitting() {
         val dir = java.nio.file.Files.createTempDirectory(
             InstrumentationRegistry.getInstrumentation().targetContext.cacheDir.toPath(), "nearby-catalog",

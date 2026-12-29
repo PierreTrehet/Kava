@@ -12,18 +12,21 @@ private fun File.safeChild(child: String): File? = runCatching {
 // A provider or URL is never opened by a peer. Only pixels already rendered by
 // Android may supply a custom image or a web fallback. Bind them to their source.
 internal fun Media.shownArtworkFile(cache: File): File? {
-    if (!phoneStreamable || !coverId.matches(id)) return null
+    if (!coverId.matches(id) || uri != null && !phoneStreamable) return null
+    val origin = uri ?: phonePage?.edition(this) ?: return null
     val source = customCover.takeIf { it.startsWith("content://") }
         ?: thumbnail.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-        ?: return null
-    val key = nearbyHash("$uri\u0000$size\u0000$fileDigest\u0000$source")
+        ?: if (onlineOnly && customCover.isEmpty() && thumbnail.isEmpty()) "page" else return null
+    val key = nearbyHash("$origin\u0000$size\u0000$fileDigest\u0000$source")
     return cache.safeChild("shown-art/$id/$key.jpg")
 }
 
 internal fun Media.phoneArtworkFile(cache: File, canRead: (String) -> Boolean = { false }): File? {
     if (!phoneStreamable || !coverId.matches(id)) return null
     fun File?.usable() = this?.takeIf { it.isFile && it.length() in 1..MAX_CACHED_COVER }
-    val local = cache.safeChild("covers/$id.jpg").usable()
+    // A page may reuse the Room ID of a removed copy. A cover keyed by
+    // that ID alone could belong to an older file or another linked video.
+    val local = if (availableLocally) cache.safeChild("covers/$id.jpg").usable() else null
     if (customCover.startsWith("content://")) {
         // A saved derivative is not a permanent grant to the chosen document.
         return shownArtworkFile(cache).usable()?.takeIf { canRead(customCover) } ?: local

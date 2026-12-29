@@ -1,6 +1,8 @@
 import type { Bookmark } from '@/store/playbackPositions';
-import type { LibraryEntry } from '@/store/libraryStore';
+import type { LibraryEntry, PhoneWebStream } from '@/store/libraryStore';
 import type { LibraryPlaylistDTO } from '@/pages/Library/ipc';
+import type { AllDetails } from '@/lib/curation';
+import { stablePage } from '../../lib/hybrid.ts';
 
 import type { JournalEntry } from './messages';
 
@@ -90,6 +92,8 @@ export type NetworkAdapter = {
 };
 export type Status = {
   time: number;
+  autoStart: boolean;
+  manualNetwork: boolean;
   live: Live | null;
   interfaces: NetworkAdapter[] | null;
   peers: Peer[];
@@ -98,6 +102,8 @@ export type Status = {
   journal: (JournalEntry & { time: number })[];
 };
 export type Control =
+  | { type: 'resume' }
+  | { type: 'autoStart'; enabled: boolean }
   | { type: 'start' | 'rebind'; address: string }
   | { type: 'stop' | 'invite' | 'cancelInvite' | 'rotate' | 'clearLog' }
   | { type: 'confirm' | 'review'; id: string; accept: boolean }
@@ -142,43 +148,70 @@ export type PhoneCatalog = {
     size: number;
     localId?: string | null;
     artwork?: string | null;
+    webStream?: PhoneWebStream | null;
   }[];
 };
 
 export type LocationFilter = 'all' | 'phone' | 'pc';
 
+// Only the native feed supplies webStream. A page cannot be a byte-range file.
+function phoneItem(item: PhoneCatalog['items'][number]) {
+  if (!item.id.startsWith('preview-phone-')) return false;
+  const page = item.webStream;
+  if (!page) return item.format !== 'link';
+  const { url, part, videoId } = page;
+  return (
+    item.format === 'link' &&
+    item.size === 0 &&
+    item.localId == null &&
+    (item.kind === 'audio' || item.kind === 'video') &&
+    url?.startsWith('https://') &&
+    !!stablePage(url) &&
+    (videoId == null ||
+      (/^[\w.-]{1,120}$/.test(videoId) &&
+        (!videoId.startsWith('kava-html5-') ||
+          /^kava-html5-v1-[a-f0-9]{64}$/.test(videoId)))) &&
+    (part == null ||
+      (!!videoId &&
+        Number.isSafeInteger(part) &&
+        part >= 1 &&
+        part <= 1_000_000))
+  );
+}
+
 export function phoneEntries(phones: PhoneCatalog[]): LibraryEntry[] {
   return phones.flatMap((phone) =>
-    phone.items
-      .filter((item) => item.id.startsWith('preview-phone-'))
-      .map((item): LibraryEntry => ({
-        id: item.id,
-        videoId: item.id,
-        title: item.title,
-        uploader: item.creator,
-        source: 'unknown',
-        sourceLabel: phone.name,
-        kind: item.kind,
-        sizeBytes: item.size,
-        durationSec: item.seconds || undefined,
-        createdAt: '',
-        path: '',
-        preview: true,
-        phoneStream: {
-          peer: phone.peer,
-          format: item.format,
-          localId: item.localId,
-          artwork:
-            item.artwork && /^phone-art-[a-f0-9]{32}$/.test(item.artwork)
-              ? item.artwork
-              : undefined
-        }
-      }))
+    phone.items.filter(phoneItem).map((item): LibraryEntry => ({
+      id: item.id,
+      videoId: item.id,
+      title: item.title,
+      uploader: item.creator,
+      source: 'unknown',
+      sourceLabel: phone.name,
+      kind: item.kind,
+      sizeBytes: item.size,
+      durationSec: item.seconds || undefined,
+      createdAt: '',
+      path: '',
+      preview: true,
+      phoneStream: {
+        peer: phone.peer,
+        format: item.format,
+        localId: item.localId,
+        // Keep the identity separate from saved cards and ordinary previews.
+        // An open is always authorized by the native feed using only item.id.
+        webStream: item.webStream ?? undefined,
+        artwork:
+          item.artwork && /^phone-art-[a-f0-9]{32}$/.test(item.artwork)
+            ? item.artwork
+            : undefined
+      }
+    }))
   );
 }
 
 export const localFile = (entry: LibraryEntry) =>
-  !!entry.path && !entry.missing && !entry.preview;
+  !!entry.path && !entry.missing && !entry.preview && !entry.phoneStream;
 
 // Mirror nearby/protocol.rs media_mime and MAX_BYTES. Availability in the
 // library and compatibility with the phone are separate conditions.
@@ -213,19 +246,36 @@ export function streamableFile(entry: LibraryEntry) {
   );
 }
 
+// A source attached to a local file is never a fallback grant. Rust validates
+// the page, its selector and source visibility when indexing and serving it.
+function streamable(entry: LibraryEntry, details?: AllDetails) {
+  return (
+    streamableFile(entry) ||
+    (entry.streamPage === true &&
+      !!entry.savedLink &&
+      !!entry.webpageUrl &&
+      !entry.path &&
+      !entry.missing &&
+      !entry.preview &&
+      !entry.phoneStream &&
+      !details?.[entry.id]?.hideSource)
+  );
+}
+
 export function streamingSources(
   entries: LibraryEntry[],
-  playlists: LibraryPlaylistDTO[]
+  playlists: LibraryPlaylistDTO[],
+  details?: AllDetails
 ) {
-  const items = entries.filter(streamableFile);
-  const files = new Set(items.map((item) => item.id));
+  const items = entries.filter((item) => streamable(item, details));
+  const ids = new Set(items.map((item) => item.id));
   const lists = playlists
     .map((list) => ({
       ...list,
-      itemIds: list.itemIds.filter((id) => files.has(id))
+      itemIds: list.itemIds.filter((id) => ids.has(id))
     }))
     .filter((list) => list.itemIds.length);
-  return { items, files, lists };
+  return { items, ids, lists };
 }
 
 // Reuse this for the Send shortcut and the explicit removal of stale grants.
@@ -237,13 +287,77 @@ export function availableStreaming(
   if (selection.all) return wholeLibrary(new Set(selection.excludedIds));
   const lists = new Set(source.lists.map((list) => list.id));
   return streamSelection(
-    new Set(selection.ids.filter((id) => source.files.has(id))),
+    new Set(selection.ids.filter((id) => source.ids.has(id))),
     new Set(selection.playlistIds.filter((id) => lists.has(id))),
     new Set(selection.excludedIds)
   );
 }
 
-// Only the native catalogue can assert an identity match. Recheck that the
+// Match links by public page and exact rendition. A page with several
+// players requires an identifier, even if their titles and durations agree.
+function pageIndex(local: LibraryEntry[]) {
+  const pages = new Map<string, Set<string>>();
+  function add(
+    kind: LibraryEntry['kind'],
+    source: PhoneWebStream,
+    fromPC = false
+  ) {
+    const page = stablePage(source.url);
+    if (!page) return false;
+    const url = new URL(page);
+    for (const key of [...url.searchParams.keys()]) {
+      if (/^(si|feature|ref_src|ref_url)$/i.test(key))
+        url.searchParams.delete(key);
+    }
+    // Like hybrid.matchCopy, follow an HTML5 player or a story after it
+    // moves. Android pins a highlight in the fragment, Windows in videoId.
+    const story =
+      /^(www\.)?instagram\.com$/.test(url.hostname) &&
+      url.pathname.startsWith('/stories/');
+    const pinned = story && /^#kava-story=([\w-]{1,11})$/.exec(url.hash)?.[1];
+    if (pinned) url.hash = '';
+    const id = pinned || source.videoId || '';
+    const selector = id.startsWith('kava-html5-v1-')
+      ? 'html5'
+      : story && id
+        ? 'story'
+        : (source.part ?? 0);
+    if (selector && !id) return false;
+    const key = JSON.stringify([kind, url.href, selector]);
+    const players = pages.get(key) ?? new Set<string>();
+    // A bare URL can match one unnumbered player. Do not let that match
+    // erase a conflicting ID on another device.
+    if (
+      !fromPC &&
+      (players.has(id) ||
+        (!selector && players.size === 1 && (!id || players.has(''))))
+    )
+      return false;
+    players.add(id);
+    pages.set(key, players);
+    return true;
+  }
+  for (const item of local) {
+    if (
+      item.webpageUrl &&
+      !item.missing &&
+      !item.preview &&
+      (localFile(item) || item.savedLink)
+    )
+      add(
+        item.kind,
+        {
+          url: item.webpageUrl,
+          part: item.part,
+          videoId: item.videoId === item.id ? undefined : item.videoId
+        },
+        true
+      );
+  }
+  return add;
+}
+
+// Only the native catalogue can assert a file match. Recheck that the
 // indexed PC entry still has a playable file before hiding its phone copy.
 export function locationItems(
   local: LibraryEntry[],
@@ -257,7 +371,12 @@ export function locationItems(
   const copies = new Map(
     local.filter(localFile).map((item) => [item.id, item])
   );
+  let includePage: ReturnType<typeof pageIndex> | undefined;
   const remote = streams.filter((item) => {
+    if (item.phoneStream?.webStream) {
+      includePage ??= pageIndex(local);
+      return includePage(item.kind, item.phoneStream.webStream);
+    }
     const id = item.phoneStream?.localId;
     const copy = id ? copies.get(id) : undefined;
     return (
@@ -332,7 +451,7 @@ export const enoughSpace = ({ peak, free }: Pick<Incoming, 'peak' | 'free'>) =>
   !peak || free === null || peak + 32 * 1024 * 1024 <= free;
 
 // Exclusions apply to every selected playlist. Explicit titles still take
-// precedence, including files added through the shortcut from Send.
+// precedence, including titles added through the shortcut from Send.
 function streamSelection(
   ids: Set<string>,
   playlists: Set<string>,
@@ -362,7 +481,7 @@ export function streamingActive(grant?: StreamingSelection) {
 }
 
 // The whole library follows the index. Never serialize its current contents
-// or discard an exception because the corresponding file is temporarily absent.
+// or discard an exception because the corresponding title is temporarily absent.
 function wholeLibrary(excluded: Set<string>): StreamingSelection {
   const grant: StreamingSelection = { all: true, ids: [], playlistIds: [] };
   if (excluded.size) grant.excludedIds = [...excluded];
@@ -370,7 +489,7 @@ function wholeLibrary(excluded: Set<string>): StreamingSelection {
 }
 
 // Keep the two unsaved choices independent. Even a shortcut containing no
-// compatible files is a manual draft, never consent to share the library.
+// compatible titles is a manual draft, never consent to share the library.
 export function streamingDraft(
   current?: StreamingSelection,
   added?: Selection
@@ -380,7 +499,7 @@ export function streamingDraft(
     all: !added && (!!current?.all || !streamingActive(current)),
     library,
     // A playlist from Send can include an excluded title. Only an explicitly
-    // selected file overrides the saved exception.
+    // selected title overrides the saved exception.
     manual: mergeStreaming(
       current && !current.all ? current : library,
       added ?? { ids: [], playlistIds: [] }
@@ -436,7 +555,7 @@ export function selectionSummary(
   let invalid = 0;
   if (selection.all) {
     for (const item of items) {
-      if (!excluded.has(item.id) && streamableFile(item)) selected.add(item.id);
+      if (!excluded.has(item.id) && streamable(item)) selected.add(item.id);
     }
   } else {
     const groups = new Map(lists.map((list) => [list.id, list]));

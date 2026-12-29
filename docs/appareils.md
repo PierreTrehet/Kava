@@ -15,26 +15,44 @@ Sans caméra, ouvrez **Saisie manuelle sans caméra** sous le QR et **Saisir les
 
 **Gardez le QR et les codes pour vous.** Les deux applications utilisent HTTPS. Android vérifie le certificat du PC à partir du QR ou de l’empreinte saisie, puis mémorise son empreinte complète pour les reconnexions. La clé privée du PC reste protégée par Windows. Les identifiants de liaison mémorisés sur Android sont protégés avec le magasin de clés du téléphone.
 
+## Retrouver le PC à l’ouverture de Kava
+
+Avec au moins un téléphone mémorisé, **Activer le partage à l’ouverture de Kava** est coché par défaut dans **Réglages → Mes appareils → Appareils** sur Windows. Ouvrez Kava sur le PC et sur le téléphone. Android peut se reconnecter avec l’option **Reconnexion automatique**. Les autorisations, les exclusions et les sélections restent les mêmes. Aucun nouveau QR n’est nécessaire.
+
+- Fermer puis rouvrir Kava sur le PC rétablit le partage. Un lancement en arrière-plan par Chrome attend l’ouverture de la fenêtre Kava. Une liaison temporaire seule ne démarre rien.
+- Pour garder la session actuelle et démarrer manuellement la prochaine fois, décochez la case. **Arrêter**, dans Kava ou près de l’horloge Windows, coupe la session et décoche la case. Cochez-la à nouveau pour les ouvertures suivantes.
+- Si le Wi-Fi arrive après Kava, le PC attend le réseau mémorisé. Lors de la première ouverture après la mise à niveau depuis 0.5.3, Kava privilégie un réseau Wi-Fi ou Ethernet identifié par Windows avec une adresse IPv4 privée. Par la suite, un changement de réseau ou une interface virtuelle demande un choix manuel. Utilisez **Activer le partage local** sur le réseau voulu.
+
 ## Lire en streaming sur l’autre appareil
 
-Installez Kava 0.5.3 sur les deux appareils. Gardez le partage du PC actif et les deux appareils sur le même réseau privé. Une association mémorisée reste valable après la mise à jour.
+Installez Kava 0.5.4 sur les deux appareils. Gardez le partage du PC actif et les deux appareils sur le même réseau privé. Une association mémorisée reste valable après la mise à jour.
 
-Le mode **Toute la bibliothèque** est proposé par défaut pour un nouveau partage. Après votre accord, les fichiers audio et vidéo locaux compatibles sont accessibles en lecture, y compris ceux ajoutés par la suite. Décochez les titres à exclure. Les liens seuls, les transferts inachevés et les titres distants restent en dehors du partage automatique. L’association seule ne lance aucun partage.
+Le mode **Toute la bibliothèque** est proposé par défaut pour un nouveau partage. Une fois autorisé, il inclut les fichiers audio et vidéo locaux et les liens publics compatibles, y compris les ajouts futurs. Décochez les titres à exclure. Les transferts inachevés, les fichiers inaccessibles et les titres de l’autre appareil restent hors du partage. L’association seule ne rend aucun titre accessible.
 
-Si vous aviez déjà sélectionné des titres dans la version 0.5.2, Kava conserve ce choix pour chaque appareil. Pour inclure automatiquement les ajouts, passez une fois à **Toute la bibliothèque** sur chaque appareil qui fournit des fichiers et confirmez la modification. Vous pouvez toujours revenir à **Ma sélection** pour choisir des titres ou des playlists.
+Kava conserve le mode et les exclusions de chaque appareil lors de la mise à jour. Avec **Ma sélection**, cochez les titres ou playlists à partager. Pour inclure tous les ajouts futurs, passez à **Toute la bibliothèque** et confirmez la modification.
 
-| Emplacement du fichier | Sur l’appareil qui partage | Sur l’appareil qui lit |
+| Origine du titre | Sur l’appareil qui partage | Sur l’appareil qui lit |
 | --- | --- | --- |
 | PC | Dans **Mes appareils → Streaming**, choisissez le téléphone, puis **Toute la bibliothèque** et **Autoriser le streaming** ou **Mettre à jour le streaming**. Depuis **Envoyer**, **Lire sans copier** reprend votre sélection. | Sur Android, ouvrez **Bibliothèque → PC uniquement** et touchez le titre. |
 | Téléphone | Dans **Réglages → Mon PC → Streaming**, choisissez **Toute la bibliothèque** et touchez **Partager** ou **Appliquer**. **Enregistrer** seul mémorise un choix sans le diffuser. | Sur Windows, ouvrez **Bibliothèque → Téléphone uniquement** et cliquez sur **Lire**. |
 
-**Tout** réunit les médias habituels et les fichiers disponibles à distance. **Sur ce téléphone** ou **Sur ce PC** limite la liste aux fichiers de l’appareil. Kava privilégie la copie locale vérifiée, y compris après un envoi ponctuel. Une référence de copie ne rouvre aucun droit d’accès. Un nom identique ne suffit pas à masquer un autre fichier. Les filtres d’emplacement disparaissent lorsque Kava perd la liaison. Les filtres audio et vidéo et la recherche restent utilisables.
+**Tout** réunit les médias habituels et les titres disponibles à distance. **Sur ce téléphone** ou **Sur ce PC** limite la liste aux fichiers de l’appareil. Kava privilégie la copie locale vérifiée, y compris après un envoi ponctuel. Une référence de copie ne rouvre aucun droit d’accès. Un nom identique ne suffit pas à masquer un autre fichier. Les filtres d’emplacement disparaissent lorsque Kava perd la liaison. Les filtres audio et vidéo et la recherche restent utilisables.
 
 La sélection seule ne lance aucune lecture. Le lecteur peut demander des portions du fichier pour commencer, avancer ou revenir en arrière. Il n’ajoute ni fichier ni transfert à la bibliothèque de destination. La lecture dépend des formats pris en charge par cet appareil.
 
+### Lire un lien enregistré sur l’autre appareil
+
+1. Sur le PC, enregistrez une vidéo ou un morceau avec **Ajouter à la bibliothèque**, depuis Kava ou son extension Chrome. Avec **Toute la bibliothèque** actif pour ce téléphone, les liens compatibles déjà enregistrés et les nouveaux ajouts sont inclus.
+2. Dans la **Bibliothèque** Android, choisissez **PC uniquement** ou **Tout**. Touchez le titre pour le lire. Si la même page et le même lecteur sont déjà enregistrés sur le téléphone, retrouvez le titre dans **Tout**.
+3. Pour faire l’inverse, partagez les liens du téléphone dans **Streaming** et ouvrez **Téléphone uniquement** sur le PC.
+
+Le Wi-Fi relie les deux appareils. Pour un lien, l’appareil qui lit ouvre la source sur Internet avec ses propres accès. Kava conserve le choix du lecteur sur les pages à plusieurs vidéos. Les adresses privées et les flux temporaires sont exclus. La lecture dépend de la disponibilité de la page et des formats proposés par le site. Avec une ancienne version de Kava sur l’un des appareils, le streaming reste limité aux fichiers.
+
+Une fiche partagée disparaît si vous interrompez la liaison ou retirez l’accès. Pour retrouver une page sur Android quand le PC est éteint, [envoyez le lien](#envoyer-une-sélection) et acceptez-le sur le téléphone. Lire cette page demandera toujours Internet.
+
 ### Pochettes et miniatures
 
-Les images se chargent à l’affichage. Le téléphone peut fournir la pochette visible dans Kava même si elle n’est pas intégrée au MP3. La demande du PC ne déclenche aucune recherche sur Internet. Si la pochette apparaît ou change pendant le partage, Kava actualise l’image sans relancer le morceau. Sans image exploitable, le visuel par défaut reste visible.
+Les images se chargent à l’affichage. Le téléphone peut fournir la pochette visible dans Kava même si elle n’est pas intégrée au MP3. Pour un fichier du téléphone, la demande du PC ne déclenche aucune recherche sur Internet. Pour un lien enregistré sur Windows, le PC peut récupérer la miniature publique à la première demande. Si la pochette apparaît ou change pendant le partage, Kava actualise l’image sans relancer le morceau. Sans image exploitable, le visuel par défaut reste visible.
 
 Les appareils mémorisés conservent un cache privé d’images. Après une déconnexion, Kava attend la confirmation des droits et de la version de l’image avant de la réutiliser. Il ne garde pas de copie du morceau ou de la vidéo pour cela. Une association temporaire ne crée pas de cache persistant de miniatures distantes. Oublier un appareil efface localement ses miniatures distantes.
 
@@ -42,9 +60,9 @@ Le cache Windows conserve au plus 2 048 images et 64 Mio de données d’image. 
 
 ### Modifier ou arrêter le streaming
 
-Vous pouvez décocher un titre inclus par une playlist sans retirer le reste de cette playlist. Le libellé **Exclu du streaming** permet de le retrouver et de le réactiver. Les titres accessibles par plusieurs playlists ne sont comptés qu’une fois. Le partage porte sur les fichiers audio ou vidéo compatibles de 128 Gio maximum. Le catalogue d’un appareil accepte jusqu’à 12 000 titres distincts, envois en attente compris.
+Vous pouvez décocher un titre inclus par une playlist sans retirer le reste de cette playlist. Le libellé **Exclu du streaming** permet de le retrouver et de le réactiver. Les titres accessibles par plusieurs playlists ne sont comptés qu’une fois. Pour les fichiers audio et vidéo, la taille maximale est de 128 Gio par fichier. Le catalogue d’un appareil accepte jusqu’à 12 000 titres distincts, envois en attente compris.
 
-- **Windows** garde la sélection de chaque téléphone. Utilisez **Mettre à jour le streaming** après modification, ou **Arrêter le streaming** pour retirer cet accès. Une playlist sélectionnée suit les ajouts et retraits de fichiers.
+- **Windows** garde la sélection de chaque téléphone. Utilisez **Mettre à jour le streaming** après modification, ou **Arrêter le streaming** pour retirer cet accès. Une playlist sélectionnée suit les ajouts et retraits de titres.
 - **Android** garde le choix dans le profil du PC. Le partage actif continue en arrière-plan, même si la bibliothèque automatique est encore vide. Utilisez **Appliquer** pour valider vos changements, **Actualiser** en mode manuel pour relire le contenu des playlists ou **Arrêter** dans l’écran ou la notification. Après un arrêt ou une interruption de la liaison, touchez **Partager** pour relancer le partage du téléphone.
 - Retirer un titre interrompt son accès à distance. Les autorisations données séparément dans **Accès** et les envois déjà proposés restent indépendants. Le streaming seul n’accorde ni copie dans Kava, ni synchronisation, ni diffusion directe du PC vers une TV. Pour garder un fichier hors connexion, utilisez **Envoyer** ou accordez séparément les droits voulus.
 
@@ -124,7 +142,7 @@ La liaison ne synchronise ni les notes personnelles ni les transcriptions et sou
 
 Choisissez **Ajouter à ma liste mobile** dans le [panneau Chrome](chrome.md). Attendez la prise en charge par Kava Windows avant de fermer Chrome. Si nécessaire, choisissez le téléphone dans **Mes appareils → Échanges** sur le PC. Un appareil hors ligne laisse le lot **En attente**. Une fois reconnecté, le téléphone voit la proposition dans **Réception** et choisit les liens, les copies terminées disponibles ou les deux. La réception est confirmée par le téléphone. Vous pouvez révoquer une proposition encore active dans le panneau ou la retirer dans Kava Windows.
 
-Sur Android, ouvrez les options d’un titre ou cochez plusieurs lignes. Les numéros distinguent les titres identiques. **Recevoir 1 sur 2** confirme ce seul titre et clôt la proposition. Pour le second, préparez un nouvel envoi. Chrome et la vue **Échanges** affichent la quantité confirmée sur le total proposé. Après fermeture complète de Chrome, retrouvez le suivi dans **Échanges**. Si vous redémarrez Windows, réactivez le partage local.
+Sur Android, ouvrez les options d’un titre ou cochez plusieurs lignes. Les numéros distinguent les titres identiques. **Recevoir 1 sur 2** confirme ce seul titre et clôt la proposition. Pour le second, préparez un nouvel envoi. Chrome et la vue **Échanges** affichent la quantité confirmée sur le total proposé. Après fermeture complète de Chrome, retrouvez le suivi dans **Échanges**. Après un redémarrage de Windows, ouvrez Kava pour [rétablir le partage](#retrouver-le-pc-à-louverture-de-kava).
 
 Kava retire une sélection en attente si l’une de ses pages est remplacée, masquée ou supprimée avant la réception. Vérifiez la source et préparez une nouvelle sélection depuis le panneau Chrome.
 
@@ -132,7 +150,7 @@ Kava retire une sélection en attente si l’une de ses pages est remplacée, ma
 
 | Situation | Action |
 | --- | --- |
-| Le PC a redémarré | Ouvrez Kava Windows, puis **Mes appareils → Activer le partage local**. Pour une liaison mémorisée, utilisez **Se reconnecter** sur Android ou activez **Reconnexion automatique** pendant que l’application est ouverte. |
+| Le PC a redémarré | Ouvrez Kava sur les deux appareils. Si le partage reste inactif, vérifiez **Activer le partage à l’ouverture de Kava** sur Windows et **Reconnexion automatique** sur Android. Pour démarrer immédiatement, utilisez **Activer le partage local** sur le PC puis **Reconnecter le PC** sur Android. |
 | L’adresse du PC a changé | Sur Windows, actualisez les adresses, sélectionnez celle du réseau commun et confirmez **Déplacer le partage**. Sur Android, reconnectez-vous. La découverte locale peut retrouver le PC. À défaut, ouvrez **Liaison → L’adresse du PC a changé** et recopiez l’adresse et le port actuels. La même identité du PC reste exigée. |
 | Le QR a été créé sur une interface virtuelle (WSL, Hyper-V ou VPN) | Dans **Mes appareils**, choisissez **Changer d’adresse réseau** si nécessaire, puis **Actualiser les adresses**. Sélectionnez le Wi-Fi ou l’Ethernet commun et confirmez **Déplacer le partage**. Utilisez **Afficher le QR** et scannez la nouvelle invitation dans Kava. Le déplacement invalide l’ancien QR. |
 | Le téléphone ne trouve pas le PC | Vérifiez le Wi-Fi privé, l’adresse IPv4 choisie et le port affiché. Les réseaux invités, un VPN ou l’isolation des appareils peuvent bloquer la liaison. Vérifiez les autorisations de Kava sur le réseau privé dans le pare-feu Windows. Évitez d’ouvrir un port vers Internet. Vérifiez aussi les préférences de réseau non facturé sur Android. |
@@ -160,7 +178,7 @@ Pour rejouer le test sur le même émulateur de laboratoire, ajoutez `-ResetOwnT
 
 ### Essai du streaming et des miniatures
 
-Préparez les APK de débogage et d’instrumentation, puis la version de débogage Windows avec `npm.cmd run build` et `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Sur un émulateur jetable nommé `KavaNearbyQA52`, le premier test lit les titres du PC dans Media3. Le second lit ceux du téléphone dans WebView2. Tous les médias sont synthétiques. Le deuxième test réinitialise le profil de débogage marqué par le premier.
+Préparez les APK de débogage et d’instrumentation, puis la version de débogage Windows avec `npm.cmd run build` et `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Sur un émulateur jetable nommé `KavaNearbyQA52`, le premier test lit les titres du PC dans Media3. Le second lit ceux du téléphone dans WebView2. Par défaut, les médias sont synthétiques et les pages sont vérifiées sans les ouvrir sur Internet. Le deuxième test réinitialise le profil de débogage marqué par le premier.
 
 ```powershell
 $env:ANDROID_SERIAL = 'emulator-5654'
@@ -168,7 +186,7 @@ pwsh -File .\scripts\nearby-interop.ps1 -Serial $env:ANDROID_SERIAL -AvdName Kav
 node scripts/phone-streaming-native.mjs --reset-lab
 ```
 
-Contrôlez les miniatures, la recherche dans le temps, la réduction du lecteur, la modification de la sélection, l’arrêt et l’absence de copie. Le test Android vérifie la réutilisation des fichiers de cache au retour du PC, le refus hors ligne et le nettoyage. Le test WebView2 remplace la pochette d’un MP3 pendant la lecture, ajoute un album et vérifie les onze images avant et après un arrêt du partage. Le script de test du lecteur Windows refuse les appareils physiques. Sans installation préalable sur ce profil, on peut l’exécuter seul sans `--reset-lab`.
+Contrôlez les miniatures, la recherche dans le temps, la réduction du lecteur, la modification de la sélection, l’arrêt et l’absence de copie. Le test Android vérifie la réutilisation des fichiers de cache au retour du PC, le refus hors ligne et le nettoyage. Le test WebView2 remplace la pochette d’un MP3 pendant la lecture, ajoute un album et vérifie les onze images avant et après un arrêt du partage. Il ajoute et retire aussi un lien pendant la connexion dans chaque sens. Avec `--https`, le test lit une vidéo de démonstration de MDN dans les deux lecteurs. Le script de test du lecteur Windows refuse les appareils physiques. Sans installation préalable sur ce profil, on peut l’exécuter seul sans `--reset-lab`.
 
 ### Essai du scanner sans appareil physique
 
@@ -183,3 +201,5 @@ Le script lance un moteur Windows sur la boucle locale, montre son invitation à
 Pour contrôler aussi la fenêtre Windows, exécutez `npm.cmd run build` puis `cargo build --locked --manifest-path src-tauri/Cargo.toml`. Avec Playwright et les outils Windows de Kava installés, relancez la commande du scanner avec `-Desktop`. Le profil temporaire de WebView2 affiche le QR. Le test confirme les codes dans les deux applications, choisit une vidéo de synthèse sur deux, la reçoit dans `Movies/Kava` et compare son empreinte avant de vérifier le reçu et d’arrêter le partage. Le mode de débogage utilisé par cet essai reste limité à la boucle locale.
 
 L’option `-Streaming` reprend le parcours `-Desktop` avec l’APK signé et ajoute la lecture dans les deux sens. Le téléphone lit la deuxième vidéo à distance sans la copier. Il autorise ensuite la lecture de la première depuis le PC. Le test vérifie que le PC reconnaît sa propre copie après l’envoi. Il déplace ensuite l’original de test hors de son dossier pour vérifier la miniature, la lecture depuis le téléphone et le retrait de l’accès. Seul le profil de test est modifié.
+
+Pour tester la mise à niveau d’une liaison existante, placez aussi l’ancien APK universel signé dans `output/android/`. L’option `-UpgradeWebStreaming -MobileVersion 0.5.3` ajoute un lien après l’autorisation de streaming, met à jour l’APK de l’émulateur et reconnecte le PC sans nouveau QR. Le parcours ferme et rouvre aussi Kava Windows avant de lancer le nouvel APK. Il lit la vidéo de démonstration de MDN sur Internet et vérifie le retrait de la fiche.

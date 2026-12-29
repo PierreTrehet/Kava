@@ -111,7 +111,8 @@ import {NearbyHost} from '/src/components/nearby/NearbyHost.tsx';
 import {openNearby} from '/src/components/nearby/open.ts';
 import {PlaybackBar} from '/src/components/player/PlaybackBar.tsx';
 import VideoPlayer from '/src/components/player/VideoPlayer.tsx';
-import {useLibraryStore} from '/src/store/libraryStore.ts';
+import {mapLibraryItemDtoToEntry,useLibraryStore} from '/src/store/libraryStore.ts';
+import {useOrganizer} from '/src/store/organizerStore.ts';
 import {useLibraryNavigation} from '/src/store/libraryNavigation.ts';
 import {usePlaylistStore} from '/src/store/playlistStore.ts';
 import {usePlayerStore} from '/src/store/playerStore.ts';
@@ -124,7 +125,9 @@ window.player=usePlayerStore;
 window.tryCopy = ()=>keepOffline(usePhoneStreams.getState().items[0]).then(()=>false,()=>true);
 window.videoStore=useVideoStore;
 window.library=useLibraryStore;
-useLibraryStore.getState().applySnapshot(window.local);
+window.organizer=useOrganizer;
+window.reindex=items=>useLibraryStore.getState().applySnapshot(items.map(mapLibraryItemDtoToEntry));
+window.reindex(window.local);
 await usePlaylistStore.getState().hydrate();
 trackListening();
 const noop=()=>{};
@@ -274,7 +277,10 @@ try {
         title: 'Page web',
         id: 'web',
         path: '',
+        videoId: 'clip',
+        sizeBytes: undefined,
         savedLink: true,
+        streamPage: true,
         webpageUrl: 'https://example.org/'
       }
     ];
@@ -328,6 +334,8 @@ try {
     };
     window.state = {
       time: Date.now(),
+      autoStart: true,
+      manualNetwork: false,
       live: {
         lastSeen: { p: Date.now() },
         address: '192.168.1.6',
@@ -344,6 +352,7 @@ try {
     };
     window.actions = [];
     window.opened = [];
+    window.webOpened = [];
     window.closedStreams = [];
     window.polls = 0;
     window.unexpected = [];
@@ -367,7 +376,12 @@ try {
           window.actions.push(args.action);
           if (args.action.type === 'streaming')
             peer.streaming = args.action.selection;
-          if (args.action.type === 'stop') window.state.live = null;
+          if (args.action.type === 'stop') {
+            window.state.live = null;
+            window.state.autoStart = false;
+          }
+          if (args.action.type === 'autoStart')
+            window.state.autoStart = args.action.enabled;
           return structuredClone(window.state);
         }
         if (cmd === 'nearby_phone_catalog') {
@@ -378,14 +392,23 @@ try {
               args.since === window.rev ? null : structuredClone(window.phones)
           };
         }
-        if (cmd === 'nearby_phone_open') {
+        if (cmd === 'online_open' || cmd === 'nearby_phone_open') {
           const track = window.phones
             .flatMap((p) => p.items)
             .find((i) => i.id === args.id);
           if (!track) throw new Error('Phone stopped');
-          const id = 'session-' + window.opened.length;
+          if ((cmd === 'online_open') !== !!track.webStream) {
+            window.unexpected.push(cmd);
+            throw new Error('Wrong playback route');
+          }
+          const id = track.webStream
+            ? 'page-' + window.webOpened.length
+            : 'session-' + window.opened.length;
+          if (track.webStream) {
+            window.webOpened.push(structuredClone(args));
+            if (window.pendingPage) await window.pendingPage.promise;
+          } else window.opened.push(args.id);
           sessions.set(id, track.kind);
-          window.opened.push(args.id);
           return {
             id,
             kind: 'direct',
@@ -451,7 +474,10 @@ try {
   await button('Lire sans copier').click();
   assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
   assert.ok(await page.locator('.nearby-row[title="Matin"] input').isChecked());
-  assert.equal(await page.locator('.nearby-row[title="Page web"]').count(), 0);
+  const webRow = page.locator('.nearby-row[title="Page web"]');
+  const webChoice = webRow.locator('input');
+  assert.match(await webRow.innerText(), /Lien enregistré/);
+  assert.equal(await webChoice.isChecked(), false);
   await button('Playlists').click();
   const listChoice = page.locator('.nearby-row[title="Sélection"] input');
   const inherited = page.locator('.nearby-row[title="Studio"]');
@@ -465,8 +491,12 @@ try {
   await listChoice.check();
   assert.match(
     await chosenTitles.innerText(),
-    /Titres\s*·\s*2/,
-    'both direct and playlist files must be counted'
+    /Titres\s*·\s*3/,
+    'the direct track and both playlist entries must be counted'
+  );
+  assert.match(
+    await page.locator('.nearby-totals').innerText(),
+    /Fichiers \(2\) · Liens \(1\)/
   );
   assert.match(
     await page.locator('.nearby-options').innerText(),
@@ -490,7 +520,7 @@ try {
   await nav.locator('button').first().click();
   assert.match(
     await page.locator('.nearby-devices article').innerText(),
-    /Streaming · Ma sélection · 1 playlist · 2 titres/
+    /Streaming · Ma sélection · 1 playlist · 3 titres/
   );
   await button('Streaming', page.locator('.nearby-devices')).click();
   await page.locator('.nearby-picker').waitFor();
@@ -499,6 +529,10 @@ try {
   assert.match(await inherited.innerText(), /Inclus par playlist/);
   await inherited.locator('input').uncheck();
   assert.match(await inherited.innerText(), /Exclu du streaming/);
+  assert.equal(await summaryCount.innerText(), '2 titres');
+  assert.match(await webRow.innerText(), /Inclus par playlist/);
+  await webChoice.uncheck();
+  assert.match(await webRow.innerText(), /Exclu du streaming/);
   assert.equal(await summaryCount.innerText(), '1 titre');
   assert.match(await chosenTitles.innerText(), /Titres\s*·\s*1/);
   await button('Sélection', page.locator('.nearby-picker')).click();
@@ -512,7 +546,11 @@ try {
   assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), {
     type: 'streaming',
     peer: 'p',
-    selection: { ids: ['local'], playlistIds: ['list'], excludedIds: ['other'] }
+    selection: {
+      ids: ['local'],
+      playlistIds: ['list'],
+      excludedIds: ['other', 'web']
+    }
   });
   await page.keyboard.press('Escape');
   await nav.waitFor({ state: 'hidden' });
@@ -520,6 +558,7 @@ try {
   await button('Streaming', nav).click();
   await inherited.waitFor();
   assert.equal(await inherited.locator('input').isChecked(), false);
+  assert.equal(await webChoice.isChecked(), false);
   await shot('streaming-exclusion');
   const directTitle = page.locator('.nearby-row[title="Matin"] input');
   await directTitle.uncheck();
@@ -560,6 +599,7 @@ try {
     await inherited.locator('input').isChecked(),
     'removing the last selected playlist clears exclusions'
   );
+  assert.ok(await webChoice.isChecked());
   await page.locator('.nearby-row[title="Matin"] input').uncheck();
   await button('Mettre à jour le streaming').click();
   await page.waitForFunction(() => window.actions.length === 3);
@@ -584,9 +624,26 @@ try {
   await button('Streaming', page.locator('.nearby-devices')).click();
   await wholeLibrary.waitFor();
   assert.equal(await wholeLibrary.getAttribute('aria-pressed'), 'true');
-  assert.equal(await summaryCount.innerText(), '2 titres');
+  assert.equal(await summaryCount.innerText(), '3 titres');
+  await waitCount('.nearby-row', 3);
+  assert.equal(await page.locator('.nearby-row input:checked').count(), 3);
+  await page.evaluate(() =>
+    window.organizer.setState({ details: { web: { hideSource: true } } })
+  );
   await waitCount('.nearby-row', 2);
-  assert.equal(await page.locator('.nearby-row input:checked').count(), 2);
+  assert.equal(await webRow.count(), 0);
+  await page.evaluate(() => {
+    window.reindex(
+      window.local.map((item) =>
+        item.id === 'web' ? { ...item, streamPage: false } : item
+      )
+    );
+    window.organizer.setState({ details: {} });
+  });
+  await waitCount('.nearby-row', 2);
+  assert.equal(await webRow.count(), 0);
+  await page.evaluate(() => window.reindex(window.local));
+  assert.ok(await webChoice.isChecked());
   assert.equal(await button('Playlists').count(), 0);
   assert.doesNotMatch(await inherited.innerText(), /playlist/);
   assert.match(
@@ -594,7 +651,9 @@ try {
     /automatiquement/
   );
   await inherited.locator('input').uncheck();
+  await webChoice.uncheck();
   assert.equal(await summaryCount.innerText(), '1 titre');
+  await webChoice.check();
   assert.match(await inherited.innerText(), /Exclu du streaming/);
   await manualChoice.focus();
   await manualChoice.press('Space');
@@ -631,9 +690,9 @@ try {
   await shot('streaming-whole');
   await page.evaluate(() => {
     const added = {
-      ...window.local[0],
+      ...window.local[2],
       id: 'today',
-      path: 'today.wav',
+      webpageUrl: 'https://example.org/new',
       title: 'Nouveau'
     };
     window.library.getState().applySnapshot([window.local[0], added]);
@@ -658,7 +717,7 @@ try {
   await nav.locator('button').first().click();
   assert.match(
     await page.locator('.nearby-devices article').innerText(),
-    /Streaming · Toute la bibliothèque · 1 titre/
+    /Streaming · Toute la bibliothèque · 2 titres/
   );
   await button('Streaming', nav).click();
   assert.equal(await wholeLibrary.getAttribute('aria-pressed'), 'true');
@@ -703,10 +762,25 @@ try {
     assert.equal(await summaryCount.innerText(), '1 titre');
   }
   await button('Envoyer', nav).click();
-  await page.locator('.nearby-row[title="Page web"] input').check();
+  await webChoice.check();
+  assert.ok(
+    await button('Envoyer au téléphone').isDisabled(),
+    'sending a public link still needs explicit permission'
+  );
   await button('Streaming', nav).click();
   assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
-  assert.ok(await button('Autoriser le streaming').isDisabled());
+  assert.ok(await button('Autoriser le streaming').isEnabled());
+  assert.equal(await summaryCount.innerText(), '1 titre');
+  assert.ok(await webChoice.isChecked());
+  await button('Autoriser le streaming').click();
+  await button('Arrêter le streaming').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.actions.at(-1)), {
+    type: 'streaming',
+    peer: 'p',
+    selection: { ids: ['web'], playlistIds: [] }
+  });
+  await button('Arrêter le streaming').click();
+  await button('Autoriser le streaming').waitFor();
   assert.equal(await button('Retirer les éléments indisponibles').count(), 0);
   await page.keyboard.press('Escape');
   await nav.waitFor({ state: 'hidden' });
@@ -749,8 +823,8 @@ try {
     window.library.getState().applySnapshot(window.local)
   );
   await button('Streaming', nav).click();
-  await waitCount('.nearby-row', 2);
-  assert.equal(await page.locator('.nearby-row input:checked').count(), 2);
+  await waitCount('.nearby-row', 3);
+  assert.equal(await page.locator('.nearby-row input:checked').count(), 3);
   await button('Arrêter le streaming').click();
   await button('Autoriser le streaming').waitFor();
   assert.deepEqual(await page.evaluate(() => window.state.peers[0].streaming), {
@@ -1033,18 +1107,28 @@ try {
     'a manually changed queue must keep its order'
   );
   await waitPlaying('audio');
-  const position = await page.evaluate(
-    () => document.querySelector('audio').currentTime
-  );
-  await page.evaluate(() => window.publish([]));
+  const position = await page.evaluate(() => {
+    const audio = document.querySelector('audio');
+    window.interruptions = [];
+    for (const event of ['pause', 'emptied'])
+      audio.addEventListener(event, () => window.interruptions.push(event), {
+        once: true
+      });
+    window.publish([]);
+    return audio.currentTime;
+  });
   await locations.waitFor({ state: 'hidden' });
+  // A poll can remove the phone within the same audio clock tick.
+  await page.waitForFunction(
+    (before) => document.querySelector('audio').currentTime > before,
+    position
+  );
+  assert.deepEqual(await page.evaluate(() => window.interruptions), []);
   assert.ok(
     await page.evaluate(
-      (previous) =>
+      () =>
         window.player.getState().currentId === 'local' &&
-        document.querySelector('audio').currentTime > previous &&
-        !document.querySelector('audio').paused,
-      position
+        !document.querySelector('audio').paused
     ),
     'a disconnected phone must not pause local audio'
   );
@@ -1175,6 +1259,133 @@ try {
     1,
     'revoked image capability must not be retried'
   );
+  // The phone shares link identities, never a resolved media URL. The actual
+  // PC reader must wait for Play and open the scoped ID on the online route.
+  const webAudio = page.locator('[data-media-id="preview-phone-web-a"]');
+  const webVideo = page.locator('[data-media-id="preview-phone-web-b"]');
+  await page.evaluate(() => {
+    const first = {
+      ...window.phone.items[0],
+      id: 'preview-phone-web-a',
+      title: 'Émission',
+      format: 'link',
+      size: 0,
+      artwork: 'phone-art-' + '8'.repeat(32),
+      webStream: {
+        url: 'https://reader.example/program',
+        part: 2,
+        videoId: 'segment'
+      }
+    };
+    window.webFeed = {
+      ...window.phone,
+      items: [
+        first,
+        {
+          ...first,
+          id: 'preview-phone-web-b',
+          title: 'Reportage',
+          kind: 'video',
+          artwork: 'phone-art-' + '6'.repeat(32)
+        },
+        {
+          ...first,
+          id: 'preview-phone-duplicate',
+          title: 'Doublon',
+          artwork: 'phone-art-' + '5'.repeat(32),
+          webStream: { url: window.local[2].webpageUrl }
+        }
+      ]
+    };
+    window.publish([window.webFeed]);
+  });
+  await webAudio.locator('img[alt="Émission"]').waitFor();
+  await webVideo.waitFor();
+  assert.equal(await remote.count(), 2, 'a link already on the PC is hidden');
+  assert.equal(requestsFor('5'), 0);
+  assert.match(
+    await webAudio.locator('.media-by').innerText(),
+    /En ligne · Atelier/
+  );
+  assert.doesNotMatch(
+    await page.locator('main').innerText(),
+    /reader\.example/
+  );
+  await shot('phone-pages');
+  await layouts.first().click();
+  assert.equal(await webAudio.locator('.media-format').innerText(), 'En ligne');
+  await openFilters();
+  assert.equal(
+    await drawerFormats.locator('option[value="en ligne"]').innerText(),
+    'En ligne'
+  );
+  await closeFilters();
+  await webAudio.locator('h3').click();
+  assert.ok(await page.evaluate(() => window.tryCopy()));
+  assert.deepEqual(await page.evaluate(() => window.webOpened), []);
+  await shot('phone-pages-list');
+  await playRow('preview-phone-web-a');
+  assert.deepEqual(await page.evaluate(() => window.webOpened), [
+    { id: 'preview-phone-web-a' }
+  ]);
+  assert.equal(await button('Conserver hors connexion').count(), 0);
+  assert.equal(await page.locator('.desktop-cast').count(), 0);
+  await page.evaluate(() => {
+    window.webFeed.items[0].artwork = 'phone-art-' + '7'.repeat(32);
+    window.publish([window.webFeed]);
+  });
+  await webAudio.locator('img[src*="phone-art-7777"]').waitFor();
+  assert.equal(
+    await page.evaluate(() => window.webOpened.length),
+    1,
+    'a new cover must not reopen the link'
+  );
+  await button('Lire', webVideo).click();
+  await waitPlaying('video');
+  assert.deepEqual(await page.evaluate(() => window.webOpened), [
+    { id: 'preview-phone-web-a' },
+    { id: 'preview-phone-web-b' }
+  ]);
+  await page.waitForFunction(() => window.closedStreams.includes('page-0'));
+  await page.locator('.video-header button').first().click();
+  await page.waitForFunction(() => window.videoStore.getState().mode === 'bar');
+  await page.evaluate(() =>
+    window.publish([
+      { ...window.webFeed, items: window.webFeed.items.slice(0, 1) }
+    ])
+  );
+  await waitCount('video', 0);
+  await page.waitForFunction(() => window.closedStreams.includes('page-1'));
+  assert.equal(
+    await page.evaluate(() => window.player.getState().currentId),
+    null
+  );
+  assert.ok(!(await queue()).includes('preview-phone-web-b'));
+  // A late resolution after withdrawal must close without starting playback.
+  await page.evaluate(() => {
+    window.pendingPage = Promise.withResolvers();
+  });
+  await button('Lire', webAudio).click();
+  await page.waitForFunction(() => window.webOpened.length === 3);
+  await page.evaluate(() => window.publish([window.phone]));
+  await webAudio.waitFor({ state: 'detached' });
+  await page.evaluate(() => window.pendingPage.resolve());
+  await page.waitForFunction(() => window.closedStreams.includes('page-2'));
+  assert.equal(
+    await page.evaluate(() => window.player.getState().currentId),
+    null
+  );
+  assert.ok(await page.evaluate(() => document.querySelector('audio').paused));
+  assert.doesNotMatch(
+    await page.evaluate(() => JSON.stringify(localStorage)),
+    /reader\.example|preview-phone-|phone-art-/
+  );
+  assert.equal(
+    await page.evaluate(() => window.library.getState().items.length),
+    3
+  );
+  await layouts.last().click();
+  await page.locator(goodCover).waitFor();
   for (const language of SUPPORTED_LANGUAGE_CODES) {
     await page.evaluate((code) => window.lang(code), language);
     await page.evaluate(() => window.openNearby());
@@ -1188,6 +1399,27 @@ try {
     ]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => document.fonts.ready);
+      await nav.locator('button').first().click();
+      const option = page.locator('.nearby-devices .nearby-switch');
+      await option.waitFor();
+      assert.ok(await option.locator('input').isChecked());
+      const overflow = await option.evaluate((el) =>
+        [
+          el,
+          el.querySelector('span'),
+          el.querySelector('strong'),
+          el.querySelector('small')
+        ].some(
+          (line) =>
+            line.scrollWidth > line.clientWidth + 2 ||
+            /\blink\.[a-z]/.test(line.innerText)
+        )
+      );
+      assert.ok(!overflow, language + ' / startup / ' + width);
+      if (['fr', 'de', 'ar'].includes(language))
+        await shot('startup-' + language + '-' + width);
+      await nav.locator('button').nth(2).click();
+      await page.locator('.nearby-picker').waitFor();
       for (const mode of [0, 1]) {
         await modes.locator('button').nth(mode).click();
         assert.equal(
@@ -1268,19 +1500,20 @@ try {
   await page.locator('.nearby-picker').waitFor();
   assert.equal(
     await summaryCount.innerText(),
-    '2 titres',
-    'Send must only pass compatible files to Streaming'
+    '3 titres',
+    'Send must pass only compatible files and eligible saved links to Streaming'
   );
   assert.match(await chosenLists.innerText(), /Playlists\s*·\s*1/);
   // Virtuoso mounts the visible rows after the picker reports its totals.
   const selectedRows = page.locator('.nearby-picker .nearby-row');
-  await selectedRows.nth(1).waitFor({ state: 'visible' });
+  await selectedRows.nth(2).waitFor({ state: 'visible' });
   assert.deepEqual(
     await selectedRows.evaluateAll((rows) =>
       rows.map((row) => [row.title, row.querySelector('input').checked]).sort()
     ),
     [
       ['Matin', true],
+      ['Page web', true],
       ['Studio', true]
     ]
   );
@@ -1337,7 +1570,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.unexpected), []);
   assert.deepEqual(errors, []);
   console.log(
-    'OK dynamic whole-library grants, empty libraries, preserved exceptions and manual drafts, playlist exclusions, restored drafts, compatible files and stale grants, isolated Access/Send, listener and filters, saved PC scope, phone preview, filtered and manual queues, three layouts, audio/video/seek/reduced player, local continuity, disconnect, empty phone, lazy covers, 429/504 retry and revocation, ten languages and three widths'
+    'OK dynamic whole-library grants, eligible saved links, hidden pages, link counts, scoped phone web playback, revocation during playback and opening, empty libraries, preserved exceptions and manual drafts, playlist exclusions, restored drafts, compatible files and stale grants, isolated Access/Send, listener and filters, saved PC scope, phone preview, filtered and manual queues, three layouts, audio/video/seek/reduced player, local continuity, disconnect, empty phone, lazy covers, 429/504 retry and revocation, ten languages and three widths'
   );
 } catch (error) {
   await shot('failed');

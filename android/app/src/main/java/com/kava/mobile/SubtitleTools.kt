@@ -268,7 +268,7 @@ internal fun TrackSheet(
             if (audio.isNotEmpty()) choices(C.TRACK_TYPE_AUDIO, audio, "Audio", preference.audio)
             if (media.kind == Kind.VIDEO || texts.isNotEmpty())
                 choices(C.TRACK_TYPE_TEXT, texts, "Sous-titres intégrés", preference.text)
-            if (media.inLibrary && media.uri?.startsWith("$NEARBY_SCHEME:") != true) {
+            if (media.inLibrary && !media.fromPc) {
                 item {
                     SectionTitle("Fichier externe")
                     SheetAction(

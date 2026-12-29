@@ -576,6 +576,7 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     }
 
     fun keepOffline(id: String) {
+        if (id.startsWith("pc-")) return
         val session = app.streams.sessions[id]
         if (saving || session?.retained == true) return
         saving = true
@@ -812,8 +813,12 @@ class KavaModel(application: Application) : AndroidViewModel(application), Playe
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        val id = player?.currentMediaItem?.mediaId
         playbackError =
-            if (player?.currentMediaItem?.localConfiguration?.uri?.scheme == NEARBY_SCHEME ||
+            if (id != null && app.nearby.ui.value.webMedia(id) != null)
+                if (!transfers.permittedNetwork()) Transfers.NETWORK_PAUSE
+                else "Lecture en ligne impossible. Vérifie ta connexion Internet ou l’accès à la page."
+            else if (player?.currentMediaItem?.localConfiguration?.uri?.scheme == NEARBY_SCHEME ||
                 app.nearby.media.value.any { it.id == player?.currentMediaItem?.mediaId })
                 "Vérifie le partage sur ton PC, puis réessaie."
             else if (player?.currentMediaItem?.mediaId in app.streams.sessions.keys ||

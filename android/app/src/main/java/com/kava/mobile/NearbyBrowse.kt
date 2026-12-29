@@ -54,6 +54,7 @@ private fun NearbyItem.subtitle(local: Boolean, cached: String?, transferable: B
     when {
         local && file -> "Sur les deux"
         local -> "Sur ce téléphone"
+        webCandidate != null -> "Lien du PC · En ligne"
         !transferable && file && stream -> "PC · Lecture seule"
         file -> "Sur le PC"
         candidate != null -> "En ligne"
@@ -74,10 +75,10 @@ internal fun List<NearbyItem>.nearbyFilter(
         val local = matches[card.id]?.availableLocally == true
         val keep = when (location) {
             NearbyLocation.ALL -> true
-            NearbyLocation.PC -> card.file && !local
+            NearbyLocation.PC -> (card.file || card.webCandidate != null) && !local
             NearbyLocation.BOTH -> card.file && local
             NearbyLocation.PHONE -> local
-            NearbyLocation.LINK -> card.candidate != null
+            NearbyLocation.LINK -> card.candidate != null || card.webCandidate != null
         }
         keep && (terms.isEmpty() || card.searchText().let { key -> terms.all { it in key } })
     }
@@ -183,9 +184,9 @@ private fun NearbyPlay(
                 leadingIcon = { Icon(Icons.Outlined.PlayArrow, null) },
                 onClick = { options = false; model.play(local); nearby.close() }
             )
-            if (card.stream && card.file) {
+            if (card.playableFromPc) {
                 DropdownMenuItem(
-                    text = { Text("Lire depuis mon PC") },
+                    text = { Text(if (card.webCandidate != null) "Lire en ligne" else "Lire depuis mon PC") },
                     leadingIcon = { Icon(Icons.Outlined.Computer, null) },
                     enabled = stream && !ui.working,
                     onClick = { options = false; nearby.play(model, listOf(card.id), 0L) },
@@ -233,7 +234,7 @@ private fun NearbyPlay(
                 text = { Text("Reconnecter le PC") }, enabled = !ui.working,
                 onClick = { options = false; nearby.reconnect() }
             )
-            if (local == null && (!card.file && card.candidate == null || !transferable && !card.stream)) DropdownMenuItem(
+            if (local == null && !card.playableFromPc && (!transferable || !card.file && card.candidate == null)) DropdownMenuItem(
                 text = { Text("Indisponible sur le PC") }, enabled = false, onClick = {},
             )
         }
@@ -400,7 +401,7 @@ private fun NearbyBrowseBatch(
                         if (transferable) ({ chosen = if (card.id in chosen) chosen - card.id else chosen + card.id }) else null,
                         cover = { NearbyCover(nearby, card, ui.connected) },
                         play = { NearbyPlay(nearby, model, playback, card, batch, name) },
-                        open = if (!transferable && card.stream && card.file && ui.connected && !ui.working) ({
+                        open = if (!transferable && card.playableFromPc && ui.connected && !ui.working) ({
                             val local = playback.localPlayback(card)
                             if (local != null) {
                                 model.play(local)
@@ -539,7 +540,7 @@ internal fun NearbyOutgoing(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
     val lists by model.playlists.collectAsStateWithLifecycle()
     val members by model.members.collectAsStateWithLifecycle()
     val items = remember(library, ui.selected) {
-        val remote = ui.selected.filter { it.uri?.startsWith("$NEARBY_SCHEME:") == true }
+        val remote = ui.selected.filter { it.fromPc }
         (library.filter { it.inLibrary } + remote).associateBy { it.id }
     }
     var playlist by remember(ui.playlist, ui.selected) { mutableStateOf(ui.playlist) }
@@ -569,7 +570,7 @@ internal fun NearbyOutgoing(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
     val ids = remember(selected) { selected.map { it.id } }
     val hidden = remember(visible, chosen) { chosen.size - visible.count { it.id in chosen } }
     val references = remember(selected) {
-        selected.count { it.uri?.startsWith("$NEARBY_SCHEME:") == true }
+        selected.count { it.fromPc }
     }
     val options = remember(selected) {
         selected.nearbyOptions({ it.availableLocally }, { it.identity != null })
@@ -629,7 +630,7 @@ internal fun NearbyOutgoing(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
                 NearbyRow(
                     media.title, media.performer,
                     when {
-                        media.uri?.startsWith("$NEARBY_SCHEME:") == true -> "Déjà sur le PC"
+                        media.fromPc -> "Déjà sur le PC"
                         media.availableLocally -> "${media.format} · ${fileSize(media.size)}"
                         media.identity != null -> "Lien public seulement"
                         else -> "Indisponible"

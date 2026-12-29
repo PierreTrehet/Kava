@@ -1,7 +1,8 @@
 package com.kava.mobile
 
 /** A PC row lives only in the browser or Media3 queue, never in the Room shelf. */
-internal val Media.fromPc: Boolean get() = uri?.startsWith("$NEARBY_SCHEME:") == true
+internal val Media.fromPc: Boolean get() = uri?.startsWith("$NEARBY_SCHEME:") == true ||
+    savedLink && uri == null && id.startsWith("pc-")
 
 internal enum class LibraryDeviceFilter(val label: String) {
     ALL("Tout"), PHONE("Sur ce téléphone"), PC("PC uniquement"),
@@ -17,10 +18,13 @@ private fun NearbyUi.pcCard(playbackId: String): NearbyItem? {
 }
 
 internal fun NearbyUi.canPlayPc(playbackId: String): Boolean =
-    pcCard(playbackId)?.let { it.file && it.stream } == true
+    pcCard(playbackId)?.playableFromPc == true
+
+internal fun NearbyUi.webMedia(playbackId: String): Media? =
+    pcCard(playbackId)?.takeIf { it.webCandidate != null }?.asMedia(0L)
 
 internal inline fun NearbyItem.canShowPoster(forPlayback: Boolean, offered: () -> Boolean) =
-    artwork && (stream && file || !forPlayback && (shared || offered()))
+    artwork && (playableFromPc || !forPlayback && (shared || offered()))
 
 internal fun NearbyUi.posterCard(playbackId: String, forPlayback: Boolean = true): NearbyItem? =
     pcCard(playbackId)?.takeIf { item ->
@@ -42,8 +46,13 @@ internal fun NearbyUi.libraryRows(shelf: MediaShelf, location: LibraryDeviceFilt
     if (location == LibraryDeviceFilter.PHONE) return shelf.library.filter { it.availableLocally }
     // Recheck the current Room snapshot. A previously matched copy may have been removed,
     // relinked or replaced between two PC updates.
+    // Only web cards may be matched by their public player identity. Files
+    // still need an independently verified copy. Build the index at most once.
+    val bookmarks by lazy(LazyThreadSafetyMode.NONE) { reusableCopies(shelf.library.filter { it.playable && !it.fromPc }) }
     val remote = catalog.browsable.mapNotNull { card ->
-        if (!card.stream || !card.file) return@mapNotNull null
+        if (!card.playableFromPc) return@mapNotNull null
+        val identity = card.webCandidate?.identity(card.kind)
+        if (identity != null && bookmarks[identity]?.let(card::matchesDuration) == true) return@mapNotNull null
         val ref = local.refs[card.id]
         if (ref != null && shelf.byId[ref.local]?.let { card.verifiedCopy(ref, it) } == true)
             return@mapNotNull null

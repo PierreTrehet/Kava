@@ -17,6 +17,8 @@ use std::{
 pub(super) struct LocalMedia {
     pub id: String,
     pub file_id: String,
+    page_only: bool,
+    missing: bool,
     indexed: bool,
     pub snapshot: crate::db::FileSnapshot,
     pub title: String,
@@ -37,6 +39,23 @@ pub(super) struct LocalMedia {
 }
 
 impl LocalMedia {
+    // Only an actual bookmark can publish a page. Never fall back to the
+    // source URL of an excluded, inaccessible or unsupported physical file.
+    fn web_stream(&self) -> Option<WebStream<'_>> {
+        if !self.page_only || self.missing || self.path.is_some() || !self.file_id.is_empty() {
+            return None;
+        }
+        Some(WebStream {
+            url: self.link.as_deref()?,
+            part: self.part,
+            video_id: self.video_id.as_deref(),
+        })
+    }
+
+    pub(super) fn streamable(&self) -> bool {
+        self.web_stream().is_some() || self.stream_file().is_some()
+    }
+
     pub(super) fn stream_file(&self) -> Option<(String, String, u64)> {
         let path = self.path.as_deref()?;
         let format = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -238,8 +257,14 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
                 .push(item.id.clone());
         }
     }
+    let missing = state
+        .db()
+        .missing_ids()
+        .map_err(|_| "link.staleSelection")?;
     for row in links {
-        let page = public_link(&row.url);
+        let approved = stream_page(&row.url, row.part, row.video_id.as_deref());
+        let page_only = approved.is_some();
+        let page = approved.or_else(|| public_link(&row.url));
         let vid = video_id(row.video_id);
         let exact = page
             .as_ref()
@@ -270,6 +295,7 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
                 }
             });
         let mut item = LocalMedia {
+            page_only,
             id: row.id.clone(),
             title: usable_title(&row.title),
             creator: public_text(&row.uploader, 256),
@@ -289,9 +315,17 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
         }
         all.insert(row.id, item);
     }
+    for id in missing {
+        if let Some(item) = all.get_mut(&id) {
+            item.missing = true;
+        }
+    }
     for (id, details) in details {
         if let Some(item) = all.get_mut(&id) {
             item.overlay(&details);
+            if let Some(picture) = details.artwork.as_ref().filter(|p| artwork::is_cached(p)) {
+                item.artwork = Some(picture.clone());
+            }
             if details.hide_source {
                 item.link = None;
             }
@@ -303,15 +337,11 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
 // Resolve the live file index on every catalogue request. A saved web page
 // can point to a matching download for a manual grant, but that alias is
 // never a second automatic grant (in particular after an exclusion).
-pub(super) fn automatic_files(
-    state: &AppState,
+pub(super) fn automatic_media(
     selection: &StreamingSelection,
     library: &HashMap<String, LocalMedia>,
-) -> Result<HashSet<String>, String> {
-    let missing = state
-        .db()
-        .missing_ids()
-        .map_err(|_| "link.staleSelection")?;
+    web: bool,
+) -> HashSet<String> {
     let excluded: HashSet<_> = selection.excluded_ids.iter().collect();
     let key = |m: &LocalMedia| {
         m.path
@@ -328,14 +358,20 @@ pub(super) fn automatic_files(
             hidden.extend(key(item));
         }
     }
-    Ok(library
+    library
         .values()
-        .filter(|m| m.id == m.file_id && !missing.contains(&m.id))
+        .filter(|m| !m.missing)
         .filter(|m| {
-            key(m).is_some_and(|k| !hidden.contains(&k) && (!m.indexed || !downloads.contains(&k)))
+            if web && m.web_stream().is_some() {
+                return !excluded.contains(&m.id);
+            }
+            m.id == m.file_id
+                && key(m).is_some_and(|k| {
+                    !hidden.contains(&k) && (!m.indexed || !downloads.contains(&k))
+                })
         })
         .map(|m| m.id.clone())
-        .collect())
+        .collect()
 }
 
 pub(super) fn remote(peer: &str, key: &str) -> String {
@@ -411,6 +447,28 @@ impl Resource {
         }
     }
 
+    // A new catalog is not required to revoke an edited or deleted page.
+    fn check_page(&self, state: &AppState) -> HttpResult<()> {
+        let conn = state.db().connection();
+        let page = crate::online::read_link(&conn, &self.local.id)
+            .map_err(|_| 503u16)?
+            .ok_or(410u16)?;
+        let visible: bool = conn.query_row(
+            "SELECT NOT EXISTS(SELECT 1 FROM missing_media WHERE id=?1)
+             AND NOT EXISTS(SELECT 1 FROM library_details WHERE id=?1 AND json_extract(data,'$.hideSource')=1)",
+            [&self.local.id], |row| row.get(0)
+        ).map_err(|_|503u16)?;
+        if !visible
+            || page.kind != self.local.kind
+            || page.part != self.local.part
+            || page.video_id != self.local.video_id
+            || stream_page(&page.url, page.part, page.video_id.as_deref()) != self.local.link
+        {
+            return Err(410);
+        }
+        Ok(())
+    }
+
     pub(super) fn current_file(&self, state: &AppState) -> HttpResult<File> {
         let path = self.local.path.as_deref().ok_or(404u16)?;
         let id = &self.local.file_id;
@@ -484,6 +542,15 @@ impl Resource {
         if let Some(bytes) = cached.and_then(Self::read_poster) {
             return Ok(bytes);
         }
+        if self.streaming && self.size == 0 && cached.is_none() {
+            self.check_page(state)?;
+            let page = self.local.web_stream().ok_or(410u16)?;
+            let url = super::web_artwork::source(page.url, self.local.artwork.as_deref())
+                .ok_or(404u16)?;
+            let bytes = super::web_artwork::fetch(url).await.ok_or(404u16)?;
+            self.check_page(state)?;
+            return Ok(bytes);
+        }
         let ffmpeg =
             app.and_then(|a| crate::media::binary_path(a, crate::media::BinaryKind::Ffmpeg));
         #[cfg(test)]
@@ -539,11 +606,7 @@ impl Resource {
             .take(CHUNK as u64 + 1)
             .read_to_end(&mut bytes)
             .ok()?;
-        (bytes.len() <= CHUNK
-            && (bytes.starts_with(&[0xff, 0xd8, 0xff])
-                || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
-                || bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")))
-        .then_some(bytes)
+        (bytes.len() <= CHUNK && super::web_artwork::raster(&bytes)).then_some(bytes)
     }
 }
 
@@ -614,6 +677,18 @@ impl Projection {
 
     pub fn playback(&self, state: &AppState, id: &str) -> HttpResult<&Resource> {
         let item = self.resources.get(id).ok_or(404u16)?;
+        if item.streaming && item.size == 0 {
+            item.check_page(state)?;
+            if !self.peer.streaming.all {
+                Self::require_selection(
+                    state,
+                    &self.peer.streaming.ids,
+                    &self.peer.streaming.playlist_ids,
+                    item,
+                )?;
+            }
+            return Ok(item);
+        }
         if !item.handoff && item.streaming {
             // An automatic resource was admitted from the real file index,
             // never from an alias. A removed entry cannot keep a live grant.
@@ -651,6 +726,16 @@ impl Projection {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct WebStream<'a> {
+    url: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    part: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    video_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct WireItem<'a> {
     id: &'a str,
     title: &'a str,
@@ -674,6 +759,8 @@ struct WireItem<'a> {
     tags: Option<&'a [String]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    web_stream: Option<WebStream<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     part: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -752,6 +839,14 @@ pub(super) fn previous_originals(
 }
 
 pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, Value)> {
+    build_for(state, peer_id, false)
+}
+
+pub(super) fn build_for(
+    state: &AppState,
+    peer_id: &str,
+    web: bool,
+) -> HttpResult<(Projection, Value)> {
     // Resolve saved pages first. A repair between these reads will retire
     // the old Chrome proposal before it can grant access to the new page.
     let mut all = library(state).map_err(|_| 503u16)?;
@@ -762,7 +857,7 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
     let mut lists = Vec::new();
     let playlists = state.playlists().map_err(|_| 503u16)?;
     let streaming = if peer.streaming.all {
-        automatic_files(state, &peer.streaming, &all).map_err(|_| 503u16)?
+        automatic_media(&peer.streaming, &all, web)
     } else {
         peer.streaming.keys(
             playlists
@@ -852,7 +947,15 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
             direct.contains(&key),
             queue.contains(&key),
         );
-        resource.streaming = streaming.contains(&key) && resource.size > 0;
+        // A page is visible only to a client with the online resolver. It
+        // does not enable range reads, file transfers or link synchronization.
+        let web_stream = if web && streaming.contains(&key) {
+            resource.local.web_stream()
+        } else {
+            None
+        };
+        resource.streaming =
+            streaming.contains(&key) && (resource.size > 0 || web_stream.is_some());
         if !resource.streaming && !resource.direct && !resource.shared {
             continue;
         }
@@ -862,6 +965,11 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
         // The artwork store uses immutable content-addressed names. A new
         // cover invalidates only the poster, not the active player version.
         let picture = row.artwork.as_deref().filter(|p| artwork::is_cached(p));
+        let web_picture = web_stream
+            .as_ref()
+            .filter(|_| picture.is_none())
+            .and_then(|page| super::web_artwork::source(page.url, row.artwork.as_deref()));
+        let picture = picture.or_else(|| web_picture.as_ref().map(|url| url.as_str()));
         let artwork = resource.size > 0 || picture.is_some();
         items.push(
             serde_json::to_value(WireItem {
@@ -875,7 +983,8 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
                 version: &resource.version,
                 shared: is_shared,
                 streaming: resource.streaming,
-                stream: resource.streaming || (stream && resource.size > 0),
+                stream: (resource.streaming || stream) && resource.size > 0,
+                web_stream,
                 artwork,
                 artwork_key: artwork.then(|| {
                     hash(format!(

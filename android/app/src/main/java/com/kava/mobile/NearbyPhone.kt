@@ -1,5 +1,6 @@
 package com.kava.mobile
 
+import java.net.URI
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -7,9 +8,46 @@ import org.json.JSONObject
 internal val Media.phoneFormat: String
     get() = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
 
-internal val Media.phoneStreamable: Boolean
+private val Media.phoneFile: Boolean
     get() = availableLocally && uri?.startsWith("content://") == true &&
         size in 0..NEARBY_MAX_BYTES && nearbyMime(kind, phoneFormat) != null
+
+private val phonePlayerId = Regex("[A-Za-z0-9_.-]{1,120}")
+
+internal data class NearbyPhonePage(val url: String, val part: Int?, val videoId: String?) {
+    fun wire(): JSONObject = JSONObject().put("url", url).put("part", part).put("videoId", videoId)
+    fun edition(row: Media) = "$url\u0000$part\u0000$videoId\u0000${row.kind}\u0000${row.seconds}"
+}
+
+// saveOnline hides a bookmark from the download history. Only a completed,
+// explicitly saved page can be shared, never a transfer, failed file or PC row.
+private val Media.phoneBookmark: Boolean
+    get() = ready && savedLink && onlineOnly && !missing && !progressive && !fromPc && !id.startsWith("pc-") &&
+        size == 0L && fileDigest.isEmpty() && fileName.isEmpty()
+
+internal val Media.phonePage: NearbyPhonePage?
+    get() {
+        if (!phoneBookmark) return null
+        val page = Links.streamPage(url) ?: return null
+        if (playlistIndex !in 0..1_000_000) return null
+        val player = sourcePart.isHtml5Key
+        if (sourcePart.startsWith("kava-html5-") && !player) return null
+        val part = if (player) playlistIndex.coerceAtLeast(1) else playlistIndex
+        if (part > 0 && !phonePlayerId.matches(sourcePart) || part == 0 && sourcePart.isNotEmpty()) return null
+        if (part == 0 && Links.source(page) == "YouTube" && URI(page).path.trimEnd('/') == "/playlist") return null
+        if (Links.instagramCollection(page) && (Links.highlightItem(page) == null || part > 0)) return null
+        return NearbyPhonePage(page, part.takeIf { it > 0 }, sourcePart.ifEmpty { null })
+    }
+
+internal val Media.phoneStreamable: Boolean get() = phoneFile || phonePage != null
+
+// Compare the exact public locator against a previously validated row. A
+// position-only Room update must not reparse an entire library of links.
+internal fun Media.samePhoneSourceAs(before: Media): Boolean =
+    if (uri != null) phoneFile && sameFileAs(before)
+    else phoneBookmark && before.uri == null && id == before.id && kind == before.kind &&
+        seconds == before.seconds && url == before.url && playlistIndex == before.playlistIndex &&
+        sourcePart == before.sourcePart
 
 // Only these local keys are stored in the private, per-PC profile. A selection
 // is never an instruction to publish on reconnect or after process recreation.
@@ -40,9 +78,14 @@ internal data class NearbyPhoneSelection(
         return copy(playlistIds = lists, excludedIds = if (lists.isEmpty()) emptySet() else excludedIds)
     }
 
-    fun resolve(rows: List<Media>, lists: List<Playlist>, members: List<Member>): List<Media> {
-        if (wholeLibrary) return rows.filter { it.phoneStreamable && it.id !in libraryExcludedIds }
-        val library = rows.filter { it.phoneStreamable }.associateBy { it.id }
+    fun resolve(
+        rows: List<Media>, lists: List<Playlist>, members: List<Member>, webStreaming: Boolean = true,
+        grantedPages: Map<String, NearbyPhoneFile> = emptyMap(),
+    ): List<Media> {
+        fun eligible(row: Media) = row.phoneFile || webStreaming &&
+            (grantedPages[row.id]?.unchanged(row, null) == true || row.phonePage != null)
+        if (wholeLibrary) return rows.filter { it.id !in libraryExcludedIds && eligible(it) }
+        val library = rows.filter(::eligible).associateBy { it.id }
         val chosen = ids.mapNotNullTo(mutableListOf(), library::get)
         val groups = members.filter { it.playlistId in playlistIds }.groupBy { it.playlistId }
         for (list in lists) {
@@ -82,7 +125,7 @@ internal fun nearbyPhoneCopies(
     val selected = rows.associateBy { it.id }
     return state.refs.mapNotNull { (id, ref) ->
         val media = selected[ref.local] ?: return@mapNotNull null
-        if (!media.phoneStreamable || !nearbyId.matches(id) || !nearbyDigest.matches(ref.version) ||
+        if (!media.phoneFile || !nearbyId.matches(id) || !nearbyDigest.matches(ref.version) ||
             !nearbyDigest.matches(ref.digest) || ref.digest != media.fileDigest) return@mapNotNull null
         val card = catalog.items[id]
         if (card != null && (!card.file || !card.verifiedCopy(ref, media))) return@mapNotNull null
@@ -96,25 +139,47 @@ internal data class NearbyPhoneStamp(
     val device: Long, val inode: Long, val size: Long, val modified: Long, val changed: Long,
 )
 
+// A second, older bookmark can coexist with a downloaded copy. Compare only
+// files which passed inspection in this grant, so an excluded or unreadable
+// file cannot hide the selected page. Never send the file's own URL.
+internal fun Map<String, NearbyPhoneFile>.visiblePhoneTitles(): Map<String, NearbyPhoneFile> {
+    if (values.none { it.page != null } || values.none { it.page == null && it.media.url.isNotEmpty() }) return this
+    val copies = values.asSequence().filter { it.page == null && !it.media.imported }
+        .mapNotNull { file -> file.media.identity?.let { it to file.media.seconds } }
+        .groupBy({ it.first }, { it.second })
+    if (copies.isEmpty()) return this
+    return filterValues { entry ->
+        val row = entry.media
+        entry.page == null || copies[row.identity].orEmpty().none { seconds ->
+            seconds <= 0 || row.seconds <= 0 || kotlin.math.abs(seconds - row.seconds) <= 2
+        }
+    }
+}
+
+// A stamp authorizes verified local bytes. Without one, the only valid
+// source is a public page and the only possible peer read is its cover.
 internal class NearbyPhoneFile(
-    val media: Media, val stamp: NearbyPhoneStamp, session: String, private val pc: NearbyPhoneOrigin? = null,
+    val media: Media, val stamp: NearbyPhoneStamp?, session: String, private val pc: NearbyPhoneOrigin? = null,
     previous: NearbyPhoneFile? = null, val artworkKey: String? = null,
 ) {
     val id: String
     val version: String
+    val page = if (stamp == null) requireNotNull(media.phonePage) else null
+    val size: Long get() = stamp?.size ?: 0L
 
     init {
+        require(if (stamp == null) pc == null else media.phoneFile)
         if (previous != null && previous.unchanged(media, stamp)) {
             id = previous.id
             version = previous.version
         } else {
             id = nearbyHash("$session|${media.id}").take(32)
-            version = nearbyHash("$session|$id|$stamp|${media.fileDigest}")
+            version = if (page == null) nearbyHash("$session|$id|$stamp|${media.fileDigest}")
+                else nearbyHash("$session|$id|${page.edition(media)}")
         }
     }
 
-    fun unchanged(row: Media, now: NearbyPhoneStamp) =
-        row.phoneStreamable && row.sameFileAs(media) && now == stamp
+    fun unchanged(row: Media, now: NearbyPhoneStamp?) = now == stamp && row.samePhoneSourceAs(media)
 
     fun withArtwork(row: Media, key: String?): NearbyPhoneFile {
         require(unchanged(row, stamp))
@@ -124,7 +189,7 @@ internal class NearbyPhoneFile(
     }
 
     fun current(
-        row: Media?, now: NearbyPhoneStamp, selection: NearbyPhoneSelection, memberships: List<String>,
+        row: Media?, now: NearbyPhoneStamp?, selection: NearbyPhoneSelection, memberships: List<String>,
     ) = row != null && unchanged(row, now) &&
         selection.includes(row.id, memberships.any { it in selection.playlistIds })
 
@@ -133,13 +198,17 @@ internal class NearbyPhoneFile(
         return JSONObject().put("id", id).put("version", version)
             .put("title", label.title.nearbyPublicText(256).ifEmpty { "Sans titre" })
             .put("creator", label.performer.nearbyPublicText(160))
-            .put("kind", media.kind.name.lowercase(Locale.ROOT)).put("format", media.phoneFormat)
-            .put("size", stamp.size).put("seconds", media.seconds.coerceIn(0L, 1_000_000_000L))
+            .put("kind", media.kind.name.lowercase(Locale.ROOT))
+            .put("format", if (page == null) media.phoneFormat else "link")
+            .put("size", size).put("seconds", media.seconds.coerceIn(0L, 1_000_000_000L))
+            .put("webStream", page?.wire())
             .put("pcId", pc?.id).put("pcVersion", pc?.version)
     }
 
-    inline fun wireForPc(cacheArtwork: Boolean, artworkKey: () -> String): JSONObject =
-        wire().apply { if (cacheArtwork) put("artworkKey", artworkKey()) }
+    inline fun wireForPc(cacheArtwork: Boolean, webStreaming: Boolean = false, artworkKey: () -> String): JSONObject {
+        require(page == null || webStreaming)
+        return wire().apply { if (cacheArtwork) put("artworkKey", artworkKey()) }
+    }
 }
 
 internal const val PHONE_ART_BYTES = 512 * 1024
@@ -175,10 +244,10 @@ internal class NearbyPhoneRead private constructor(
                 require(!row.has("start") && !row.has("end"))
                 return NearbyPhoneRead(request, 0L, -1L, file, artwork = true)
             }
-            require(!row.has("artwork") || row.opt("artwork") == false)
+            require(file.stamp != null && (!row.has("artwork") || row.opt("artwork") == false))
             val start = integer("start")
             val end = integer("end")
-            require(start in 0..end && end < file.stamp.size && end - start < NEARBY_CHUNK)
+            require(start in 0..end && end < file.size && end - start < NEARBY_CHUNK)
             return NearbyPhoneRead(request, start, end, file)
         }
     }

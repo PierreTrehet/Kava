@@ -126,12 +126,33 @@ pub(super) async fn listen(
     ip: Ipv4Addr,
     identity: identity::Identity,
 ) -> Result<Listening, String> {
-    let tcp = match TcpListener::bind((ip, if ip.is_loopback() { 0 } else { 48751 })).await {
-        Ok(listener) => listener,
+    listen_at(service, ip, identity, None).await
+}
+
+// A phone can reconnect without mDNS if we reuse the last actual port,
+// including when the default port was occupied on the original pairing.
+async fn bind(ip: Ipv4Addr, previous: Option<u16>) -> Result<TcpListener, String> {
+    let default = if ip.is_loopback() { 0 } else { 48751 };
+    if let Some(port) = previous.filter(|p| *p >= 1024 && *p != default) {
+        if let Ok(tcp) = TcpListener::bind((ip, port)).await {
+            return Ok(tcp);
+        }
+    }
+    match TcpListener::bind((ip, default)).await {
+        Ok(listener) => Ok(listener),
         Err(_) => TcpListener::bind((ip, 0))
             .await
-            .map_err(|_| "link.connectionFailed")?,
-    };
+            .map_err(|_| "link.connectionFailed".to_string()),
+    }
+}
+
+pub(super) async fn listen_at(
+    service: Arc<Service>,
+    ip: Ipv4Addr,
+    identity: identity::Identity,
+    previous: Option<u16>,
+) -> Result<Listening, String> {
+    let tcp = bind(ip, previous).await?;
     let port = tcp
         .local_addr()
         .map_err(|_| "link.connectionFailed")?
@@ -376,9 +397,9 @@ async fn route(
         _ => Err(409u16),
     };
     match (method, path) {
-        (Method::GET, "hello") => {
-            ok(json!({"id":peer,"version":1,"phoneStreaming":1,"artworkCache":1,"time":now()}))
-        }
+        (Method::GET, "hello") => ok(
+            json!({"id":peer,"version":1,"phoneStreaming":1,"artworkCache":1,"webStreaming":1,"time":now()}),
+        ),
         (Method::POST, "phone/publish") => {
             let _permit = service.jobs.try_acquire().map_err(|_| 429u16)?;
             let offer: phone::Publication = payload(body, 24 * 1024 * 1024).await?;
@@ -447,9 +468,10 @@ async fn route(
         (Method::GET, "catalog") => {
             let _permit = service.jobs.try_acquire().map_err(|_| 429u16)?;
             let id = peer.clone();
+            let web = header(headers, "X-Kava-Web-Streaming").ok() == Some("1");
             let since = header(headers, IF_NONE_MATCH).ok().map(str::to_owned);
             let (cache, reply) = disk(move || {
-                let (cache, mut catalog) = catalog::build(&state, &id)?;
+                let (cache, mut catalog) = catalog::build_for(&state, &id, web)?;
                 // The "updated" timestamp changes on every poll. Everything
                 // else (including grants and pending offers) must invalidate
                 // the validator. Still check access and rebuild the projection
@@ -670,6 +692,27 @@ mod tests {
             .resolve("kava.local", SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
             .build()
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn autostart_tries_the_previous_port_and_falls_back_if_busy() {
+        let ip = Ipv4Addr::LOCALHOST;
+        let first = bind(ip, None).await.unwrap();
+        let port = first.local_addr().unwrap().port();
+        let other = bind(ip, Some(port)).await.unwrap();
+        assert_ne!(other.local_addr().unwrap().port(), port);
+        drop(first);
+        let recovered = bind(ip, Some(port)).await.unwrap();
+        assert_eq!(recovered.local_addr().unwrap().port(), port);
+        assert!(
+            bind(ip, Some(80))
+                .await
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+                >= 1024
+        );
     }
 
     #[test]

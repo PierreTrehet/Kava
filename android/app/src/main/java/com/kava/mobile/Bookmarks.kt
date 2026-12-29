@@ -57,7 +57,7 @@ internal fun PassageControls(model: KavaModel, media: Media, player: Player) {
                     )
                 else controls.startLoop(player, Segment(media.id, start, stop))
             }
-        if (loop != null && media.inLibrary && media.uri?.startsWith("$NEARBY_SCHEME:") != true)
+        if (loop != null && media.inLibrary && !media.fromPc)
             ActionIcon(Icons.Outlined.BookmarkAdd, "Enregistrer le passage", Cream) {
                 save = Bookmark(mediaId = media.id, start = loop.start, end = loop.end, name = "")
             }

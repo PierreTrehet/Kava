@@ -10,6 +10,9 @@ Le PC écoute uniquement en boucle locale. Par défaut le catalogue est vide.
 -Streaming ajoute les deux sens de lecture à ce parcours avec l’APK signé.
 Le profil Android du laboratoire est isolé et lancé en lecture seule.
 -MobileVersion permet de vérifier un ancien APK local avec le PC actuel.
+-UpgradeWebStreaming avec -MobileVersion 0.5.3 associe d’abord l’ancien APK,
+puis installe la version actuelle sur le même profil de test. La lecture
+du lien de démonstration de MDN nécessite Internet sur l’émulateur.
 #>
 [CmdletBinding()]
 param(
@@ -17,10 +20,17 @@ param(
     [ValidateRange(5554,5680)][int]$Port = 5668,
     [ValidatePattern('^\d+\.\d+\.\d+$')][string]$MobileVersion,
     [switch]$Desktop,
-    [switch]$Streaming
+    [switch]$Streaming,
+    [switch]$UpgradeWebStreaming
 )
 $ErrorActionPreference = 'Stop'
 if ($Port % 2 -or !$IsWindows -or !$Sdk) { throw 'Windows, SDK et port pair requis.' }
+if ($UpgradeWebStreaming) {
+    $latest = (Get-Content package.json -Raw | ConvertFrom-Json).version
+    if (!$MobileVersion -or [version]$MobileVersion -ge [version]$latest) { throw 'Ancien APK requis avec -MobileVersion.' }
+    $upgrade = (Resolve-Path -LiteralPath "output/android/Kava-$latest-universal.apk").Path
+    $Streaming = $true
+}
 if ($Streaming) { $Desktop = $true }
 $repo = (Get-Location).Path
 $version = $MobileVersion ? $MobileVersion : (Get-Content package.json -Raw | ConvertFrom-Json).version
@@ -119,8 +129,8 @@ function Wait-ScannerStage([string]$Stage) {
     }
     if (!(Test-Path -LiteralPath "$lab/$Stage")) { throw "Étape Windows absente · $Stage" }
 }
-function Wait-ScannerPlayback([int]$State) {
-    $until = (Get-Date).AddSeconds(20)
+function Wait-ScannerPlayback([int]$State, [int]$Timeout = 20) {
+    $until = (Get-Date).AddSeconds($Timeout)
     $actual = -1
     $position = 0
     do {
@@ -134,6 +144,62 @@ function Wait-ScannerPlayback([int]$State) {
         Start-Sleep -Milliseconds 250
     } until ((Get-Date) -gt $until)
     throw "Lecteur Media3 · état attendu $State, observé $actual à $position ms."
+}
+function Test-ScannerWebUpgrade {
+    Wait-ScannerStage 'link'
+    Assert-ScannerDevice
+    # The file-only APK stays on the same paired PC. Do not scan again.
+    $null = Find-ScannerLabel -Label 'Résultats · 1'
+    Invoke-ScannerAdb install -r $upgrade
+    if ((Invoke-ScannerAdb shell dumpsys package $pkg | Out-String) -notmatch ('versionName=' + [Regex]::Escape($latest) + '\b')) {
+        throw 'Mise à niveau non confirmée.'
+    }
+    Set-Content -LiteralPath "$lab/upgraded" -Value 'ok'
+    Wait-ScannerStage 'reopened'
+    Assert-ScannerDevice
+    Invoke-ScannerAdb shell am start -W -n "$pkg/com.kava.mobile.MainActivity" | Out-Null
+    # Remembered pairings reconnect on startup. Requiring a manual button
+    # would miss the usual case where it is already connected.
+    $null = Find-ScannerLabel -Label 'Bibliothèque' -Tap
+    $null = Find-ScannerLabel -Label 'PC uniquement' -Tap
+    $null = Find-ScannerLabel -Label 'Résultats · 2'
+    $nodes = Find-ScannerLabel -Label 'Fleur du PC' -Tap
+    if (!($nodes | Where-Object Label -CEQ 'Direct Wi-Fi')) { throw 'Fichier déjà partagé absent.' }
+    # An uncached public page goes through extraction on the upgraded APK.
+    # Require actual player progress and a successful pause, even on a slow network.
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $start = Wait-ScannerPlayback 3 -Timeout 60
+    } catch {
+        Assert-ScannerDevice
+        $known = @(Get-ScannerNodes | Where-Object Label -In @('Réessayer','Fleur du PC','Reprendre','PC uniquement','Fermer le lecteur','Réduire le lecteur','Pause','Lecture'))
+        Write-Host "État du lecteur de test · $(($known.Label | Select-Object -Unique) -join ', ')"
+        $appPid = (Invoke-ScannerAdb shell pidof -s $pkg)
+        if ($appPid -match '^\d+$') {
+            # Restrict diagnostics to class names. No URLs, device data or pairing codes.
+            $log = (Invoke-ScannerAdb logcat -d --pid=$appPid -t 300) -join [char]10
+            $errors = [regex]::Matches($log,'\b(?:[A-Za-z]{2,45}Exception|ERROR_CODE_[A-Z_]+)\b')
+            Write-Host "Diagnostics · $(($errors.Value | Select-Object -Unique) -join ', ')"
+        }
+        throw
+    }
+    Write-Host "Début de lecture en ligne après $($clock.ElapsedMilliseconds) ms."
+    Start-Sleep -Milliseconds 700
+    Invoke-ScannerAdb shell input keyevent KEYCODE_MEDIA_PAUSE
+    $position = Wait-ScannerPlayback 2
+    if ($position -le $start + 150) { throw 'La vidéo en ligne ne progresse pas.' }
+    $null = Find-ScannerLabel -Label 'Fleur du PC'
+    $null = Find-ScannerLabel -Label 'Réduire le lecteur' -Tap
+    $null = Find-ScannerLabel -Label 'Fermer le lecteur' -Tap
+    $files = @(Invoke-ScannerAdb shell 'find /sdcard/Movies/Kava -iname "*.mp4" -type f')
+    if ($files.Count -ne 1) { throw 'Une deuxième copie a été créée.' }
+    Set-Content -LiteralPath "$lab/link-played" -Value 'ok'
+    Wait-ScannerStage 'link-removed'
+    $null = Find-ScannerLabel -Label 'Résultats · 1'
+    $left = Find-ScannerLabel -Label 'Direct Wi-Fi'
+    if ($left | Where-Object Label -CEQ 'Fleur du PC') { throw 'Lien retiré encore visible.' }
+    Set-Content -LiteralPath "$lab/link-gone" -Value 'ok'
+    "OK · APK $version → $latest, reconnexion sans QR, lien du PC de $start à $position ms, retrait sans copie."
 }
 function Test-ScannerStreaming {
     Wait-ScannerStage 'stream'
@@ -156,6 +222,7 @@ function Test-ScannerStreaming {
     if ($files.Count -ne 1) { throw 'Fichier imprévu après lecture en streaming.' }
     'OK · filtre distant, lecture Android et aucune deuxième copie.'
     Set-Content -LiteralPath "$lab/played" -Value 'ok'
+    if ($UpgradeWebStreaming) { Test-ScannerWebUpgrade }
     $null = Find-ScannerLabel -Label 'Réglages' -Tap
     $null = Find-ScannerLabel -Label 'Mon PC' -Scroll -Tap
     $null = Find-ScannerLabel -Label 'Streaming' -Tap
@@ -207,7 +274,11 @@ function Receive-ScannerVideo {
 if ($Desktop) {
     $node = (Get-Command node.exe).Source
     $driver = (Resolve-Path -LiteralPath 'scripts/nearby-desktop.mjs').Path
-    $vars = @{ KAVA_NEARBY_CAMERA_LAB = $lab; KAVA_NEARBY_CAMERA_STREAMING = ($Streaming ? '1' : '0') }
+    $vars = @{
+        KAVA_NEARBY_CAMERA_LAB = $lab
+        KAVA_NEARBY_CAMERA_STREAMING = ($Streaming ? '1' : '0')
+        KAVA_NEARBY_CAMERA_UPGRADE = ($UpgradeWebStreaming ? '1' : '0')
+    }
 } else {
     $artifacts = & cargo test --locked --manifest-path src-tauri/Cargo.toml --bin kava --no-run --message-format=json-render-diagnostics |
         ForEach-Object { ConvertFrom-Json -InputObject $_ -AsHashtable } |

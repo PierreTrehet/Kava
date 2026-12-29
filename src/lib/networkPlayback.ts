@@ -167,12 +167,13 @@ export async function attachNetwork(
   };
   signal.addEventListener('abort', release, { once: true });
   try {
-    session = entry.phoneStream
-      ? await invoke<Session>('nearby_phone_open', { id: entry.id })
-      : await invoke<Session>(
-          'online_open',
-          entry.preview ? { preview: previewOf(entry) } : { id: entry.id }
-        );
+    // A phone reference is valid only while the peer shares this item.
+    // Resolve a shared page by its scoped ID, never as a standalone preview.
+    const phone = entry.phoneStream;
+    session = await invoke<Session>(
+      phone && !phone.webStream ? 'nearby_phone_open' : 'online_open',
+      entry.preview && !phone ? { preview: previewOf(entry) } : { id: entry.id }
+    );
     if (signal.aborted) {
       release();
       return;
@@ -182,7 +183,8 @@ export async function attachNetwork(
       item: activeCard(entry).id,
       owner: id,
       live,
-      label: entry.phoneStream ? entry.sourceLabel : networkLabel(session),
+      label:
+        phone && !phone.webStream ? entry.sourceLabel : networkLabel(session),
       selected: -1,
       choices: [],
       select: () => {}

@@ -32,7 +32,7 @@ internal class StreamSources(
         if (mediaItem.localConfiguration?.uri?.scheme != STREAM_SCHEME)
             return local.createMediaSource(mediaItem)
         val session = app.streams.sessions[mediaItem.mediaId]
-        return if (session != null) fromSession(session, mediaItem)
+        return if (session != null && !session.media.fromPc) fromSession(session, mediaItem)
         else OnlineSource(app, mediaItem) { fromSession(it, mediaItem) }
     }
 

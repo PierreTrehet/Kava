@@ -1,4 +1,5 @@
-//! Local sharing is opt-in. The browser connector can stage or revoke batches;
+//! Only an existing persistent pairing may resume on desktop startup.
+//! The browser connector can stage or revoke batches;
 //! only the desktop may start a listener, approve phones or change permissions.
 mod adapters;
 mod cast;
@@ -16,8 +17,10 @@ mod registry;
 pub(crate) mod sender;
 mod server;
 mod sync;
+mod web_artwork;
 use crate::state::AppState;
 use parking_lot::Mutex;
+pub(crate) use protocol::stream_page;
 use protocol::{now, Invitation, MAX_ITEMS};
 use registry::{change, forget, read, Batch, Policy, Position, Selection, StreamingSelection};
 pub(crate) use registry::{mobile_receipt, queue_mobile, revoke_mobile};
@@ -196,15 +199,16 @@ fn stop(app: &AppHandle, state: &AppState, nearby: &Nearby) -> Result<(), String
     nearby.shutdown();
     #[cfg(windows)]
     let _ = app.remove_tray_by_id("kava-nearby");
+    let stopped = change(state, false, |data| {
+        data.stop_sharing();
+        Ok(())
+    });
     let _ = app.emit("kava-nearby-changed", ());
+    stopped?;
     for peer in read(state)?.peers.into_iter().filter(|p| p.temporary) {
         forget_phone(state, &peer.id, None)?;
     }
-    change(state, false, |data| {
-        data.positions.clear();
-        data.log("link.stopped");
-        Ok(())
-    })
+    Ok(())
 }
 
 fn invitation(live: &Listening) -> Option<Value> {
@@ -274,6 +278,8 @@ fn status(state: &AppState, nearby: &Nearby, network: bool) -> Result<Value, Str
     });
     let interfaces = network.then(adapters::interfaces);
     Ok(json!({
+        "autoStart":!data.auto_start_disabled,
+        "manualNetwork":data.network.as_ref().is_some_and(|n| n.network.is_none()),
         "time":now(),"live":live,"interfaces":interfaces,"peers":data.peers,"outgoing":outgoing,
         "incoming":incoming,"journal":data.journal,
     }))
@@ -317,6 +323,10 @@ pub fn nearby_phone_open(nearby: State<'_, Nearby>, id: String) -> Result<Value,
 }
 
 impl Nearby {
+    pub(crate) fn phone_hub(&self) -> Option<Arc<phone::Hub>> {
+        self.active.lock().as_ref().map(|live| live.phones.clone())
+    }
+
     pub(crate) fn phone_reader(&self, id: &str) -> Option<phone::Reader> {
         self.active.lock().as_ref()?.phones.reader(id)
     }
@@ -346,6 +356,10 @@ impl Nearby {
     deny_unknown_fields
 )]
 pub enum Control {
+    Resume,
+    AutoStart {
+        enabled: bool,
+    },
     Start {
         address: Ipv4Addr,
     },
@@ -443,8 +457,8 @@ fn set_streaming(
         0
     } else if selection.all {
         let library = catalog::library(state)?;
-        automatic = catalog::automatic_files(state, &selection, &library)?;
-        automatic.retain(|id| library[id].stream_file().is_some());
+        automatic = catalog::automatic_media(&selection, &library, true);
+        automatic.retain(|id| library[id].streamable());
         automatic.len()
     } else {
         if selection
@@ -464,7 +478,11 @@ fn set_streaming(
             return Err("link.limitSelection".into());
         }
         let available = catalog::library(state)?;
-        ids.retain(|id| available.get(id).and_then(|m| m.stream_file()).is_some());
+        ids.retain(|id| {
+            available
+                .get(id)
+                .is_some_and(catalog::LocalMedia::streamable)
+        });
         if ids.is_empty() || selection.ids.iter().any(|id| !ids.contains(id)) {
             return Err("link.staleSelection".into());
         }
@@ -495,31 +513,69 @@ pub async fn nearby_control(
 ) -> Result<Value, String> {
     let _guard = nearby.commands.lock().await;
     match action {
-        Control::Start { address } | Control::Rebind { address } => {
-            if !adapters::interfaces()
-                .iter()
-                .any(|item| item.address == address)
-            {
-                return Err("link.needNetwork".into());
-            }
+        Control::AutoStart { enabled } => {
+            change(&state, false, |data| {
+                data.auto_start_disabled = !enabled;
+                Ok(())
+            })?;
+        }
+        Control::Start { .. } | Control::Rebind { .. } | Control::Resume => {
+            let requested = match action {
+                Control::Start { address } | Control::Rebind { address } => Some(address),
+                _ => None,
+            };
             let move_listener = matches!(action, Control::Rebind { .. });
-            if !move_listener && nearby.active.lock().is_some() {
+            let data = read(&state)?;
+            let running = nearby.active.lock().is_some();
+            // Check again under the same command lock as Stop and Forget. A
+            // delayed startup attempt must never undo either user action.
+            if requested.is_none() && (running || !data.may_resume()) {
+                return status(&state, &nearby, false);
+            }
+            if !move_listener && running {
                 return Err("link.alreadyActive".into());
             }
+            let previous = data.network;
+            let last_port = data.last_port;
+            let endpoint = tokio::task::spawn_blocking(move || {
+                adapters::endpoint(requested, previous.as_ref())
+            })
+            .await
+            .map_err(|_| "link.needNetwork")?;
+            let Some(endpoint) = endpoint else {
+                if requested.is_none() {
+                    return status(&state, &nearby, false);
+                }
+                return Err("link.needNetwork".into());
+            };
+            let address = endpoint.address;
             let root = storage()?;
-            let identity = identity::load(&root).map_err(|_| "link.pcIdentity")?;
-            read(&state)?;
+            let identity = if requested.is_none() {
+                identity::existing(&root)
+            } else {
+                identity::load(&root)
+            }
+            .map_err(|_| "link.pcIdentity")?;
             if move_listener {
                 nearby.rebind(address, identity).await?;
                 label_order(nearby.service()?.as_ref(), labels.as_ref());
             } else {
                 let service = Service::new(state.inner().clone(), Some(app.clone()), root);
                 label_order(&service, labels.as_ref());
-                let live = server::listen(service, address, identity).await?;
+                let live = server::listen_at(
+                    service,
+                    address,
+                    identity,
+                    if requested.is_none() { last_port } else { None },
+                )
+                .await?;
                 share_tray(&app, labels.as_ref())?;
                 *nearby.active.lock() = Some(live);
             }
+            let port = nearby.active.lock().as_ref().map(|l| l.port);
             change(&state, false, |d| {
+                d.network = Some(endpoint);
+                d.last_port = port;
                 if move_listener {
                     d.log("link.sharingMoved");
                 } else {

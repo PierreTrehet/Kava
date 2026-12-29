@@ -40,7 +40,7 @@ private suspend fun FileDescriptor.readPhoneBytes(start: Long, target: ByteArray
 }
 
 // Only the foreground service can run a session. Manual grants remain a
-// snapshot, while a full-library grant follows available local files.
+// snapshot, while a full-library grant follows local files and saved pages.
 internal class NearbyPhoneSession(
     private val app: Kava, private val device: NearbyDevice,
     private val selection: NearbyPhoneSelection, private val rows: List<Media>,
@@ -56,6 +56,8 @@ internal class NearbyPhoneSession(
         if (selection.wholeLibrary) previousFiles().map { it.media } else rows, selection, client::close,
     )
     @Volatile private var cacheArtwork = false
+    @Volatile var webStreaming: Boolean = false
+        private set
     fun artworkChanged(id: String) {
         if (cacheArtwork) publication.artworkChanged(id)
     }
@@ -140,7 +142,7 @@ internal class NearbyPhoneSession(
             Triple(catalog.allMedia(), lists, if (lists.isEmpty()) emptyList() else catalog.allMembers())
         }
         return selection.resolve(
-            media.filter { it.id in approved }, lists, members.filter { it.mediaId in approved },
+            media.filter { it.id in approved }, lists, members.filter { it.mediaId in approved }, webStreaming,
         ).associateBy { it.id }
     }
 
@@ -166,7 +168,11 @@ internal class NearbyPhoneSession(
         suspend fun check(row: Media, retained: NearbyPhoneFile?): NearbyPhoneFile? {
             if (!allowed()) throw NearbyHttp(410)
             return try {
-                val file = NearbyPhoneFile(row, inspect(row, buffer, retained), seed, copies[row.id], retained)
+                val stamp = if (row.availableLocally) inspect(row, buffer, retained) else {
+                    if (!webStreaming) return null
+                    null
+                }
+                val file = NearbyPhoneFile(row, stamp, seed, copies[row.id], retained)
                 file.withArtwork(row, if (cacheArtwork) app.files.phoneArtworkKey(device.id, file) else null)
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { null }
@@ -194,11 +200,11 @@ internal class NearbyPhoneSession(
         }
     }
 
-    private suspend fun current(file: NearbyPhoneFile, fd: FileDescriptor): Boolean {
+    private suspend fun current(file: NearbyPhoneFile, fd: FileDescriptor?): Boolean {
         if (!allowed() || publication.current.files[file.id] !== file) return false
         val id = file.media.id
         val row = app.catalog.get(id) ?: return false
-        if (selection.wholeLibrary) return file.current(row, fd.phoneStamp(), selection, emptyList())
+        if (selection.wholeLibrary) return file.current(row, fd?.phoneStamp(), selection, emptyList())
         val lists = if (id in selection.ids) emptyList() else app.catalog.playlistsOf(id)
         val memberships = if (id in selection.ids || lists.any { it in selection.playlistIds }) lists else {
             val members = lists.map { Member(it, id, 0L) }
@@ -207,7 +213,7 @@ internal class NearbyPhoneSession(
                     viewTracks(list.rule, listOf(row), members).isNotEmpty()
             }.map { it.id }
         }
-        return file.current(row, fd.phoneStamp(), selection, memberships)
+        return file.current(row, fd?.phoneStamp(), selection, memberships)
     }
 
     // Room covers playlist edits, replacement and removal in Kava. A
@@ -222,6 +228,10 @@ internal class NearbyPhoneSession(
                 currentCoroutineContext().ensureActive()
                 val file = queue.next()
                 if (publication.current.files[file.id] !== file) continue
+                if (file.page != null) {
+                    artworkChanged(file.media.id)
+                    continue
+                }
                 val readable = try {
                     open(file.media).use { it.fileDescriptor.phoneStamp() == file.stamp }
                 } catch (e: CancellationException) { throw e }
@@ -244,11 +254,12 @@ internal class NearbyPhoneSession(
             return
         }
         val bytes = try {
-            open(read.file.media).use { handle ->
-                val fd = handle.fileDescriptor
+            val source = if (read.file.page == null) open(read.file.media) else null
+            source.use { handle ->
+                val fd = handle?.fileDescriptor
                 read.checked({ current(read.file, fd) }) {
                     if (read.artwork) app.files.phoneArtwork(fd, read.file.media)
-                    else ByteArray(read.length).also { fd.readPhoneBytes(read.start, it, it.size) }
+                    else ByteArray(read.length).also { requireNotNull(fd).readPhoneBytes(read.start, it, it.size) }
                 }
             }
         } catch (e: CancellationException) { throw e }
@@ -264,33 +275,37 @@ internal class NearbyPhoneSession(
         else client.phone("reply", payload(session), live, read, bytes)
     }
 
-    private fun publish(files: Map<String, NearbyPhoneFile>) {
-        val items = JSONArray(files.values.map { file ->
-            file.wireForPc(cacheArtwork) { file.artworkKey ?: app.files.phoneArtworkKey(device.id, file) }
+    private fun publish(files: Map<String, NearbyPhoneFile>): Boolean {
+        val visible = files.visiblePhoneTitles()
+        val items = JSONArray(visible.values.map { file ->
+            file.wireForPc(cacheArtwork, webStreaming) { file.artworkKey ?: app.files.phoneArtworkKey(device.id, file) }
         })
-        if (publication.current.files !== files) return
+        if (publication.current.files !== files) return false
         val session = nearbyRandom()
         publishing = session
         client.phone("publish", payload(session).put("items", items), ::allowed)
         active = session
         publishing = null
-        grants = files
+        grants = visible
         previous = null
+        return true
     }
 
     private suspend fun serve(published: (Int) -> Unit) {
+        var snapshot = emptyMap<String, NearbyPhoneFile>()
         while (allowed()) {
             currentCoroutineContext().ensureActive()
             val edition = publication.current
             val files = edition.files
             if (files.isEmpty()) {
                 if (edition.complete && !selection.wholeLibrary) {
-                    throw NearbyProblem("Aucun fichier accessible. Vérifie la sélection avant de relancer le streaming.")
+                    throw NearbyProblem("Aucun titre accessible. Vérifie la sélection avant de relancer le streaming.")
                 }
                 active?.let {
                     revoke(it)
                     active = null
                     grants = emptyMap()
+                    snapshot = emptyMap()
                     published(0)
                 }
                 // The wire protocol has no empty catalogue. Keep the explicit
@@ -298,17 +313,17 @@ internal class NearbyPhoneSession(
                 if (withTimeoutOrNull(10_000) { publication.awaitChange(edition) } == null) checkPeer()
                 continue
             }
-            if (grants !== files) {
-                publish(files)
-                if (grants !== files) continue
-                published(files.size)
+            if (snapshot !== files) {
+                if (!publish(files)) continue
+                snapshot = files
+                published(grants.size)
             }
             val session = checkNotNull(active)
             publication.serve(files) { current ->
                 val live = { current() && allowed() }
                 val row = client.phone("wait", payload(session), live)
                 if (row.length() != 0 && live()) {
-                    try { answer(session, row, files, live) }
+                    try { answer(session, row, grants, live) }
                     catch (error: NearbyHttp) {
                         // Seeking can retire one pending read without ending the session.
                         if (error.code != 409) throw error
@@ -323,8 +338,11 @@ internal class NearbyPhoneSession(
         val hello = client.get("hello")
         if (hello.getString("id") != device.id) throw NearbyHttp(401)
         if (hello.optInt("phoneStreaming") != 1)
-            throw NearbyProblem("Mets Kava à jour sur le PC pour lire les fichiers du téléphone.")
+            throw NearbyProblem("Mets Kava à jour sur le PC pour lire les titres du téléphone.")
         cacheArtwork = hello.optInt("artworkCache") == 1
+        webStreaming = hello.opt("webStreaming") == 1
+        if (!webStreaming && !selection.wholeLibrary && rows.none { it.availableLocally })
+            throw NearbyProblem("Mets Kava à jour sur le PC pour lire les liens enregistrés du téléphone.")
     }
 
     suspend fun run(progress: (Int, Int) -> Unit, published: (Int) -> Unit) = coroutineScope {
@@ -332,7 +350,7 @@ internal class NearbyPhoneSession(
         val changes = launch {
             if (selection.wholeLibrary) {
                 app.catalog.observeMedia().conflate().collect {
-                    publication.offerLibrary(it)
+                    publication.offerLibrary(it, webStreaming)
                     delay(400)
                 }
             } else {

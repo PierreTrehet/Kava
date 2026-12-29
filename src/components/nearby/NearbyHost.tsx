@@ -219,6 +219,63 @@ export function NearbyHost() {
     [accept, problem]
   );
 
+  // Only the main app mounts NearbyHost. A headless Chrome job never opens
+  // the LAN listener. The native side checks the saved pairing and network
+  // under the same lock as Stop, so an in-flight retry cannot override it.
+  const startupDone = useRef(false);
+  const resume =
+    state &&
+    !live &&
+    state.autoStart &&
+    !state.manualNetwork &&
+    state.peers.some((phone) => !phone.temporary);
+  useEffect(() => {
+    if (!native || startupDone.current || resume === undefined) return;
+    if (!resume) {
+      startupDone.current = true;
+      return;
+    }
+    let cancelled = false;
+    let pending = false;
+    let timeout: number | undefined;
+    let delay = 5000;
+    const attempt = async () => {
+      if (pending || cancelled || startupDone.current) return;
+      window.clearTimeout(timeout);
+      pending = true;
+      try {
+        const result = await invokeCommand<Status>('nearby_control', {
+          action: { type: 'resume' } satisfies Control,
+          labels: tray
+        });
+        if (cancelled) return;
+        if (result.live || !result.autoStart) {
+          startupDone.current = true;
+          await refresh(visible.current);
+          return;
+        }
+      } catch (failure) {
+        if (cancelled) return;
+        if (visible.current) setError(problem(failure));
+        // Do not retry an invalid identity or a failing tray indefinitely.
+        startupDone.current = true;
+        return;
+      } finally {
+        pending = false;
+      }
+      // Windows can finish connecting to Wi-Fi after the main window opens.
+      timeout = window.setTimeout(attempt, delay);
+      delay = Math.min(delay * 2, 60000);
+    };
+    void attempt();
+    window.addEventListener('online', attempt);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      window.removeEventListener('online', attempt);
+    };
+  }, [resume, tray, refresh, problem]);
+
   const run = useCallback<Task>(
     async (action: Control, success?: string) => {
       if (!native || active.current) return;

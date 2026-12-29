@@ -10,6 +10,12 @@ export type LibrarySelection = {
   play?: (entry: LibraryEntry) => void;
 };
 
+export type PhoneWebStream = {
+  url: string;
+  part?: number | null;
+  videoId?: string | null;
+};
+
 export type LibraryEntry = {
   id: string;
   videoId: string;
@@ -30,6 +36,8 @@ export type LibraryEntry = {
   path: string;
   part?: number;
   savedLink?: boolean;
+  /** The native index has checked this saved page for private streaming. */
+  streamPage?: boolean;
   missing?: boolean;
   preview?: boolean;
   /** In-memory receiver metadata, never part of a LibraryItemDTO. */
@@ -38,6 +46,7 @@ export type LibraryEntry = {
     format: string;
     localId?: string | null;
     artwork?: string;
+    webStream?: PhoneWebStream;
   };
   artworkPath?: string;
   webpageUrl?: string;
@@ -81,6 +90,7 @@ export const mapLibraryItemDtoToEntry = (
   path: item.path,
   part: item.part ?? undefined,
   savedLink: item.savedLink || undefined,
+  streamPage: item.streamPage || undefined,
   missing: item.missing || undefined,
   artworkPath: item.artworkPath ?? undefined,
   webpageUrl: item.webpageUrl ?? undefined,
@@ -169,6 +179,7 @@ const areEntriesEqual = (left: LibraryEntry, right: LibraryEntry) =>
   left.path === right.path &&
   left.part === right.part &&
   left.savedLink === right.savedLink &&
+  left.streamPage === right.streamPage &&
   left.missing === right.missing &&
   left.artworkPath === right.artworkPath &&
   left.webpageUrl === right.webpageUrl &&

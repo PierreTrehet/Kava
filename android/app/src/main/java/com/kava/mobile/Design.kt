@@ -442,7 +442,7 @@ fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kin
             AsyncImage(
                 model = chosen ?: local ?: url,
                 onSuccess = { image ->
-                    if (media != null && media.availableLocally && (chosen != null || local == null)) {
+                    if (media != null && media.phoneStreamable && (chosen != null || local == null)) {
                         (image.result.drawable as? android.graphics.drawable.BitmapDrawable)?.let {
                             app.files.rememberShownArtwork(media, it.bitmap)
                         }

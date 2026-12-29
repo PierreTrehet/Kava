@@ -219,7 +219,9 @@ export function LibraryFilters({
               <option value="all">{t('library.list.filters.formatAll')}</option>
               {formats.map((format) => (
                 <option key={format} value={format}>
-                  {format.toUpperCase()}
+                  {format === 'en ligne'
+                    ? t('desk.online')
+                    : format.toUpperCase()}
                 </option>
               ))}
             </Field>

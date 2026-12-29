@@ -64,12 +64,12 @@ internal data class NearbyUi(
 // catalogue, independent copy grants and the phone publication remain live.
 internal fun NearbyUi.playbackFailed(playbackId: String, failure: Throwable): NearbyUi {
     val item = catalog.items[playbackId.removePrefix("pc-").substringBefore('-')]
-        ?.takeIf { it.playbackId == playbackId && it.stream } ?: return this
+        ?.takeIf { it.playbackId == playbackId && it.playableFromPc } ?: return this
     val withdrawn = failure is NearbyHttp && failure.code in setOf(403, 404, 409, 410, 412)
     val message = if (withdrawn) "Ce titre n’est plus disponible depuis le PC."
         else "Lecture PC interrompue. Vérifie la liaison pour reprendre."
     return copy(
-        catalog = if (withdrawn) catalog.copy(items = catalog.items + (item.id to item.copy(stream = false))) else catalog,
+        catalog = if (withdrawn) catalog.copy(items = catalog.items + (item.id to item.copy(stream = false, webStream = null))) else catalog,
         connected = connected && withdrawn, error = message, notice = message,
     )
 }
@@ -196,7 +196,7 @@ internal class Nearby(private val app: Kava) {
                 local = here.local.value, phoneDraft = null, info = if (publish) "" else "Sélection enregistrée.",
             ) }
             if (publish) {
-                if (!selection.wholeLibrary && rows.isEmpty()) throw NearbyProblem("Choisis au moins un fichier disponible.")
+                if (!selection.wholeLibrary && rows.isEmpty()) throw NearbyProblem("Choisis au moins un titre disponible.")
                 if (!ui.value.hasLiveCatalog) throw NearbyProblem("Reconnecte le PC avant de partager.")
                 // The live library comes from Room. Only a manual choice needs
                 // to retain the exact list the user saw when they confirmed.
@@ -733,7 +733,7 @@ internal class Nearby(private val app: Kava) {
                 val card = screen.catalog.items[key] ?: throw NearbyHttp(410)
                 val local = screen.localPlayback(card)
                 if (local != null && ids.size > 1) return@map local
-                if (!card.stream || !card.file) return@map local ?: throw NearbyProblem(
+                if (!card.playableFromPc) return@map local ?: throw NearbyProblem(
                     "Un titre de la file n’est pas lisible depuis le PC. Copie-le d’abord."
                 )
                 screen.streamMedia(card)
@@ -761,7 +761,7 @@ internal class Nearby(private val app: Kava) {
         }
 
     internal fun replacePlayback(player: Player, tracks: List<Media>) {
-        val next = tracks.filter { it.uri?.startsWith("$NEARBY_SCHEME:") == true }
+        val next = tracks.filter { it.fromPc }
         val previous = player.currentMediaItem?.mediaId
         // Media3 notifies the service about the old position after setMediaItems.
         // If the PC item is leaving the queue, remember it before losing its ID.
@@ -829,6 +829,32 @@ internal class Nearby(private val app: Kava) {
         return true
     }
 
+    // Web playback resolves on the phone. Check the active grant before
+    // handing a page to the extractor, just like the first byte of a PC file.
+    internal suspend fun checkPage(media: Media) = withContext(Dispatchers.IO) {
+        val current = ui.value.webMedia(media.id)
+        val client = api
+        if (client == null || current == null || current.url != media.url || current.identity != media.identity)
+            throw NearbyHttp(410)
+        verifyPlayback(client, media.id)
+        if (client !== api || ui.value.webMedia(media.id) != current) throw NearbyHttp(410)
+    }
+
+    private fun verifyPlayback(client: NearbyTransport, id: String) {
+        val item = ui.value.catalog.items[id.removePrefix("pc-").substringBefore('-')]
+            ?.takeIf { it.playbackId == id && it.playableFromPc }
+            ?: throw NearbyHttp(410)
+        val action = "playing/${item.id}"
+        val reply = try { client.get(action) }
+        catch (error: NearbyHttp) {
+            if (error.code != 409) throw error
+            val matched = client.freshCatalog().items[item.id]
+            if (matched?.playableFromPc != true || matched.version != item.version) throw NearbyHttp(410)
+            client.get(action)
+        }
+        if (reply.getString("version") != item.version) throw NearbyHttp(412)
+    }
+
     // Periodically recheck even when Media3 has already buffered the remainder.
     // Do not let a delayed failure interrupt a later, unrelated local item.
     fun checkPlayback(player: Player) {
@@ -838,19 +864,7 @@ internal class Nearby(private val app: Kava) {
         val peer = ui.value.device?.id
         app.scope.launch(Dispatchers.IO) {
             try {
-                val item = ui.value.catalog.items[id.removePrefix("pc-").substringBefore('-')]
-                    ?.takeIf { it.playbackId == id && it.stream }
-                    ?: throw NearbyHttp(410)
-                val client = origin ?: throw IOException()
-                val action = "playing/${item.id}"
-                val reply = try { client.get(action) }
-                catch (error: NearbyHttp) {
-                    if (error.code != 409) throw error
-                    val matched = client.freshCatalog().items[item.id]
-                    if (matched?.stream != true || matched.version != item.version) throw NearbyHttp(410)
-                    client.get(action)
-                }
-                if (reply.getString("version") != item.version) throw NearbyHttp(412)
+                verifyPlayback(origin ?: throw IOException(), id)
             } catch (failure: Exception) {
                 withContext(Dispatchers.Main.immediate) {
                     if (player.currentMediaItem?.mediaId == id && api === origin && ui.value.device?.id == peer) {
