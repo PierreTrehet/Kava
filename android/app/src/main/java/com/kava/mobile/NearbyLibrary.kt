@@ -19,11 +19,16 @@ private fun NearbyUi.pcCard(playbackId: String): NearbyItem? {
 internal fun NearbyUi.canPlayPc(playbackId: String): Boolean =
     pcCard(playbackId)?.let { it.file && it.stream } == true
 
+internal inline fun NearbyItem.canShowPoster(forPlayback: Boolean, offered: () -> Boolean) =
+    artwork && (stream && file || !forPlayback && (shared || offered()))
+
 internal fun NearbyUi.posterCard(playbackId: String, forPlayback: Boolean = true): NearbyItem? =
     pcCard(playbackId)?.takeIf { item ->
-        item.artwork && (item.stream && item.file ||
-            !forPlayback && (item.shared || catalog.batches.any { item.id in it.ids }))
+        item.canShowPoster(forPlayback) { catalog.batches.any { item.id in it.ids } }
     }
+
+internal fun NearbyUi.currentPoster(item: NearbyItem, forPlayback: Boolean): Boolean =
+    item.artwork && posterCard(item.playbackId, forPlayback)?.let { it.artworkKey == item.artworkKey } == true
 
 internal fun NearbyUi.streamMedia(card: NearbyItem, resume: NearbyBookmark? = remoteBookmark(card)): Media {
     val bookmark = resume?.takeIf { it.updatedAt > 0 || it.millis > 0 }

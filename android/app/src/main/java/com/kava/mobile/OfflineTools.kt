@@ -260,6 +260,8 @@ internal suspend fun Kava.storageUsage(clean: Boolean): StorageUsage =
             }
         }
         val covers = File(cacheDir, "covers")
+        val shown = File(cacheDir, "shown-art")
+        val nearbyCovers = File(cacheDir, NEARBY_ART_DIR)
         val copies = File(cacheDir, "shared-clips")
         val cache = imageLoader.diskCache
         if (clean) {
@@ -267,6 +269,8 @@ internal suspend fun Kava.storageUsage(clean: Boolean): StorageUsage =
                 .listFiles()
                 ?.filter { it.isFile && it.extension == "jpg" }
                 ?.forEach { it.delete() }
+            shown.listFiles()?.forEach { clearShownArtwork(cacheDir, it.name) }
+            nearby.clearPosterCache()
             copies.listFiles()?.filter { it.isShareCopy() }?.forEach { it.delete() }
             SeekFrames.clear()
             cache?.clear()
@@ -275,7 +279,7 @@ internal suspend fun Kava.storageUsage(clean: Boolean): StorageUsage =
         StorageUsage(
             files.filter { it.imported }.sumOf { it.size },
             files.filterNot { it.imported }.sumOf { it.size },
-            covers.bytesInTree() + (cache?.size ?: 0),
+            covers.bytesInTree() + shown.bytesInTree() + nearbyCovers.bytesInTree() + (cache?.size ?: 0),
             available,
             interrupted,
             active,

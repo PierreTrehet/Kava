@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { generate, startLab, until } from './windows-lab.mjs';
@@ -118,7 +119,7 @@ const button = (name, root = page) =>
 async function phase(expected) {
   await until(
     () => {
-      if (/FAILURES!!!|INSTRUMENTATION_FAILED/.test(phoneLog)) return true;
+      if (child.exitCode !== null || /FAILURES!!!|INSTRUMENTATION_FAILED/.test(phoneLog)) return true;
       return debug('cat', 'files/phone-phase') === expected;
     },
     'Android ' + expected,
@@ -185,22 +186,12 @@ try {
     'lavfi',
     '-i',
     'anullsrc=sample_rate=44100:channel_layout=stereo:d=45',
-    '-f',
-    'lavfi',
-    '-i',
-    'testsrc=size=320x320:duration=1:rate=1',
-    '-map',
-    '0:a',
-    '-map',
-    '1:v',
+    // The only cover is the one Android displays from its local cache.
+    '-vn',
     '-c:a',
     'libmp3lame',
     '-b:a',
     '256k',
-    '-c:v',
-    'mjpeg',
-    '-disposition:v:0',
-    'attached_pic',
     'phone-lab.mp3'
   ]);
   generate(lab.dir, [
@@ -290,6 +281,9 @@ try {
       'kavaNearbyInterface',
       'yes',
       '-e',
+      'kavaArtworkCache',
+      'yes',
+      '-e',
       'phoneWaitSeconds',
       '300',
       '-e',
@@ -330,6 +324,10 @@ try {
     'Missing paired phone'
   );
   await button('Streaming', panel.locator('.nearby-nav')).click();
+  const all = button('Toute la bibliothèque', panel);
+  await all.waitFor();
+  assert.equal(await all.getAttribute('aria-pressed'), 'true');
+  await button('Ma sélection', panel).click();
   await panel.locator('.nearby-row[title="Sur Windows"] input').check();
   await button('Autoriser le streaming', panel).click();
   await button('Mettre à jour le streaming', panel).waitFor();
@@ -379,6 +377,7 @@ try {
     30000
   );
   assert.ok(photos.every(([w, h]) => w <= 512 && h <= 512));
+  assert.ok(photos.some(([w, h]) => w === 320 && h === 320));
   console.log('JPG', photos);
   assert.equal(
     await page.locator('audio[src*="phone-"],video[src*="phone-"]').count(),
@@ -457,6 +456,125 @@ try {
   const last = await status();
   assert.equal(last.incoming.length + last.outgoing.length, 0);
   assert.equal(last.peers[0].streaming.ids.length, 0);
+  stageName('Pochette locale du MP3 réutilisée après nouvelle autorisation');
+  const stored = () => {
+    const db = new DatabaseSync(join(lab.dir, 'nearby-thumbnails.db'), {
+      readOnly: true
+    });
+    try {
+      return db
+        .prepare('SELECT rowid, digest FROM covers ORDER BY rowid')
+        .all();
+    } finally {
+      db.close();
+    }
+  };
+  const saved = stored();
+  // The user withdrew the video before stopping. Only the MP3 is retained.
+  assert.equal(saved.length, 1);
+  debug('touch', 'files/phone-restart');
+  await phase('restarted');
+  await audio.waitFor({ timeout: 15000 });
+  await video.waitFor();
+  await until(
+    async () =>
+      audio
+        .locator('img[src*="phone-art-"]')
+        .evaluateAll((imgs) =>
+          imgs.some(
+            (el) =>
+              el.complete && el.naturalWidth === 320 && el.naturalHeight === 320
+          )
+        ),
+    'Pochette du MP3 absente après reconnexion',
+    15000
+  );
+  assert.notEqual(await audio.getAttribute('data-media-id'), original);
+  assert.deepEqual(
+    stored().find((row) => row.digest === saved[0].digest),
+    saved[0]
+  );
+  assert.equal(await cards.count(), 2);
+  await screenshot('windows-reconnected');
+  stageName('Ajout automatique et exclusion conservée pendant le partage');
+  debug('touch', 'files/phone-add');
+  await phase('added');
+  await cards.filter({ hasText: 'Android ajout' }).waitFor({ timeout: 15000 });
+  assert.equal(await cards.count(), 3);
+  assert.equal(await cards.filter({ hasText: 'Titre non partagé' }).count(), 0);
+  await screenshot('windows-added');
+  stageName('Changement de pochette sans recréer le titre distant');
+  const kept = await audio.getAttribute('data-media-id');
+  await button('Lire', audio).click();
+  await playing('audio', 0.4);
+  await seek('audio', 2);
+  const playingBefore = await page.locator('audio').first().evaluate((el) => el.currentSrc);
+  debug('touch', 'files/phone-replace');
+  const covers = (root) =>
+    root
+      .locator('img[src*="phone-art-"]')
+      .evaluateAll((images) =>
+        images.filter((el) => el.complete && el.naturalWidth === el.naturalHeight)
+          .map((el) => el.naturalWidth).sort((a, b) => a - b)
+      );
+  await until(async () => (await covers(audio))[0] === 336, 'Pochette inchangée', 20000);
+  assert.equal(await audio.getAttribute('data-media-id'), kept);
+  await playing('audio', 2.5);
+  assert.equal(await page.locator('audio').first().evaluate((el) => el.currentSrc), playingBefore);
+  await until(
+    async () => (await covers(page.locator('.k-player')))[0] === 336,
+    'La pochette du mini-lecteur reste obsolète',
+    5000
+  );
+  stageName('Onze pochettes Android, arrêt puis réouverture du streaming');
+  debug('touch', 'files/phone-album');
+  await phase('album');
+  const album = async () => {
+    await until(async () => (await covers(cards)).length === 11, 'Album incomplet', 30000);
+    assert.deepEqual(await covers(cards), [336, ...Array(10).fill(352)]);
+    assert.equal(await cards.count(), 11);
+    assert.equal(await cards.filter({ hasText: 'Titre non partagé' }).count(), 0);
+  };
+  await album();
+  const before = stored();
+  assert.equal(before.length, 11);
+  await screenshot('windows-album');
+  debug('touch', 'files/phone-pause');
+  await cards.first().waitFor({ state: 'hidden', timeout: 15000 });
+  assert.equal(await page.locator('img[src*="phone-art-"]').count(), 0);
+  await page.evaluate(() => {
+    const measure = () => {
+      const cards = document.querySelectorAll('[data-phone-stream]');
+      if (cards.length === 11) {
+        window.albumStart ??= performance.now();
+        const ready = [...cards].every((card) => {
+          const cover = card.querySelector('img[src*="phone-art-"]');
+          return cover?.complete && cover.naturalWidth > 0;
+        });
+        if (ready) {
+          window.albumElapsed = performance.now() - window.albumStart;
+          return;
+        }
+      }
+      requestAnimationFrame(measure);
+    };
+    measure();
+  });
+  debug('touch', 'files/phone-resume');
+  await phase('warm');
+  await button('Téléphone uniquement', locations).click();
+  await album();
+  assert.deepEqual(stored(), before);
+  await page.waitForFunction(() => Number.isFinite(window.albumElapsed));
+  console.log('11 images du cache, grille visible à images décodées (ms)', await page.evaluate(() => Math.round(window.albumElapsed)));
+  await screenshot('windows-warm');
+  debug('touch', 'files/phone-finish');
+  await phase('finished');
+  await cards.first().waitFor({ state: 'hidden', timeout: 15000 });
+  assert.equal(await page.locator('img[src*="phone-art-"]').count(), 0);
+  assert.equal((await call('library_get_items')).length, 1);
+  await call('nearby_control', { action: { type: 'forget', peer: peer.id } });
+  assert.equal(stored().length, 0);
   assert.equal(await result, 0);
   assert.match(phoneLog, /OK \(1 test\)/);
   await call('nearby_control', { action: { type: 'stop' } });

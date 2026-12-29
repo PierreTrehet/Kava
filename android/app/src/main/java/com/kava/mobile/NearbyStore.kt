@@ -126,7 +126,7 @@ internal data class NearbyLocal(
     val sending: String = "",
     val receiving: String = "",
     val receipts: Map<String, String> = emptyMap(),
-    val streaming: NearbyPhoneSelection = NearbyPhoneSelection(),
+    val streaming: NearbyPhoneSelection = NearbyPhoneSelection.initial,
 ) {
     fun logged(text: String): NearbyLocal = copy(
         journal = listOf(NearbyEntry(System.currentTimeMillis(), text.take(160))) + journal.take(59)

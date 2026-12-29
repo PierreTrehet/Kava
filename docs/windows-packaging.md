@@ -1,6 +1,6 @@
 # Kava pour Windows x64
 
-Les sources Windows sont en version `0.5.2` et incluent le panneau [Kava pour Chrome 1.2.1](chrome.md) et son connecteur. L’identité Tauri reste `com.kava.desktop`. Les commandes suivantes préparent un poste de développement. La génération de l’installateur constitue une étape distincte.
+Les sources Windows sont en version `0.5.3` et incluent le panneau [Kava pour Chrome 1.2.1](chrome.md) et son connecteur. L’identité Tauri reste `com.kava.desktop`. Les commandes suivantes préparent un poste de développement. La génération de l’installateur constitue une étape distincte.
 
 La [version 0.4.11](https://github.com/PierreTrehet/Kava/releases/tag/v0.4.11) est disponible en MSI et en EXE. Elle est distribuée sans signature Authenticode ni signature de mise à jour Tauri. L’installation des versions suivantes de Kava se fait manuellement. Les mises à jour automatiques des outils multimédias restent disponibles.
 

@@ -5,7 +5,10 @@ import type { LibraryPlaylistDTO } from '@/pages/Library/ipc';
 import type { JournalEntry } from './messages';
 
 export type Selection = { ids: string[]; playlistIds: string[] };
-export type StreamingSelection = Selection & { excludedIds?: string[] };
+export type StreamingSelection = Selection & {
+  all?: boolean;
+  excludedIds?: string[];
+};
 export type Handoff = Selection & { queuePosition: number };
 export type Policy = {
   stream: boolean;
@@ -231,6 +234,7 @@ export function availableStreaming(
   selection: StreamingSelection,
   source: ReturnType<typeof streamingSources>
 ) {
+  if (selection.all) return wholeLibrary(new Set(selection.excludedIds));
   const lists = new Set(source.lists.map((list) => list.id));
   return streamSelection(
     new Set(selection.ids.filter((id) => source.files.has(id))),
@@ -353,6 +357,37 @@ export function mergeStreaming(current: StreamingSelection, added: Selection) {
   );
 }
 
+export function streamingActive(grant?: StreamingSelection) {
+  return !!(grant?.all || grant?.ids.length || grant?.playlistIds.length);
+}
+
+// The whole library follows the index. Never serialize its current contents
+// or discard an exception because the corresponding file is temporarily absent.
+function wholeLibrary(excluded: Set<string>): StreamingSelection {
+  const grant: StreamingSelection = { all: true, ids: [], playlistIds: [] };
+  if (excluded.size) grant.excludedIds = [...excluded];
+  return grant;
+}
+
+// Keep the two unsaved choices independent. Even a shortcut containing no
+// compatible files is a manual draft, never consent to share the library.
+export function streamingDraft(
+  current?: StreamingSelection,
+  added?: Selection
+) {
+  const library = wholeLibrary(new Set(current?.excludedIds));
+  return {
+    all: !added && (!!current?.all || !streamingActive(current)),
+    library,
+    // A playlist from Send can include an excluded title. Only an explicitly
+    // selected file overrides the saved exception.
+    manual: mergeStreaming(
+      current && !current.all ? current : library,
+      added ?? { ids: [], playlistIds: [] }
+    )
+  };
+}
+
 export function changeStreaming(
   selection: StreamingSelection,
   inherited: ReadonlySet<string>,
@@ -360,9 +395,18 @@ export function changeStreaming(
   changed: string[],
   enable: boolean
 ) {
+  const excluded = new Set(selection.excludedIds);
+  if (selection.all) {
+    if (field === 'ids') {
+      for (const id of changed) {
+        if (enable) excluded.delete(id);
+        else excluded.add(id);
+      }
+    }
+    return wholeLibrary(excluded);
+  }
   const ids = new Set(selection.ids);
   const playlists = new Set(selection.playlistIds);
-  const excluded = new Set(selection.excludedIds);
   for (const id of changed) {
     if (field === 'playlistIds') {
       if (enable) playlists.add(id);
@@ -386,19 +430,25 @@ export function selectionSummary(
   lists: LibraryPlaylistDTO[]
 ) {
   const index = new Map(items.map((row) => [row.id, row]));
-  const groups = new Map(lists.map((list) => [list.id, list]));
-  const selected = new Set(selection.ids);
+  const selected = new Set(selection.all ? [] : selection.ids);
   const excluded = new Set(selection.excludedIds);
   const inherited = new Set<string>();
   let invalid = 0;
-  for (const id of selection.playlistIds) {
-    const list = groups.get(id);
-    if (!list) invalid++;
-    else
-      for (const key of list.itemIds) {
-        inherited.add(key);
-        if (!excluded.has(key)) selected.add(key);
-      }
+  if (selection.all) {
+    for (const item of items) {
+      if (!excluded.has(item.id) && streamableFile(item)) selected.add(item.id);
+    }
+  } else {
+    const groups = new Map(lists.map((list) => [list.id, list]));
+    for (const id of selection.playlistIds) {
+      const list = groups.get(id);
+      if (!list) invalid++;
+      else
+        for (const key of list.itemIds) {
+          inherited.add(key);
+          if (!excluded.has(key)) selected.add(key);
+        }
+    }
   }
   let bytes = 0;
   let unknown = 0;

@@ -139,7 +139,7 @@ pub(super) async fn listen(
     let advertisement = identity::Advertisement::start(ip, port);
     let (stop, mut canceled) = watch::channel(());
     let cast = cast::Hub::new(ip);
-    let phones = Arc::new(phone::Hub::default());
+    let phones = Arc::new(phone::Hub::new(&service.root));
     let live = Listening {
         service: service.clone(),
         cast: cast.clone(),
@@ -377,15 +377,18 @@ async fn route(
     };
     match (method, path) {
         (Method::GET, "hello") => {
-            ok(json!({"id":peer,"version":1,"phoneStreaming":1,"time":now()}))
+            ok(json!({"id":peer,"version":1,"phoneStreaming":1,"artworkCache":1,"time":now()}))
         }
         (Method::POST, "phone/publish") => {
             let _permit = service.jobs.try_acquire().map_err(|_| 429u16)?;
             let offer: phone::Publication = payload(body, 24 * 1024 * 1024).await?;
             let view = projection().ok();
             let owner = peer.clone();
-            let feed = disk(move || offer.prepare(&state, &owner, view.as_deref())).await?;
-            phones.publish(&service.state, &peer, feed)?;
+            disk(move || {
+                let feed = offer.prepare(&state, &owner, view.as_deref())?;
+                phones.publish(&state, &owner, feed)
+            })
+            .await?;
             service.notify();
             ok(json!({}))
         }
@@ -424,7 +427,12 @@ async fn route(
             let pending = read(&state).map_err(|_| 503u16)?.inbox;
             forget(&state, &peer).map_err(|_| 409u16)?;
             cast.revoke(&peer);
-            phones.forget(&peer);
+            let previous = peer.clone();
+            disk(move || {
+                phones.forget(&previous);
+                Ok(())
+            })
+            .await?;
             service.last_seen.lock().remove(&peer);
             for batch in pending
                 .iter()

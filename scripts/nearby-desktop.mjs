@@ -172,12 +172,17 @@ try {
     if (streaming) {
       stage = 'lecture sans copie sur le téléphone';
       await click('Streaming', panel.locator('.nearby-nav'));
-      await panel.locator('.nearby-row[title="Direct Wi-Fi"] input').check();
+      const all = panel.getByRole('button', {
+        name: 'Toute la bibliothèque',
+        exact: true
+      });
+      await all.waitFor();
+      assert.equal(await all.getAttribute('aria-pressed'), 'true');
       await click('Autoriser le streaming');
       await panel
         .getByRole('button', { name: 'Mettre à jour le streaming' })
         .waitFor();
-      assert.equal((await status()).peers[0].streaming.ids.length, 1);
+      assert.equal((await status()).peers[0].streaming.all, true);
       await write('stream', 'ready');
       await signal('played', 150000);
       await click('Arrêter le streaming');

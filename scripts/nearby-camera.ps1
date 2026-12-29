@@ -159,7 +159,7 @@ function Test-ScannerStreaming {
     $null = Find-ScannerLabel -Label 'Réglages' -Tap
     $null = Find-ScannerLabel -Label 'Mon PC' -Scroll -Tap
     $null = Find-ScannerLabel -Label 'Streaming' -Tap
-    $null = Find-ScannerLabel -Label 'Mire de test' -Tap
+    $null = Find-ScannerLabel -Label 'Toute la bibliothèque'
     $null = Find-ScannerLabel -Label 'Partager' -Tap
     $null = Find-ScannerLabel -Label 'En streaming · 1'
     Set-Content -LiteralPath "$lab/publishing" -Value 'ok'

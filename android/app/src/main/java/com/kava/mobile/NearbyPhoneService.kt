@@ -38,7 +38,8 @@ class NearbyPhoneService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_transfer)
             .setContentTitle("Kava · Streaming vers le PC")
-            .setContentText("Seuls les titres choisis sont accessibles.")
+            .setContentText(if (session.wholeLibrary) "Fichiers actuels et futurs, sauf exclusions."
+                else "Seuls les titres choisis sont accessibles.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOnlyAlertOnce(true).setOngoing(true)
             .setContentIntent(open).addAction(0, "Arrêter", stop).build()
@@ -72,7 +73,7 @@ class NearbyPhoneService : Service() {
         }
         val task = scope.async {
             session.run(
-                progress = { n -> update(app, session) { it.copy(checked = n) } },
+                progress = { n, total -> update(app, session) { it.copy(checked = n, total = total) } },
                 published = { n -> update(app, session) { it.copy(published = n) } },
             )
         }
@@ -96,6 +97,10 @@ class NearbyPhoneService : Service() {
         private const val TICKET = "ticket"
         private const val STOP = "com.kava.mobile.PHONE_STREAM_STOP"
         @Volatile private var current: NearbyPhoneSession? = null
+
+        internal fun artworkChanged(id: String) {
+            current?.artworkChanged(id)
+        }
 
         @Synchronized
         private fun update(

@@ -1,8 +1,9 @@
 //! The phone makes every network connection. A signed-in phone advertises
 //! an ephemeral selection, long-polls for reads and returns only those bytes.
-//! This hub belongs to one listener. Nothing here is part of a transfer or DB.
+//! Each listener owns its grants. Only validated, scoped thumbnails may persist.
 use super::{
     catalog::{self, Projection, Resource},
+    posters,
     protocol::*,
     registry,
     server::Service,
@@ -50,6 +51,7 @@ struct Media {
     size: u64,
     pc_id: Option<String>,
     pc_version: Option<String>,
+    artwork_key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +72,8 @@ pub(super) struct Failure {
 struct Track {
     id: String,
     artwork: String,
+    #[serde(skip)]
+    cache_key: Option<posters::Key>,
     title: String,
     creator: String,
     kind: String,
@@ -154,6 +158,7 @@ impl Media {
 
 pub(super) struct Feed {
     session: String,
+    persistent: bool,
     revision: String,
     tracks: Arc<Vec<Track>>,
     index: HashMap<String, usize>,
@@ -184,6 +189,12 @@ impl Publication {
             .filter(|id| opaque(id) && !view.is_some_and(|v| v.resources.contains_key(*id)))
             .collect();
         let previous = catalog::previous_originals(state, peer, missing);
+        let persistent = self.items.iter().any(|item| item.artwork_key.is_some())
+            && !registry::read(state)
+                .map_err(|_| 503u16)?
+                .peer(peer)
+                .map_err(|_| 401u16)?
+                .temporary;
         let mut tracks = Vec::with_capacity(self.items.len());
         let mut index = HashMap::new();
         let mut covers = HashMap::new();
@@ -191,6 +202,7 @@ impl Publication {
         for item in self.items {
             if !opaque(&item.id)
                 || !digest_ok(&item.version)
+                || item.artwork_key.as_deref().is_some_and(|v| !digest_ok(v))
                 || !seen.insert(item.id.clone())
                 || !(1..=MAX_BYTES).contains(&item.size)
                 || item.seconds > 1_000_000_000
@@ -207,6 +219,9 @@ impl Publication {
             tracks.push(Track {
                 id,
                 artwork,
+                // Even a temporary pairing uses the revision to invalidate
+                // its in-memory token. Only remembered feeds may use disk.
+                cache_key: item.artwork_key.map(|key| posters::Key::new(peer, &key)),
                 title: if title.is_empty() {
                     "Sans titre".into()
                 } else {
@@ -225,6 +240,7 @@ impl Publication {
         }
         Ok(Feed {
             session: self.session,
+            persistent,
             revision: fresh_id(),
             tracks: Arc::new(tracks),
             index,
@@ -286,11 +302,13 @@ impl Feed {
             }
             retained.insert(before.wire.as_str());
             self.index.remove(&track.id);
-            self.covers.remove(&track.artwork);
             track.id.clone_from(&before.id);
-            track.artwork.clone_from(&before.artwork);
             self.index.insert(track.id.clone(), index);
-            self.covers.insert(track.artwork.clone(), index);
+            if track.cache_key == before.cache_key {
+                self.covers.remove(&track.artwork);
+                track.artwork.clone_from(&before.artwork);
+                self.covers.insert(track.artwork.clone(), index);
+            }
         }
         self.cache = previous
             .cache
@@ -298,12 +316,31 @@ impl Feed {
             .filter(|(key, _)| self.covers.contains_key(key))
             .collect();
         for mut read in previous.queue.drain(..) {
-            if retained.contains(read.order.id.as_str()) {
+            if retained.contains(read.order.id.as_str())
+                && (!matches!(read.order.content, Content::Cover { .. })
+                    || self.covers.contains_key(&read.player))
+            {
                 read.order.request = fresh_id();
                 read.issued = false;
                 self.queue.push_back(read);
             }
         }
+    }
+
+    fn remember(&mut self, token: String, data: Bytes) {
+        self.cache.retain(|(key, _)| key != &token);
+        self.cache.push_front((token, data));
+        let mut bytes = 0;
+        let keep = self
+            .cache
+            .iter()
+            .take(COVER_SLOTS)
+            .take_while(|(_, image)| {
+                bytes += image.len();
+                bytes <= 8 * 1024 * 1024
+            })
+            .count();
+        self.cache.truncate(keep);
     }
 
     fn next_order(&mut self) -> Option<Value> {
@@ -388,10 +425,13 @@ impl Inner {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Hub(Mutex<Inner>);
+pub(super) struct Hub(Mutex<Inner>, posters::Cache);
 
 impl Hub {
+    pub fn new(root: &std::path::Path) -> Self {
+        Self(Mutex::new(Inner::default()), posters::Cache::new(root))
+    }
+
     pub fn publish(&self, state: &AppState, peer: &str, mut feed: Feed) -> HttpResult<()> {
         let mut hub = self.0.lock();
         hub.cleanup();
@@ -412,13 +452,25 @@ impl Hub {
         {
             return Err(409);
         }
+        let mut removed = Vec::new();
         if let Some(mut previous) = hub.feeds.remove(peer) {
             hub.retire(peer, &previous.session);
             feed.inherit(&mut previous);
+            removed.extend(
+                previous
+                    .tracks
+                    .iter()
+                    .filter(|track| {
+                        previous.persistent && !feed.covers.contains_key(&track.artwork)
+                    })
+                    .filter_map(|track| track.cache_key.clone()),
+            );
             hub.players
                 .retain(|_, p| p.peer != peer || feed.index.contains_key(&p.track));
         }
         hub.feeds.insert(peer.to_owned(), feed);
+        drop(hub);
+        self.1.remove(&removed);
         Ok(())
     }
 
@@ -439,6 +491,10 @@ impl Hub {
         let mut hub = self.0.lock();
         hub.remove(peer);
         hub.retired.remove(peer);
+        // Cache writes take the DB lock first and check the live token.
+        // Release the feed lock before waiting for a possible final write.
+        drop(hub);
+        self.1.forget(peer);
     }
 
     pub fn shutdown(&self) {
@@ -499,18 +555,7 @@ impl Hub {
             }
             let read = feed.queue.remove(pos).ok_or(409u16)?;
             if range.is_none() {
-                feed.cache.push_front((read.player, data.clone()));
-                let mut bytes = 0;
-                let keep = feed
-                    .cache
-                    .iter()
-                    .take(COVER_SLOTS)
-                    .take_while(|(_, image)| {
-                        bytes += image.len();
-                        bytes <= 8 * 1024 * 1024
-                    })
-                    .count();
-                feed.cache.truncate(keep);
+                feed.remember(read.player, data.clone());
             }
             let mut delivered = false;
             for reply in read.replies {
@@ -525,7 +570,71 @@ impl Hub {
         Ok(())
     }
 
-    pub async fn artwork(&self, token: &str) -> HttpResult<Vec<u8>> {
+    fn current_cover(&self, token: &str) -> bool {
+        let mut hub = self.0.lock();
+        hub.cleanup();
+        hub.feeds
+            .values()
+            .any(|feed| feed.covers.contains_key(token))
+    }
+
+    pub async fn artwork(self: &Arc<Self>, token: &str) -> HttpResult<Vec<u8>> {
+        // Only a current, unpredictable webview token can reach either cache.
+        // A stable digest sent by a phone is never a capability.
+        let key = {
+            let mut hub = self.0.lock();
+            hub.cleanup();
+            let feed = hub
+                .feeds
+                .values()
+                .find(|f| f.covers.contains_key(token))
+                .ok_or(410u16)?;
+            if let Some((_, bytes)) = feed.cache.iter().find(|(id, _)| id == token) {
+                return Ok(bytes.to_vec());
+            }
+            if feed.persistent {
+                feed.tracks[feed.covers[token]].cache_key.clone()
+            } else {
+                None
+            }
+        };
+        if let Some(lookup) = key.clone() {
+            let owner = self.clone();
+            if let Ok(Some(bytes)) = tokio::task::spawn_blocking(move || {
+                owner.1.get(&lookup).filter(|data| small_jpeg(data))
+            })
+            .await
+            {
+                let mut hub = self.0.lock();
+                hub.cleanup();
+                let feed = hub
+                    .feeds
+                    .values_mut()
+                    .find(|f| f.covers.contains_key(token))
+                    .ok_or(410u16)?;
+                feed.remember(token.to_owned(), Bytes::copy_from_slice(&bytes));
+                return Ok(bytes);
+            }
+        }
+        let bytes = self.request_cover(token).await?;
+        if let Some(store) = key {
+            let owner = self.clone();
+            let current = token.to_owned();
+            let picture = bytes.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                owner
+                    .1
+                    .save(&store, &picture, || owner.current_cover(&current))
+            })
+            .await;
+        }
+        if !self.current_cover(token) {
+            return Err(410);
+        }
+        Ok(bytes.to_vec())
+    }
+
+    async fn request_cover(&self, token: &str) -> HttpResult<Bytes> {
         let (reply, receive) = oneshot::channel();
         {
             let mut hub = self.0.lock();
@@ -536,7 +645,7 @@ impl Hub {
                 .find(|f| f.covers.contains_key(token))
                 .ok_or(410u16)?;
             if let Some((_, bytes)) = feed.cache.iter().find(|(key, _)| key == token) {
-                return Ok(bytes.to_vec());
+                return Ok(bytes.clone());
             }
             feed.queue
                 .retain(|r| r.replies.iter().any(|tx| !tx.is_closed()));
@@ -566,16 +675,10 @@ impl Hub {
                 feed.ready.notify_one();
             }
         }
-        let data = timeout(Duration::from_secs(30), receive)
+        timeout(Duration::from_secs(30), receive)
             .await
             .map_err(|_| 504u16)?
-            .map_err(|_| 404u16)?;
-        let mut hub = self.0.lock();
-        hub.cleanup();
-        if !hub.feeds.values().any(|f| f.covers.contains_key(token)) {
-            return Err(410);
-        }
-        Ok(data.to_vec())
+            .map_err(|_| 404u16)
     }
 
     pub fn catalog(&self, service: &Service, since: Option<&str>) -> HttpResult<Value> {

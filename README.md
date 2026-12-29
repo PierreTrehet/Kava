@@ -25,10 +25,10 @@
 
 ## Local development version
 
-The source tree targets **Kava 0.5.2** on Windows and Android, with **Kava for Chrome 1.2.1** on Windows. The download links above still refer to the published 0.4.11 release.
+The source tree targets **Kava 0.5.3** on Windows and Android, with **Kava for Chrome 1.2.1** on Windows. The download links above still refer to the published 0.4.11 release.
 
 - [Save links, play online and keep offline copies](docs/ecosysteme.md). Playlists, favorites and bookmarks belong to the same library item as its file.
-- [Pair by QR code and choose what to share over Wi-Fi](docs/appareils.md). Access starts empty. Use **Streaming** on either device to make selected files and playlists available over Wi-Fi. The other library shows remote covers and a location filter while connected. Playback starts on demand without saving a copy. File transfers and playback handoff are separate choices.
+- [Pair by QR code and choose what to share over Wi-Fi](docs/appareils.md). Pairing alone shares nothing. Enable **Streaming** for the entire library to include new local files automatically, or select titles and playlists. Existing selections stay private to each pairing. Connected libraries use location filters and reuse cached artwork only after access is confirmed. Playback starts on demand without saving a copy. File transfers and playback handoff are separate choices.
 - [Choose a TV from the Windows or Android player](docs/cast.md). Windows opens Google Chrome to cast a completed local file. Both apps need a compatible receiver and a trusted private network.
 - [Connect the Chrome panel from Settings](docs/chrome.md). The panel can inspect players in the active tab on request. Access restrictions, expired URLs and protected content still apply.
 

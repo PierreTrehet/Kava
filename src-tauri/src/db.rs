@@ -1553,6 +1553,17 @@ impl Database {
         Ok(())
     }
 
+    // An automatic grant follows file membership even between two polls.
+    pub(crate) fn available_for_streaming(&self, id: &str) -> Result<bool> {
+        let conn = self.connection();
+        let mut statement = conn.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM missing_media WHERE id=?1)
+             AND (EXISTS(SELECT 1 FROM library_cache WHERE id=?1)
+                  OR EXISTS(SELECT 1 FROM downloads WHERE id=?1 AND status='done' AND path IS NOT NULL))"
+        )?;
+        Ok(statement.query_row([id], |row| row.get(0))?)
+    }
+
     pub(crate) fn missing_ids(&self) -> Result<std::collections::HashSet<String>> {
         let conn = self.connection();
         let mut stmt = conn.prepare("SELECT id FROM missing_media")?;

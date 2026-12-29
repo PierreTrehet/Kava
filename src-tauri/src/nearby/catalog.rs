@@ -17,6 +17,7 @@ use std::{
 pub(super) struct LocalMedia {
     pub id: String,
     pub file_id: String,
+    indexed: bool,
     pub snapshot: crate::db::FileSnapshot,
     pub title: String,
     original_title: Option<String>,
@@ -144,6 +145,7 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
             LocalMedia {
                 file_id: row.id.clone(),
                 id: row.id,
+                indexed: true,
                 snapshot: crate::db::FileSnapshot::new(row.size_bytes, Some(row.updated_at)),
                 title: usable_title(&row.title),
                 creator: public_text(&row.uploader, 256),
@@ -296,6 +298,44 @@ pub(super) fn library(state: &AppState) -> Result<HashMap<String, LocalMedia>, S
         }
     }
     Ok(all)
+}
+
+// Resolve the live file index on every catalogue request. A saved web page
+// can point to a matching download for a manual grant, but that alias is
+// never a second automatic grant (in particular after an exclusion).
+pub(super) fn automatic_files(
+    state: &AppState,
+    selection: &StreamingSelection,
+    library: &HashMap<String, LocalMedia>,
+) -> Result<HashSet<String>, String> {
+    let missing = state
+        .db()
+        .missing_ids()
+        .map_err(|_| "link.staleSelection")?;
+    let excluded: HashSet<_> = selection.excluded_ids.iter().collect();
+    let key = |m: &LocalMedia| {
+        m.path
+            .as_deref()
+            .map(|p| crate::path_utils::normalize_path(p).to_ascii_lowercase())
+    };
+    let mut downloads = HashSet::new();
+    let mut hidden = HashSet::new();
+    for item in library.values().filter(|m| m.id == m.file_id) {
+        if !item.indexed {
+            downloads.extend(key(item));
+        }
+        if excluded.contains(&item.id) {
+            hidden.extend(key(item));
+        }
+    }
+    Ok(library
+        .values()
+        .filter(|m| m.id == m.file_id && !missing.contains(&m.id))
+        .filter(|m| {
+            key(m).is_some_and(|k| !hidden.contains(&k) && (!m.indexed || !downloads.contains(&k)))
+        })
+        .map(|m| m.id.clone())
+        .collect())
 }
 
 pub(super) fn remote(peer: &str, key: &str) -> String {
@@ -575,6 +615,18 @@ impl Projection {
     pub fn playback(&self, state: &AppState, id: &str) -> HttpResult<&Resource> {
         let item = self.resources.get(id).ok_or(404u16)?;
         if !item.handoff && item.streaming {
+            // An automatic resource was admitted from the real file index,
+            // never from an alias. A removed entry cannot keep a live grant.
+            if self.peer.streaming.all {
+                if !state
+                    .db()
+                    .available_for_streaming(&item.local.id)
+                    .map_err(|_| 503u16)?
+                {
+                    return Err(410);
+                }
+                return Ok(item);
+            }
             // Either grant can survive a live edit to the other playlist.
             if let Err(reason) = Self::require_selection(
                 state,
@@ -612,6 +664,8 @@ struct WireItem<'a> {
     streaming: bool,
     stream: bool,
     artwork: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artwork_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     artist: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -707,12 +761,16 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
     let mut exposed = HashMap::new();
     let mut lists = Vec::new();
     let playlists = state.playlists().map_err(|_| 503u16)?;
-    let streaming = peer.streaming.keys(
-        playlists
-            .iter()
-            .filter(|list| peer.streaming.playlist_ids.contains(&list.id))
-            .flat_map(|list| list.item_ids.iter()),
-    );
+    let streaming = if peer.streaming.all {
+        automatic_files(state, &peer.streaming, &all).map_err(|_| 503u16)?
+    } else {
+        peer.streaming.keys(
+            playlists
+                .iter()
+                .filter(|list| peer.streaming.playlist_ids.contains(&list.id))
+                .flat_map(|list| list.item_ids.iter()),
+        )
+    };
     for list in playlists {
         if !peer.selection.playlist_ids.contains(&list.id) {
             continue;
@@ -758,9 +816,18 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
     }
     let mut selected = shared.clone();
     selected.extend(direct.iter().cloned());
-    selected.extend(streaming.iter().cloned());
+    if !peer.streaming.all {
+        selected.extend(streaming.iter().cloned());
+    }
     if selected.len() > MAX_ITEMS {
         return Err(413);
+    }
+    // An automatic list can grow after approval. Keep explicit offers and
+    // access rights first, then fill the remaining slots deterministically.
+    let mut automatic = Vec::new();
+    if peer.streaming.all {
+        automatic.extend(streaming.difference(&selected).cloned());
+        automatic.sort_unstable();
     }
     let favorites: HashSet<_> = if policy.favorites {
         state.favorites().map_err(|_| 503u16)?.into_iter().collect()
@@ -768,8 +835,11 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
         HashSet::new()
     };
     let mut resources = HashMap::new();
-    let mut items = Vec::with_capacity(selected.len());
-    for key in selected {
+    let mut items = Vec::with_capacity((selected.len() + automatic.len()).min(MAX_ITEMS));
+    for key in selected.into_iter().chain(automatic) {
+        if items.len() == MAX_ITEMS {
+            break;
+        }
         let Some(local) = all.remove(&key) else {
             continue;
         };
@@ -789,6 +859,10 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
         let row = &resource.local;
         let meta = policy.metadata && is_shared;
         let link = row.link.as_deref().filter(|_| links.contains(&key));
+        // The artwork store uses immutable content-addressed names. A new
+        // cover invalidates only the poster, not the active player version.
+        let picture = row.artwork.as_deref().filter(|p| artwork::is_cached(p));
+        let artwork = resource.size > 0 || picture.is_some();
         items.push(
             serde_json::to_value(WireItem {
                 id: &id,
@@ -802,8 +876,14 @@ pub(super) fn build(state: &AppState, peer_id: &str) -> HttpResult<(Projection, 
                 shared: is_shared,
                 streaming: resource.streaming,
                 stream: resource.streaming || (stream && resource.size > 0),
-                artwork: resource.size > 0
-                    || row.artwork.as_deref().is_some_and(artwork::is_cached),
+                artwork,
+                artwork_key: artwork.then(|| {
+                    hash(format!(
+                        "art1|{id}|{}|{}",
+                        resource.version,
+                        picture.unwrap_or_default()
+                    ))
+                }),
                 artist: row.custom_artist().filter(|_| meta),
                 custom_title: row.custom_title().filter(|_| meta),
                 tags: row.shared_tags().filter(|_| meta),

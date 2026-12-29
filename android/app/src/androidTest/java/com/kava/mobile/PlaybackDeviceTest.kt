@@ -3,6 +3,8 @@
 package com.kava.mobile
 
 import android.content.ComponentName
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.os.SystemClock
 import androidx.core.content.FileProvider
@@ -10,6 +12,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.platform.app.InstrumentationRegistry
+import coil.imageLoader
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -75,6 +78,34 @@ class PlaybackDeviceTest {
         } finally {
             app.catalog.forget(item.id)
             source.delete()
+        }
+    }
+
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    @Test
+    fun anOldWebThumbnailAlreadyCachedByCoilIsAvailableOfflineForSharing() = runBlocking {
+        synthetic { row, file ->
+            val key = "https://example.invalid/${row.id}.jpg"
+            val audio = row.copy(thumbnail = key)
+            app.catalog.update(audio)
+            val cache = checkNotNull(app.imageLoader.diskCache)
+            try {
+                val entry = checkNotNull(cache.openEditor(key))
+                val bitmap = Bitmap.createBitmap(288, 288, Bitmap.Config.ARGB_8888)
+                try {
+                    bitmap.eraseColor(android.graphics.Color.CYAN)
+                    entry.data.toFile().outputStream().use {
+                        check(bitmap.compress(Bitmap.CompressFormat.JPEG, 83, it))
+                    }
+                    entry.commit()
+                } finally { bitmap.recycle() }
+                val picture = file.inputStream().use { checkNotNull(app.files.phoneArtwork(it.fd, audio)) }
+                val decoded = BitmapFactory.decodeByteArray(picture, 0, picture.size)
+                assertEquals(288, decoded.width)
+                decoded.recycle()
+                cache.remove(key)
+                file.inputStream().use { assertNull(app.files.phoneArtwork(it.fd, audio)) }
+            } finally { cache.remove(key) }
         }
     }
 

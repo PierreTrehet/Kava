@@ -30,6 +30,7 @@ import {
   manualCode,
   networkChoice,
   selectionSummary,
+  streamingActive,
   streamingSources,
   tvAccess,
   type Code,
@@ -258,7 +259,7 @@ function Phone({
   const lists = usePlaylistStore((s) => s.playlists);
   const streaming = useMemo(() => {
     const grant = peer.streaming;
-    if (!grant || (!grant.ids.length && !grant.playlistIds.length)) return null;
+    if (!grant || !streamingActive(grant)) return null;
     const source = streamingSources(items, lists);
     return selectionSummary(grant, source.items, source.lists);
   }, [peer.streaming, items, lists]);
@@ -300,7 +301,9 @@ function Phone({
         {streaming && peer.streaming && (
           <p>
             {t('link.streaming')} ·{' '}
-            {playlists(peer.streaming.playlistIds.length)}
+            {peer.streaming.all ? t('link.streamAll') : t('link.streamManual')}
+            {!!peer.streaming.playlistIds.length &&
+              ' · ' + playlists(peer.streaming.playlistIds.length)}
             {!streaming.invalid && ' · ' + titles(streaming.files)}
           </p>
         )}

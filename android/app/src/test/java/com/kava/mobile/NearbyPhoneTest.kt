@@ -71,13 +71,177 @@ class NearbyPhoneTest {
     @Test
     fun privateSelectionSurvivesProfileRoundTripWithoutRestartOrCopy() {
         val old = NearbyLocal.parse(JSONObject())
-        assertEquals(NearbyPhoneSelection(), old.streaming)
+        assertTrue(old.streaming.wholeLibrary)
+        assertEquals(NearbyLocal().streaming, old.streaming)
         val chosen = old.copy(streaming = selection)
         val encoded = chosen.toJson()
         assertEquals(chosen, NearbyLocal.parse(encoded))
-        assertEquals(old, chosen.copy(streaming = NearbyPhoneSelection()))
+        assertEquals(old, chosen.copy(streaming = old.streaming))
         assertFalse(encoded.toString().contains(session))
         assertFalse(encoded.toString().contains("private"))
+    }
+
+    @Test
+    fun oldSelectionNeverExpandsAndTheTwoModesKeepIndependentExclusions() {
+        val old = selection.copy(excludedIds = setOf(song.id))
+        val legacy = old.toJson().apply { remove("wholeLibrary"); remove("libraryExcludedIds") }
+        val migrated = NearbyLocal.parse(JSONObject().put("streaming", legacy)).streaming
+        assertEquals(old, migrated)
+        assertFalse(migrated.wholeLibrary)
+        val all = migrated.copy(wholeLibrary = true).toggleTitle(source.id, inPlaylist = false)
+        val future = song.copy(id = "future")
+        val rows = listOf(source, song, future, song.copy(id = "incomplete", phase = Phase.SAVING),
+            song.copy(id = "inaccessible", missing = true), song.copy(id = "remote", uri = "kava-nearby://media/id/v"))
+        assertEquals(listOf(song, future), all.resolve(rows, emptyList(), emptyList()))
+        assertFalse(file.current(source, stamp, all, listOf(playlist.id)))
+        val saved = NearbyLocal.parse(NearbyLocal(streaming = all).toJson()).streaming
+        assertEquals(all, saved)
+        assertEquals(old, saved.copy(wholeLibrary = false, libraryExcludedIds = emptySet()))
+        assertEquals(listOf(source), saved.copy(wholeLibrary = false).resolve(rows, listOf(playlist),
+            listOf(Member(playlist.id, song.id, 0))))
+        assertTrue(saved.toggleTitle(source.id, inPlaylist = true).includes(source.id, false))
+        assertNull(NearbyUi(local = NearbyLocal(streaming = saved), connected = true, checkedAt = 1).phone)
+    }
+
+    @Test
+    fun artworkKeyOnlySentAndComputedForCompatiblePcs() {
+        val key = "8".repeat(64)
+        val legacy = file.wireForPc(false) { error("unexpected cache lookup") }
+        assertFalse(legacy.has("artworkKey"))
+        assertEquals(key, file.wireForPc(true) { key }.getString("artworkKey"))
+    }
+
+    @Test
+    fun wholeLibraryFollowsRoomFromEmptyToEmptyWithoutRescanningRetainedFiles() = runBlocking {
+        val all = NearbyLocal().streaming.copy(libraryExcludedIds = setOf("private"))
+        val publication = NearbyPhonePublication(emptyList(), all) {}
+        val checks = mutableListOf<String>()
+        suspend fun update(vararg rows: Media) {
+            publication.offerLibrary(rows.toList())
+            publication.inspectPending { row ->
+                checks.add(row.id)
+                NearbyPhoneFile(row, stamp, nearbyRandom())
+            }
+        }
+        val hidden = source.copy(id = "private")
+        update()
+        assertTrue(publication.current.files.isEmpty())
+        update(hidden, source)
+        val first = publication.current.files.values.single()
+        assertEquals(source.id, first.media.id)
+        update(hidden, source.copy(position = 456))
+        assertSame(first, publication.current.files.values.single())
+        update(song, source, hidden)
+        assertEquals(2, publication.current.files.size)
+        assertSame(first, publication.current.files[first.id])
+        assertEquals(listOf(source.id, song.id), checks)
+        update(hidden)
+        assertTrue(publication.current.files.isEmpty())
+        update(source)
+        assertNotEquals(first.id, publication.current.files.values.single().id)
+    }
+
+    @Test
+    fun updatedArtworkRefreshesOnlyThePictureAndNeverReauthorizesARemovedTrack() = runBlocking {
+        val publication = NearbyPhonePublication(emptyList(), NearbyLocal().streaming) {}
+        publication.offerLibrary(listOf(source, song))
+        publication.inspectPending { NearbyPhoneFile(it, stamp, session, artworkKey = "a".repeat(64)) }
+        val original = publication.current.files
+        val video = original.getValue(file.id)
+        val audio = original.values.single { it.media.id == song.id }
+        // Progress and a scan of an unchanged file must not restart the connection.
+        publication.offerLibrary(listOf(source.copy(position = 1000), song))
+        publication.artworkChanged(song.id)
+        publication.refreshArtwork { "a".repeat(64) }
+        assertSame(original, publication.current.files)
+        // A separate cover arrives after the catalogue, with no Room write.
+        publication.artworkChanged(song.id)
+        publication.refreshArtwork { "b".repeat(64) }
+        val fresh = publication.current.files.getValue(audio.id)
+        assertSame(video, publication.current.files[file.id])
+        assertNotSame(audio, fresh)
+        assertEquals(audio.version, fresh.version)
+        assertEquals("b".repeat(64), fresh.artworkKey)
+        // Changes to the custom document are also noticed by the Room observer.
+        publication.offerLibrary(listOf(source, song.copy(customCover = "content://other/cover")))
+        publication.refreshArtwork {
+            assertEquals("content://other/cover", it.media.customCover)
+            "c".repeat(64)
+        }
+        assertEquals("c".repeat(64), publication.current.files.getValue(audio.id).artworkKey)
+        publication.artworkChanged(song.id)
+        publication.refreshArtwork {
+            publication.offerLibrary(listOf(source))
+            "d".repeat(64)
+        }
+        assertEquals(listOf(video), publication.current.files.values.toList())
+    }
+
+    @Test
+    fun largeLibraryPublishesInBatchesAndNeverDropsAContinuouslyGrantedPlayer() = runBlocking {
+        val rows = List(5_000) { source.copy(id = "track-$it") }
+        val all = NearbyLocal().streaming
+        val publication = NearbyPhonePublication(emptyList(), all) {}
+        publication.offerLibrary(rows)
+        var checked = 0
+        publication.inspectPending { media ->
+            if (checked++ == 100) assertEquals(64, publication.current.files.size)
+            NearbyPhoneFile(media, stamp, session)
+        }
+        assertEquals(5_000, publication.current.files.size)
+        val player = publication.current.files.values.last()
+        publication.offerLibrary(rows.map { it.copy(position = 42) })
+        publication.inspectPending { error("rechecked an identical file") }
+        assertSame(player, publication.current.files.getValue(player.id))
+        publication.offerLibrary(listOf(song) + rows)
+        publication.inspectPending { media ->
+            assertEquals(song.id, media.id)
+            assertSame(player, publication.current.files.getValue(player.id))
+            NearbyPhoneFile(media, stamp, session)
+        }
+        assertEquals(5_001, publication.current.files.size)
+    }
+
+    @Test
+    fun reachingTheWireLimitKeepsAnOlderPlayerAndPromotesTheNextFileWhenSpaceOpens() = runBlocking {
+        val rows = List(NEARBY_MAX_ITEMS) { source.copy(id = "room-$it") } + source
+        val publication = NearbyPhonePublication(listOf(source), NearbyLocal().streaming) {}
+        publication.offerLibrary(rows)
+        publication.inspectPending(mapOf(source.id to file)) { media ->
+            if (media.id == source.id) file else NearbyPhoneFile(media, stamp, session)
+        }
+        assertEquals(NEARBY_MAX_ITEMS, publication.current.files.size)
+        assertSame(file, publication.current.files[file.id])
+        val waiting = rows[NEARBY_MAX_ITEMS - 1]
+        assertTrue(publication.current.files.values.none { it.media.id == waiting.id })
+        publication.offerLibrary(rows.drop(1))
+        publication.inspectPending { media ->
+            assertEquals(waiting.id, media.id)
+            NearbyPhoneFile(media, stamp, session)
+        }
+        assertEquals(NEARBY_MAX_ITEMS, publication.current.files.size)
+        assertSame(file, publication.current.files[file.id])
+        assertTrue(publication.current.files.values.any { it.media.id == waiting.id })
+    }
+
+    @Test
+    fun staleInspectionCannotAuthorizeAFileThatWasRemovedAndReinserted() = runBlocking {
+        val publication = NearbyPhonePublication(emptyList(), NearbyLocal().streaming) {}
+        publication.offerLibrary(listOf(source))
+        publication.inspectPending {
+            publication.offerLibrary(emptyList())
+            publication.offerLibrary(listOf(source))
+            file
+        }
+        assertTrue(publication.current.files.isEmpty())
+        publication.inspectPending { NearbyPhoneFile(it, stamp, nearbyRandom()) }
+        assertNotEquals(file.id, publication.current.files.values.single().id)
+        publication.offerLibrary(listOf(source.copy(uri = "content://private/replacement")))
+        assertTrue(publication.current.files.isEmpty())
+        val manual = NearbyPhonePublication(emptyList()) {}
+        manual.offerLibrary(listOf(song))
+        manual.inspectPending { error("manual selection expanded") }
+        assertTrue(manual.current.files.isEmpty())
     }
 
     @Test

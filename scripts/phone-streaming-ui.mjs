@@ -9,7 +9,7 @@ import { build } from 'vite';
 import { SUPPORTED_LANGUAGE_CODES } from '../src/data/languages.ts';
 
 const dir = resolve(
-  process.env.KAVA_PHONE_TEST_OUTPUT || 'target/stream-052/web'
+  process.env.KAVA_PHONE_TEST_OUTPUT || 'target/phone-streaming-ui'
 );
 await mkdir(dir, { recursive: true });
 const ffmpeg =
@@ -422,6 +422,9 @@ try {
     root.getByRole('button', { name, exact: true });
   const remote = page.locator('[data-phone-stream]');
   const nav = page.locator('.nearby-nav');
+  const modes = page.locator('.nearby-stream-modes');
+  const wholeLibrary = button('Toute la bibliothèque', modes);
+  const manualChoice = button('Ma sélection', modes);
   const locations = page.locator('.library-locations');
   const rows = page.locator('[data-media-id]');
   const waitCount = (selector, n) =>
@@ -446,14 +449,19 @@ try {
   await button('Envoyer', nav).click();
   await page.locator('.nearby-row[title="Matin"] input').check();
   await button('Lire sans copier').click();
+  assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
   assert.ok(await page.locator('.nearby-row[title="Matin"] input').isChecked());
   assert.equal(await page.locator('.nearby-row[title="Page web"]').count(), 0);
   await button('Playlists').click();
   const listChoice = page.locator('.nearby-row[title="Sélection"] input');
   const inherited = page.locator('.nearby-row[title="Studio"]');
   const summaryCount = page.locator('.nearby-totals strong');
-  const chosenTitles = page.locator('.nearby-picker .k-choices button').first();
-  const chosenLists = page.locator('.nearby-picker .k-choices button').last();
+  const chosenTitles = page
+    .locator('.nearby-picker .nearby-toolbar .k-choices button')
+    .first();
+  const chosenLists = page
+    .locator('.nearby-picker .nearby-toolbar .k-choices button')
+    .last();
   await listChoice.check();
   assert.match(
     await chosenTitles.innerText(),
@@ -482,7 +490,7 @@ try {
   await nav.locator('button').first().click();
   assert.match(
     await page.locator('.nearby-devices article').innerText(),
-    /Streaming · 1 playlist · 2 titres/
+    /Streaming · Ma sélection · 1 playlist · 2 titres/
   );
   await button('Streaming', page.locator('.nearby-devices')).click();
   await page.locator('.nearby-picker').waitFor();
@@ -538,7 +546,7 @@ try {
   await nav.locator('button').first().click();
   assert.match(
     await page.locator('.nearby-devices article').innerText(),
-    /Streaming · 1 playlist · 1 titre/
+    /Streaming · Ma sélection · 1 playlist · 1 titre/
   );
   await button('Streaming', nav).click();
   await inherited.locator('input').check();
@@ -570,6 +578,188 @@ try {
     type: 'streaming',
     peer: 'p',
     selection: { ids: [], playlistIds: [] }
+  });
+  // A saved empty grant is inactive. Choosing a scope only edits a draft.
+  await nav.locator('button').first().click();
+  await button('Streaming', page.locator('.nearby-devices')).click();
+  await wholeLibrary.waitFor();
+  assert.equal(await wholeLibrary.getAttribute('aria-pressed'), 'true');
+  assert.equal(await summaryCount.innerText(), '2 titres');
+  await waitCount('.nearby-row', 2);
+  assert.equal(await page.locator('.nearby-row input:checked').count(), 2);
+  assert.equal(await button('Playlists').count(), 0);
+  assert.doesNotMatch(await inherited.innerText(), /playlist/);
+  assert.match(
+    await page.locator('.nearby-picker').innerText(),
+    /automatiquement/
+  );
+  await inherited.locator('input').uncheck();
+  assert.equal(await summaryCount.innerText(), '1 titre');
+  assert.match(await inherited.innerText(), /Exclu du streaming/);
+  await manualChoice.focus();
+  await manualChoice.press('Space');
+  assert.ok(
+    await manualChoice.evaluate((el) => document.activeElement === el),
+    'keyboard focus must stay on the chosen scope'
+  );
+  assert.equal(await summaryCount.innerText(), '0 titres');
+  await inherited.locator('input').check();
+  await wholeLibrary.click();
+  assert.equal(await inherited.locator('input').isChecked(), false);
+  assert.ok(await directTitle.isChecked());
+  await manualChoice.click();
+  assert.ok(await inherited.locator('input').isChecked());
+  assert.equal(await directTitle.isChecked(), false);
+  await wholeLibrary.click();
+  assert.equal(await button('Arrêter le streaming').count(), 0);
+  assert.equal(await page.evaluate(() => window.actions.length), 4);
+  await button('Autoriser le streaming').click();
+  await button('Arrêter le streaming').waitFor();
+  const grant = { all: true, ids: [], playlistIds: [], excludedIds: ['other'] };
+  assert.deepEqual(
+    await page.evaluate(() => window.state.peers[0].streaming),
+    grant
+  );
+  assert.match(
+    await page.locator('.nearby-summary').innerText(),
+    /Les autres accès restent inchangés/
+  );
+  assert.equal(
+    await button('Arrêter', page.locator('.nearby-head')).getAttribute('title'),
+    'Arrêter le partage local'
+  );
+  await shot('streaming-whole');
+  await page.evaluate(() => {
+    const added = {
+      ...window.local[0],
+      id: 'today',
+      path: 'today.wav',
+      title: 'Nouveau'
+    };
+    window.library.getState().applySnapshot([window.local[0], added]);
+  });
+  const added = page.locator('.nearby-row[title="Nouveau"] input');
+  assert.ok(await added.isChecked());
+  assert.equal(await summaryCount.innerText(), '2 titres');
+  assert.equal(await inherited.count(), 0);
+  await added.uncheck();
+  await button('Mettre à jour le streaming').click();
+  await page.waitForFunction(
+    () => window.state.peers[0].streaming.excludedIds.length === 2
+  );
+  assert.deepEqual(await page.evaluate(() => window.state.peers[0].streaming), {
+    ...grant,
+    excludedIds: ['other', 'today']
+  });
+  await page.evaluate(() =>
+    window.library.getState().applySnapshot(window.local)
+  );
+  assert.equal(await inherited.locator('input').isChecked(), false);
+  await nav.locator('button').first().click();
+  assert.match(
+    await page.locator('.nearby-devices article').innerText(),
+    /Streaming · Toute la bibliothèque · 1 titre/
+  );
+  await button('Streaming', nav).click();
+  assert.equal(await wholeLibrary.getAttribute('aria-pressed'), 'true');
+  assert.equal(await inherited.locator('input').isChecked(), false);
+  await inherited.locator('input').check();
+  await button('Mettre à jour le streaming').click();
+  await page.waitForFunction(
+    () => window.state.peers[0].streaming.excludedIds.length === 1
+  );
+  assert.deepEqual(await page.evaluate(() => window.state.peers[0].streaming), {
+    ...grant,
+    excludedIds: ['today']
+  });
+  await button('Envoyer', nav).click();
+  await directTitle.check();
+  await button('Lire sans copier').click();
+  assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
+  assert.equal(await summaryCount.innerText(), '1 titre');
+  assert.ok(await directTitle.isChecked());
+  assert.equal(await inherited.locator('input').isChecked(), false);
+  assert.equal(
+    await page.evaluate(() => window.state.peers[0].streaming.all),
+    true
+  );
+  await button('Arrêter le streaming').click();
+  await button('Autoriser le streaming').waitFor();
+  await button('Envoyer', nav).click();
+  await button('Lire sans copier').click();
+  assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
+  assert.equal(await summaryCount.innerText(), '0 titres');
+  assert.ok(await button('Autoriser le streaming').isDisabled());
+  // Navigating to the tab directly must never broaden an edited selection.
+  for (const from of ['Envoyer', 'Accès']) {
+    await button(from, nav).click();
+    if (from === 'Accès')
+      await button('Sélection', page.locator('.nearby-picker')).click();
+    await directTitle.check();
+    await button('Streaming', nav).click();
+    assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true', from);
+    assert.ok(await directTitle.isChecked());
+    assert.equal(await inherited.locator('input').isChecked(), false);
+    assert.equal(await summaryCount.innerText(), '1 titre');
+  }
+  await button('Envoyer', nav).click();
+  await page.locator('.nearby-row[title="Page web"] input').check();
+  await button('Streaming', nav).click();
+  assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
+  assert.ok(await button('Autoriser le streaming').isDisabled());
+  assert.equal(await button('Retirer les éléments indisponibles').count(), 0);
+  await page.keyboard.press('Escape');
+  await nav.waitFor({ state: 'hidden' });
+  await page.evaluate(() =>
+    window.openNearby({ mode: 'share', ids: ['local'] })
+  );
+  await directTitle.waitFor();
+  await button('Streaming', nav).click();
+  assert.equal(await manualChoice.getAttribute('aria-pressed'), 'true');
+  assert.ok(await directTitle.isChecked());
+  assert.equal(
+    await inherited.locator('input').isChecked(),
+    false,
+    'never import existing Access grants'
+  );
+  await page.keyboard.press('Escape');
+  await nav.waitFor({ state: 'hidden' });
+  await page.evaluate(() => {
+    window.library.getState().applySnapshot([]);
+    window.openNearby();
+  });
+  await button('Streaming', nav).click();
+  assert.equal(await wholeLibrary.getAttribute('aria-pressed'), 'true');
+  assert.equal(await summaryCount.innerText(), '0 titres');
+  assert.ok(await button('Autoriser le streaming').isEnabled());
+  await button('Autoriser le streaming').click();
+  await button('Arrêter le streaming').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.state.peers[0].streaming), {
+    all: true,
+    ids: [],
+    playlistIds: []
+  });
+  await shot('streaming-empty');
+  await nav.locator('button').first().click();
+  assert.match(
+    await page.locator('.nearby-devices article').innerText(),
+    /Streaming · Toute la bibliothèque · 0 titre/
+  );
+  await page.evaluate(() =>
+    window.library.getState().applySnapshot(window.local)
+  );
+  await button('Streaming', nav).click();
+  await waitCount('.nearby-row', 2);
+  assert.equal(await page.locator('.nearby-row input:checked').count(), 2);
+  await button('Arrêter le streaming').click();
+  await button('Autoriser le streaming').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.state.peers[0].streaming), {
+    ids: [],
+    playlistIds: []
+  });
+  assert.deepEqual(await page.evaluate(() => window.state.peers[0].selection), {
+    ids: ['other'],
+    playlistIds: []
   });
   await page.keyboard.press('Escape');
   await nav.waitFor({ state: 'hidden' });
@@ -998,22 +1188,46 @@ try {
     ]) {
       await page.setViewportSize({ width, height });
       await page.evaluate(() => document.fonts.ready);
-      const issues = await page.evaluate(() =>
-        [
-          ...document.querySelectorAll(
-            '.nearby-panel,.nearby-summary,.nearby-picker,.library-top,.library-locations,.nearby-collection'
-          )
-        ]
-          .filter(
-            (el) =>
-              el.scrollWidth > el.clientWidth + 3 ||
-              /\blink\.[a-z]/.test(el.innerText)
-          )
-          .map((el) => [el.className, el.clientWidth, el.scrollWidth])
-      );
-      assert.deepEqual(issues, [], language + ' / ' + width);
-      if (['ar', 'fr', 'de'].includes(language))
-        await shot('stream-' + language + '-' + width);
+      for (const mode of [0, 1]) {
+        await modes.locator('button').nth(mode).click();
+        assert.equal(
+          await modes.locator('button').nth(mode).getAttribute('aria-pressed'),
+          'true'
+        );
+        const issues = await page.evaluate(() =>
+          [
+            ...document.querySelectorAll(
+              '.nearby-panel,.nearby-summary,.nearby-picker,.nearby-stream-modes,.nearby-stream-modes button,.library-top,.library-locations,.nearby-collection'
+            )
+          ]
+            .filter(
+              (el) =>
+                el.scrollWidth > el.clientWidth + 3 ||
+                /\blink\.[a-z]/.test(el.innerText)
+            )
+            .map((el) => [el.className, el.clientWidth, el.scrollWidth])
+        );
+        assert.deepEqual(issues, [], language + ' / ' + width + ' / ' + mode);
+        const room = await page
+          .locator('.nearby-picker')
+          .evaluate(
+            (picker) =>
+              picker.getBoundingClientRect().bottom -
+              picker.querySelector('.nearby-rows').getBoundingClientRect()
+                .bottom
+          );
+        assert.ok(
+          room >= 0,
+          'list overlaps next section ' +
+            language +
+            ' / ' +
+            width +
+            ' / ' +
+            mode
+        );
+        if (['ar', 'fr', 'de'].includes(language))
+          await shot((mode ? 'manual-' : 'stream-') + language + '-' + width);
+      }
     }
     await page.keyboard.press('Escape');
     await nav.waitFor({ state: 'hidden' });
@@ -1083,7 +1297,7 @@ try {
   });
   await page
     .locator('.nearby-devices article')
-    .getByText(/Streaming · 4 playlists/)
+    .getByText(/Streaming · Ma sélection · 4 playlists/)
     .waitFor();
   await button('Streaming', nav).click();
   await page.locator('.nearby-picker').waitFor();
@@ -1123,7 +1337,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.unexpected), []);
   assert.deepEqual(errors, []);
   console.log(
-    'OK playlist exclusions, restored drafts, compatible files and stale grants, isolated Access/Send, listener and filters, saved PC scope, phone preview, filtered and manual queues, three layouts, audio/video/seek/reduced player, local continuity, disconnect, empty phone, lazy covers, 429/504 retry and revocation, ten languages and three widths'
+    'OK dynamic whole-library grants, empty libraries, preserved exceptions and manual drafts, playlist exclusions, restored drafts, compatible files and stale grants, isolated Access/Send, listener and filters, saved PC scope, phone preview, filtered and manual queues, three layouts, audio/video/seek/reduced player, local continuity, disconnect, empty phone, lazy covers, 429/504 retry and revocation, ten languages and three widths'
   );
 } catch (error) {
   await shot('failed');

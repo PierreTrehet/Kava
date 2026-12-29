@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useState } from 'react';
 import { useLinkLabels, isolate } from './labels';
 import { useExceededSize } from '@/components/conversion/batch';
 import {
@@ -31,7 +31,8 @@ import {
   emptyPolicy,
   availableStreaming,
   streamingSources,
-  mergeStreaming,
+  streamingActive,
+  streamingDraft,
   selectionSummary,
   type Common,
   type Handoff,
@@ -180,50 +181,56 @@ function Picker({
     if (!changed.size) setOnly(false);
   }
   return (
-    <section className="nearby-card nearby-picker">
+    <>
       {!queue ? (
         <>
-          <div className="k-line nearby-toolbar">
-            <div className="k-choices">
+          {selection.all ? (
+            <p className="nearby-note">{t('link.streamAllHint')}</p>
+          ) : (
+            <div className="k-line nearby-toolbar">
+              <div className="k-choices">
+                <button
+                  className="k-choice"
+                  aria-pressed={!group}
+                  onClick={() => {
+                    setGroup(false);
+                    setOnly(false);
+                    setQuery('');
+                  }}
+                >
+                  {t('link.titleTab')}{' '}
+                  {titlesInSelection.length > 0 &&
+                    '· ' + number(titlesInSelection.length)}
+                </button>
+                <button
+                  className="k-choice"
+                  aria-pressed={group}
+                  onClick={() => {
+                    setGroup(true);
+                    setOnly(false);
+                    setQuery('');
+                  }}
+                >
+                  {t('link.playlistsName')}{' '}
+                  {selection.playlistIds.length > 0 &&
+                    '· ' + number(selection.playlistIds.length)}
+                </button>
+              </div>
               <button
-                className="k-choice"
-                aria-pressed={!group}
+                className="k-button quiet"
                 onClick={() => {
-                  setGroup(false);
+                  set({ ids: [], playlistIds: [] });
                   setOnly(false);
-                  setQuery('');
                 }}
+                disabled={
+                  !selection.ids.length && !selection.playlistIds.length
+                }
               >
-                {t('link.titleTab')}{' '}
-                {titlesInSelection.length > 0 &&
-                  '· ' + number(titlesInSelection.length)}
-              </button>
-              <button
-                className="k-choice"
-                aria-pressed={group}
-                onClick={() => {
-                  setGroup(true);
-                  setOnly(false);
-                  setQuery('');
-                }}
-              >
-                {t('link.playlistsName')}{' '}
-                {selection.playlistIds.length > 0 &&
-                  '· ' + number(selection.playlistIds.length)}
+                <X />
+                {t('link.clear')}
               </button>
             </div>
-            <button
-              className="k-button quiet"
-              onClick={() => {
-                set({ ids: [], playlistIds: [] });
-                setOnly(false);
-              }}
-              disabled={!selection.ids.length && !selection.playlistIds.length}
-            >
-              <X />
-              {t('link.clear')}
-            </button>
-          </div>
+          )}
           <label className="nearby-search">
             <Search />
             <input
@@ -319,7 +326,7 @@ function Picker({
                   <span className="nearby-track">
                     <strong dir="auto">{item.title}</strong>
                     <small>
-                      {viaList &&
+                      {(viaList || (selection.all && !checked.has(item.id))) &&
                         t(
                           checked.has(item.id)
                             ? 'link.streamInherited'
@@ -350,7 +357,7 @@ function Picker({
           </div>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -363,32 +370,38 @@ export function NearbyCollection({
   initial,
   queue,
   stream,
+  prepareStream,
   done
 }: Common & {
   peer: Peer;
   mode: 'share' | 'send' | 'streaming';
   stream: (selection: Selection) => void;
-  initial: Selection;
+  prepareStream: (selection: Selection) => void;
+  initial?: Selection;
   queue?: Handoff;
   done: () => void;
 }) {
   const share = mode === 'share';
   const streaming = mode === 'streaming';
-  const current = streaming
-    ? (peer.streaming ?? { ids: [], playlistIds: [] })
-    : peer.selection;
-  const authorized = current.ids.length > 0 || current.playlistIds.length > 0;
-  const [selection, setSelection] = useState<StreamingSelection>(() => {
-    if (streaming) return mergeStreaming(current, initial);
-    if (mode === 'send')
-      return { ids: initial.ids, playlistIds: initial.playlistIds };
-    return {
-      ids: [...new Set([...current.ids, ...initial.ids])],
-      playlistIds: [
-        ...new Set([...current.playlistIds, ...initial.playlistIds])
-      ]
-    };
+  const current = peer.selection;
+  const authorized = streamingActive(peer.streaming);
+  const stopHint = useId();
+  const [draft, setDraft] = useState<ReturnType<typeof streamingDraft>>(() => {
+    if (streaming) return streamingDraft(peer.streaming, initial);
+    const empty = { ids: [], playlistIds: [] };
+    const base = initial ?? empty;
+    const manual =
+      mode === 'send'
+        ? { ids: base.ids, playlistIds: base.playlistIds }
+        : {
+            ids: [...new Set([...current.ids, ...base.ids])],
+            playlistIds: [
+              ...new Set([...current.playlistIds, ...base.playlistIds])
+            ]
+          };
+    return { all: false, library: empty, manual };
   });
+  const selection = draft.all ? draft.library : draft.manual;
   const [policy, setPolicy] = useState(peer.policy);
   const [links, setLinks] = useState(false);
   const [lists, setLists] = useState<LibraryPlaylistDTO[]>([]);
@@ -424,6 +437,29 @@ export function NearbyCollection({
     () => selectionSummary(selection, entries, groups),
     [entries, groups, selection]
   );
+  const setSelection = (next: StreamingSelection) => {
+    setDraft((old) =>
+      old.all ? { ...old, library: next } : { ...old, manual: next }
+    );
+    if (streaming) return;
+    // Access also shows existing permissions. Never treat those as new choices
+    // when the user switches directly from this tab to Streaming.
+    const requested = (field: keyof Selection) => {
+      if (!share) return next[field];
+      const existing = new Set(current[field]);
+      for (const id of initial?.[field] ?? []) existing.delete(id);
+      return next[field].filter((id) => !existing.has(id));
+    };
+    prepareStream(
+      availableStreaming(
+        {
+          ids: requested('ids'),
+          playlistIds: requested('playlistIds')
+        },
+        sources
+      )
+    );
+  };
   const openStreaming = () => stream(availableStreaming(selection, sources));
   const stopStreaming = async () => {
     const none = { ids: [], playlistIds: [] };
@@ -433,7 +469,7 @@ export function NearbyCollection({
         t('link.streamingStopped')
       )
     )
-      setSelection(none);
+      setDraft((old) => ({ ...old, all: false, manual: none }));
   };
   const titleIds = useMemo(
     () =>
@@ -458,7 +494,7 @@ export function NearbyCollection({
     !!summary.invalid ||
     overLimit ||
     missingPage ||
-    (!share && !count) ||
+    (!share && !count && !selection.all) ||
     (!count &&
       !selection.playlistIds.length &&
       share &&
@@ -508,18 +544,43 @@ export function NearbyCollection({
           )}
         </div>
       ) : (
-        <Picker
-          selection={selection}
-          set={setSelection}
-          items={entries}
-          lists={groups}
-          queue={queue}
-          streaming={
-            streaming
-              ? { ids: titleIds, inherited: summary.inherited }
-              : undefined
-          }
-        />
+        <section className="nearby-card nearby-picker">
+          {streaming && (
+            <div
+              className="k-choices nearby-stream-modes"
+              role="group"
+              aria-label={t('link.streaming')}
+            >
+              <button
+                className="k-choice"
+                aria-pressed={draft.all}
+                onClick={() => setDraft((old) => ({ ...old, all: true }))}
+              >
+                {t('link.streamAll')}
+              </button>
+              <button
+                className="k-choice"
+                aria-pressed={!draft.all}
+                onClick={() => setDraft((old) => ({ ...old, all: false }))}
+              >
+                {t('link.streamManual')}
+              </button>
+            </div>
+          )}
+          <Picker
+            key={draft.all ? 'library' : 'manual'}
+            selection={selection}
+            set={setSelection}
+            items={entries}
+            lists={groups}
+            queue={queue}
+            streaming={
+              streaming
+                ? { ids: titleIds, inherited: summary.inherited }
+                : undefined
+            }
+          />
+        </section>
       )}
       <section className="nearby-card nearby-summary">
         <div>
@@ -535,6 +596,11 @@ export function NearbyCollection({
           </h3>
         </div>
         <div className="nearby-totals">
+          {streaming && (
+            <span>
+              {selection.all ? t('link.streamAll') : t('link.streamManual')}
+            </span>
+          )}
           <strong>{titles(count)}</strong>
           <span
             className="nearby-announce"
@@ -722,13 +788,17 @@ export function NearbyCollection({
           </>
         )}
         {streaming && authorized && (
-          <button
-            className="k-button danger"
-            disabled={busy}
-            onClick={() => void stopStreaming()}
-          >
-            <CircleStop /> {t('link.streamingStop')}
-          </button>
+          <div className="nearby-stream-stop">
+            <button
+              className="k-button danger"
+              aria-describedby={stopHint}
+              disabled={busy}
+              onClick={() => void stopStreaming()}
+            >
+              <CircleStop /> {t('link.streamingStop')}
+            </button>
+            <small id={stopHint}>{t('link.streamingStopHint')}</small>
+          </div>
         )}
       </section>
     </div>

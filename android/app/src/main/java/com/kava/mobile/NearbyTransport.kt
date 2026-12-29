@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.Looper
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -20,7 +21,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.ConnectionPool
@@ -92,6 +95,8 @@ internal class NearbyDevice(
     init {
         require(nearbyId.matches(id) && nearbyDigest.matches(pin) && nearbyDigest.matches(secret))
     }
+
+    val artworkPeer: String by lazy { nearbyHash("art1/$id/$pin/$secret") }
 
     fun moved(next: NearbyAddress) = NearbyDevice(id, name, next, pin, secret, remember)
 }
@@ -438,9 +443,22 @@ internal class NearbyTransport(
     fun art(id: String) = execute(request("art/$id")).use { it.content(NEARBY_CHUNK) }
 
     fun close() {
-        phoneCall.getAndSet(null)?.cancel()
-        client.dispatcher.cancelAll()
-        client.connectionPool.evictAll()
+        // The caller revokes the grant synchronously. Conscrypt may send a
+        // TLS close alert even for an idle socket. Never do that on the UI
+        // thread, and never cancel calls started by a later publication.
+        val active = phoneCall.getAndSet(null)
+        if (Looper.getMainLooper().isCurrentThread) {
+            val pending = client.dispatcher.queuedCalls() + client.dispatcher.runningCalls()
+            app.scope.launch(Dispatchers.IO) {
+                active?.cancel()
+                pending.forEach { it.cancel() }
+                client.connectionPool.evictAll()
+            }
+        } else {
+            active?.cancel()
+            client.dispatcher.cancelAll()
+            client.connectionPool.evictAll()
+        }
     }
 }
 

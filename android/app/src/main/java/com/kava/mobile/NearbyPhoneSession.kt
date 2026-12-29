@@ -16,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -38,8 +39,8 @@ private suspend fun FileDescriptor.readPhoneBytes(start: Long, target: ByteArray
     }
 }
 
-// Only the foreground service can run a session. Freeze the titles the user
-// saw, so later playlist additions cannot silently widen a publication.
+// Only the foreground service can run a session. Manual grants remain a
+// snapshot, while a full-library grant follows available local files.
 internal class NearbyPhoneSession(
     private val app: Kava, private val device: NearbyDevice,
     private val selection: NearbyPhoneSelection, private val rows: List<Media>,
@@ -47,11 +48,17 @@ internal class NearbyPhoneSession(
 ) {
     val ticket = nearbyRandom()
     val count get() = rows.size
-    private val seed = nearbyRandom()
-    private val approved = rows.mapTo(hashSetOf()) { it.id }
+    val wholeLibrary get() = selection.wholeLibrary
+    private val approved = if (selection.wholeLibrary) emptySet() else rows.mapTo(hashSetOf()) { it.id }
     private val client = NearbyTransport(app, device)
     private val cancelled = AtomicBoolean()
-    private val publication = NearbyPhonePublication(rows, client::close)
+    private val publication = NearbyPhonePublication(
+        if (selection.wholeLibrary) previousFiles().map { it.media } else rows, selection, client::close,
+    )
+    @Volatile private var cacheArtwork = false
+    fun artworkChanged(id: String) {
+        if (cacheArtwork) publication.artworkChanged(id)
+    }
     @Volatile private var publishing: String? = null
     @Volatile private var active: String? = null
     @Volatile private var grants = emptyMap<String, NearbyPhoneFile>()
@@ -137,38 +144,61 @@ internal class NearbyPhoneSession(
         ).associateBy { it.id }
     }
 
-    private suspend fun inspectFiles(progress: (Int) -> Unit) {
-        val screen = app.nearby.ui.value
-        val copies = nearbyPhoneCopies(rows, screen.local, screen.catalog)
-        val prior = previous?.takeIf { it.device.id == device.id && it.client.forDevice(device) }
-            ?.let { old -> old.grants.values.filter { old.publication.current.files[it.id] === it } }
-            .orEmpty().associateBy { it.media.id }
+    private fun previousFiles(): List<NearbyPhoneFile> =
+        previous?.takeIf { it.device.id == device.id && it.client.forDevice(device) }
+            ?.let { old -> old.grants.values.filter { old.publication.current.files[it.id] === it } }.orEmpty()
+
+    private suspend fun inspectFiles(progress: (Int, Int) -> Unit) {
+        var prior = previousFiles().associateBy { it.media.id }
         val buffer = ByteArray(256 * 1024)
         var lastUpdate = 0L
-        publication.inspect(
-            prior, ::snapshot,
-            check = { row, retained ->
-                if (!allowed()) throw NearbyHttp(410)
-                try {
-                    NearbyPhoneFile(row, inspect(row, buffer, retained), seed, copies[row.id], retained)
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { null }
-            },
-            progress = { checked ->
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (checked == 1 || checked == count || now - lastUpdate >= 250) {
-                    progress(checked)
-                    lastUpdate = now
-                }
-            },
-            noRetainedFiles = { previous?.cancel(); previous = null },
-        )
+        var total = 0
+        var seed = ""
+        var copies = emptyMap<String, NearbyPhoneOrigin>()
+        fun prepare(batch: List<Media>) {
+            // Even a reinserted Room ID must get fresh opaque keys.
+            seed = nearbyRandom()
+            total = batch.size
+            val screen = app.nearby.ui.value
+            copies = nearbyPhoneCopies(batch, screen.local, screen.catalog)
+            progress(0, total)
+        }
+        suspend fun check(row: Media, retained: NearbyPhoneFile?): NearbyPhoneFile? {
+            if (!allowed()) throw NearbyHttp(410)
+            return try {
+                val file = NearbyPhoneFile(row, inspect(row, buffer, retained), seed, copies[row.id], retained)
+                file.withArtwork(row, if (cacheArtwork) app.files.phoneArtworkKey(device.id, file) else null)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+        }
+        fun checked(n: Int) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (n == 1 || n == total || now - lastUpdate >= 250) {
+                progress(n, total)
+                lastUpdate = now
+            }
+        }
+        fun retire() {
+            previous?.cancel()
+            previous = null
+        }
+        if (!selection.wholeLibrary) {
+            prepare(rows)
+            publication.inspect(prior, ::snapshot, ::check, ::checked, ::retire)
+            return
+        }
+        while (allowed()) {
+            publication.awaitLibrary()
+            publication.inspectPending(prior, ::prepare, ::checked, ::retire) { check(it, prior[it.id]) }
+            prior = emptyMap()
+        }
     }
 
     private suspend fun current(file: NearbyPhoneFile, fd: FileDescriptor): Boolean {
         if (!allowed() || publication.current.files[file.id] !== file) return false
         val id = file.media.id
         val row = app.catalog.get(id) ?: return false
+        if (selection.wholeLibrary) return file.current(row, fd.phoneStamp(), selection, emptyList())
         val lists = if (id in selection.ids) emptyList() else app.catalog.playlistsOf(id)
         val memberships = if (id in selection.ids || lists.any { it in selection.playlistIds }) lists else {
             val members = lists.map { Member(it, id, 0L) }
@@ -197,6 +227,7 @@ internal class NearbyPhoneSession(
                 } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { false }
                 if (!readable) publication.withdraw(file)
+                else artworkChanged(file.media.id)
             }
         }
     }
@@ -216,7 +247,7 @@ internal class NearbyPhoneSession(
             open(read.file.media).use { handle ->
                 val fd = handle.fileDescriptor
                 read.checked({ current(read.file, fd) }) {
-                    if (read.artwork) app.files.phoneArtwork(fd, read.file.media.kind)
+                    if (read.artwork) app.files.phoneArtwork(fd, read.file.media)
                     else ByteArray(read.length).also { fd.readPhoneBytes(read.start, it, it.size) }
                 }
             }
@@ -234,7 +265,9 @@ internal class NearbyPhoneSession(
     }
 
     private fun publish(files: Map<String, NearbyPhoneFile>) {
-        val items = JSONArray(files.values.map { it.wire() })
+        val items = JSONArray(files.values.map { file ->
+            file.wireForPc(cacheArtwork) { file.artworkKey ?: app.files.phoneArtworkKey(device.id, file) }
+        })
         if (publication.current.files !== files) return
         val session = nearbyRandom()
         publishing = session
@@ -251,7 +284,7 @@ internal class NearbyPhoneSession(
             val edition = publication.current
             val files = edition.files
             if (files.isEmpty()) {
-                if (edition.complete) {
+                if (edition.complete && !selection.wholeLibrary) {
                     throw NearbyProblem("Aucun fichier accessible. Vérifie la sélection avant de relancer le streaming.")
                 }
                 active?.let {
@@ -260,7 +293,9 @@ internal class NearbyPhoneSession(
                     grants = emptyMap()
                     published(0)
                 }
-                publication.awaitChange(edition)
+                // The wire protocol has no empty catalogue. Keep the explicit
+                // service alive locally and detect a lost peer even when empty.
+                if (withTimeoutOrNull(10_000) { publication.awaitChange(edition) } == null) checkPeer()
                 continue
             }
             if (grants !== files) {
@@ -283,16 +318,35 @@ internal class NearbyPhoneSession(
         }
     }
 
-    suspend fun run(progress: (Int) -> Unit, published: (Int) -> Unit) = coroutineScope {
+    private fun checkPeer() {
         if (!allowed()) throw NearbyHttp(410)
         val hello = client.get("hello")
         if (hello.getString("id") != device.id) throw NearbyHttp(401)
         if (hello.optInt("phoneStreaming") != 1)
             throw NearbyProblem("Mets Kava à jour sur le PC pour lire les fichiers du téléphone.")
+        cacheArtwork = hello.optInt("artworkCache") == 1
+    }
+
+    suspend fun run(progress: (Int, Int) -> Unit, published: (Int) -> Unit) = coroutineScope {
+        checkPeer()
         val changes = launch {
-            app.database.invalidationTracker.createFlow("media", "members", "playlists").conflate().collect {
-                publication.retain(snapshot())
-                delay(500)
+            if (selection.wholeLibrary) {
+                app.catalog.observeMedia().conflate().collect {
+                    publication.offerLibrary(it)
+                    delay(400)
+                }
+            } else {
+                app.database.invalidationTracker.createFlow("media", "members", "playlists").conflate().collect {
+                    publication.retain(snapshot())
+                    delay(500)
+                }
+            }
+        }
+        val artwork = launch {
+            while (allowed()) {
+                publication.awaitArtwork()
+                delay(400) // Coalesce the covers of a newly visible grid.
+                if (cacheArtwork && allowed()) publication.refreshArtwork { app.files.phoneArtworkKey(device.id, it) }
             }
         }
         val storage = launch { checkStorage() }
@@ -301,6 +355,7 @@ internal class NearbyPhoneSession(
             serve(published)
         } finally {
             changes.cancel()
+            artwork.cancel()
             storage.cancel()
             checking.cancel()
         }

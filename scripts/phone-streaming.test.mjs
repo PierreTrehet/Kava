@@ -57,6 +57,98 @@ const change = (selection, field, ids, enable) =>
     enable
   );
 
+const empty = { ids: [], playlistIds: [] };
+const whole = { ...empty, all: true };
+
+test('only a fresh Streaming view defaults to the whole library, without granting access', () => {
+  for (const initial of [undefined, empty, { ...empty, all: false }]) {
+    assert.equal(model.streamingActive(initial), false);
+    assert.deepEqual(model.streamingDraft(initial), {
+      all: true,
+      library: whole,
+      manual: empty
+    });
+  }
+  for (const saved of [
+    selectedLists,
+    { ids: ['missing'], playlistIds: [] },
+    { ids: [], playlistIds: ['empty'] }
+  ]) {
+    assert.equal(model.streamingActive(saved), true);
+    assert.equal(model.streamingDraft(saved).all, false);
+    assert.deepEqual(model.streamingDraft(saved).manual, saved);
+  }
+  assert.equal(model.streamingActive(whole), true);
+  assert.equal(model.streamingDraft(whole).all, true);
+  assert.equal(model.streamingDraft(undefined, empty).all, false);
+  assert.deepEqual(model.streamingDraft(whole, selectedLists), {
+    all: false,
+    library: whole,
+    manual: selectedLists
+  });
+  const legacy = { ...selectedLists, excludedIds: ['more'] };
+  const fromSend = model.streamingDraft(legacy, {
+    ids: ['more'],
+    playlistIds: []
+  });
+  assert.equal(fromSend.all, false);
+  assert.deepEqual(fromSend.manual, {
+    ids: ['here', 'more'],
+    playlistIds: ['early', 'late']
+  });
+  assert.deepEqual(fromSend.library, { ...whole, excludedIds: ['more'] });
+  const listFromSend = { ids: [], playlistIds: ['early'] };
+  const scoped = model.streamingDraft(fromSend.library, listFromSend);
+  assert.equal(scoped.all, false);
+  assert.deepEqual(
+    summary(scoped.manual).ids,
+    ['here'],
+    'a playlist shortcut must respect exclusions from a whole-library grant'
+  );
+  const named = model.streamingDraft(fromSend.library, selectedLists);
+  assert.deepEqual(summary(named.manual).ids, ['here', 'third']);
+});
+
+test('whole-library grants follow compatible files without storing an expanded selection', () => {
+  assert.deepEqual(model.selectionSummary(whole, [], []).ids, []);
+  const excluded = change(whole, 'ids', ['here', 'third'], false);
+  assert.deepEqual(excluded, { ...whole, excludedIds: ['here', 'third'] });
+  assert.deepEqual(summary(excluded).ids, ['more', 'outside']);
+  const changedIndex = [
+    pcFiles[1],
+    { ...local, id: 'new' },
+    { ...local, id: 'unsupported', path: 'song.aiff' },
+    link,
+    missing,
+    { ...local, id: first, preview: true }
+  ];
+  const current = model.selectionSummary(excluded, changedIndex, []);
+  assert.deepEqual(current.ids, ['more', 'new']);
+  assert.equal(current.invalid, 0);
+  assert.equal(current.files, 2);
+  const source = model.streamingSources(changedIndex, playlists);
+  assert.deepEqual(model.availableStreaming(excluded, source), excluded);
+  const restored = model.streamingDraft(excluded);
+  assert.equal(restored.all, true);
+  assert.deepEqual(restored.library, excluded);
+  assert.deepEqual(restored.manual, empty);
+  const updated = change(restored.library, 'ids', ['more'], false);
+  assert.deepEqual(updated, {
+    ...whole,
+    excludedIds: ['here', 'third', 'more']
+  });
+  assert.deepEqual(summary(updated).ids, ['outside']);
+  assert.deepEqual(
+    change(updated, 'ids', ['here', 'third', 'more'], true),
+    whole
+  );
+  assert.deepEqual(change(whole, 'playlistIds', ['early'], true), whole);
+  assert.deepEqual(change(empty, 'ids', ids(pcFiles), true), {
+    ids: ids(pcFiles),
+    playlistIds: []
+  });
+});
+
 test('streaming exclusions apply across overlapping lists without overriding explicit grants', () => {
   const grant = { ...selectedLists, excludedIds: ['here', 'more'] };
   assert.deepEqual(summary(grant).ids, ['here', 'third']);

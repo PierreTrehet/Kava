@@ -392,10 +392,11 @@ fun Hint(
 @Composable
 internal fun NearbyPoster(nearby: Nearby, playbackId: String, modifier: Modifier, forPlayback: Boolean = true) {
     val ui by nearby.ui.collectAsStateWithLifecycle()
-    val peer = ui.device?.id ?: return
+    val peer = ui.device?.artworkPeer ?: return
     val card = ui.posterCard(playbackId, forPlayback) ?: return
-    // Never reuse a previous device's pixels or persist a remote cover on the phone.
-    key(peer, playbackId, forPlayback) {
+    // A changed cover does not change playbackId. Any cache access goes through
+    // Nearby so the screen cannot restore pixels without a fresh live grant.
+    key(peer, playbackId, card.artworkKey, forPlayback) {
         val bytes by produceState<ByteArray?>(null) { value = nearby.art(card, forPlayback) }
         val cover = bytes
         if (cover != null) {
@@ -440,6 +441,13 @@ fun Art(media: Media?, modifier: Modifier, source: String = "", kind: Kind = Kin
         else if (chosen != null || local != null || url.isNotEmpty())
             AsyncImage(
                 model = chosen ?: local ?: url,
+                onSuccess = { image ->
+                    if (media != null && media.availableLocally && (chosen != null || local == null)) {
+                        (image.result.drawable as? android.graphics.drawable.BitmapDrawable)?.let {
+                            app.files.rememberShownArtwork(media, it.bitmap)
+                        }
+                    }
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.matchParentSize(),

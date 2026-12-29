@@ -2,6 +2,7 @@
 
 package com.kava.mobile
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -82,12 +83,28 @@ private fun nearbyMessage(error: Throwable) = when (error) {
     else -> "Échange interrompu. Relance la comparaison pour reprendre."
 }
 
+
+// Validate a downsampled frame before persisting network data. Cache hits
+// verify a checksum instead of decoding an image twice at every display.
+private fun readablePoster(bytes: ByteArray): Boolean {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    if (options.outMimeType !in setOf("image/jpeg", "image/png", "image/webp") ||
+        options.outWidth !in 1..8192 || options.outHeight !in 1..8192) return false
+    options.inJustDecodeBounds = false
+    options.inSampleSize = maxOf(1, maxOf(options.outWidth, options.outHeight) / 64)
+    val preview = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return false
+    preview.recycle()
+    return true
+}
+
 internal class Nearby(private val app: Kava) {
     val ui = MutableStateFlow(NearbyUi())
     val media = MutableStateFlow<List<Media>>(emptyList())
     private val vault by lazy { NearbyVault(app) }
     private val operations = Mutex()
-    private val posters = NearbyArtwork()
+    private val posterCache = NearbyArtworkCache(app.cacheDir, decode = ::readablePoster)
+    private val posters = NearbyArtwork(posterCache)
     private val checking = AtomicBoolean(false)
     @Volatile private var api: NearbyTransport? = null
     private var catalogTag: String? = null
@@ -100,6 +117,7 @@ internal class Nearby(private val app: Kava) {
             operations.lock()
             try {
                 val saved = vault.load()
+                posterCache.keepDevices(saved.mapTo(hashSetOf()) { it.artworkPeer })
                 vault.clean(saved.mapTo(hashSetOf()) { it.id })
                 ui.update { it.copy(devices = saved) }
                 saved.firstOrNull()?.let { activate(it) }
@@ -149,8 +167,11 @@ internal class Nearby(private val app: Kava) {
 
     fun select(page: NearbyPage) = ui.update { it.copy(page = page, info = "", error = "") }
     fun openStreaming(selected: List<Media>, playlist: Playlist?) = ui.update { screen ->
-        val draft = if (playlist != null) NearbyPhoneSelection(playlistIds = setOf(playlist.id))
-            else NearbyPhoneSelection(ids = selected.filter { it.phoneStreamable }.mapTo(linkedSetOf()) { it.id })
+        val draft = NearbyPhoneSelection(
+            ids = if (playlist == null) selected.filter { it.phoneStreamable }.mapTo(linkedSetOf()) { it.id } else emptySet(),
+            playlistIds = playlist?.let { setOf(it.id) }.orEmpty(),
+            libraryExcludedIds = screen.local.streaming.libraryExcludedIds,
+        )
         screen.copy(page = NearbyPage.STREAMING, phoneDraft = draft, info = "", error = "")
     }
 
@@ -167,16 +188,20 @@ internal class Nearby(private val app: Kava) {
             val pc = device()
             if (pc.id != expected) return@action
             if (selection.ids.size > NEARBY_MAX_ITEMS || selection.playlistIds.size > NEARBY_MAX_ITEMS ||
-                selection.excludedIds.size > NEARBY_MAX_ITEMS || rows.size > NEARBY_MAX_ITEMS) throw NearbyHttp(413)
+                selection.excludedIds.size > NEARBY_MAX_ITEMS || selection.libraryExcludedIds.size > NEARBY_MAX_ITEMS ||
+                rows.size > NEARBY_MAX_ITEMS && !selection.wholeLibrary) throw NearbyHttp(413)
             val here = currentProfile()
             here.update { it.copy(streaming = selection) }
             ui.update { it.copy(
                 local = here.local.value, phoneDraft = null, info = if (publish) "" else "Sélection enregistrée.",
             ) }
             if (publish) {
-                if (rows.isEmpty()) throw NearbyProblem("Choisis au moins un fichier disponible.")
+                if (!selection.wholeLibrary && rows.isEmpty()) throw NearbyProblem("Choisis au moins un fichier disponible.")
                 if (!ui.value.hasLiveCatalog) throw NearbyProblem("Reconnecte le PC avant de partager.")
-                NearbyPhoneService.start(app, NearbyPhoneSession(app, pc, selection, rows, previous), previous)
+                // The live library comes from Room. Only a manual choice needs
+                // to retain the exact list the user saw when they confirmed.
+                val snapshot = if (selection.wholeLibrary) emptyList() else rows
+                NearbyPhoneService.start(app, NearbyPhoneSession(app, pc, selection, snapshot, previous), previous)
             }
         }
         // No new service claimed the old session if the operation failed,
@@ -297,6 +322,7 @@ internal class Nearby(private val app: Kava) {
                         vault.save(devices)
                         ui.update { it.copy(devices = devices) }
                         activate(device)
+                        posterCache.keepDevices(devices.filter { it.remember }.mapTo(hashSetOf()) { it.artworkPeer })
                         vault.clean(devices.mapTo(hashSetOf()) { it.id })
                         api = client
                         done = true
@@ -380,6 +406,7 @@ internal class Nearby(private val app: Kava) {
             notice = if (offers > 0 && !it.visible) "PC · ${nearbyCount(offers, "sélection")} à recevoir" else it.notice,
             info = if (silent) it.info else "Catalogue du PC actualisé.",
         ) }
+        if (data != null && device().remember) posterCache.keepTitles(device().artworkPeer, data)
         if (data != null || checkLocal) updateMatches()
     }
 
@@ -418,6 +445,7 @@ internal class Nearby(private val app: Kava) {
         api?.close()
         api = null
         vault.save(keep)
+        posterCache.keepDevices(keep.filter { it.remember }.mapTo(hashSetOf()) { it.artworkPeer })
         vault.clean(keep.mapTo(hashSetOf()) { it.id })
         media.value = emptyList()
         profile = null
@@ -444,6 +472,7 @@ internal class Nearby(private val app: Kava) {
         vault.clean(emptySet())
         api?.close()
         api = null
+        posterCache.keepDevices(emptySet())
         media.value = emptyList()
         profile = null
         ui.update { NearbyUi(visible = it.visible, info = "Identités supprimées sur ce téléphone.") }
@@ -680,15 +709,20 @@ internal class Nearby(private val app: Kava) {
         ) }
     }
 
+    internal fun clearPosterCache() = posterCache.keepDevices(emptySet())
+
     suspend fun art(item: NearbyItem, forPlayback: Boolean = false): ByteArray? = withContext(Dispatchers.IO) {
         val pc = ui.value.device ?: return@withContext null
         val client = api ?: return@withContext null
+        val peer = pc.artworkPeer
         fun allowed(): Boolean {
             val screen = ui.value
-            return screen.device?.id == pc.id && api === client && client.forDevice(pc) &&
-                item.artwork && screen.posterCard(item.playbackId, forPlayback) != null
+            val current = screen.device ?: return false
+            return current.id == pc.id && api === client && client.forDevice(current) &&
+                screen.currentPoster(item, forPlayback) && client.usable()
         }
-        posters.load("${pc.id}/${item.playbackId}", ::allowed) { client.art(item.id) }
+        val file = if (pc.remember) item.artworkFile(peer) else null
+        posters.load(file ?: "$peer/${item.playbackId}", ::allowed, file) { client.art(item.id) }
     }
     fun play(model: KavaModel, ids: List<String>, position: Long? = null, batch: String? = null) =
         action("Préparation de la lecture") {

@@ -171,6 +171,268 @@ async fn streaming_selection_grants_only_playback_and_follows_live_playlists() {
     assert_eq!(status(read("copy")).await, 206);
 }
 
+#[tokio::test]
+async fn automatic_stream_follows_additions_skips_unavailable_and_stops_without_copy_rights() {
+    let lab = Lab::new().await;
+    let other = Lab::pair(&lab.state, &hash(fresh_id()));
+    let automatic = json!({"all":true,"excludedIds":["b"]});
+    lab.streaming(automatic.clone());
+    let first = lab.get("catalog").send().await.unwrap();
+    let empty_tag = first.headers()["etag"].to_owned();
+    assert_eq!(first.json::<Value>().await.unwrap()["items"], json!([]));
+    let make = |id: &str, suffix: &str| {
+        let path = lab.home.path().join(format!("{id}.{suffix}"));
+        std::fs::write(&path, b"0123456789").unwrap();
+        catalog::fixture(id, &path, id)
+    };
+    let mut a = make("a", "mp3");
+    a.artwork_path = Some(crate::artwork::store(&cover()).unwrap());
+    a.webpage_url = Some("https://example.org/public".into());
+    let mut wrong = make("stale", "mp3");
+    wrong.size_bytes = Some(33333);
+    let missing = make("missing", "wav");
+    let mut movie = make("video", "mp4");
+    movie.kind = "video".into();
+    let files = [a, make("b", "mp3"), make("bad", "wma"), wrong, missing];
+    lab.state
+        .db()
+        .sync_library_index(&files, &[], Some(&["missing".to_owned()]))
+        .unwrap();
+    let alias = crate::online::save_link(
+        &lab.state,
+        crate::online::SavedLink {
+            url: "https://example.org/public".into(),
+            kind: "audio".into(),
+            duration_sec: Some(1800),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let first = json_response(lab.get("catalog").header(IF_NONE_MATCH, empty_tag)).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    let item = &first["items"][0];
+    assert_eq!(item["title"], "a");
+    assert_eq!(item["streaming"], true);
+    assert_eq!(item["shared"], false);
+    assert!(item.get("link").is_none());
+    let id = item["id"].as_str().unwrap();
+    assert_eq!(id, catalog::remote(&lab.peer, "a"));
+    assert_ne!(id, catalog::remote(&lab.peer, &alias.id));
+    assert_eq!(
+        catalog::build(&lab.state, &other).unwrap().1["items"],
+        json!([])
+    );
+    let read = |mode: &str| {
+        lab.get(&format!("file/{id}"))
+            .header("X-Kava-Mode", mode)
+            .header("Range", "bytes=1-3")
+            .header("If-Range", item["version"].to_string())
+    };
+    assert_eq!(status(read("copy")).await, 403);
+    assert_eq!(status(read("stream")).await, 206);
+    lab.state.sync_library_cache(&[movie], &[]).unwrap();
+    let updated = json_response(lab.get("catalog")).await;
+    assert_eq!(updated["items"].as_array().unwrap().len(), 2);
+    assert!(updated["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v["kind"] == "video"));
+    assert_eq!(status(read("stream")).await, 206);
+    lab.state.sync_library_cache(&[], &["a".into()]).unwrap();
+    assert_eq!(status(read("stream")).await, 410);
+    assert_eq!(status(lab.get(&format!("art/{id}"))).await, 410);
+    assert_eq!(
+        json_response(lab.get("catalog")).await["items"][0]["title"],
+        "video"
+    );
+    lab.streaming(json!({}));
+    lab.state
+        .sync_library_cache(&[make("later", "mp3")], &[])
+        .unwrap();
+    assert_eq!(json_response(lab.get("catalog")).await["items"], json!([]));
+}
+
+#[tokio::test]
+async fn automatic_stream_preserves_manual_grants_and_checks_the_union_before_saving() {
+    let lab = Lab::new().await;
+    let files = ["a", "b"].map(|key| {
+        let path = lab.home.path().join(format!("{key}.mp3"));
+        std::fs::write(&path, b"0123456789").unwrap();
+        catalog::fixture(key, &path, key)
+    });
+    lab.state.sync_library_cache(&files, &[]).unwrap();
+    lab.streaming(json!({"ids":["a"]}));
+    assert_eq!(
+        catalog::build(&lab.state, &lab.peer)
+            .unwrap()
+            .0
+            .resources
+            .len(),
+        1
+    );
+    change(&lab.state, true, |data| {
+        data.peers[0].selection.ids = (0..MAX_ITEMS - 1).map(|n| format!("other{n}")).collect();
+        Ok(())
+    })
+    .unwrap();
+    let apply = |selection| {
+        crate::nearby::set_streaming(
+            &lab.state,
+            &lab.peer,
+            serde_json::from_value(selection).unwrap(),
+        )
+    };
+    assert_eq!(
+        apply(json!({"all":true})).unwrap_err(),
+        "link.limitSelection"
+    );
+    assert_eq!(read(&lab.state).unwrap().peers[0].streaming.ids, ["a"]);
+    apply(json!({"all":true,"excludedIds":["a"]})).unwrap();
+    assert!(apply(json!({"all":true,"ids":["a"],"excludedIds":["a"]})).is_err());
+    change(&lab.state, true, |data| {
+        data.peers[0].selection.ids = vec!["a".into()];
+        Ok(())
+    })
+    .unwrap();
+    let (view, _) = catalog::build(&lab.state, &lab.peer).unwrap();
+    let remote = |id| catalog::remote(&lab.peer, id);
+    assert!(view.resource(&lab.state, &remote("a")).is_ok());
+    assert!(view.playback(&lab.state, &remote("a")).is_err());
+    assert!(view.playback(&lab.state, &remote("b")).is_ok());
+    assert!(view.resource(&lab.state, &remote("b")).is_err());
+}
+
+#[tokio::test]
+async fn automatic_stream_artwork_key_tracks_new_pictures_but_keeps_the_player_version() {
+    let lab = Lab::new().await;
+    let path = lab.home.path().join("audio.mp3");
+    std::fs::write(&path, b"0123456789").unwrap();
+    let mut song = catalog::fixture("a", &path, "Chanson");
+    lab.state.sync_library_cache(&[song.clone()], &[]).unwrap();
+    lab.streaming(json!({"ids":["a"]}));
+    let before = json_response(lab.get("catalog")).await;
+    let key = &before["items"][0]["artworkKey"];
+    assert!(key.as_str().is_some_and(digest_ok));
+    song.artwork_path = Some(crate::artwork::store(&cover()).unwrap());
+    lab.state.sync_library_cache(&[song], &[]).unwrap();
+    let now = json_response(lab.get("catalog")).await;
+    let next = json_response(lab.get("catalog")).await;
+    assert_ne!(now["items"][0]["artworkKey"], *key);
+    assert_eq!(now["items"], next["items"]);
+    assert_eq!(now["items"][0]["version"], before["items"][0]["version"]);
+    assert!(!now["items"].to_string().contains("jpg"));
+}
+
+#[tokio::test]
+async fn phone_stream_cache_reuses_a_cover_only_after_a_fresh_grant_on_the_same_pairing() {
+    let mut lab = Lab::new().await;
+    let session = fresh_id();
+    let mut offer = publication(&session);
+    let identity = hash("stable-art");
+    let hello = json_response(lab.get("hello")).await;
+    assert_eq!(hello["artworkCache"], 1);
+    offer["items"][0]["artworkKey"] = json!("not-an-identity");
+    assert_eq!(status(lab.post("phone/publish", offer.clone())).await, 400);
+    offer["items"][0]["artworkKey"] = json!(identity);
+    assert_eq!(status(lab.post("phone/publish", offer.clone())).await, 200);
+    let hub = lab.server.phones.clone();
+    let catalog = hub.catalog(&lab.server.service, None).unwrap();
+    assert!(!catalog.to_string().contains(&identity));
+    let token = catalog["phones"][0]["items"][0]["artwork"]
+        .as_str()
+        .unwrap();
+    let supply = async {
+        let order = json_response(lab.post("phone/wait", json!({"session":session}))).await;
+        let request = order["request"].as_str().unwrap();
+        assert_eq!(order["artwork"], true);
+        let put = lab
+            .client
+            .put(lab.url(&format!("phone/{session}/{request}")))
+            .bearer_auth(&lab.secret)
+            .header(CONTENT_TYPE, "image/jpeg")
+            .header(IF_RANGE, offer["items"][0]["version"].to_string())
+            .body(cover());
+        assert_eq!(status(put).await, 200);
+    };
+    let (picture, ()) = tokio::join!(hub.artwork(token), supply);
+    assert_eq!(picture.unwrap(), cover());
+    assert_eq!(
+        status(lab.post("phone/stop", json!({"session":session}))).await,
+        200
+    );
+    assert!(hub.artwork(token).await.is_err());
+
+    // Drop all RAM state, rotate media IDs, keep the same authorised pairing.
+    let server = Service::new(lab.state.clone(), None, lab.home.path().to_owned());
+    let tls = identity::temporary();
+    let der = tls.der.clone();
+    lab.server = listen(server, Ipv4Addr::LOCALHOST, tls).await.unwrap();
+    lab.client = tests::client(&der, lab.server.port);
+    let hub = &lab.server.phones;
+    assert!(hub.artwork(token).await.is_err());
+    let mut again = publication(&fresh_id());
+    again["items"][0]["artworkKey"] = json!(identity);
+    again["items"][0]["version"] = json!(hash("rotated-read-token"));
+    assert_eq!(status(lab.post("phone/publish", again.clone())).await, 200);
+    let current = hub.catalog(&lab.server.service, None).unwrap();
+    let item = &current["phones"][0]["items"][0];
+    let new_token = item["artwork"].as_str().unwrap();
+    assert_ne!(token, new_token);
+    // No phone poller exists. Only the authorised disk hit can succeed.
+    assert_eq!(
+        timeout(Duration::from_secs(2), hub.artwork(new_token))
+            .await
+            .unwrap()
+            .unwrap(),
+        cover()
+    );
+    assert!(hub.artwork(token).await.is_err());
+    let second_secret = hash(fresh_id());
+    Lab::pair(&lab.state, &second_secret);
+    let publish = lab
+        .client
+        .post(lab.url("phone/publish"))
+        .bearer_auth(&second_secret)
+        .json(&again);
+    assert_eq!(status(publish).await, 200);
+    let both = hub.catalog(&lab.server.service, None).unwrap();
+    let other = both["phones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["items"][0])
+        .find(|v| v["artwork"] != new_token)
+        .unwrap();
+    assert!(timeout(
+        Duration::from_millis(150),
+        hub.artwork(other["artwork"].as_str().unwrap())
+    )
+    .await
+    .is_err());
+
+    // A picture-only change invalidates the old image without restarting audio.
+    again["session"] = json!(fresh_id());
+    again["items"][0]["artworkKey"] = json!(hash("updated-art"));
+    assert_eq!(status(lab.post("phone/publish", again)).await, 200);
+    let fresh = hub.catalog(&lab.server.service, None).unwrap();
+    let changed = fresh["phones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| &p["items"][0])
+        .find(|v| v["id"] == item["id"])
+        .unwrap();
+    assert_ne!(changed["artwork"], new_token);
+    assert!(hub.artwork(new_token).await.is_err());
+    assert!(timeout(
+        Duration::from_millis(150),
+        hub.artwork(changed["artwork"].as_str().unwrap())
+    )
+    .await
+    .is_err());
+}
+
 fn publication(session: &str) -> Value {
     json!({"session":session, "items":[{"id":fresh_id(),"version":hash("v1"),"title":"Lecture",
         "creator":"Exemple","kind":"audio","format":"wav","seconds":10,"size":15000}]})
@@ -328,6 +590,54 @@ fn cover() -> Vec<u8> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     // Synthetic 8x8 green JPEG, generated by the lavfi color filter.
     STANDARD.decode("/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEBAAAAAAAAAAAAAAAAAAAABgEBAAAAAAAAAAAAAAAAAAAABhABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAAgACAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsAUCX/2Q==").unwrap()
+}
+
+#[tokio::test]
+async fn temporary_session_rotates_changed_artwork_without_creating_a_disk_cache() {
+    let lab = Lab::new().await;
+    forget(&lab.state, &lab.peer).unwrap();
+    pair(
+        &lab.state,
+        Pending {
+            id: lab.peer.clone(),
+            name: "Éphémère".into(),
+            proof: proof(&lab.secret),
+            remember: false,
+            approved: true,
+            comparison: String::new(),
+        },
+    )
+    .unwrap();
+    let session = fresh_id();
+    let mut offer = publication(&session);
+    offer["items"][0]["artworkKey"] = json!(hash("initial"));
+    assert_eq!(status(lab.post("phone/publish", offer.clone())).await, 200);
+    let hub = &lab.server.phones;
+    let first = hub.catalog(&lab.server.service, None).unwrap();
+    let item = &first["phones"][0]["items"][0];
+    let token = item["artwork"].as_str().unwrap();
+    let supply = async {
+        let order = json_response(lab.post("phone/wait", json!({"session":session}))).await;
+        let request = order["request"].as_str().unwrap();
+        let put = lab
+            .client
+            .put(lab.url(&format!("phone/{session}/{request}")))
+            .bearer_auth(&lab.secret)
+            .header(CONTENT_TYPE, "image/jpeg")
+            .header(IF_RANGE, offer["items"][0]["version"].to_string())
+            .body(cover());
+        assert_eq!(status(put).await, 200);
+    };
+    let (image, ()) = tokio::join!(hub.artwork(token), supply);
+    assert_eq!(image.unwrap(), cover());
+    offer["session"] = json!(fresh_id());
+    offer["items"][0]["artworkKey"] = json!(hash("new"));
+    assert_eq!(status(lab.post("phone/publish", offer)).await, 200);
+    let next = hub.catalog(&lab.server.service, None).unwrap();
+    assert_eq!(next["phones"][0]["items"][0]["id"], item["id"]);
+    assert_ne!(next["phones"][0]["items"][0]["artwork"], token);
+    assert!(hub.artwork(token).await.is_err());
+    assert!(!lab.home.path().join("nearby-thumbnails.db").exists());
 }
 
 #[tokio::test]

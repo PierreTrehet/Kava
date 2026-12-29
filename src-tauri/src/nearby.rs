@@ -10,6 +10,7 @@ mod incoming;
 #[cfg(test)]
 mod lab;
 pub(crate) mod phone;
+mod posters;
 mod protocol;
 mod registry;
 pub(crate) mod sender;
@@ -171,13 +172,18 @@ fn share_tray(app: &AppHandle, labels: Option<&SharingLabels>) -> Result<(), Str
     Ok(())
 }
 
-fn forget_phone(state: &AppState, id: &str) -> Result<(), String> {
+fn forget_phone(state: &AppState, id: &str, hub: Option<Arc<phone::Hub>>) -> Result<(), String> {
     let batches = read(state)?
         .inbox
         .into_iter()
         .filter(|b| b.peer == id && b.active())
         .collect::<Vec<_>>();
     forget(state, id)?;
+    if let Some(phones) = hub {
+        phones.forget(id);
+    } else if let Ok(root) = storage() {
+        posters::Cache::new(&root).forget(id);
+    }
     if let Ok(root) = storage() {
         for batch in batches {
             incoming::clear_parts(&root, &batch);
@@ -192,7 +198,7 @@ fn stop(app: &AppHandle, state: &AppState, nearby: &Nearby) -> Result<(), String
     let _ = app.remove_tray_by_id("kava-nearby");
     let _ = app.emit("kava-nearby-changed", ());
     for peer in read(state)?.peers.into_iter().filter(|p| p.temporary) {
-        forget_phone(state, &peer.id)?;
+        forget_phone(state, &peer.id, None)?;
     }
     change(state, false, |data| {
         data.positions.clear();
@@ -422,14 +428,24 @@ fn set_streaming(
         return Err("link.limitSelection".into());
     }
     // Stopping must still work after a playlist or its files have disappeared.
-    let empty = selection.ids.is_empty() && selection.playlist_ids.is_empty();
+    let manual = !selection.ids.is_empty() || !selection.playlist_ids.is_empty();
+    if selection.all && manual {
+        return Err("link.staleSelection".into());
+    }
+    let empty = !selection.all && !manual;
     let lists = if empty {
         Vec::new()
     } else {
         state.playlists().map_err(|_| "link.staleSelection")?
     };
+    let mut automatic = std::collections::HashSet::new();
     let count = if empty {
         0
+    } else if selection.all {
+        let library = catalog::library(state)?;
+        automatic = catalog::automatic_files(state, &selection, &library)?;
+        automatic.retain(|id| library[id].stream_file().is_some());
+        automatic.len()
     } else {
         if selection
             .playlist_ids
@@ -462,7 +478,7 @@ fn set_streaming(
             .ok_or("link.phoneMissing")?;
         device.streaming = selection;
         if !empty {
-            data.check_capacity(peer, &lists)?;
+            data.check_capacity_with_stream(peer, &lists, automatic)?;
         }
         data.record("link.catalogChanged", None, Some(count));
         Ok(())
@@ -537,9 +553,17 @@ pub async fn nearby_control(
                 .map_err(|_| "link.expired")?;
         }
         Control::Forget { peer } => {
-            forget_phone(&state, &peer)?;
+            let phones = nearby
+                .active
+                .lock()
+                .as_ref()
+                .map(|live| live.phones.clone());
+            let owner = peer.clone();
+            let db = state.inner().clone();
+            tokio::task::spawn_blocking(move || forget_phone(&db, &owner, phones))
+                .await
+                .map_err(|_| "link.storageUnavailable")??;
             if let Some(live) = nearby.active.lock().as_ref() {
-                live.phones.forget(&peer);
                 live.service.last_seen.lock().remove(&peer);
                 live.cast.revoke(&peer);
             }
@@ -558,12 +582,16 @@ pub async fn nearby_control(
         Control::Rotate => {
             stop(&app, &state, &nearby)?;
             for peer in read(&state)?.peers {
-                forget_phone(&state, &peer.id)?;
+                forget_phone(&state, &peer.id, None)?;
             }
             identity::reset(&storage()?).map_err(|_| "link.pcIdentity")?;
         }
         Control::Streaming { peer, selection } => {
-            set_streaming(&state, &peer, selection)?;
+            let owner = peer.clone();
+            let db = state.inner().clone();
+            tokio::task::spawn_blocking(move || set_streaming(&db, &owner, selection))
+                .await
+                .map_err(|_| "link.staleSelection")??;
             if let Ok(service) = nearby.service() {
                 service.projections.lock().remove(&peer);
             }

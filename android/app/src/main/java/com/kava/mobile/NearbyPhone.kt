@@ -17,13 +17,19 @@ internal data class NearbyPhoneSelection(
     val ids: Set<String> = emptySet(),
     val playlistIds: Set<String> = emptySet(),
     val excludedIds: Set<String> = emptySet(),
+    val wholeLibrary: Boolean = false,
+    val libraryExcludedIds: Set<String> = emptySet(),
 ) {
     fun toJson(): JSONObject = JSONObject().put("ids", JSONArray(ids)).put("playlistIds", JSONArray(playlistIds))
         .put("excludedIds", JSONArray(excludedIds))
+        .put("wholeLibrary", wholeLibrary).put("libraryExcludedIds", JSONArray(libraryExcludedIds))
 
-    fun includes(id: String, inPlaylist: Boolean) = id in ids || inPlaylist && id !in excludedIds
+    fun includes(id: String, inPlaylist: Boolean) = if (wholeLibrary) id !in libraryExcludedIds
+        else id in ids || inPlaylist && id !in excludedIds
 
     fun toggleTitle(id: String, inPlaylist: Boolean): NearbyPhoneSelection = when {
+        wholeLibrary -> copy(libraryExcludedIds =
+            if (id in libraryExcludedIds) libraryExcludedIds - id else libraryExcludedIds + id)
         !inPlaylist -> copy(ids = if (id in ids) ids - id else ids + id, excludedIds = excludedIds - id)
         includes(id, true) -> copy(ids = ids - id, excludedIds = excludedIds + id)
         else -> copy(excludedIds = excludedIds - id)
@@ -35,6 +41,7 @@ internal data class NearbyPhoneSelection(
     }
 
     fun resolve(rows: List<Media>, lists: List<Playlist>, members: List<Member>): List<Media> {
+        if (wholeLibrary) return rows.filter { it.phoneStreamable && it.id !in libraryExcludedIds }
         val library = rows.filter { it.phoneStreamable }.associateBy { it.id }
         val chosen = ids.mapNotNullTo(mutableListOf(), library::get)
         val groups = members.filter { it.playlistId in playlistIds }.groupBy { it.playlistId }
@@ -47,11 +54,20 @@ internal data class NearbyPhoneSelection(
     }
 
     companion object {
-        fun parse(row: JSONObject?) = NearbyPhoneSelection(
-            row?.optJSONArray("ids")?.nearbyStrings()?.toSet().orEmpty(),
-            row?.optJSONArray("playlistIds")?.nearbyStrings()?.toSet().orEmpty(),
-            row?.optJSONArray("excludedIds")?.nearbyStrings()?.toSet().orEmpty(),
-        )
+        // A fresh PC proposes the full library. An existing selection from
+        // 0.5.2, even an explicitly empty one, keeps its original scope.
+        val initial = NearbyPhoneSelection(wholeLibrary = true)
+
+        fun parse(row: JSONObject?): NearbyPhoneSelection {
+            if (row == null) return initial
+            return NearbyPhoneSelection(
+                row.optJSONArray("ids")?.nearbyStrings()?.toSet().orEmpty(),
+                row.optJSONArray("playlistIds")?.nearbyStrings()?.toSet().orEmpty(),
+                row.optJSONArray("excludedIds")?.nearbyStrings()?.toSet().orEmpty(),
+                row.opt("wholeLibrary") == true,
+                row.optJSONArray("libraryExcludedIds")?.nearbyStrings()?.toSet().orEmpty(),
+            )
+        }
     }
 }
 
@@ -82,7 +98,7 @@ internal data class NearbyPhoneStamp(
 
 internal class NearbyPhoneFile(
     val media: Media, val stamp: NearbyPhoneStamp, session: String, private val pc: NearbyPhoneOrigin? = null,
-    previous: NearbyPhoneFile? = null,
+    previous: NearbyPhoneFile? = null, val artworkKey: String? = null,
 ) {
     val id: String
     val version: String
@@ -100,6 +116,13 @@ internal class NearbyPhoneFile(
     fun unchanged(row: Media, now: NearbyPhoneStamp) =
         row.phoneStreamable && row.sameFileAs(media) && now == stamp
 
+    fun withArtwork(row: Media, key: String?): NearbyPhoneFile {
+        require(unchanged(row, stamp))
+        if (key == artworkKey && row.thumbnail == media.thumbnail && row.customCover == media.customCover)
+            return this
+        return NearbyPhoneFile(row, stamp, "", pc, this, key)
+    }
+
     fun current(
         row: Media?, now: NearbyPhoneStamp, selection: NearbyPhoneSelection, memberships: List<String>,
     ) = row != null && unchanged(row, now) &&
@@ -114,6 +137,9 @@ internal class NearbyPhoneFile(
             .put("size", stamp.size).put("seconds", media.seconds.coerceIn(0L, 1_000_000_000L))
             .put("pcId", pc?.id).put("pcVersion", pc?.version)
     }
+
+    inline fun wireForPc(cacheArtwork: Boolean, artworkKey: () -> String): JSONObject =
+        wire().apply { if (cacheArtwork) put("artworkKey", artworkKey()) }
 }
 
 internal const val PHONE_ART_BYTES = 512 * 1024

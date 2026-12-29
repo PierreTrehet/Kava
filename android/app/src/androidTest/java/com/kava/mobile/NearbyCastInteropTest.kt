@@ -29,6 +29,9 @@ class NearbyCastInteropTest {
     private fun socket(uri: URI) = Socket().apply {
         check(uri.scheme == "http" && uri.host == "10.0.2.2")
         check(uri.port in 1024..65535)
+        // The API 29 emulator can mark arbitrary payload bytes as urgent on
+        // close. Keep them in order and verify the complete response digest.
+        setOOBInline(true)
         soTimeout = 5_000
         connect(InetSocketAddress(uri.host, uri.port), 1_500)
     }

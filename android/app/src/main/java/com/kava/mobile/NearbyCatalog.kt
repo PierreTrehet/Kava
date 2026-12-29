@@ -104,6 +104,7 @@ internal data class NearbyItem(
     val position: Long,
     val lastPlayed: Long,
     val streaming: Boolean = false,
+    val artworkKey: String? = null,
 ) {
     val artist: String get() = customArtist.orEmpty()
     val tags: List<String> get() = sharedTags.orEmpty()
@@ -177,6 +178,7 @@ internal data class NearbyItem(
                 position?.nearbyLong("millis")?.coerceAtMost(1_000_000_000_000L) ?: 0,
                 position?.nearbyLong("updatedAt") ?: 0,
                 row.optBoolean("streaming"),
+                (row.opt("artworkKey") as? String)?.takeIf(nearbyDigest::matches),
             )
         }
     }

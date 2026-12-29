@@ -18,12 +18,13 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
     val media by model.media.collectAsStateWithLifecycle()
-    val index by model.playlistIndex.collectAsStateWithLifecycle()
+    val selected = ui.phoneDraft ?: ui.local.streaming
+    val all = selected.wholeLibrary
+    val index = if (all) null else model.playlistIndex.collectAsStateWithLifecycle().value
     val files = remember(media) { media.filter { it.phoneStreamable } }
     val lists = remember(index) { index.orEmpty().map { list ->
         list.list to list.entries.filter { it.phoneStreamable }
     } }
-    val selected = ui.phoneDraft ?: ui.local.streaming
     val fromLists = remember(lists, selected.playlistIds) {
         lists.filter { it.first.id in selected.playlistIds }
             .flatMap { it.second }.mapTo(hashSetOf()) { it.id }
@@ -34,12 +35,20 @@ internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
     val active = ui.phone
     val changed = selected != ui.local.streaming
     val limit = rows.size > NEARBY_MAX_ITEMS
-    val ready = index != null && !ui.working && !limit
-    var playlists by remember { mutableStateOf(false) }
-    var chosenOnly by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    val tracks by produceState(files, files, rows, query, chosenOnly) {
-        value = withContext(Dispatchers.Default) { TrackFilter(query).applyTo(if (chosenOnly) rows else files).visible }
+    val loaded = all || index != null
+    val ready = loaded && !ui.working && (!limit || all) && selected.libraryExcludedIds.size <= NEARBY_MAX_ITEMS
+    var playlists by remember(all) { mutableStateOf(false) }
+    var chosenOnly by remember(all) { mutableStateOf(false) }
+    var query by remember(all) { mutableStateOf("") }
+    val tracks by produceState(files, files, rows, selected, query, chosenOnly) {
+        value = withContext(Dispatchers.Default) {
+            val scope = when {
+                !chosenOnly -> files
+                all -> files.filter { it.id in selected.libraryExcludedIds }
+                else -> rows
+            }
+            TrackFilter(query).applyTo(scope).visible
+        }
     }
     val visibleLists = remember(lists, selected.playlistIds, query, chosenOnly) {
         val words = query.searchKey().split(" ").filter { it.isNotBlank() }
@@ -55,22 +64,39 @@ internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
         ) {
             item {
                 SectionTitle("Vers ${ui.device?.name}") {
-                    if (selected.ids.isNotEmpty() || selected.playlistIds.isNotEmpty()) {
-                        TextAction("Tout décocher") { nearby.editStreaming(NearbyPhoneSelection()) }
+                    if (all && selected.libraryExcludedIds.isNotEmpty()) {
+                        TextAction("Tout inclure") { nearby.editStreaming(selected.copy(libraryExcludedIds = emptySet())) }
+                    } else if (!all && (selected.ids.isNotEmpty() || selected.playlistIds.isNotEmpty())) {
+                        TextAction("Tout décocher") { nearby.editStreaming(selected.copy(
+                            ids = emptySet(), playlistIds = emptySet(), excludedIds = emptySet(),
+                        )) }
                     }
                 }
-                NearbyHint("Le PC peut lire les fichiers choisis sur ce Wi-Fi, sans les copier dans sa bibliothèque.")
-                if (active != null) NearbyHint(
-                    if (changed) "Les changements prendront effet avec « Appliquer »."
-                    else "Le partage continue en arrière-plan. Arrête-le ici ou dans la notification si elle est activée.",
+                Chips {
+                    NearbyChoice("Toute la bibliothèque", all, !ui.working) {
+                        nearby.editStreaming(selected.copy(wholeLibrary = true))
+                    }
+                    NearbyChoice("Ma sélection", !all, !ui.working) {
+                        nearby.editStreaming(selected.copy(wholeLibrary = false))
+                    }
+                }
+                NearbyHint(
+                    if (all) "Ce PC pourra lire les fichiers actuels et futurs en Wi-Fi, sauf ceux que tu décoches."
+                    else "Ce PC pourra lire les fichiers cochés en Wi-Fi, sans les copier.",
                 )
+                if (active != null && changed) NearbyHint("Les changements prendront effet avec « Appliquer ».")
                 if (!ui.connected) TextButton(onClick = { nearby.reconnect() }, enabled = !ui.working) {
                     Text("Reconnecter le PC")
                 }
                 Chips {
-                    NearbyChoice("Titres", !playlists) { playlists = false; query = "" }
-                    NearbyChoice("Playlists", playlists) { playlists = true; query = "" }
-                    NearbyChoice("Sélection", chosenOnly) { chosenOnly = !chosenOnly }
+                    if (all) {
+                        NearbyChoice("Tous les titres", !chosenOnly) { chosenOnly = false }
+                        NearbyChoice("Exclusions", chosenOnly) { chosenOnly = true }
+                    } else {
+                        NearbyChoice("Titres", !playlists) { playlists = false; query = "" }
+                        NearbyChoice("Playlists", playlists) { playlists = true; query = "" }
+                        NearbyChoice("Sélection", chosenOnly) { chosenOnly = !chosenOnly }
+                    }
                 }
                 if (playlists) {
                     OutlinedTextField(
@@ -80,7 +106,7 @@ internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
                     NearbyHint("Un retrait prend effet automatiquement. Pour inclure les ajouts, actualise le partage.")
                 } else NearbySearch(query) { query = it }
             }
-            if (index == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            if (!loaded) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             else if (playlists) {
                 if (visibleLists.isEmpty()) item { NearbyHint("Aucune playlist pour ce choix.") }
                 items(visibleLists, key = { "group-${it.first.id}" }) { (list, entries) ->
@@ -100,7 +126,7 @@ internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
                     NearbyRow(
                         media.title, media.performer,
                         when {
-                            viaList && !checked -> "Exclu du streaming"
+                            (all || viaList) && !checked -> "Exclu du streaming"
                             viaList && media.id !in selected.ids -> "Inclus par playlist"
                             else -> "${media.format} · ${fileSize(media.size)}"
                         },
@@ -111,30 +137,37 @@ internal fun NearbyPhoneScreen(nearby: Nearby, model: KavaModel, ui: NearbyUi) {
             }
         }
         if (active != null) {
+            val checking = active.checked < active.total
+            val waiting = ui.local.streaming.wholeLibrary && !checking && active.published == 0
             val detail = when {
-                active.published == 0 || active.checked < active.total ->
-                    "Vérification · ${active.checked} / ${active.total}"
+                checking -> "Vérification · ${active.checked} / ${active.total}"
+                waiting -> "En attente de fichiers"
+                ui.local.streaming.wholeLibrary -> "Ajouts automatiques"
                 active.published < active.total -> nearbyCount(
                     active.total - active.published, "titre retiré ou inaccessible", "titres retirés ou inaccessibles",
                 )
                 else -> ""
             }
             NearbyBar(
-                if (active.published == 0) "Préparation" else "En streaming · ${active.published}",
+                if (active.published == 0 && !waiting) "Préparation" else "En streaming · ${active.published}",
                 detail,
             ) { TextAction("Arrêter", color = Danger) { nearby.stopStreaming() } }
         }
         NearbyBar(
             nearbyCount(rows.size, "titre"),
-            if (limit) "Maximum 12 000 titres" else nearbyCount(selected.playlistIds.size, "playlist"),
+            when {
+                limit -> "12 000 titres maximum à la fois"
+                all -> nearbyCount(selected.libraryExcludedIds.size, "exclusion")
+                else -> nearbyCount(selected.playlistIds.size, "playlist")
+            },
             selectionCount = rows.size,
         ) {
             if (active == null && changed) TextButton(
                 onClick = { nearby.applyStreaming(selected, rows, publish = false) }, enabled = ready,
             ) { Text("Enregistrer") }
-            val clear = active != null && changed && rows.isEmpty()
-            Button(
-                enabled = ready && (clear || ui.hasLiveCatalog && rows.isNotEmpty() && active?.published != 0),
+            val clear = active != null && changed && !all && rows.isEmpty()
+            if (active == null || changed || !all) Button(
+                enabled = ready && (clear || ui.hasLiveCatalog && (all || rows.isNotEmpty())),
                 onClick = { nearby.applyStreaming(selected, rows, publish = !clear) },
             ) {
                 Text(when {

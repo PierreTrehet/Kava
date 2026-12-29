@@ -260,11 +260,14 @@ pub(crate) struct Selection {
     pub playlist_ids: Vec<String>,
 }
 
-// A streaming playlist can have individual exceptions. Keep this separate
+// A streaming library or playlist can have individual exceptions. Keep this separate
 // from copy/access selections, which always apply to the entire playlist.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct StreamingSelection {
+    // Absence (including all pre-0.5.3 grants) means manual selection.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all: bool,
     pub ids: Vec<String>,
     pub playlist_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -485,17 +488,30 @@ impl Registry {
         id: &str,
         lists: &[crate::db::PlaylistRecord],
     ) -> Result<(), String> {
+        self.check_capacity_with_stream(id, lists, HashSet::new())
+    }
+
+    pub fn check_capacity_with_stream(
+        &self,
+        id: &str,
+        lists: &[crate::db::PlaylistRecord],
+        mut ids: HashSet<String>,
+    ) -> Result<(), String> {
         if id.is_empty() {
             return Ok(());
         }
         let peer = self.peer(id)?;
         let stream = &peer.streaming;
-        let mut ids = stream.keys(
-            lists
-                .iter()
-                .filter(|list| stream.playlist_ids.contains(&list.id))
-                .flat_map(|list| list.item_ids.iter()),
-        );
+        if !stream.all {
+            ids.extend(
+                stream.keys(
+                    lists
+                        .iter()
+                        .filter(|list| stream.playlist_ids.contains(&list.id))
+                        .flat_map(|list| list.item_ids.iter()),
+                ),
+            );
+        }
         ids.extend(peer.selection.ids.iter().cloned());
         ids.extend(
             lists

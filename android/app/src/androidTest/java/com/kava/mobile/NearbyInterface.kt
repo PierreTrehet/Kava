@@ -127,14 +127,26 @@ internal class NearbyInterface(private val app: Kava) {
         check(BuildConfig.DEBUG && File(app.filesDir, ".kava-nearby-synthetic").isFile)
         check(nearby.ui.value.device?.id == device.id && nearby.ui.value.hasLiveCatalog)
         check(app.catalog.allMedia().isEmpty())
-        for (card in listOf(video, audio)) {
+        check(device.remember)
+        val covers = listOf(video, audio)
+        val images = covers.associateWith { card ->
             val bytes = checkNotNull(nearby.art(card)) { "Missing PC artwork for ${card.kind}" }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             check(bounds.outWidth >= 100 && bounds.outHeight >= 100)
             check(if (card.kind == Kind.AUDIO) bounds.outWidth == bounds.outHeight
                 else bounds.outWidth > bounds.outHeight)
+            bytes
         }
+        // Each new JPEG is committed by an atomic rename. A second download
+        // would change this inode, even if the bytes were identical.
+        fun cacheFiles() = covers.associateWith { card ->
+            val name = checkNotNull(card.artworkFile(device.artworkPeer))
+            val file = File(app.cacheDir, "nearby-art-v1/$name")
+            check(file.isFile)
+            android.system.Os.stat(file.path).st_ino
+        }
+        val originalFiles = cacheFiles()
         val directory = File(app.cacheDir, "shared-clips").apply { mkdirs() }
         val file = File.createTempFile("phone-", ".wav", directory).apply { silentWav(24) }
         val phone = Media(
@@ -258,6 +270,7 @@ internal class NearbyInterface(private val app: Kava) {
                 label("Résultats · 2")
                 nearby.choose(device).join()
                 check(nearby.art(audio) == null && nearby.art(video) == null)
+                check(originalFiles == cacheFiles())
                 absent("PC uniquement", "Sur ce téléphone", audio.title, video.title)
                 label(phone.title)
                 scenario.player("offline local playback") {
@@ -279,6 +292,21 @@ internal class NearbyInterface(private val app: Kava) {
             app.updates.status.value = status
             app.options.value = options
         }
+        check(nearby.ui.value.hasLiveCatalog)
+        for (card in covers) {
+            val fresh = checkNotNull(nearby.ui.value.catalog.items[card.id])
+            check(images.getValue(card).contentEquals(nearby.art(fresh)))
+        }
+        check(originalFiles == cacheFiles()) { "PC covers were downloaded again on reconnect" }
+        val folder = File(app.cacheDir, "nearby-art-v1")
+        val shown = File(app.cacheDir, "shown-art/fixture/" + "c".repeat(64) + ".jpg")
+        shown.parentFile?.mkdirs()
+        shown.writeBytes(images.getValue(audio))
+        val bytes = folder.listFiles().orEmpty().sumOf { it.length() } + shown.length()
+        check(app.storageUsage(false).covers >= bytes)
+        app.storageUsage(true)
+        check(!shown.exists() && folder.listFiles().orEmpty().isEmpty())
+        check(images.getValue(audio).contentEquals(nearby.art(audio)))
     }
 
     fun tap(text: String) {

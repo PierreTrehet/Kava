@@ -20,6 +20,7 @@ import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
+import coil.imageLoader
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileDescriptor
@@ -32,6 +33,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -171,8 +173,13 @@ class MediaFiles(private val app: Kava) {
                     if (resolver.update(uri, values, null, null) != 1)
                         throw IOException("MediaStore publish")
                     exposed = true
-                    catalog.complete(media.id, runCatching { displayName(uri) }.getOrNull() ?: name)
-                    if (expectedDigest != null) catalog.setDigest(media.id, uri.toString(), expectedDigest.lowercase())
+                    val actualName = runCatching { displayName(uri) }.getOrNull() ?: name
+                    // A live library must never advertise a finished copy before
+                    // its verified digest is visible to the Room observer.
+                    app.database.withTransaction {
+                        catalog.complete(media.id, actualName)
+                        if (expectedDigest != null) catalog.setDigest(media.id, uri.toString(), expectedDigest.lowercase())
+                    }
                     app.backups.changed()
                 }
             } finally {
@@ -364,7 +371,7 @@ class MediaFiles(private val app: Kava) {
                         catalog.update(latest.withoutLocalCopy())
                     } else ids.forEach { catalog.forget(it) }
                 }
-                ids.forEach { artFile(it).delete() }
+                ids.forEach(::clearArtwork)
                 references.forEach { reference ->
                     val location = reference.uri.toUri()
                     if (!DocumentsContract.isTreeUri(location)) releaseGrant(location)
@@ -540,7 +547,7 @@ class MediaFiles(private val app: Kava) {
                     matching.forEach { catalog.forget(it.id) }
                     matching.mapTo(hashSetOf()) { it.id }
                 }
-            ids.forEach { artFile(it).delete() }
+            ids.forEach(::clearArtwork)
             releaseGrant(folder.uri)
             app.backups.changed()
             ids
@@ -613,7 +620,7 @@ class MediaFiles(private val app: Kava) {
                 throw KavaError("Cette fiche a changé. Réessaie.")
             catalog.update(current.withVerifiedLink(candidate, acceptReplacement))
         }
-        artFile(original.id).delete()
+        clearArtwork(original.id)
         app.backups.changed()
     }
 
@@ -812,6 +819,19 @@ class MediaFiles(private val app: Kava) {
 
     private fun artFile(id: String) = File(app.cacheDir, "covers/$id.jpg")
 
+    internal fun phoneArtworkFile(media: Media): File? = media.phoneArtworkFile(app.cacheDir) { uri ->
+        runCatching {
+            app.checkUriPermission(
+                uri.toUri(), Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    private fun clearArtwork(id: String) {
+        artFile(id).delete()
+        clearShownArtwork(app.cacheDir, id)
+    }
+
     // Resolve on display so a previously imported entry also gets its cover after an update.
     private suspend fun missingAudioArt(media: Media, uri: Uri, waitForNetwork: Boolean): Bitmap? {
         if (
@@ -858,24 +878,80 @@ class MediaFiles(private val app: Kava) {
         } finally { probe.release() }
     }
 
-    // Only the descriptor verified for this request may supply an image.
-    // Do not consult a separate custom cover, a previous edition or the web.
-    internal suspend fun phoneArtwork(fd: FileDescriptor, kind: Kind): ByteArray? =
-        withContext(artworkDispatcher) {
-            val side = 512
+    private fun Bitmap.phoneJpeg(): ByteArray? {
+        val max = maxOf(width, height)
+        val thumbnail = if (max <= 512) this else scale(
+            maxOf(1, width * 512 / max), maxOf(1, height * 512 / max), true,
+        )
+        return try {
+            val output = ByteArrayOutputStream()
+            if (thumbnail.compress(Bitmap.CompressFormat.JPEG, 84, output) && output.size() <= PHONE_ART_BYTES)
+                output.toByteArray() else null
+        } finally { if (thumbnail !== this) thumbnail.recycle() }
+    }
+
+    // Only a successful local display can create this derivative. The bitmap is
+    // owned by Coil and must not be recycled or modified here.
+    internal fun rememberShownArtwork(media: Media, bitmap: Bitmap) {
+        app.scope.launch(artworkDispatcher) {
             try {
-                val image = embeddedArtwork(kind, side) { it.setDataSource(fd) } ?: return@withContext null
+                val file = media.shownArtworkFile(app.cacheDir) ?: return@launch
+                if (media.customCover.isEmpty() && artFile(media.id).isFile) return@launch
+                if (file.length() > 0L || bitmap.isRecycled) return@launch
+                val bytes = bitmap.phoneJpeg() ?: return@launch
+                // The metadata editor can also preview a cover before the user saves it.
+                if (catalog.get(media.id)?.shownArtworkFile(app.cacheDir) != file) return@launch
+                val folder = file.parentFile ?: return@launch
+                folder.mkdirs()
+                val pending = File.createTempFile("shown-", ".tmp", folder)
                 try {
-                    val max = maxOf(image.width, image.height)
-                    val thumbnail = if (max <= side) image else image.scale(
-                        maxOf(1, image.width * side / max), maxOf(1, image.height * side / max), true,
-                    )
-                    try {
-                        val output = ByteArrayOutputStream()
-                        if (thumbnail.compress(Bitmap.CompressFormat.JPEG, 84, output) && output.size() <= PHONE_ART_BYTES)
-                            output.toByteArray() else null
-                    } finally { if (thumbnail !== image) thumbnail.recycle() }
-                } finally { image.recycle() }
+                    pending.writeBytes(bytes)
+                    if (pending.renameTo(file)) {
+                        folder.listFiles()?.forEach { if (it != file && it.extension == "jpg") it.delete() }
+                        NearbyPhoneService.artworkChanged(media.id)
+                    }
+                } finally { pending.delete() }
+            } catch (_: Exception) { currentCoroutineContext().ensureActive() }
+        }
+    }
+
+    private fun cachedPhoneArtwork(file: File): Bitmap? = runCatching {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outMimeType !in setOf("image/jpeg", "image/png", "image/webp") ||
+            bounds.outWidth !in 1..4096 || bounds.outHeight !in 1..4096) return null
+        bounds.inJustDecodeBounds = false
+        bounds.inSampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 512)
+        BitmapFactory.decodeFile(file.path, bounds)
+    }.getOrNull()
+
+    // Pre-upgrade rows can have only a Coil disk entry. Opening a snapshot
+    // never runs a fetcher, follows a redirect or leaves the device.
+    @OptIn(coil.annotation.ExperimentalCoilApi::class)
+    private fun previousWebCover(media: Media): Bitmap? {
+        if (media.customCover.isNotEmpty()) return null
+        val url = media.thumbnail.takeIf { it.startsWith("https://") || it.startsWith("http://") } ?: return null
+        return app.imageLoader.diskCache?.openSnapshot(url)?.use { entry ->
+            val image = entry.data.toFile()
+            if (image.length() in 1..8L * 1024 * 1024) cachedPhoneArtwork(image) else null
+        }
+    }
+
+    // NearbyPhoneRead verifies the selected file and access before and after this
+    // call. localArt() may use a provider or the Internet and must not run here.
+    internal suspend fun phoneArtwork(fd: FileDescriptor, media: Media): ByteArray? =
+        withContext(artworkDispatcher) {
+            if (!media.phoneStreamable) return@withContext null
+            try {
+                val cached = phoneArtworkFile(media)
+                val image = cached?.let(::cachedPhoneArtwork)
+                    ?: runCatching { embeddedArtwork(media.kind, 512) { it.setDataSource(fd) } }.getOrNull()
+                    ?: previousWebCover(media) ?: return@withContext null
+                val jpeg = try { image.phoneJpeg() } finally { image.recycle() }
+                val row = catalog.get(media.id) ?: return@withContext null
+                jpeg.takeIf { row.sameFileAs(media) && row.phoneStreamable &&
+                    row.customCover == media.customCover && row.thumbnail == media.thumbnail &&
+                    (row.customCover.isEmpty() || cached == phoneArtworkFile(row)) }
             } catch (_: Exception) {
                 currentCoroutineContext().ensureActive()
                 null
@@ -908,6 +984,7 @@ class MediaFiles(private val app: Kava) {
                             check(bitmap.compress(Bitmap.CompressFormat.JPEG, 87, it))
                         }
                         check(pending.renameTo(cached))
+                        NearbyPhoneService.artworkChanged(media.id)
                     } finally {
                         pending.delete()
                     }

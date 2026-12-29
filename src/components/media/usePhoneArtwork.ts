@@ -12,7 +12,8 @@ function temporaryFailure(url: string) {
 }
 
 // Thumbnails use the same phone connection as playback. Keep requests
-// bounded independently of local FFmpeg jobs. No URL or image cache.
+// bounded independently of local FFmpeg jobs. Rust checks the live grant
+// before consulting its private cache. Never retain a URL in this view.
 let active = 0;
 const waiting = new Set<() => void>();
 function pump() {
@@ -82,7 +83,8 @@ export function usePhoneArtwork(
           waiting.add(start);
           pump();
         },
-        retry ? 1200 : 120
+        // Skip a fast scroll without penalizing images already on disk.
+        retry ? 1200 : 40
       );
     };
     const reset = () => {

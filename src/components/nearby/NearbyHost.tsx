@@ -274,6 +274,7 @@ export function NearbyHost() {
       setInfo('');
       setError(selection.queue && !queue ? t('link.emptyQueue') : '');
       setDraft({ selection: initial, queue: queue ?? undefined, mode });
+      setStreamDraft(undefined);
       setOpen(true);
       void refresh(true);
     },
@@ -349,7 +350,24 @@ export function NearbyHost() {
     : 0;
   const chosen = peer ? page : 'devices';
   const go = (next: Page, id?: string, selection?: Selection) => {
-    setStreamDraft(id && selection ? { peer: id, selection } : undefined);
+    // Only a direct switch from Send or Access carries a draft. Choosing a
+    // different phone or reopening the devices page never transfers it.
+    const fromPicker =
+      next === 'streaming' && !id && (chosen === 'send' || chosen === 'share');
+    const destination = id ?? peer?.id;
+    const edited =
+      streamDraft?.peer === destination ? streamDraft?.selection : undefined;
+    const incoming = fromPicker
+      ? (edited ??
+        (draft.selection.ids.length || draft.selection.playlistIds.length
+          ? draft.selection
+          : undefined))
+      : selection;
+    setStreamDraft(
+      destination && incoming
+        ? { peer: destination, selection: incoming }
+        : undefined
+    );
     if (id) setPeerId(id);
     setInfo('');
     setError('');
@@ -389,6 +407,8 @@ export function NearbyHost() {
               {live && chosen !== 'devices' && (
                 <button
                   className="k-button"
+                  title={t('link.stopSharing')}
+                  aria-description={t('link.stopSharing')}
                   disabled={busy}
                   onClick={() =>
                     void run({ type: 'stop' }, t('link.sharingStopped'))
@@ -513,11 +533,14 @@ export function NearbyHost() {
               peer={peer}
               mode={chosen}
               stream={(selection) => go('streaming', peer.id, selection)}
+              prepareStream={(selection) =>
+                setStreamDraft({ peer: peer.id, selection })
+              }
               initial={
                 chosen === 'streaming'
                   ? streamDraft?.peer === peer.id
                     ? streamDraft.selection
-                    : empty.selection
+                    : undefined
                   : chosen === 'share' && draft.queue
                     ? empty.selection
                     : draft.selection
